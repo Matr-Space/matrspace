@@ -201,10 +201,21 @@ func TestQ2ToolsListPerRequest(t *testing.T) {
 		slices.Sort(rw)
 		return len(lt.Tools), rw
 	}
+	const listBody = `{"jsonrpc":"2.0","id":3,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`
 	for _, ep := range []struct{ name, url string }{{"A", endpointA}, {"A0", endpointA0}, {"B", endpointB}} {
 		w, ww := count(ep.url, "tok-alice")
 		r, rw := count(ep.url, "tok-alice-ro")
-		evidence(t, "q2-stateless.txt", "tools/list 按请求裁剪 接法%s：scope=write %d 个（写工具 %v）；scope=read %d 个（写工具 %v）", ep.name, w, ww, r, rw)
+		_, raw := rawPost(t, ep.url, "tok-alice-ro", "2026-07-28", "tools/list", "", listBody)
+		scope := "?"
+		for _, v := range []string{"private", "public"} {
+			if strings.Contains(raw, `"cacheScope":"`+v+`"`) {
+				scope = v
+			}
+		}
+		evidence(t, "q2-stateless.txt", "tools/list 按请求裁剪 接法%s：scope=write %d 个（写工具 %v）；scope=read %d 个（写工具 %v）；响应的 cacheScope=%s", ep.name, w, ww, r, rw, scope)
+		if ep.name != "A0" && scope != "private" {
+			t.Errorf("%s: cacheScope %s", ep.name, scope)
+		}
 		if ep.name != "A0" && (len(rw) != 0 || len(ww) == 0) {
 			t.Fatalf("%s filtering failed", ep.name)
 		}

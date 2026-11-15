@@ -38,7 +38,8 @@ const maxShimBody = 4 << 20
 //   - tools/call：从请求体取工具名写进上下文（供 mcp-tool 附加信息）；对写工具调用 Confirmer.Decide。
 //     需要确认或被拒绝时由 Shim 自己写 JSON-RPC 响应；确认通过时把确认标记放进请求上下文再交给上游。
 //     这依赖无状态模式：工具 handler 的上下文来自这一次 HTTP 请求。
-//   - tools/list：缓冲上游的响应，按本次请求的权限范围删掉写工具再写回（FilterToolsList）。
+//   - tools/list：缓冲上游的响应，按本次请求的权限范围删掉写工具，cacheScope 改为 private，再写回
+//     （FilterToolsList）。
 //
 // 无状态模式下一个 POST 只有一条 JSON-RPC 消息。批量请求（只有 2025-03-26 允许）原样交给上游，
 // 其中的写调用没有确认标记，会被 writeGate 拒绝。
@@ -184,14 +185,12 @@ func (s *Shim) toolsList(w http.ResponseWriter, r *http.Request) {
 	id, ok := identity.From(r.Context())
 	keepWrite := ok && slices.Contains(id.Extra()[ExtraScope], "write")
 	body := rec.buf.Bytes()
-	if !keepWrite {
-		ct := rec.header.Get("Content-Type")
-		switch {
-		case strings.HasPrefix(ct, "text/event-stream"):
-			body = s.rewriteSSE(body)
-		case strings.HasPrefix(ct, "application/json"):
-			body = s.rewriteJSON(body)
-		}
+	ct := rec.header.Get("Content-Type")
+	switch {
+	case strings.HasPrefix(ct, "text/event-stream"):
+		body = s.rewriteSSE(body, keepWrite)
+	case strings.HasPrefix(ct, "application/json"):
+		body = s.rewriteJSON(body, keepWrite)
 	}
 	for k, v := range rec.header {
 		if k != "Content-Length" {
@@ -202,14 +201,14 @@ func (s *Shim) toolsList(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(body)
 }
 
-func (s *Shim) rewriteSSE(body []byte) []byte {
+func (s *Shim) rewriteSSE(body []byte, keepWrite bool) []byte {
 	var out bytes.Buffer
 	sc := bufio.NewScanner(bytes.NewReader(body))
 	sc.Buffer(make([]byte, 64<<10), maxShimBody)
 	for sc.Scan() {
 		line := sc.Text()
 		if data, ok := strings.CutPrefix(line, "data: "); ok {
-			line = "data: " + string(s.rewriteJSON([]byte(data)))
+			line = "data: " + string(s.rewriteJSON([]byte(data), keepWrite))
 		}
 		out.WriteString(line)
 		out.WriteByte('\n')
@@ -217,7 +216,9 @@ func (s *Shim) rewriteSSE(body []byte) []byte {
 	return out.Bytes()
 }
 
-func (s *Shim) rewriteJSON(b []byte) []byte {
+// rewriteJSON 改写一条 tools/list 响应：结果随令牌而变，cacheScope 一律改为 private（上游用 SDK 的
+// 默认值 public，且不能配置）；令牌没有写范围时删掉写工具。
+func (s *Shim) rewriteJSON(b []byte, keepWrite bool) []byte {
 	var m map[string]json.RawMessage
 	if json.Unmarshal(b, &m) != nil || m["result"] == nil {
 		return b
@@ -226,20 +227,25 @@ func (s *Shim) rewriteJSON(b []byte) []byte {
 	if json.Unmarshal(m["result"], &res) != nil || res["tools"] == nil {
 		return b
 	}
-	var tools []json.RawMessage
-	if json.Unmarshal(res["tools"], &tools) != nil {
-		return b
+	if _, ok := res["cacheScope"]; ok { // 只有 2026-07-28 的结果带这个字段
+		res["cacheScope"] = json.RawMessage(`"private"`)
 	}
-	kept := tools[:0]
-	for _, t := range tools {
-		var named struct {
-			Name string `json:"name"`
+	if !keepWrite {
+		var tools []json.RawMessage
+		if json.Unmarshal(res["tools"], &tools) != nil {
+			return b
 		}
-		if json.Unmarshal(t, &named) == nil && s.ReadOnly[named.Name] {
-			kept = append(kept, t)
+		kept := tools[:0]
+		for _, t := range tools {
+			var named struct {
+				Name string `json:"name"`
+			}
+			if json.Unmarshal(t, &named) == nil && s.ReadOnly[named.Name] {
+				kept = append(kept, t)
+			}
 		}
+		res["tools"], _ = json.Marshal(kept)
 	}
-	res["tools"], _ = json.Marshal(kept)
 	m["result"], _ = json.Marshal(res)
 	out, err := json.Marshal(m)
 	if err != nil {

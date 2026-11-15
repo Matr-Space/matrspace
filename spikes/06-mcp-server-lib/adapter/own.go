@@ -55,6 +55,12 @@ func NewOwnHandler(ctx context.Context, cfg *config.Config, p *Provider, auth id
 	tools := ts.GetTools(ctx, api.ToolsetContext{Inspector: kubernetes.NewClusterInspector(p), Config: cfg})
 	srv := mcp.NewServer(&mcp.Implementation{Name: "matr-mcp-spike", Version: "0.0.0"}, &mcp.ServerOptions{
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
+		// tools/list 随令牌而变（总体设计 4.9 A：裁剪结果标为私有缓存）。SDK 默认 public。
+		SetCacheable: func(_ context.Context, req mcp.Request, c *mcp.Cacheable) {
+			if _, ok := req.GetParams().(*mcp.ListToolsParams); ok {
+				c.CacheScope = "private"
+			}
+		},
 	})
 	own := &OwnServer{SDK: srv, ReadOnly: map[string]bool{}}
 	listOut := output.FromString(cfg.ListOutput.Get())

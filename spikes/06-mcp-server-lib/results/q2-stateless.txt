@@ -27,6 +27,6 @@
 接法B 2025-11-25 读工具返回工具错误 5 个：nodes_log=failed to get node log for n1: failed to get node logs: Get "http://c-member-1.tunnel.invalid/k8s/api/v1/nodes… | nodes_stats_summary=failed to get node stats summary for n1: failed to get node stats summary: Get "http://c-member-1.tunnel.inval… | nodes_top=failed to get nodes top: metrics API is not available | pods_top=failed to get pods top: metrics API is not available | projects_list=failed to list projects: no matches for kind "Project" in version "project.openshift.io/v1"
 接法B 2025-11-25 两个副本各收到 HTTP 请求 9 / 8
 以上用例中客户端看到 Mcp-Session-Id 的响应数：0
-tools/list 按请求裁剪 接法A：scope=write 20 个（写工具 [pods_delete pods_exec pods_run resources_create_or_update resources_delete resources_scale]）；scope=read 14 个（写工具 []）
-tools/list 按请求裁剪 接法A0：scope=write 20 个（写工具 [pods_delete pods_exec pods_run resources_create_or_update resources_delete resources_scale]）；scope=read 20 个（写工具 [pods_delete pods_exec pods_run resources_create_or_update resources_delete resources_scale]）
-tools/list 按请求裁剪 接法B：scope=write 20 个（写工具 [pods_delete pods_exec pods_run resources_create_or_update resources_delete resources_scale]）；scope=read 14 个（写工具 []）
+tools/list 按请求裁剪 接法A：scope=write 20 个（写工具 [pods_delete pods_exec pods_run resources_create_or_update resources_delete resources_scale]）；scope=read 14 个（写工具 []）；响应的 cacheScope=private
+tools/list 按请求裁剪 接法A0：scope=write 20 个（写工具 [pods_delete pods_exec pods_run resources_create_or_update resources_delete resources_scale]）；scope=read 20 个（写工具 [pods_delete pods_exec pods_run resources_create_or_update resources_delete resources_scale]）；响应的 cacheScope=public
+tools/list 按请求裁剪 接法B：scope=write 20 个（写工具 [pods_delete pods_exec pods_run resources_create_or_update resources_delete resources_scale]）；scope=read 14 个（写工具 []）；响应的 cacheScope=private

@@ -41,8 +41,9 @@ fi
 [[ -n "${KUBEBUILDER_ASSETS:-}" ]] || { echo "没有 envtest 资产：先在仓库根目录运行 make envtest，或设 KUBEBUILDER_ASSETS" >&2; exit 1; }
 
 out="${here}/results"
-rm -rf "${out}"
 mkdir -p "${out}"
+# deps.txt 由 hack/deps.sh 生成，这里不动。
+find "${out}" -maxdepth 1 -type f ! -name deps.txt -delete
 raw="$(mktemp -d)"
 trap 'rm -rf "${raw}"' EXIT
 

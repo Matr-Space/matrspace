@@ -1,1 +1,1 @@
-ok  	matrspace.com/matrspace/spikes/06-mcp-server-lib/adapter	0.619s
+ok  	matrspace.com/matrspace/spikes/06-mcp-server-lib/adapter	1.066s

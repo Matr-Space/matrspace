@@ -1,0 +1,13 @@
+# 第二段另用的镜像与上游 digest（2026-11-15 在能直连的机器上读取：registry.k8s.io 用 host/upstream-digests.sh，
+# Docker Hub 用 registry-1.docker.io 的清单接口）。服务器上经镜像站按 digest 拉取（host/mirror-pull.sh）。
+# v1.35.10：单控制面就地升级的测试起点（kubeadm v1.35.10 config images list 的输出）
+registry.k8s.io/kube-apiserver:v1.35.10 sha256:4118da42e405208fd5df1e86796f353816de7c77f8530f64011361b8f9c77e07
+registry.k8s.io/kube-controller-manager:v1.35.10 sha256:c18a4c9eafeb00c6febee8d714dce39a852a72d20fadbe0a13ad163e776bef85
+registry.k8s.io/kube-scheduler:v1.35.10 sha256:c2a47ed697e1ff8f2e01e1ed32f9cf9c5cf55aa1d66ed59dc0d38e7f941695c8
+registry.k8s.io/kube-proxy:v1.35.10 sha256:0d9ec673ca1138e23f96c7767c98f52021248c313cb422823d837e48f1af39b6
+registry.k8s.io/coredns/coredns:v1.13.1 sha256:9b9128672209474da07c91439bf15ed704ae05ad918dd6454e5b6ae14e35fee6
+registry.k8s.io/pause:3.10.1 sha256:278fb9dbcca9518083ad1e11276933a2e96f23de604a3a08cc3c80002767d24c
+registry.k8s.io/etcd:3.6.6-0 sha256:60a30b5d81b2217555e2cfb9537f655b7ba97220b99c39ee2e162a7127225890
+# 默认本地卷驱动 local-path-provisioner v0.0.37（清单取自 tag v0.0.37 的 deploy/local-path-storage.yaml）与它的 helper Pod、测试负载用的 busybox
+docker.io/rancher/local-path-provisioner:v0.0.37 sha256:e757967a5ec338f6a9b371c5a9688bedaa8c3578ea3dd4db329ea0084be0a86f
+docker.io/library/busybox:1.37.0 sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec

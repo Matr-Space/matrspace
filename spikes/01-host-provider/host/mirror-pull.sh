@@ -17,6 +17,7 @@ grep -v '^#' "${lock}" | grep -E -- "${pattern}" | while read -r ref digest; do
   repo="${rest%:*}"
   case "${host}" in
     registry.k8s.io) src="k8s.m.daocloud.io/${repo}@${digest}" ;;
+    docker.io) src="docker.m.daocloud.io/${repo}@${digest}" ;; # Docker Hub 在服务器上不可达（第二段补）
     *) src="${host}/${repo}@${digest}" ;;
   esac
   have="$(${CTR} -n "${NS}" images ls -q "name==${ref}" 2>/dev/null || true)"

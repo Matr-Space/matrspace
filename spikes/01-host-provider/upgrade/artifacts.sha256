@@ -1,0 +1,3 @@
+# 第二段另用的上游文件（在 Mac 上下载，放到服务器 $V01/manifests/）
+# local-path-provisioner v0.0.37（tag 指向提交 49b2be8e26d6d34c9afaa21fa33108d2e82f8955）的 deploy/local-path-storage.yaml，未改动
+9781b39c24f3f651bd6d6e41b561e04e4904bbdb6d4f8c7a6009df3a702dcd65  manifests/local-path-storage.yaml

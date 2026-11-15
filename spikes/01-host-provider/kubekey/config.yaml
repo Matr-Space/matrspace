@@ -1,0 +1,48 @@
+# KubeKey v4.0.10 的集群配置（对照组）。尽量与 Cluster API 一侧相同：kube-vip ARP 的控制面 VIP 10.70.1.5、
+# kube-vip v1.3.1、containerd 2.3.7 / runc v1.4.4 / CNI 插件 v1.10.0 / crictl v1.37.0、kube-proxy iptables 模式、
+# Pod 网段 192.168.0.0/16（Calico 清单的默认池）、Calico v3.33.0 由同一份清单另装（cni.type: none）。
+# 与 kk 默认值不同的地方都是为了这一点，或因为环境（registry.k8s.io 在验证服务器的网络里只能经镜像站取，
+# 拉取后在节点上逐个核对上游 digest）。etcd 用 kk 默认的 external（每台控制面上的 systemd 二进制）。
+apiVersion: kubekey.kubesphere.io/v1
+kind: Config
+spec:
+  zone: ""
+  kubernetes:
+    kube_version: v1.36.6
+    cluster_name: wl-kk
+    kube_proxy:
+      mode: iptables
+    control_plane_endpoint:
+      host: 10.70.1.5
+      type: kube-vip
+      kube_vip:
+        address: 10.70.1.5
+        mode: ARP
+        image:
+          registry: ghcr.io
+          repository: kube-vip/kube-vip
+          tag: v1.3.1
+  etcd:
+    deployment_type: external
+    etcd_version: v3.6.8
+  image_registry:
+    k8sio_registry: k8s.m.daocloud.io
+    dockerio_registry: docker.m.daocloud.io
+  cri:
+    container_manager: containerd
+    containerd_version: v2.3.7
+    runc_version: v1.4.4
+    crictl_version: v1.37.0
+  cni:
+    type: none
+    pod_cidr: 192.168.0.0/16
+    service_cidr: 10.96.0.0/12
+    cni_plugins_version: v1.10.0
+  storage_class:
+    local:
+      enabled: false
+  dns:
+    nodelocaldns:
+      enabled: false
+  download:
+    tools: {}

@@ -1,0 +1,28 @@
+# KubeKey v4.0.10 的节点清单（对照组：kk upgrade cluster）。三台控制面兼 etcd、一台工作节点，与第二段的 Cluster API 运行相同的四台 Ubuntu 24.04。
+apiVersion: kubekey.kubesphere.io/v1
+kind: Inventory
+metadata:
+  name: default
+spec:
+  hosts:
+    ubuntu2404-1:
+      connector: {type: ssh, host: 10.70.1.16, port: 22, user: matr, private_key: /kk/keys/v01-capi_ed25519}
+      internal_ipv4: 10.70.1.16
+    ubuntu2404-2:
+      connector: {type: ssh, host: 10.70.1.10, port: 22, user: matr, private_key: /kk/keys/v01-capi_ed25519}
+      internal_ipv4: 10.70.1.10
+    ubuntu2404-3:
+      connector: {type: ssh, host: 10.70.1.11, port: 22, user: matr, private_key: /kk/keys/v01-capi_ed25519}
+      internal_ipv4: 10.70.1.11
+    ubuntu2404-4:
+      connector: {type: ssh, host: 10.70.1.12, port: 22, user: matr, private_key: /kk/keys/v01-capi_ed25519}
+      internal_ipv4: 10.70.1.12
+  groups:
+    k8s_cluster:
+      groups: [kube_control_plane, kube_worker]
+    kube_control_plane:
+      hosts: [ubuntu2404-1, ubuntu2404-2, ubuntu2404-3]
+    kube_worker:
+      hosts: [ubuntu2404-4]
+    etcd:
+      hosts: [ubuntu2404-1, ubuntu2404-2, ubuntu2404-3]

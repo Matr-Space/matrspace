@@ -1,0 +1,107 @@
+package rdtunnel
+
+// 会话身份的用例（总体设计 4.4“隧道会话的集群身份只取自 agent 的 mTLS 客户端证书，拒绝自报标识与重复登记”；
+// RFC 0002 §9.3 的重复会话规则；RFC 0001 §5.3 的串集群用例在网关一侧的部分）。
+
+import (
+	"context"
+	"crypto/tls"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"github.com/rancher/remotedialer"
+
+	"matrspace.com/matrspace/internal/tunnel"
+	"matrspace.com/matrspace/spikes/03-tunnel/agentsim"
+	"matrspace.com/matrspace/spikes/03-tunnel/pki"
+)
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timeout waiting for %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestIdentity(t *testing.T) {
+	f := newFixture(t, 3)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	gwCAs, err := pki.Pool(f.dir, "gateway-ca")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 正常会话：会话键等于证书里的集群 ID。
+	a1 := f.connector(t, pki.ClusterID(1))
+	go func() { _ = a1.Serve(ctx, agentsim.Handler(pki.ClusterID(1), nil, &agentsim.Stats{})) }()
+	waitFor(t, "cl-0001 session", func() bool { return f.srv.Connected(tunnel.ClusterID(pki.ClusterID(1))) })
+
+	// 2. 同一张证书的第二个会话一律拒绝（疑似私钥被复制），原会话不受影响。
+	dup := f.connector(t, pki.ClusterID(1))
+	dctx, dcancel := context.WithCancel(ctx)
+	go func() { _ = dup.Serve(dctx, agentsim.Handler(pki.ClusterID(1), nil, &agentsim.Stats{})) }()
+	waitFor(t, "duplicate rejected", func() bool { return f.srv.Stats.RejectedDup.Load() >= 1 })
+	if dup.Connected() {
+		t.Fatal("duplicate session was accepted")
+	}
+	dcancel()
+	if f.srv.LocalCount() != 1 {
+		t.Fatalf("local sessions = %d, want 1", f.srv.LocalCount())
+	}
+
+	// 3. 别的 CA 签发的、自称 cl-0001 的证书被拒绝。
+	rogue, err := pki.LoadPair(f.dir, "rogue-"+pki.ClusterID(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := f.srv.Stats.RejectedAuth.Load()
+	d := websocket.Dialer{TLSClientConfig: &tls.Config{Certificates: []tls.Certificate{rogue}, RootCAs: gwCAs, ServerName: "hub.v03.test"}}
+	if _, resp, err := d.Dial(f.url, nil); err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("rogue CA: err=%v resp=%v, want 403", err, resp)
+	}
+	// 4. 不带客户端证书被拒绝。
+	d = websocket.Dialer{TLSClientConfig: &tls.Config{RootCAs: gwCAs, ServerName: "hub.v03.test"}}
+	if _, resp, err := d.Dial(f.url, nil); err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("no cert: err=%v resp=%v, want 403", err, resp)
+	}
+	if got := f.srv.Stats.RejectedAuth.Load() - before; got != 2 {
+		t.Fatalf("rejectedAuth delta = %d, want 2", got)
+	}
+
+	// 5. 公共端口上带 peer 认证头（即使令牌正确）也不会成为 peer：头被删掉，会话键仍取自证书。
+	//    这里给服务端登记一个 peer，令牌已知，然后由 cl-0002 的 agent 带着这对头从公共端口连入。
+	f.srv.rd.PeerID = "gw-test"
+	f.srv.rd.PeerToken = "known-token"
+	f.srv.AddPeer("ws://127.0.0.1:1/unused", "gw-other", "known-token")
+	defer f.srv.RemovePeer("gw-other")
+	cert2, err := pki.AgentPair(f.dir, pki.ClusterID(2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := http.Header{remotedialer.ID: {"gw-other"}, remotedialer.Token: {"known-token"}}
+	d = websocket.Dialer{TLSClientConfig: &tls.Config{Certificates: []tls.Certificate{cert2}, RootCAs: gwCAs, ServerName: "hub.v03.test"}}
+	ws, _, err := d.Dial(f.url, h)
+	if err != nil {
+		t.Fatalf("cl-0002 with peer headers: %v", err)
+	}
+	defer ws.Close()
+	waitFor(t, "cl-0002 session", func() bool { return f.srv.Connected(tunnel.ClusterID(pki.ClusterID(2))) })
+	if f.srv.Stats.RejectedPeerHd.Load() != 1 {
+		t.Fatalf("peer headers not stripped")
+	}
+	if f.srv.Connected("gw-other") {
+		t.Fatal("public port registered a peer session")
+	}
+
+	// 6. 拨号只按 ID：cl-0003 没有会话时返回 ErrNoSession，不落到别的会话上。
+	if _, err := f.srv.Dial(ctx, tunnel.ClusterID(pki.ClusterID(3))); err == nil {
+		t.Fatal("dial to cluster without session succeeded")
+	}
+}

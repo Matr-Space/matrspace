@@ -478,17 +478,19 @@ func (s *Storage) Health(context.Context) error { return nil }
 // GetPrivateClaimsFromRequest 给访问令牌加 RFC 0001 §6.1 的必带声明。
 func (s *Storage) GetPrivateClaimsFromRequest(_ context.Context, req op.TokenRequest, scopes []string) (map[string]any, error) {
 	var user, family string
+	var authTime int64
 	switch r := req.(type) {
 	case *authRequest:
-		user, family = r.User, r.family
+		user, family, authTime = r.User, r.family, r.AuthTime
 	case *refreshRequest:
-		user, family = r.ar.User, r.ar.family
+		user, family, authTime = r.ar.User, r.ar.family, r.ar.AuthTime
 		scopes = r.scopes
 	default:
 		return nil, nil
 	}
 	u, _ := spec.LookupUser(user)
-	return map[string]any{"uid": u.UID, "cred": "oidc", "gid": family, "scope": strings.Join(scopes, " ")}, nil
+	// auth_time：cred 为 oidc 时必带（§6.1），刷新时沿用授权记录里的原值（§6.3）。
+	return map[string]any{"uid": u.UID, "cred": "oidc", "gid": family, "scope": strings.Join(scopes, " "), "auth_time": authTime}, nil
 }
 
 // ---- 令牌交换（库原生的路径；探测与委托令牌用） ----

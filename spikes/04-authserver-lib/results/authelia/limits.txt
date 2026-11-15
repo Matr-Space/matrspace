@@ -1,7 +1,7 @@
-# authelia / limits  (2026-11-15T07:55:21-08:00, 2.8s, test failed=false)
+# authelia / limits  (2026-11-15T08:53:08-08:00, 3.0s, test failed=false)
 [PASS] 软上限：同一（用户, 客户端）登录 7 次后授权记录至多 5 条: 条数=5
 [PASS] 全局上限：授权记录到上限时新的授权被拒绝: status=500 error=server_error err=token endpoint 500 server_error: The authorization server encountered an unexpected condition that prevented it from fulfilling the request.
 [PASS] 全局上限：不淘汰别人的记录: 之前=28 之后=28
-[PASS] 全局上限：授权码到上限时授权端点失败: err=authorize: server_error: The authorization server encountered an unexpected condition that prevented it from fulfilling the request. kstore: object count quota exceeded: oauthauthorizationcodes.iam.matrspace.com 'c-1885fde5eefe5838990c551f1ba0ebb09a44011c886542f189766160f119c52b' is forbidden: exceeded quota: identity-objects, requested: count/oauthauthorizationcodes.iam.matrspace.com=1, used: count/oauthauthorizationcodes.iam.matrspace.com=77, limited: count/oauthauthorizationcodes.iam.matrspace.com=77 status=303 body=
+[PASS] 全局上限：授权码到上限时授权端点失败: err=authorize: server_error: The authorization server encountered an unexpected condition that prevented it from fulfilling the request. kstore: object count quota exceeded: oauthauthorizationcodes.iam.matrspace.com 'c-0695292a17480648d54e6f359692d45013dff8e1080854c560fc2d972941bd5b' is forbidden: exceeded quota: identity-objects, requested: count/oauthauthorizationcodes.iam.matrspace.com=1, used: count/oauthauthorizationcodes.iam.matrspace.com=77, limited: count/oauthauthorizationcodes.iam.matrspace.com=77 status=303 body=
 [PASS] TTL：到期的授权码、授权记录、撤销条目被回收: codes=1 grants=1 revocations=1 err=<nil>
 [PASS] TTL：未到期的授权记录保留: 回收前=28 回收后=28

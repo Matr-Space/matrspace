@@ -1,4 +1,4 @@
-# authelia / direct-read  (2026-11-15T07:55:21-08:00, 0.1s, test failed=false)
+# authelia / direct-read  (2026-11-15T08:53:08-08:00, 0.1s, test failed=false)
 [PASS] 直读：刚签发的授权码在另一副本上立即兑换: 失败 0/10
 [PASS] 直读：r0 轮换后立即在 r1 上用新的一代: r1 status=200 
 [PASS] 进行中的授权请求不依赖副本（各跳落在不同副本）: hops=[/cb] err=<nil>

@@ -7,9 +7,19 @@
       "detail": "status=400 error=invalid_request desc=subject_token_type is not supported"
     },
     {
+      "check": "库原生：委托令牌不带 actor_token 时仍带 act",
+      "ok": false,
+      "detail": "status=400 error=invalid_request desc=subject_token_type is not supported"
+    },
+    {
+      "check": "库原生：扩展身份凭据不带 scope 声明时能换出 mcp:read",
+      "ok": false,
+      "detail": "status=400 error=invalid_request desc=subject_token_type is not supported"
+    },
+    {
       "check": "库原生：委托令牌（通用 jwt 类型的 subject_token，不带 actor）",
       "ok": true,
-      "detail": "status=200 error= desc= typ=JWT kid=oidc-c5a223c194f6 iss=https://matr.spike.test aud=[https://matr.spike.test/mcp] act=map[client_id:assistant]"
+      "detail": "status=200 error= desc= typ=JWT kid=oidc-e0989ebb60a7 iss=https://matr.spike.test aud=[https://matr.spike.test/mcp] act=map[client_id:assistant] exp-iat=300"
     },
     {
       "check": "库原生：直连令牌（公开客户端 matrctl、自定义 requested_token_type、audience）",
@@ -54,8 +64,8 @@
   ],
   "lib": "zitadel",
   "scenario": "probes",
-  "seconds": 0.008770875,
-  "start": "2026-11-15T07:54:28-08:00",
+  "seconds": 0.016415042,
+  "start": "2026-11-15T08:52:12-08:00",
   "values": {
     "发现文档 /.well-known/oauth-authorization-server": "status=404 err=\u003cnil\u003e",
     "发现文档 /.well-known/openid-configuration": {

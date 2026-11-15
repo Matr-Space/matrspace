@@ -181,7 +181,9 @@ type Set struct {
 	Workload *Ring
 	// Session 是浏览器会话 cookie 的认证加密密钥（对称，RFC 0001 §6.2）。
 	Session []byte
-	// AuthReq 只在 zitadel 原型里用：进行中的授权请求自包含加密后放在 URL 里，不落存储（见 zitadelas）。
+	// AuthReq 是授权服务器库要的对称密钥，两个原型都用，各副本必须相同（RFC 0001 §7.1 的八种用途之外）：
+	//   - zitadel：作 op.Config.CryptoKey（库用它加密授权码，code 即加密后的授权请求 ID），适配层另用它加密进行中的授权请求；
+	//   - authelia：取 SHA-256 作 oauth2.Config.GlobalSecret（库的 HMAC 策略签授权码；DPoP nonce、设备授权用户码也用它）。
 	AuthReq []byte
 }
 

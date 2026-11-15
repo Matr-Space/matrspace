@@ -1,4 +1,4 @@
-# zitadel / refresh-race  (2026-11-15T07:54:31-08:00, 12.2s, test failed=false)
+# zitadel / refresh-race  (2026-11-15T08:52:15-08:00, 12.2s, test failed=false)
 [PASS] 轮换：并发 50 次刷新同一个刷新令牌，恰好 1 次成功（10 轮）: 恰好 1 次成功的轮数=10/10
 [PASS] 轮换：败者得到明确的错误（400，invalid_grant 或 invalid_request）: map[200 :10 400 invalid_grant:490]
 [PASS] 轮换：败者不触发整族撤销（胜者的新一代仍可用）: 10/10

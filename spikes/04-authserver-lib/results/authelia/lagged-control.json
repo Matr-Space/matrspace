@@ -14,8 +14,8 @@
   ],
   "lib": "authelia",
   "scenario": "lagged-control",
-  "seconds": 9.064086458,
-  "start": "2026-11-15T07:55:24-08:00",
+  "seconds": 9.070977458,
+  "start": "2026-11-15T08:53:11-08:00",
   "values": {
     "对照：r0 再轮换后立即在 r1 上用上一代，再在 r0 上用最新一代": "r1(上一代) status=400 invalid_request；r0(最新) status=400 invalid_grant",
     "对照：跨副本立即兑换失败数": 10,

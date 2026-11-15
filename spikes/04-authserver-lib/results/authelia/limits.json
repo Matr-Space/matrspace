@@ -19,7 +19,7 @@
     {
       "check": "全局上限：授权码到上限时授权端点失败",
       "ok": true,
-      "detail": "err=authorize: server_error: The authorization server encountered an unexpected condition that prevented it from fulfilling the request. kstore: object count quota exceeded: oauthauthorizationcodes.iam.matrspace.com 'c-1885fde5eefe5838990c551f1ba0ebb09a44011c886542f189766160f119c52b' is forbidden: exceeded quota: identity-objects, requested: count/oauthauthorizationcodes.iam.matrspace.com=1, used: count/oauthauthorizationcodes.iam.matrspace.com=77, limited: count/oauthauthorizationcodes.iam.matrspace.com=77 status=303 body="
+      "detail": "err=authorize: server_error: The authorization server encountered an unexpected condition that prevented it from fulfilling the request. kstore: object count quota exceeded: oauthauthorizationcodes.iam.matrspace.com 'c-0695292a17480648d54e6f359692d45013dff8e1080854c560fc2d972941bd5b' is forbidden: exceeded quota: identity-objects, requested: count/oauthauthorizationcodes.iam.matrspace.com=1, used: count/oauthauthorizationcodes.iam.matrspace.com=77, limited: count/oauthauthorizationcodes.iam.matrspace.com=77 status=303 body="
     },
     {
       "check": "TTL：到期的授权码、授权记录、撤销条目被回收",
@@ -34,7 +34,7 @@
   ],
   "lib": "authelia",
   "scenario": "limits",
-  "seconds": 2.829017084,
-  "start": "2026-11-15T07:55:21-08:00",
+  "seconds": 3.028082667,
+  "start": "2026-11-15T08:53:08-08:00",
   "values": {}
 }

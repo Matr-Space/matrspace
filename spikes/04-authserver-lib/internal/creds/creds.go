@@ -123,6 +123,40 @@ type Expect struct {
 	Typ string
 	Iss string
 	Aud string
+	// Access 为真时，在 typ、iss、aud 之后核对 §6.1 线格式里访问令牌的必带声明（AccessClaims）。
+	Access bool
+}
+
+// AccessClaims 按 RFC 0001 §6.1 线格式核对访问令牌（OIDC、MCP、平台服务账号、助手委托令牌）的必带声明：
+// sub、uid、client_id、scope、cred、gid、iat、exp、jti；cred 为 oidc 时另带 auth_time；cred 为 delegated 时另带 act 与 sid。
+// cred 出现不认识的取值即拒绝。返回 nil 表示齐全。
+func AccessClaims(c map[string]any) error {
+	missing := []string{}
+	for _, k := range []string{"sub", "uid", "client_id", "scope", "cred", "gid", "iat", "exp", "jti"} {
+		if _, ok := c[k]; !ok {
+			missing = append(missing, k)
+		}
+	}
+	cred, _ := c["cred"].(string)
+	switch cred {
+	case "oidc":
+		if _, ok := c["auth_time"]; !ok {
+			missing = append(missing, "auth_time")
+		}
+	case "delegated":
+		for _, k := range []string{"act", "sid"} {
+			if _, ok := c[k]; !ok {
+				missing = append(missing, k)
+			}
+		}
+	case "serviceaccount", "":
+	default:
+		return fmt.Errorf("unknown cred %q", cred)
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("missing claims %v", missing)
+	}
+	return nil
 }
 
 // Parse 只解析、不验签，用于记录库实际写出的头与声明。
@@ -179,6 +213,11 @@ func Verify(token string, jwks jose.JSONWebKeySet, want Expect) (*Verified, erro
 	if time.Now().After(time.Unix(int64(exp), 0).Add(10 * time.Second)) {
 		return nil, errors.New("expired")
 	}
+	if want.Access {
+		if err := AccessClaims(v.Claims); err != nil {
+			return nil, err
+		}
+	}
 	return v, nil
 }
 
@@ -208,18 +247,27 @@ func MintDirect(ks *keys.Set, u spec.User, clusterID, cred string) (string, time
 	return tok, exp, err
 }
 
-// MintExtCredential 签发扩展身份凭据（RFC 0001 §6.1 线格式；独立签发方 <入口>/oauth/ext）。
-// 另带 scope（RFC 0003 §8.3 没有这个声明）：authelia 的令牌交换把自定义 JWT 主体令牌的 scope 当作可申请范围的上限，
-// 不带就不能换出任何权限范围。zitadel 与 selfx 忽略它。
+// MintExtCredential 签发扩展身份凭据（RFC 0001 §6.1 线格式、RFC 0003 §8.3；独立签发方 <入口>/oauth/ext）。
+// 声明与 RFC 0003 §8.3 一致，不带 scope。网关自己的令牌交换（selfx）收它。
 func MintExtCredential(ks *keys.Set, extName string, u spec.User, sid string) (string, error) {
+	return MintExtCredentialScoped(ks, extName, u, sid, "")
+}
+
+// MintExtCredentialScoped 同 MintExtCredential，另带 scope 声明（RFC 0003 §8.3 没有这个声明）。只用于探测库原生的
+// 令牌交换：authelia 把自定义 JWT 主体令牌的 scope 当作可申请范围的上限，不带就换不出任何权限范围。scope 为空时不带。
+func MintExtCredentialScoped(ks *keys.Set, extName string, u spec.User, sid, scope string) (string, error) {
 	now := time.Now()
-	return Sign(ks.Ext, TypExt, map[string]any{
+	c := map[string]any{
 		"iss": spec.ExtIssuer, "aud": "matr:ext:" + extName,
 		"sub": spec.Subject(u.Name), "uid": u.UID, "groups": u.Groups,
 		"chan": "console", "ocred": "session", "sid": sid, "ctx": "sidebar", "route": "chat",
 		"jti": RandomHex(16), "iat": now.Unix(), "exp": now.Add(60 * time.Second).Unix(),
-		"rep": "replica-0", "ver": 1, "scope": "mcp:read",
-	})
+		"rep": "replica-0", "ver": 1,
+	}
+	if scope != "" {
+		c["scope"] = scope
+	}
+	return Sign(ks.Ext, TypExt, c)
 }
 
 // MintWorkload 签发助手工作负载令牌的替身（投射 ServiceAccount 令牌，typ 为 JWT）。

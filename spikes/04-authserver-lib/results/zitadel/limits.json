@@ -19,7 +19,7 @@
     {
       "check": "全局上限：授权码到上限时授权端点失败",
       "ok": true,
-      "detail": "err=authorize: server_error: kstore: object count quota exceeded: oauthauthorizationcodes.iam.matrspace.com \"c-c6c7fafc307d2297c55c9f4e85f36a6275f9d24844b4356856d8d2153adaa002\" is forbidden: exceeded quota: identity-objects, requested: count/oauthauthorizationcodes.iam.matrspace.com=1, used: count/oauthauthorizationcodes.iam.matrspace.com=77, limited: count/oauthauthorizationcodes.iam.matrspace.com=77 status=302 body="
+      "detail": "err=authorize: server_error: kstore: object count quota exceeded: oauthauthorizationcodes.iam.matrspace.com \"c-fe486cc07919ff7b4603d5f9a2a7afee9c0b6427222e3af0cda7856c4f17148b\" is forbidden: exceeded quota: identity-objects, requested: count/oauthauthorizationcodes.iam.matrspace.com=1, used: count/oauthauthorizationcodes.iam.matrspace.com=77, limited: count/oauthauthorizationcodes.iam.matrspace.com=77 status=302 body="
     },
     {
       "check": "TTL：到期的授权码、授权记录、撤销条目被回收",
@@ -34,7 +34,7 @@
   ],
   "lib": "zitadel",
   "scenario": "limits",
-  "seconds": 2.695698083,
-  "start": "2026-11-15T07:54:44-08:00",
+  "seconds": 2.528282083,
+  "start": "2026-11-15T08:52:27-08:00",
   "values": {}
 }

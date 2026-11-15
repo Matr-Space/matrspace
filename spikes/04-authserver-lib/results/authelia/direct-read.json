@@ -19,7 +19,7 @@
   ],
   "lib": "authelia",
   "scenario": "direct-read",
-  "seconds": 0.083823542,
-  "start": "2026-11-15T07:55:21-08:00",
+  "seconds": 0.086679417,
+  "start": "2026-11-15T08:53:08-08:00",
   "values": {}
 }

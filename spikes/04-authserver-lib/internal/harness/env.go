@@ -5,9 +5,14 @@ package harness
 import (
 	"context"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -60,6 +65,9 @@ func assets(t testing.TB) string {
 	return p
 }
 
+// EtcdFsync 为真时 envtest 的 etcd 不带 --unsafe-no-fsync（见 StartEnv）。
+func EtcdFsync() bool { return os.Getenv("SPIKE_ETCD_FSYNC") == "1" }
+
 // StartEnv 启动 envtest，装 CRD，建命名空间与 ResourceQuota。
 func StartEnv(t testing.TB) *Env {
 	t.Helper()
@@ -67,6 +75,13 @@ func StartEnv(t testing.TB) *Env {
 		CRDDirectoryPaths:     []string{filepath.Join(SpikeRoot(), "config")},
 		ErrorIfCRDPathMissing: true,
 		BinaryAssetsDirectory: assets(t),
+	}
+	// envtest 默认给 etcd 加 --unsafe-no-fsync=true（controller-runtime 的 controlplane/etcd.go），WAL 不落盘。
+	// SPIKE_ETCD_FSYNC=1 时显式关掉它，etcd 按生产的方式 fsync。
+	if EtcdFsync() {
+		etcd := &envtest.Etcd{}
+		etcd.Configure().Set("unsafe-no-fsync", "false")
+		te.ControlPlane.Etcd = etcd
 	}
 	cfg, err := te.Start()
 	if err != nil {
@@ -241,4 +256,65 @@ func (e *Env) EtcdPrefixBytes(ctx context.Context, prefix string) (bytes int64, 
 		bytes += int64(len(kv.Key) + len(kv.Value))
 	}
 	return bytes, int64(len(resp.Kvs)), nil
+}
+
+// EtcdDiskMetrics 读 etcd 的 /metrics，取 WAL fsync 与后端提交两个直方图：次数、平均与按桶估的 P99（毫秒）。
+// --unsafe-no-fsync=true 时 WAL 不做 fsync，etcd_disk_wal_fsync_duration_seconds 的次数为 0，可据此确认开关生效。
+func (e *Env) EtcdDiskMetrics(ctx context.Context) (map[string]any, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, e.EtcdURL+"/metrics", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]any{}
+	for _, name := range []string{"etcd_disk_wal_fsync_duration_seconds", "etcd_disk_backend_commit_duration_seconds"} {
+		var count, sum float64
+		type bucket struct{ le, n float64 }
+		bs := []bucket{}
+		for _, line := range strings.Split(string(body), "\n") {
+			f := strings.Fields(line)
+			if len(f) != 2 {
+				continue
+			}
+			v, err := strconv.ParseFloat(f[1], 64)
+			if err != nil {
+				continue
+			}
+			switch {
+			case f[0] == name+"_count":
+				count = v
+			case f[0] == name+"_sum":
+				sum = v
+			case strings.HasPrefix(f[0], name+`_bucket{le="`):
+				le := strings.TrimSuffix(strings.TrimPrefix(f[0], name+`_bucket{le="`), `"}`)
+				if le == "+Inf" {
+					continue
+				}
+				if x, err := strconv.ParseFloat(le, 64); err == nil {
+					bs = append(bs, bucket{x, v})
+				}
+			}
+		}
+		m := map[string]any{"count": count}
+		if count > 0 {
+			m["avg_ms"] = sum / count * 1000
+			sort.Slice(bs, func(i, j int) bool { return bs[i].le < bs[j].le })
+			for _, b := range bs {
+				if b.n >= 0.99*count {
+					m["p99_le_ms"] = b.le * 1000 // P99 落在这个桶的上界以内
+					break
+				}
+			}
+		}
+		out[name] = m
+	}
+	return out, nil
 }

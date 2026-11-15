@@ -1,21 +1,25 @@
 === RUN   TestSuite
 === RUN   TestSuite/credentials
     results.go:51: [PASS] MCP 令牌：授权码 + PKCE + resource 签发: <nil>
-    results.go:61: [VAL] MCP 客户端拿到的 ID token（scope 不含 openid）：头与声明 = {"aud":["https://matr.spike.test/mcp","mcp-client"],"claims":["amr","at_hash","aud","auth_time","azp","c_hash","client_id","exp","iat","iss","nonce"],"iss":"https://matr.spike.test","kid":"oidc-c5a223c194f6","typ":"JWT"}
+    results.go:61: [VAL] MCP 客户端拿到的 ID token（scope 不含 openid）：头与声明 = {"aud":["https://matr.spike.test/mcp","mcp-client"],"claims":["amr","at_hash","aud","auth_time","azp","c_hash","client_id","exp","iat","iss","nonce"],"iss":"https://matr.spike.test","kid":"oidc-e0989ebb60a7","typ":"JWT"}
     results.go:61: [VAL] MCP 客户端的令牌响应是否带 ID token（scope 不含 openid） = true
-    results.go:61: [VAL] MCP 令牌：头与声明 = {"aud":["https://matr.spike.test/mcp"],"claims":["aud","client_id","cred","exp","gid","iat","iss","jti","nbf","scope","sub","uid"],"iss":"https://matr.spike.test","kid":"oidc-c5a223c194f6","typ":"JWT"}
+    results.go:61: [VAL] MCP 令牌：头与声明 = {"aud":["https://matr.spike.test/mcp"],"claims":["aud","auth_time","client_id","cred","exp","gid","iat","iss","jti","nbf","scope","sub","uid"],"iss":"https://matr.spike.test","kid":"oidc-e0989ebb60a7","typ":"JWT"}
     results.go:61: [VAL] MCP 授权响应参数 = ["code","state"]
     results.go:51: [PASS] MCP 令牌：响应带刷新令牌: len=81
+    results.go:51: [PASS] MCP 令牌：带 §6.1 的必带声明（cred 为 oidc 时含 auth_time）: cred=oidc <nil>
+    results.go:51: [PASS] MCP 令牌：刷新后 auth_time 沿用原值（RFC 0001 §6.3）: auth_time 刷新前=1794761531 刷新后=1794761531 新令牌 iat=1794761532
     results.go:51: [PASS] matrctl：oidc 访问令牌签发: <nil>
-    results.go:61: [VAL] matrctl 访问令牌：头与声明 = {"aud":["matr:api"],"claims":["aud","client_id","cred","exp","gid","iat","iss","jti","nbf","scope","sub","uid"],"iss":"https://matr.spike.test","kid":"oidc-c5a223c194f6","typ":"JWT"}
+    results.go:61: [VAL] matrctl 访问令牌：头与声明 = {"aud":["matr:api"],"claims":["aud","auth_time","client_id","cred","exp","gid","iat","iss","jti","nbf","scope","sub","uid"],"iss":"https://matr.spike.test","kid":"oidc-e0989ebb60a7","typ":"JWT"}
+    results.go:51: [PASS] matrctl 令牌：带 §6.1 的必带声明（cred 为 oidc 时含 auth_time）: cred=oidc <nil>
     results.go:51: [PASS] 直连令牌：按集群受众签发 c-7a1f0e2d: status=200 issued_token_type=https://matrspace.com/oauth/token-type/direct 
-    results.go:61: [VAL] 直连令牌：头与声明 = {"aud":"matr:cluster:c-7a1f0e2d","claims":["aud","exp","iat","iss","jti","matr_cred","matr_groups","matr_typ","matr_uid","matr_username","nbf"],"iss":"https://matr.spike.test/oauth/direct","kid":"direct-66b03d15c598","typ":"matr-direct+jwt"}
+    results.go:61: [VAL] 直连令牌：头与声明 = {"aud":"matr:cluster:c-7a1f0e2d","claims":["aud","exp","iat","iss","jti","matr_cred","matr_groups","matr_typ","matr_uid","matr_username","nbf"],"iss":"https://matr.spike.test/oauth/direct","kid":"direct-157f537685a1","typ":"matr-direct+jwt"}
     results.go:51: [PASS] 直连令牌：未开直连的集群拒绝 c-3b9c41aa: status=400 error=invalid_target
     results.go:51: [PASS] 助手委托令牌：令牌交换签发: status=200  
-    results.go:61: [VAL] 委托令牌：头与声明 = {"aud":"https://matr.spike.test/mcp","claims":["act","aud","client_id","cred","exp","gid","iat","iss","jti","scope","sid","sub","uid"],"iss":"https://matr.spike.test","kid":"oidc-c5a223c194f6","typ":"at+jwt"}
+    results.go:61: [VAL] 委托令牌：头与声明 = {"aud":"https://matr.spike.test/mcp","claims":["act","aud","client_id","cred","exp","gid","iat","iss","jti","scope","sid","sub","uid"],"iss":"https://matr.spike.test","kid":"oidc-e0989ebb60a7","typ":"at+jwt"}
     results.go:51: [PASS] 委托令牌：带 act 声明且为助手客户端: act=map[client_id:assistant]
-    results.go:51: [PASS] 委托令牌：有效期不超过 5 分钟: exp-iat=300
+    results.go:51: [PASS] 委托令牌：有效期 5 分钟（RFC 0001 §6.5 第 5 步）: exp-iat=300
     results.go:61: [VAL] 委托令牌的有效期（秒；扩展身份凭据本身 60 秒） = 300
+    results.go:51: [PASS] 委托令牌：带 §6.1 的必带声明（含 act、sid）: <nil>
     results.go:51: [PASS] 委托令牌：不发刷新令牌: refresh_token len=0
     results.go:51: [PASS] 集群断言：按集群受众签发 c-7a1f0e2d: <nil>
     results.go:51: [PASS] 集群断言：按集群受众签发 c-3b9c41aa: <nil>
@@ -32,10 +36,14 @@
     results.go:51: [FAIL] 验证方矩阵：mcp: 接受=[] 期望=[/mcp] /mcp: typ "JWT", want "at+jwt"
     results.go:51: [PASS] 验证方矩阵：session: 接受=[] 期望=[] 
     results.go:61: [VAL] 验证方矩阵 = {"api":[],"assertion(c-3b9c41aa)":["agent(c-3b9c41aa)"],"assertion(c-7a1f0e2d)":["agent(c-7a1f0e2d)"],"delegated":["/mcp"],"direct(c-7a1f0e2d)":["apiserver(c-7a1f0e2d)"],"ext":["ext-backend"],"id_token(mcp-client)":[],"mcp":[],"session":[]}
-    results.go:61: [VAL] 不核对 typ 时 oidc 密钥签的令牌被哪个受众接受 = {"api":["matr:api"],"delegated":["https://matr.spike.test/mcp"],"id_token(mcp-client)":["https://matr.spike.test/mcp"],"mcp":["https://matr.spike.test/mcp"]}
+    results.go:61: [VAL] 不核对 typ、只核对签名与 iss、aud 时 oidc 密钥签的令牌被哪个受众接受 = {"api":["matr:api"],"delegated":["https://matr.spike.test/mcp"],"id_token(mcp-client)":["https://matr.spike.test/mcp"],"mcp":["https://matr.spike.test/mcp"]}
+    results.go:61: [VAL] 不核对 typ、另核对 §6.1 必带声明时被哪个受众接受 = {"api":["matr:api"],"delegated":["https://matr.spike.test/mcp"],"id_token(mcp-client)":[],"mcp":["https://matr.spike.test/mcp"]}
+    results.go:61: [VAL] 后一种放宽下被拒的原因 = {"id_token(mcp-client) @ https://matr.spike.test/mcp":"missing claims [sub uid scope cred gid jti]"}
 === RUN   TestSuite/probes
     results.go:51: [FAIL] 库原生：委托令牌（自定义 subject_token_type、actor_token、resource）: status=400 error=invalid_request desc=subject_token_type is not supported
-    results.go:51: [PASS] 库原生：委托令牌（通用 jwt 类型的 subject_token，不带 actor）: status=200 error= desc= typ=JWT kid=oidc-c5a223c194f6 iss=https://matr.spike.test aud=[https://matr.spike.test/mcp] act=map[client_id:assistant]
+    results.go:51: [FAIL] 库原生：委托令牌不带 actor_token 时仍带 act: status=400 error=invalid_request desc=subject_token_type is not supported
+    results.go:51: [FAIL] 库原生：扩展身份凭据不带 scope 声明时能换出 mcp:read: status=400 error=invalid_request desc=subject_token_type is not supported
+    results.go:51: [PASS] 库原生：委托令牌（通用 jwt 类型的 subject_token，不带 actor）: status=200 error= desc= typ=JWT kid=oidc-e0989ebb60a7 iss=https://matr.spike.test aud=[https://matr.spike.test/mcp] act=map[client_id:assistant] exp-iat=300
     results.go:51: [FAIL] 库原生：直连令牌（公开客户端 matrctl、自定义 requested_token_type、audience）: status=401 error=invalid_client desc=invalid client_id / client_secret
     results.go:51: [FAIL] 库原生：直连令牌（matrctl 以 Basic 头带 client_id、空密钥）: status=400 error=invalid_request desc=requested_token_type is not supported
     results.go:51: [FAIL] 库原生：自定义 requested_token_type 由机密客户端发起: status=400 error=invalid_request desc=requested_token_type is not supported
@@ -47,12 +55,12 @@
     results.go:61: [VAL] 发现文档 /.well-known/openid-configuration = {"authorization_endpoint":"https://matr.spike.test/oauth/authorize","device_authorization_endpoint":"https://matr.spike.test/device_authorization","grant_types_supported":["authorization_code","implicit","refresh_token","urn:ietf:params:oauth:grant-type:token-exchange","urn:ietf:params:oauth:grant-type:jwt-bearer"],"issuer":"https://matr.spike.test","jwks_uri":"https://matr.spike.test/oauth/jwks","token_endpoint":"https://matr.spike.test/oauth/token"}
     results.go:61: [VAL] 发现文档 /.well-known/oauth-authorization-server = "status=404 err=\u003cnil\u003e"
 === RUN   TestSuite/keys
-    results.go:61: [VAL] oidc 密钥环 = {"oidc-c3c6218690f6":"standby","oidc-c5a223c194f6":"active","oidc-cdb347c266b9":"retired"}
-    results.go:51: [PASS] ① 多把密钥并存，/oauth/jwks 发布了环里全部密钥: 发布=[oidc-c3c6218690f6 oidc-c5a223c194f6 oidc-cdb347c266b9] 环=[oidc-c3c6218690f6 oidc-c5a223c194f6 oidc-cdb347c266b9]
-    results.go:51: [PASS] ③ 只用在用密钥签名：mcp: kid=oidc-c5a223c194f6 active=oidc-c5a223c194f6
-    results.go:51: [PASS] ③ 只用在用密钥签名：api: kid=oidc-c5a223c194f6 active=oidc-c5a223c194f6
-    results.go:51: [PASS] ③ 只用在用密钥签名：delegated: kid=oidc-c5a223c194f6 active=oidc-c5a223c194f6
-    results.go:51: [PASS] ④ 库经外部提供的 crypto.Signer 签名（私钥不交给库）: 各副本 oidc 在用密钥的签名次数合计=6
+    results.go:61: [VAL] oidc 密钥环 = {"oidc-80a97b3b49bc":"retired","oidc-8c5bea8853bb":"standby","oidc-e0989ebb60a7":"active"}
+    results.go:51: [PASS] ① 多把密钥并存，/oauth/jwks 发布了环里全部密钥: 发布=[oidc-80a97b3b49bc oidc-8c5bea8853bb oidc-e0989ebb60a7] 环=[oidc-80a97b3b49bc oidc-8c5bea8853bb oidc-e0989ebb60a7]
+    results.go:51: [PASS] ③ 只用在用密钥签名：mcp: kid=oidc-e0989ebb60a7 active=oidc-e0989ebb60a7
+    results.go:51: [PASS] ③ 只用在用密钥签名：api: kid=oidc-e0989ebb60a7 active=oidc-e0989ebb60a7
+    results.go:51: [PASS] ③ 只用在用密钥签名：delegated: kid=oidc-e0989ebb60a7 active=oidc-e0989ebb60a7
+    results.go:51: [PASS] ④ 库经外部提供的 crypto.Signer 签名（私钥不交给库）: 各副本 oidc 在用密钥的签名次数合计=8
 === RUN   TestSuite/code-race-same
     results.go:51: [PASS] 一次性：3 个副本、并发 100 次兑换同一个授权码，恰好 1 次成功（same，20 轮）: 恰好 1 次成功的轮数=20/20
     results.go:61: [VAL] 各响应的分布（状态码 错误） = {"200 ":20,"400 invalid_grant":1980}
@@ -82,7 +90,7 @@
     results.go:51: [PASS] 软上限：同一（用户, 客户端）登录 7 次后授权记录至多 5 条: 条数=5
     results.go:51: [PASS] 全局上限：授权记录到上限时新的授权被拒绝: status=500 error=server_error err=token endpoint 500 server_error: grant quota exceeded
     results.go:51: [PASS] 全局上限：不淘汰别人的记录: 之前=28 之后=28
-    results.go:51: [PASS] 全局上限：授权码到上限时授权端点失败: err=authorize: server_error: kstore: object count quota exceeded: oauthauthorizationcodes.iam.matrspace.com "c-c6c7fafc307d2297c55c9f4e85f36a6275f9d24844b4356856d8d2153adaa002" is forbidden: exceeded quota: identity-objects, requested: count/oauthauthorizationcodes.iam.matrspace.com=1, used: count/oauthauthorizationcodes.iam.matrspace.com=77, limited: count/oauthauthorizationcodes.iam.matrspace.com=77 status=302 body=
+    results.go:51: [PASS] 全局上限：授权码到上限时授权端点失败: err=authorize: server_error: kstore: object count quota exceeded: oauthauthorizationcodes.iam.matrspace.com "c-fe486cc07919ff7b4603d5f9a2a7afee9c0b6427222e3af0cda7856c4f17148b" is forbidden: exceeded quota: identity-objects, requested: count/oauthauthorizationcodes.iam.matrspace.com=1, used: count/oauthauthorizationcodes.iam.matrspace.com=77, limited: count/oauthauthorizationcodes.iam.matrspace.com=77 status=302 body=
     results.go:51: [PASS] TTL：到期的授权码、授权记录、撤销条目被回收: codes=1 grants=1 revocations=1 err=<nil>
     results.go:51: [PASS] TTL：未到期的授权记录保留: 回收前=28 回收后=28
 === RUN   TestSuite/lagged-control
@@ -91,19 +99,19 @@
     results.go:51: [PASS] 对照：r0 轮换后立即在 r1 上用新的一代: r0 status=200；r1 status=400 invalid_grant（直读时应为 200）
     results.go:61: [VAL] 对照：轮换后跨副本立即刷新的状态码 = 400
     results.go:61: [VAL] 对照：r0 再轮换后立即在 r1 上用上一代，再在 r0 上用最新一代 = "r1(上一代) status=400 invalid_grant；r0(最新) status=400 invalid_grant"
---- PASS: TestSuite (33.78s)
-    --- PASS: TestSuite/credentials (2.05s)
-    --- PASS: TestSuite/probes (0.01s)
+--- PASS: TestSuite (33.20s)
+    --- PASS: TestSuite/credentials (1.16s)
+    --- PASS: TestSuite/probes (0.02s)
     --- PASS: TestSuite/keys (0.00s)
-    --- PASS: TestSuite/code-race-same (1.65s)
-    --- PASS: TestSuite/code-race-cross (1.41s)
+    --- PASS: TestSuite/code-race-same (1.75s)
+    --- PASS: TestSuite/code-race-cross (1.32s)
     --- PASS: TestSuite/refresh-race (12.20s)
-    --- PASS: TestSuite/direct-read (0.05s)
-    --- PASS: TestSuite/limits (2.70s)
+    --- PASS: TestSuite/direct-read (0.07s)
+    --- PASS: TestSuite/limits (2.53s)
     --- PASS: TestSuite/lagged-control (9.08s)
 === RUN   TestKidSelection
     results.go:51: [PASS] ② 已退役密钥签的令牌（kid 正确）能验过: <nil>
     results.go:51: [PASS] ② 头里的 kid 与签名密钥不符时验不过（按 kid 选钥，不逐个尝试）: invalid signature (go-jose/go-jose: error in cryptographic primitive)
 --- PASS: TestKidSelection (0.00s)
 PASS
-ok  	spike.local/authserverlib/zitadelas	34.489s
+ok  	spike.local/authserverlib/zitadelas	33.707s

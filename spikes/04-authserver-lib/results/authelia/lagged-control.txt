@@ -1,4 +1,4 @@
-# authelia / lagged-control  (2026-11-15T07:55:24-08:00, 9.1s, test failed=false)
+# authelia / lagged-control  (2026-11-15T08:53:11-08:00, 9.1s, test failed=false)
 [PASS] 对照：读缓存落后 2s 时，刚签发的授权码在另一副本上立即兑换: 失败 10/10（直读时应为 0）
 [PASS] 对照：r0 轮换后立即在 r1 上用新的一代: r0 status=200；r1 status=400 invalid_grant（直读时应为 200）
 [VAL] 对照：r0 再轮换后立即在 r1 上用上一代，再在 r0 上用最新一代 = "r1(上一代) status=400 invalid_request；r0(最新) status=400 invalid_grant"

@@ -49,9 +49,10 @@ type verifier struct {
 
 func verifiers(tg *Target) []verifier {
 	ks := tg.C.Keys
+	// 按 §6.1 的顺序：typ，iss、aud 与密钥用途（oidc 环），最后是必带声明。
 	access := func(aud string) func(string) error {
 		return func(tok string) error {
-			_, err := creds.Verify(tok, ks.OIDC.JWKS(), creds.Expect{Typ: creds.TypAccess, Iss: spec.Issuer, Aud: aud})
+			_, err := creds.Verify(tok, ks.OIDC.JWKS(), creds.Expect{Typ: creds.TypAccess, Iss: spec.Issuer, Aud: aud, Access: true})
 			return err
 		}
 	}
@@ -110,15 +111,35 @@ func Credentials(t *testing.T, tg *Target) map[string]string {
 			describe(r, "MCP 客户端拿到的 ID token（scope 不含 openid）", mcp.IDToken)
 		}
 		r.Val("MCP 客户端的令牌响应是否带 ID token（scope 不含 openid）", mcp.IDToken != "")
-		describe(r, "MCP 令牌", mcp.AccessToken)
+		v := describe(r, "MCP 令牌", mcp.AccessToken)
 		r.Val("MCP 授权响应参数", keysOf(a.Redirect.Query()))
 		r.Check("MCP 令牌：响应带刷新令牌", mcp.RefreshToken != "", "len=%d", len(mcp.RefreshToken))
+		if v != nil {
+			err := creds.AccessClaims(v.Claims)
+			r.Check("MCP 令牌：带 §6.1 的必带声明（cred 为 oidc 时含 auth_time）", err == nil, "cred=%v %v", v.Claims["cred"], err)
+			// §6.3：经刷新换来的令牌沿用原来的 auth_time。等过 1 秒，免得 iat 与 auth_time 碰巧相同。
+			time.Sleep(1100 * time.Millisecond)
+			if rt, err := c.Refresh(b0, spec.ClientMCP, mcp.RefreshToken); err == nil && rt.Err() == nil {
+				if nv, err := creds.Parse(rt.AccessToken); err == nil {
+					at0, _ := v.Claims["auth_time"].(float64)
+					at1, _ := nv.Claims["auth_time"].(float64)
+					iat1, _ := nv.Claims["iat"].(float64)
+					r.Check("MCP 令牌：刷新后 auth_time 沿用原值（RFC 0001 §6.3）", at0 > 0 && at1 == at0 && iat1 > at0,
+						"auth_time 刷新前=%.0f 刷新后=%.0f 新令牌 iat=%.0f", at0, at1, iat1)
+				}
+			} else {
+				r.Check("MCP 令牌：刷新后 auth_time 沿用原值（RFC 0001 §6.3）", false, "refresh: %v %v", err, rt)
+			}
+		}
 	}
 	// matrctl 的 oidc 访问令牌（受众为平台 API）。
 	ctl, _, err := c.Login(b0, b1, MatrctlOpts("alice"))
 	if r.Check("matrctl：oidc 访问令牌签发", err == nil, "%v", err) {
 		toks["api"] = ctl.AccessToken
-		describe(r, "matrctl 访问令牌", ctl.AccessToken)
+		if v := describe(r, "matrctl 访问令牌", ctl.AccessToken); v != nil {
+			err := creds.AccessClaims(v.Claims)
+			r.Check("matrctl 令牌：带 §6.1 的必带声明（cred 为 oidc 时含 auth_time）", err == nil, "cred=%v %v", v.Claims["cred"], err)
+		}
 	}
 	// 直连令牌：exec 插件以 oidc 访问令牌按集群换取。
 	if ctl != nil {
@@ -140,11 +161,12 @@ func Credentials(t *testing.T, tg *Target) map[string]string {
 			}
 		}
 	}
-	// 助手委托令牌：扩展身份凭据 + 工作负载令牌 + 客户端认证。
+	// 助手委托令牌：按 RFC 0001 §6.5 第 3 步的请求（扩展身份凭据 + 客户端认证，resource 为 MCP 端点），不带 actor_token；
+	// 扩展身份凭据按 RFC 0003 §8.3 的声明，不带 scope。两个库下都由网关自己的令牌交换（selfx）承载，见 Build。
+	// 库原生的路径（要 actor_token 与 scope 声明）在 Probes 里探测。
 	ext, _ := creds.MintExtCredential(ks, spec.AssistantExt, alice, "sid-"+creds.RandomHex(4))
 	toks["ext"] = ext
-	wl, _ := creds.MintWorkload(ks, "system:serviceaccount:matr-ext-assistant:assistant")
-	dl, err := c.Token(b0, DelegatedForm(ext, wl), []string{spec.ClientAssistant, spec.AssistantSecret}, nil)
+	dl, err := c.Token(b0, DelegatedFormRFC(ext), []string{spec.ClientAssistant, spec.AssistantSecret}, nil)
 	if err == nil && r.Check("助手委托令牌：令牌交换签发", dl.Err() == nil, "status=%d %s %s", dl.Status, dl.Error, dl.ErrorDescription) {
 		toks["delegated"] = dl.AccessToken
 		v := describe(r, "委托令牌", dl.AccessToken)
@@ -153,8 +175,10 @@ func Credentials(t *testing.T, tg *Target) map[string]string {
 			r.Check("委托令牌：带 act 声明且为助手客户端", act != nil && (act["client_id"] == spec.ClientAssistant || act["sub"] == spec.ClientAssistant), "act=%v", v.Claims["act"])
 			iat, _ := v.Claims["iat"].(float64)
 			exp, _ := v.Claims["exp"].(float64)
-			r.Check("委托令牌：有效期不超过 5 分钟", exp-iat <= 300 && exp > 0, "exp-iat=%.0f", exp-iat)
+			r.Check("委托令牌：有效期 5 分钟（RFC 0001 §6.5 第 5 步）", exp-iat >= 299 && exp-iat <= 300, "exp-iat=%.0f", exp-iat)
 			r.Val("委托令牌的有效期（秒；扩展身份凭据本身 60 秒）", exp-iat)
+			err := creds.AccessClaims(v.Claims)
+			r.Check("委托令牌：带 §6.1 的必带声明（含 act、sid）", err == nil, "%v", err)
 		}
 		r.Check("委托令牌：不发刷新令牌", dl.RefreshToken == "", "refresh_token len=%d", len(dl.RefreshToken))
 	}
@@ -202,32 +226,48 @@ func Credentials(t *testing.T, tg *Target) map[string]string {
 		r.Check("验证方矩阵："+n, slices.Equal(acc, want[n]), "接受=%v 期望=%v %s", acc, want[n], strings.Join(reasons, "; "))
 	}
 	r.Val("验证方矩阵", matrix)
-	// 放宽 typ 之后再看一遍访问令牌与 ID token：区分它们只剩受众时，是否仍只被各自的验证方接受。
-	relaxed := map[string][]string{}
+	// 放宽 typ 之后再看一遍访问令牌与 ID token：区分它们只剩受众（与声明）时，是否仍只被各自的验证方接受。
+	// 两种放宽：只核对签名、iss、aud；另核对 §6.1 的必带声明。
+	relaxed, relaxedClaims := map[string][]string{}, map[string][]string{}
+	whyNot := map[string]string{}
 	for _, n := range []string{"mcp", "api", "delegated", "id_token(mcp-client)"} {
 		tok := toks[n]
 		if tok == "" {
 			continue
 		}
-		acc := []string{}
+		acc, accC := []string{}, []string{}
 		for _, aud := range []string{spec.MCPResource, spec.APIAudience} {
 			if _, err := creds.Verify(tok, ks.OIDC.JWKS(), creds.Expect{Iss: spec.Issuer, Aud: aud}); err == nil {
 				acc = append(acc, aud)
+				if _, err := creds.Verify(tok, ks.OIDC.JWKS(), creds.Expect{Iss: spec.Issuer, Aud: aud, Access: true}); err == nil {
+					accC = append(accC, aud)
+				} else {
+					whyNot[n+" @ "+aud] = err.Error()
+				}
 			}
 		}
-		relaxed[n] = acc
+		relaxed[n], relaxedClaims[n] = acc, accC
 	}
-	r.Val("不核对 typ 时 oidc 密钥签的令牌被哪个受众接受", relaxed)
+	r.Val("不核对 typ、只核对签名与 iss、aud 时 oidc 密钥签的令牌被哪个受众接受", relaxed)
+	r.Val("不核对 typ、另核对 §6.1 必带声明时被哪个受众接受", relaxedClaims)
+	r.Val("后一种放宽下被拒的原因", whyNot)
 	return toks
 }
 
-// DelegatedForm 是助手委托令牌的交换请求（RFC 0001 §6.5 第 3 步）。两个库收同一个请求。
-func DelegatedForm(ext, workload string) url.Values {
+// DelegatedFormRFC 是 RFC 0001 §6.5 第 3 步原文的交换请求：不带 actor_token（工作负载令牌经内部监听端口另行出示）。
+func DelegatedFormRFC(ext string) url.Values {
 	return url.Values{
 		"grant_type": {spec.GrantTypeTokenExchange}, "subject_token": {ext}, "subject_token_type": {spec.TokenTypeExt},
-		"actor_token": {workload}, "actor_token_type": {spec.TokenTypeWorkload},
 		"resource": {spec.MCPResource}, "scope": {"mcp:read"}, "requested_token_type": {spec.TokenTypeAccess},
 	}
+}
+
+// DelegatedForm 是库原生承载时的交换请求：在第 3 步之上把工作负载令牌也作为 actor_token 提交（authelia 只从它得出 act）。
+func DelegatedForm(ext, workload string) url.Values {
+	f := DelegatedFormRFC(ext)
+	f.Set("actor_token", workload)
+	f.Set("actor_token_type", spec.TokenTypeWorkload)
+	return f
 }
 
 func keysOf(q url.Values) []string {
@@ -272,7 +312,9 @@ func Probes(t *testing.T, tg *Target, toks map[string]string) {
 		s := fmt.Sprintf("status=%d error=%s desc=%.400s", tr.Status, tr.Error, tr.ErrorDescription)
 		if tr.AccessToken != "" {
 			if v, err := creds.Parse(tr.AccessToken); err == nil {
-				s += fmt.Sprintf(" typ=%s kid=%s iss=%v aud=%v act=%v", v.Typ, v.KeyID, v.Claims["iss"], v.Claims["aud"], v.Claims["act"])
+				iat, _ := v.Claims["iat"].(float64)
+				exp, _ := v.Claims["exp"].(float64)
+				s += fmt.Sprintf(" typ=%s kid=%s iss=%v aud=%v act=%v exp-iat=%.0f", v.Typ, v.KeyID, v.Claims["iss"], v.Claims["aud"], v.Claims["act"], exp-iat)
 			} else {
 				s += " (非 JWT)"
 			}
@@ -280,11 +322,36 @@ func Probes(t *testing.T, tg *Target, toks map[string]string) {
 		return s
 	}
 
-	ext, _ := creds.MintExtCredential(ks, spec.AssistantExt, alice, "sid-probe")
+	// 库原生的委托令牌：扩展身份凭据另带 scope 声明（authelia 的上限），工作负载令牌作为 actor_token。
+	ext, _ := creds.MintExtCredentialScoped(ks, spec.AssistantExt, alice, "sid-probe", "mcp:read")
 	wl, _ := creds.MintWorkload(ks, "system:serviceaccount:matr-ext-assistant:assistant")
 	// P1：自定义主体令牌类型 + 自定义 actor 类型 + resource。
 	tr, err := c.Token(b, DelegatedForm(ext, wl), basic, native)
 	r.Check("库原生：委托令牌（自定义 subject_token_type、actor_token、resource）", err == nil && tr.Status == 200, "%s", show(tr, err))
+	if err == nil && tr.AccessToken != "" {
+		describe(r, "库原生的委托令牌", tr.AccessToken)
+		v, verr := creds.Verify(tr.AccessToken, ks.OIDC.JWKS(), creds.Expect{Typ: creds.TypAccess, Iss: spec.Issuer, Aud: spec.MCPResource, Access: true})
+		r.Check("库原生的委托令牌：过 /mcp 的验证方（typ、iss、aud、必带声明）", verr == nil, "%v", verr)
+		if v != nil {
+			iat, _ := v.Claims["iat"].(float64)
+			exp, _ := v.Claims["exp"].(float64)
+			r.Check("库原生的委托令牌：有效期 5 分钟（RFC 0001 §6.5 第 5 步）", exp-iat >= 299 && exp-iat <= 300, "exp-iat=%.0f（扩展身份凭据 60 秒）", exp-iat)
+		}
+	}
+	// P1b：按 §6.5 第 3 步原文，不带 actor_token（扩展身份凭据仍带 scope）。
+	ext1b, _ := creds.MintExtCredentialScoped(ks, spec.AssistantExt, alice, "sid-probe1b", "mcp:read")
+	tr, err = c.Token(b, DelegatedFormRFC(ext1b), basic, native)
+	hasAct := false
+	if err == nil && tr.AccessToken != "" {
+		if v, perr := creds.Parse(tr.AccessToken); perr == nil {
+			_, hasAct = v.Claims["act"]
+		}
+	}
+	r.Check("库原生：委托令牌不带 actor_token 时仍带 act", err == nil && tr.Status == 200 && hasAct, "%s", show(tr, err))
+	// P1c：扩展身份凭据按 RFC 0003 §8.3 不带 scope 声明（带 actor_token）。
+	ext1c, _ := creds.MintExtCredential(ks, spec.AssistantExt, alice, "sid-probe1c")
+	tr, err = c.Token(b, DelegatedForm(ext1c, wl), basic, native)
+	r.Check("库原生：扩展身份凭据不带 scope 声明时能换出 mcp:read", err == nil && tr.Status == 200, "%s", show(tr, err))
 	// P2：通用 jwt 类型的主体令牌，不带 actor；受众用 audience 参数。
 	f := url.Values{"grant_type": {spec.GrantTypeTokenExchange}, "subject_token": {ext}, "subject_token_type": {spec.TokenTypeJWT},
 		"resource": {spec.MCPResource}, "audience": {spec.MCPResource}, "scope": {"mcp:read"}, "requested_token_type": {spec.TokenTypeAccess}}
@@ -300,7 +367,7 @@ func Probes(t *testing.T, tg *Target, toks map[string]string) {
 		tr, err = c.Token(b, f, []string{spec.ClientMatrctl, ""}, native)
 		r.Check("库原生：直连令牌（matrctl 以 Basic 头带 client_id、空密钥）", err == nil && tr.Status == 200, "%s", show(tr, err))
 		// 主体令牌换成扩展身份凭据（自定义类型），由机密客户端 assistant 申请自定义的 requested_token_type。
-		ext2, _ := creds.MintExtCredential(ks, spec.AssistantExt, alice, "sid-probe2")
+		ext2, _ := creds.MintExtCredentialScoped(ks, spec.AssistantExt, alice, "sid-probe2", "mcp:read")
 		f2 := url.Values{"grant_type": {spec.GrantTypeTokenExchange}, "subject_token": {ext2}, "subject_token_type": {spec.TokenTypeExt},
 			"requested_token_type": {spec.TokenTypeDirect}, "audience": {spec.ClusterAud + "c-7a1f0e2d"}}
 		tr, err = c.Token(b, f2, basic, native)
@@ -778,11 +845,16 @@ type LoadOpts struct {
 
 // Load 跑负载并核对 P99 与 etcd 增长。
 func Load(t *testing.T, tg *Target, o LoadOpts) {
-	r := NewRec(t, tg.Lib, "load")
+	name := "load"
+	if EtcdFsync() {
+		name = "load-fsync" // etcd 不带 --unsafe-no-fsync，结果另存
+	}
+	r := NewRec(t, tg.Lib, name)
 	c := tg.HTTP
 	ctx := context.Background()
 	st := tg.Store
-	r.Val("参数", map[string]any{"duration": o.Duration.String(), "logins_per_sec": o.LoginsPerSec, "refresh_per_sec": o.RefreshPerSec, "replicas": len(tg.C.Replicas), "warm": o.Warm})
+	r.Val("参数", map[string]any{"duration": o.Duration.String(), "logins_per_sec": o.LoginsPerSec, "refresh_per_sec": o.RefreshPerSec, "replicas": len(tg.C.Replicas), "warm": o.Warm,
+		"etcd_unsafe_no_fsync": !EtcdFsync()})
 
 	var mu sync.Mutex
 	pool := []string{}
@@ -934,6 +1006,11 @@ func Load(t *testing.T, tg *Target, o LoadOpts) {
 		totalErr += n
 	}
 	r.Check("负载：没有失败的请求", totalErr == 0, "失败=%d %v", totalErr, errs)
+	if m, err := tg.Env.EtcdDiskMetrics(ctx); err == nil {
+		r.Val("etcd 磁盘指标（全程累计）", m)
+	} else {
+		r.Val("etcd 磁盘指标（全程累计）", err.Error())
+	}
 
 	// etcd：回收到期对象、压缩之后的增长。
 	_, _, _, _ = st.GC(ctx, time.Now())

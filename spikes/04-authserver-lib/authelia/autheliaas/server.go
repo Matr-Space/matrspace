@@ -58,7 +58,10 @@ type Provider struct {
 
 // New 组装库：RFC 9068 访问令牌、授权码 + PKCE、刷新令牌轮换、OIDC、RFC 8693（含自定义令牌类型）。
 func New(ks *keys.Set, st *Store) *Provider {
-	secret := sha256.Sum256(ks.AuthReq) // 各副本相同：授权码与刷新令牌以外的 HMAC 令牌用
+	// GlobalSecret：库的 HMAC 策略用它签授权码（code = 随机串.HMAC），兑换时重算核对；DPoP 的 nonce 与设备授权的
+	// 用户码也用它（按代码，本原型没有开）。各副本必须相同，轮换时旧值放进 RotatedGlobalSecrets（TestGlobalSecret）。
+	// 刷新令牌的格式由 CoreStrategy 改写，不用它；访问令牌是 JWT，不用它。
+	secret := sha256.Sum256(ks.AuthReq)
 	conf := &oauth2.Config{
 		Issuer:                        spec.Issuer,
 		AccessTokenLifespan:           spec.AccessLifespan,
@@ -135,8 +138,10 @@ func Build(cfg harness.ReplicaConfig) (http.Handler, error) {
 	direct := selfx.DirectJWKS(cfg.Keys)
 	mux.Handle("/oauth/direct/", direct)
 	mux.Handle("/oauth/ext/", direct)
-	// 直连令牌：matrctl 是公开客户端，库对公开客户端一律拒绝令牌交换，由网关截下（委托令牌由库承载）。
-	return selfx.Wrap(selfx.Config{Keys: cfg.Keys, AccessTyp: AccessTyp, Direct: true}, mux), nil
+	// 直连令牌：matrctl 是公开客户端，库对公开客户端一律拒绝令牌交换，由网关截下。
+	// 委托令牌：库能签，但做不到 RFC 0001 §6.5 第 3–5 步原文（要 actor_token、主体令牌要带 scope、有效期封顶在
+	// 主体令牌的 60 秒），按 §6.5 的退路也由网关截下，与直连令牌同一套实现。库原生的路径在 Probes 里经 X-Spike-Native 探测。
+	return selfx.Wrap(selfx.Config{Keys: cfg.Keys, AccessTyp: AccessTyp, Direct: true, Delegated: true}, mux), nil
 }
 
 // authorize 是授权端点。X-Spike-User 头即已认证的用户（登录界面不在本项范围）。
@@ -168,7 +173,8 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 	sess.Claims.Subject = spec.Subject(u.Name)
 	sess.Claims.AuthTime = jwt.NewNumericDate(now)
 	sess.RequestedAt = now.UTC()
-	sess.Extra = map[string]any{"uid": u.UID, "cred": "oidc", "gid": ar.GetID()}
+	// auth_time：RFC 0001 §6.1 要求 cred 为 oidc 的访问令牌带它。库把 Extra 原样写进 JWT 访问令牌，刷新时沿用存储里的会话。
+	sess.Extra = map[string]any{"uid": u.UID, "cred": "oidc", "gid": ar.GetID(), "auth_time": now.Unix()}
 	uctx := WithAuthorizeUoW(ctx)
 	resp, err := p.OAuth2.NewAuthorizeResponse(uctx, ar, sess)
 	if err != nil {

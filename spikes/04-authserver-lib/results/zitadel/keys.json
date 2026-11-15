@@ -4,38 +4,38 @@
     {
       "check": "① 多把密钥并存，/oauth/jwks 发布了环里全部密钥",
       "ok": true,
-      "detail": "发布=[oidc-c3c6218690f6 oidc-c5a223c194f6 oidc-cdb347c266b9] 环=[oidc-c3c6218690f6 oidc-c5a223c194f6 oidc-cdb347c266b9]"
+      "detail": "发布=[oidc-80a97b3b49bc oidc-8c5bea8853bb oidc-e0989ebb60a7] 环=[oidc-80a97b3b49bc oidc-8c5bea8853bb oidc-e0989ebb60a7]"
     },
     {
       "check": "③ 只用在用密钥签名：mcp",
       "ok": true,
-      "detail": "kid=oidc-c5a223c194f6 active=oidc-c5a223c194f6"
+      "detail": "kid=oidc-e0989ebb60a7 active=oidc-e0989ebb60a7"
     },
     {
       "check": "③ 只用在用密钥签名：api",
       "ok": true,
-      "detail": "kid=oidc-c5a223c194f6 active=oidc-c5a223c194f6"
+      "detail": "kid=oidc-e0989ebb60a7 active=oidc-e0989ebb60a7"
     },
     {
       "check": "③ 只用在用密钥签名：delegated",
       "ok": true,
-      "detail": "kid=oidc-c5a223c194f6 active=oidc-c5a223c194f6"
+      "detail": "kid=oidc-e0989ebb60a7 active=oidc-e0989ebb60a7"
     },
     {
       "check": "④ 库经外部提供的 crypto.Signer 签名（私钥不交给库）",
       "ok": true,
-      "detail": "各副本 oidc 在用密钥的签名次数合计=6"
+      "detail": "各副本 oidc 在用密钥的签名次数合计=8"
     }
   ],
   "lib": "zitadel",
   "scenario": "keys",
-  "seconds": 0.000884,
-  "start": "2026-11-15T07:54:28-08:00",
+  "seconds": 0.0010025,
+  "start": "2026-11-15T08:52:12-08:00",
   "values": {
     "oidc 密钥环": {
-      "oidc-c3c6218690f6": "standby",
-      "oidc-c5a223c194f6": "active",
-      "oidc-cdb347c266b9": "retired"
+      "oidc-80a97b3b49bc": "retired",
+      "oidc-8c5bea8853bb": "standby",
+      "oidc-e0989ebb60a7": "active"
     }
   }
 }

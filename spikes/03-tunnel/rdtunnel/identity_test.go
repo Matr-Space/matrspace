@@ -6,7 +6,9 @@ package rdtunnel
 import (
 	"context"
 	"crypto/tls"
+	"net"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 
 	"matrspace.com/matrspace/internal/tunnel"
 	"matrspace.com/matrspace/spikes/03-tunnel/agentsim"
+	"matrspace.com/matrspace/spikes/03-tunnel/inner"
 	"matrspace.com/matrspace/spikes/03-tunnel/pki"
 )
 
@@ -104,4 +107,42 @@ func TestIdentity(t *testing.T) {
 	if _, err := f.srv.Dial(ctx, tunnel.ClusterID(pki.ClusterID(3))); err == nil {
 		t.Fatal("dial to cluster without session succeeded")
 	}
+}
+
+// TestMisroutedDialRejected：RFC 0001 §5.3 的故障注入在隧道层的对应——拨号器把发往 A 的请求交给 B 的会话。
+// 原型里没有断言，拦住它的是内层 TLS：网关要求 agent 证书的 SAN 等于目标集群 ID。
+func TestMisroutedDialRejected(t *testing.T) {
+	f := newFixture(t, 2)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	b := f.connector(t, pki.ClusterID(2))
+	go func() { _ = b.Serve(ctx, agentsim.Handler(pki.ClusterID(2), nil, &agentsim.Stats{})) }()
+	waitFor(t, "cl-0002 session", func() bool { return f.srv.Connected(tunnel.ClusterID(pki.ClusterID(2))) })
+
+	agentCAs, err := pki.Pool(f.dir, "agent-ca")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrong := tunnel.DialFunc(func(ctx context.Context, _ tunnel.ClusterID) (net.Conn, error) {
+		return f.srv.Dial(ctx, tunnel.ClusterID(pki.ClusterID(2))) // 不论要哪个集群，都给 B 的会话
+	})
+	pool := inner.NewPool(wrong, f.gwCert, agentCAs)
+	for _, rt := range []http.RoundTripper{pool.Transport(tunnel.ClusterID(pki.ClusterID(1))), pool.FreshTransport(tunnel.ClusterID(pki.ClusterID(1)))} {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://agent/healthz", nil)
+		resp, err := rt.RoundTrip(req)
+		if err == nil {
+			resp.Body.Close()
+			t.Fatalf("misrouted request reached %s", resp.Header.Get("X-Cluster"))
+		}
+		if !strings.Contains(err.Error(), "certificate is valid for cl-0002, not cl-0001") {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	}
+	// 对照：正确路由时可达。
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://agent/healthz", nil)
+	resp, err := f.pool.Transport(tunnel.ClusterID(pki.ClusterID(2))).RoundTrip(req)
+	if err != nil || resp.Header.Get("X-Cluster") != pki.ClusterID(2) {
+		t.Fatalf("correct route failed: %v", err)
+	}
+	resp.Body.Close()
 }

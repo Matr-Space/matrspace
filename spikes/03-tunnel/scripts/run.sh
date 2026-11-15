@@ -111,6 +111,13 @@ bench() { # bench <标签> <target>
 snapshot idle
 bench idle direct; bench idle tunnel; bench idle tunnel-plain; bench idle2 direct
 snapshot idle-after-bench
+# DUR=0：只做开销测量。BENCH_REPEAT 组“直连、隧道”交替各测一次，用来看基线本身的波动。
+if [[ $DUR == 0 ]]; then
+  for k in $(seq 1 "${BENCH_REPEAT:-3}"); do bench rep$k direct; bench rep$k tunnel; done
+  snapshot end
+  log "done"
+  exit 0
+fi
 
 LOADARGS=(-frontends 127.0.0.1:20321,127.0.0.1:20322,127.0.0.1:20323 -admins 127.0.0.1:20331,127.0.0.1:20332,127.0.0.1:20333
   -agent-admins 127.0.0.1:20345 -clusters "$N")

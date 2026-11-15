@@ -102,6 +102,7 @@ type counters struct {
 	watchOpen, watchOpened, watchBreaks     atomic.Int64
 	watchEnds, watchEvents, watchGaps       atomic.Int64
 	probeOK, probeFail                      atomic.Int64
+	truncated                               atomic.Int64 // 状态 200、响应体中途断开
 }
 
 type outage struct {
@@ -297,7 +298,11 @@ func (s *state) watchLoop(ctx context.Context, id string) {
 				Cluster string `json:"cluster"`
 				Seq     int    `json:"seq"`
 			}
-			if json.Unmarshal(sc.Bytes(), &ev) != nil || ev.Cluster != id {
+			if json.Unmarshal(sc.Bytes(), &ev) != nil {
+				s.c.truncated.Add(1) // 断在半行：不算串集群
+				continue
+			}
+			if ev.Cluster != id {
 				s.c.cross.Add(1)
 				s.crossf.Printf("watch-event want=%s line=%q replica=%s", id, sc.Text(), resp.Header.Get("X-V03-Replica"))
 				continue
@@ -341,12 +346,20 @@ func (s *state) probe(ctx context.Context, id string) {
 		resp, err := s.do(rctx, "/clusters/"+id+"/healthz")
 		ok := false
 		if err == nil {
-			b, _ := io.ReadAll(resp.Body)
+			b, rerr := io.ReadAll(resp.Body)
 			resp.Body.Close()
-			ok = resp.StatusCode == 200
-			if ok && string(b) != "ok "+id {
+			hdr := resp.Header.Get("X-Cluster")
+			switch {
+			case resp.StatusCode != 200:
+			case hdr != "" && hdr != id, rerr == nil && string(b) != "ok "+id:
+				// 串集群：响应头或完整的响应体来自别的集群。
 				s.c.cross.Add(1)
-				s.crossf.Printf("probe want=%s got=%q replica=%s", id, b, resp.Header.Get("X-V03-Replica"))
+				s.crossf.Printf("probe want=%s got=%q hdr=%s replica=%s", id, b, hdr, resp.Header.Get("X-V03-Replica"))
+			case rerr != nil:
+				// 响应体中途断开（会话断了）：算探测失败，不算串集群。
+				s.c.truncated.Add(1)
+			default:
+				ok = true
 			}
 		}
 		cancel()
@@ -522,7 +535,7 @@ func (s *state) final() {
 		"latencyMs":    map[string]float64{"p50": s.lat.pct(0.5), "p90": s.lat.pct(0.9), "p99": s.lat.pct(0.99), "p999": s.lat.pct(0.999)},
 		"watch": map[string]int64{"opened": s.c.watchOpened.Load(), "normalEnds": s.c.watchEnds.Load(),
 			"breaks": s.c.watchBreaks.Load(), "events": s.c.watchEvents.Load(), "seqGaps": s.c.watchGaps.Load()},
-		"probe":           map[string]int64{"ok": s.c.probeOK.Load(), "fail": s.c.probeFail.Load()},
+		"probe":           map[string]int64{"ok": s.c.probeOK.Load(), "fail": s.c.probeFail.Load(), "truncated": s.c.truncated.Load()},
 		"chaosRounds":     len(s.chaos),
 		"kills":           krs,
 		"killRecoveryAll": map[string]float64{"n": float64(len(allRec)), "p50": pctOf(allRec, 0.5), "p99": pctOf(allRec, 0.99), "max": last(allRec)},

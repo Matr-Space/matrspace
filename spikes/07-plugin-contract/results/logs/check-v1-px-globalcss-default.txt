@@ -1,0 +1,9 @@
+PASS  api       pluginAPI >=0.0.0 <0.1.0 vs host 0.0.0
+PASS  publicpath publicPath auto
+PASS  exposes   1 exposed
+PASS  files     5 files ok
+PASS  shared    declared without copy: @matrspace/ui, react/jsx-runtime
+PASS  signature no known module signatures
+PASS  tailwind  plugin ships no Tailwind output
+FAIL  css       selectors without .px_globalcss__: h1
+REJECT

@@ -3,7 +3,8 @@
 // 与脚手架 console/apps/shell 的区别（按 RFC 0003 §9.2、§9.6）：
 // - 共享清单只有五项（react、react-dom 含前缀、react/jsx-runtime、@matrspace/sdk、@matrspace/ui），路由库不共享；
 // - Tailwind 经 toolchains/tw-<版本> 构建，SPIKE_HOST_TW 切换版本（第二条样式路的“宿主升级补丁版本”用例）；
-// - 产物目录可由 SPIKE_HOST_DIST 指定，网关按状态文件选用哪一份宿主产物。
+// - 产物目录可由 SPIKE_HOST_DIST 指定，网关按状态文件选用哪一份宿主产物；
+// - SPIKE_HOST_SHARE_STRATEGY=version-first 只用于对照（验证 7 复核后补）：看高版本的回退副本在这一策略下会不会顶替宿主的实例。
 import { createRequire } from 'node:module';
 
 import { monacoAliases, tailwindPostcssPlugins } from '@matrspace/plugin-build';
@@ -27,7 +28,7 @@ export default defineConfig({
     pluginReact({ fastRefresh: false }),
     pluginModuleFederation({
       name: 'matr_console',
-      shareStrategy: 'loaded-first',
+      shareStrategy: process.env.SPIKE_HOST_SHARE_STRATEGY === 'version-first' ? 'version-first' : 'loaded-first',
       remotes: {},
       dts: false,
       shared: {

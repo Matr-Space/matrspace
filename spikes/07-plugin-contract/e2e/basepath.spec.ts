@@ -146,3 +146,86 @@ test('单例（反例）：插件不声明共享时拿到自己的 React，hooks
   record('singletons', { case: 'noshared', ...r, failed: o.failed, pageErrors: o.pageErrors.slice(0, 3), consoleErrors: o.consoleErrors.slice(0, 3), main: text.slice(0, 200) });
   expect(r.sameReact).toBe(false);
 });
+
+// ---- 复核后补 ----
+
+/** 共享作用域里各模块登记的版本、由谁提供、是否已加载。 */
+async function shareScope(page: import('@playwright/test').Page) {
+  return page.evaluate(() => {
+    const share = (globalThis as unknown as { __FEDERATION__?: { __SHARE__?: Record<string, Record<string, Record<string, Record<string, { from?: string; loaded?: boolean; useIn?: string[] }>>>> } }).__FEDERATION__?.__SHARE__ ?? {};
+    const scopes: Record<string, string[]> = {};
+    for (const inst of Object.values(share)) {
+      for (const [, mods] of Object.entries(inst)) {
+        for (const [mod, versions] of Object.entries(mods)) {
+          scopes[mod] = [...new Set([...(scopes[mod] ?? []), ...Object.entries(versions).map(([v, s]) => `${v} from ${s.from ?? '?'}${s.loaded === true ? ' (loaded)' : ''}`)])];
+        }
+      }
+    }
+    return scopes;
+  });
+}
+
+/** 进入插件列表页、宿主资源详情页上插件的页签，读探针与 SDK、ui 的副本计数。 */
+async function visitP1List(page: import('@playwright/test').Page) {
+  await page.goto('/console/widgets');
+  await waitHost(page);
+  await page.waitForTimeout(1500);
+  const widgets = (await page.locator('main').innerText()).slice(0, 160);
+  await page.goto('/console/gadgets/gadget-b');
+  await waitHost(page);
+  const tab = page.getByRole('tab', { name: '部件关联' });
+  if (await tab.isVisible()) await tab.click();
+  await page.waitForTimeout(1500);
+  const tabText = (await page.locator('main').innerText()).slice(-160);
+  const r = await page.evaluate(() => {
+    const host = window.__SPIKE_HOST__;
+    const p = window.__SPIKE_PLUGINS__?.['p1-list'];
+    return {
+      probeLoaded: p !== undefined,
+      sameReact: (p?.react as { useState?: unknown } | undefined)?.useState === (host?.react as { useState?: unknown }).useState,
+      sameSdk: p?.sdkInstanceId === host?.sdkInstanceId,
+      sameUi: p?.uiInstanceId === host?.uiInstanceId,
+      copies: (globalThis as unknown as { __MATR_MODULE_COPIES__?: Record<string, number> }).__MATR_MODULE_COPIES__ ?? {},
+    };
+  });
+  return { ...r, widgets, tabText };
+}
+
+test('单例（反例，复核后补）：共享清单里只漏一项时插件拿到的实例', async ({ page }) => {
+  test.setTimeout(120_000);
+  const o = observe(page);
+  const out: Record<string, unknown> = {};
+  for (const v of ['omit-sdk', 'omit-ui', 'omit-react', 'omit-jsx-runtime']) {
+    o.consoleErrors.length = 0;
+    o.pageErrors.length = 0;
+    setState({ plugins: [plugin('p1-list', v)] });
+    const r = await visitP1List(page);
+    out[v] = r;
+    record('singletons', { case: v, ...r, pageErrors: o.pageErrors.slice(0, 2), consoleErrors: o.consoleErrors.slice(0, 2).map((e) => e.slice(0, 240)) });
+  }
+  // 漏掉哪一项，插件就拿到它自己的那一份
+  expect((out['omit-sdk'] as { sameSdk: boolean }).sameSdk).toBe(false);
+  expect((out['omit-ui'] as { sameUi: boolean }).sameUi).toBe(false);
+  expect((out['omit-react'] as { sameReact: boolean }).sameReact).toBe(false);
+});
+
+test('单例（反例，复核后补）：回退副本宣称更高版本，loaded-first 与 version-first 两种策略', async ({ page }) => {
+  test.setTimeout(120_000);
+  const o = observe(page);
+  const out: Record<string, { sameReact: boolean; sameSdk: boolean; sameUi: boolean }> = {};
+  for (const host of ['tw-4.3.5', 'version-first']) {
+    for (const v of ['default', 'fallback', 'fallback-higher']) {
+      o.consoleErrors.length = 0;
+      o.pageErrors.length = 0;
+      o.requests.length = 0;
+      setState({ host, plugins: [plugin('p1-list', v)] });
+      const r = await visitP1List(page);
+      const scopes = await shareScope(page);
+      const pluginRequests = o.requests.filter((p) => p.includes('/plugins/p1-list/')).length;
+      const key = `${v}@${host === 'tw-4.3.5' ? 'loaded-first' : 'version-first'}`;
+      out[key] = r;
+      record('singletons', { case: key, ...r, pluginRequests, scopes, pageErrors: o.pageErrors.slice(0, 2), consoleErrors: o.consoleErrors.slice(0, 2).map((e) => e.slice(0, 240)) });
+    }
+  }
+  expect(out['fallback-higher@loaded-first']).toMatchObject({ sameReact: true, sameSdk: true, sameUi: true });
+});

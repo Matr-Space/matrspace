@@ -1,4 +1,4 @@
-{"case":"lazy","beforeNav":["/plugins/p1-list/sha256%3A89dea635e8a0a87507a777fcd22691f8dd70f0ccba2e09047b215f45c43206c1/plugin.json"],"afterList":["plugin.json","mf-manifest.json","static/css/async/__federation_expose_WidgetsPage.fab1c5eba4.css","static/js/async/__federation_expose_WidgetsPage.009195dc76.js","remoteEntry.js","static/font/inter-latin-600-normal.8fb1a96451.woff2"],"detailOnly":["static/js/async/1.e26be80f82.js"],"loads":["p1-list/WidgetsPage"]}
+{"case":"lazy","beforeNav":["/plugins/p1-list/sha256%3Aeac5599b0ed5da1e381c111bf6a27c30cdb69ceb367c4a825184b1369bba3cea/plugin.json"],"afterList":["plugin.json","mf-manifest.json","static/css/async/__federation_expose_WidgetsPage.fab1c5eba4.css","static/js/async/__federation_expose_WidgetsPage.c2aa8c86a2.js","remoteEntry.js","static/font/inter-latin-600-normal.8fb1a96451.woff2"],"detailOnly":["static/js/async/1.e26be80f82.js"],"loads":["p1-list/WidgetsPage"]}
 {"case":"deep-link","ok":true}
 {"case":"history","steps":["/console/widgets?q=a","/console/gadgets","/console/widgets?q=a","/console/widgets/delta","/console/widgets/delta"]}
 {"case":"disable","ok":true}

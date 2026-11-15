@@ -1,0 +1,9 @@
+plugin css rejected by the build preset (7 problems):
+  static/css/async/__federation_expose_GlobalCssPage.85b1937969.css:1:1 @property --matr-color-fg is not allowed
+  static/css/async/__federation_expose_GlobalCssPage.85b1937969.css:1:77 @layer plugin-px is not allowed
+  static/css/async/__federation_expose_GlobalCssPage.85b1937969.css:1:94 @font-face font-family Inter (must start with the plugin name)
+  static/css/async/__federation_expose_GlobalCssPage.85b1937969.css:1:140 selector "h1": part "h1" has no .px_globalcss__ class
+  static/css/async/__federation_expose_GlobalCssPage.85b1937969.css:1:191 declares custom property --matr-space-3 (only px-globalcss-* / px_globalcss__* allowed)
+  static/css/async/__federation_expose_GlobalCssPage.85b1937969.css:1:211 references --tw-shadow (only --matr-* tokens or the plugin's own properties)
+  static/css/async/__federation_expose_GlobalCssPage.85b1937969.css:1:244 selector ".px_globalcss__wrap-q28Edq button": part "button" has no .px_globalcss__ class
+build preset: css rejected

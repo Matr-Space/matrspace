@@ -3,7 +3,8 @@ PASS  publicpath publicPath auto
 PASS  exposes   1 exposed
 PASS  files     5 files ok
 PASS  shared    declared without copy: @matrspace/sdk, @matrspace/ui, react/jsx-runtime, react
+PASS  bundled   5 packages bundled, none shared-only
 PASS  signature no known module signatures
 PASS  tailwind  plugin ships no Tailwind output
-FAIL  css       selectors without .p1_form__: .card-PTKTNN .aside-b8o6XD .summary-Qd0_CF
+FAIL  css       4 problems: static/css/async/__federation_expose_WizardPage.5eed6b13e4.css:1:1 selector ".card-PTKTNN": part ".card-PTKTNN" has no .p1_form__ class | static/css/async/__federation_expose_WizardPage.5eed6b13e4.css:1:126 selector ".card-PTKTNN": part ".card-PTKTNN" has no .p1_form__ class | static/css/async/__federation_expose_WizardPage.5eed6b13e4.css:1:176 selector ".aside-b8o6XD": part ".aside-b8o6XD" has no .p1_form__ class | static/css/async/__federation_expose_WizardPage.5eed6b13e4.css:1:402 selector ".summary-Qd0_CF": part ".summary-Qd0_CF" has no .p1_form__ class
 REJECT

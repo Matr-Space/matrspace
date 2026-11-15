@@ -1,0 +1,21 @@
+/*
+ * 反例：普通 CSS 文件（不是 CSS Modules），里面的规则都是全局的。每一条都应被拒绝。
+ * @property 把宿主的设计令牌注册成不继承、初值为红色：宿主在 :root 上设的值到不了子元素，
+ * 宿主页面上用这个令牌的文字变成红色（端到端用例核对这一点）。
+ */
+@property --matr-color-fg {
+  syntax: '<color>';
+  inherits: false;
+  initial-value: rgb(255, 0, 0);
+}
+
+@layer plugin-px;
+
+@font-face {
+  font-family: 'Inter';
+  src: local('Arial');
+}
+
+h1 {
+  letter-spacing: 0.05em;
+}

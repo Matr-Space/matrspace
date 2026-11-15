@@ -3,7 +3,8 @@ PASS  publicpath publicPath auto
 PASS  exposes   2 exposed
 PASS  files     7 files ok
 PASS  shared    declared without copy: @matrspace/sdk, @matrspace/ui, react/jsx-runtime, react
+PASS  bundled   5 packages bundled, none shared-only
 PASS  signature no known module signatures
 PASS  tailwind  plugin ships no Tailwind output
-PASS  css       all selectors start with .p1_cards__
+PASS  css       2 files, 12 selectors all scoped to .p1_cards__, no at-rules, 14 var() all --matr-* tokens
 ACCEPT

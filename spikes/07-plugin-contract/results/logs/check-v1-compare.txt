@@ -1,0 +1,10 @@
+p1-list-atrules              ACCEPT   REJECT  
+p1-list-default              ACCEPT   ACCEPT  
+p1-list-fallback-higher      REJECT   REJECT  
+p1-list-fallback             REJECT   REJECT  
+p1-list-noshared             REJECT   REJECT  
+p1-list-omit-jsx-runtime     REJECT   REJECT  
+p1-list-omit-react           ACCEPT   REJECT  
+p1-list-omit-sdk             ACCEPT   REJECT  
+p1-list-omit-ui              REJECT   REJECT  
+px-globalcss-default         REJECT   REJECT  

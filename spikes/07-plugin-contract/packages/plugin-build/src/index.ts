@@ -7,7 +7,7 @@
 // - dts: false：类型随 npm 包发布，不在运行时拉取（§9.3）。
 // - 第二条样式路：tailwind 选项指定工具链版本，CSS 里的 tailwindcss/* 导入改指该版本的文件。
 
-import { realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,6 +41,16 @@ export interface PluginBuildOptions {
   bundleSharedFallback?: boolean;
   /** 只用于反例：完全不声明共享模块，react 等被当作普通依赖打进插件。 */
   noShared?: boolean;
+  /**
+   * 只用于反例：共享清单里漏掉这几项（其余照常 import: false），漏掉的模块被当作普通依赖打进插件。
+   * 写 'react-dom' 时连同前缀匹配 'react-dom/' 一起去掉。
+   */
+  omitShared?: string[];
+  /**
+   * 只用于反例：与 bundleSharedFallback 一起用，回退副本对外宣称比宿主高的版本
+   * （react 系 19.99.0，sdk、ui 0.0.1），核对 loaded-first 下高版本的回退副本会不会顶替宿主的实例。
+   */
+  higherFallbackVersion?: boolean;
   /** 只用于反例：用 Module Federation 的 getPublicPath 代替 'auto'。 */
   getPublicPath?: string;
   /** 只用于反例：CSS Modules 用构建工具的默认类名（不带插件名）。 */
@@ -68,6 +78,56 @@ export function monacoAliases(): Record<string, string> {
       ? {}
       : { 'monaco-worker-manager$': join(spikeRoot, 'packages', 'ui', 'src', 'internal', 'monaco-worker-manager.js') }),
   };
+}
+
+/**
+ * 构建记录（RFC 0003 §9.2，验证 7 复核后补）：产物的分块里实际打进了哪些包。按每个模块的真实路径向上找带 name 的
+ * package.json 取包名与版本（workspace 里的包经 pnpm 链接，真实路径在 packages/ 下，同样找得到）；插件自己的包不算。
+ * 写到 .matr-bundled.json，postbuild 把它并进 plugin.json 的 build.bundledPackages，控制器据此核对五个共享模块
+ * 没有被打进插件。它与摇树无关：模块只要进了分块就会列出，哪怕它的函数与报错文字都被压缩器去掉。
+ */
+export class BundledPackagesPlugin {
+  apply(compiler: { context: string; hooks: { done: { tap: (name: string, fn: (stats: { toJson: (o: object) => unknown }) => void) => void } } }): void {
+    compiler.hooks.done.tap('matr-bundled-packages', (stats) => {
+      interface M { nameForCondition?: string; orphan?: boolean; chunks?: unknown[]; modules?: M[] }
+      const json = stats.toJson({ all: false, modules: true, nestedModules: true, orphanModules: false, ids: true }) as { modules?: M[] };
+      const own = realpathSync(compiler.context);
+      const cache = new Map<string, string | null>();
+      const pkgOf = (file: string): string | null => {
+        let dir = dirname(file);
+        const seen: string[] = [];
+        let found: string | null = null;
+        while (dir !== dirname(dir)) {
+          if (cache.has(dir)) {
+            found = cache.get(dir) ?? null;
+            break;
+          }
+          seen.push(dir);
+          const pj = join(dir, 'package.json');
+          if (existsSync(pj)) {
+            const j = JSON.parse(readFileSync(pj, 'utf8')) as { name?: string; version?: string };
+            if (typeof j.name === 'string') {
+              found = realpathSync(dir) === own ? null : `${j.name}@${j.version ?? ''}`;
+              break;
+            }
+          }
+          dir = dirname(dir);
+        }
+        for (const d of seen) cache.set(d, found);
+        return found;
+      };
+      const packages = new Set<string>();
+      const visit = (m: M, inChunk: boolean) => {
+        if (inChunk && typeof m.nameForCondition === 'string' && m.nameForCondition.startsWith('/')) {
+          const p = pkgOf(m.nameForCondition.split('?')[0] as string);
+          if (p !== null) packages.add(p);
+        }
+        for (const n of m.modules ?? []) visit(n, inChunk);
+      };
+      for (const m of json.modules ?? []) visit(m, m.orphan !== true && (m.chunks?.length ?? 1) > 0);
+      writeFileSync('.matr-bundled.json', JSON.stringify([...packages].sort(), null, 1) + '\n');
+    });
+  }
 }
 
 /** Module Federation 容器名必须是合法的标识符。 */
@@ -104,7 +164,8 @@ export function tailwindPostcssPlugins(version: string): unknown[] {
 
 /**
  * 原型里的反例与版本矩阵经环境变量切换，插件自己的 rsbuild.config.ts 只写名字、暴露的模块与默认的 Tailwind 版本：
- * SPIKE_DIST、SPIKE_BUNDLE_SHARED、SPIKE_NO_SHARED、SPIKE_DEFAULT_CSS_NAMES、SPIKE_GET_PUBLIC_PATH、SPIKE_PLUGIN_TW。
+ * SPIKE_DIST、SPIKE_BUNDLE_SHARED、SPIKE_NO_SHARED、SPIKE_OMIT_SHARED、SPIKE_FALLBACK_HIGHER、SPIKE_DEFAULT_CSS_NAMES、
+ * SPIKE_GET_PUBLIC_PATH、SPIKE_PLUGIN_TW。
  */
 function withEnv(options: PluginBuildOptions): PluginBuildOptions {
   const env = process.env;
@@ -113,6 +174,8 @@ function withEnv(options: PluginBuildOptions): PluginBuildOptions {
     distDir: env.SPIKE_DIST ?? options.distDir,
     bundleSharedFallback: env.SPIKE_BUNDLE_SHARED === 'true' || options.bundleSharedFallback,
     noShared: env.SPIKE_NO_SHARED === 'true' || options.noShared,
+    omitShared: env.SPIKE_OMIT_SHARED !== undefined ? env.SPIKE_OMIT_SHARED.split(',').filter((x) => x !== '') : options.omitShared,
+    higherFallbackVersion: env.SPIKE_FALLBACK_HIGHER === 'true' || options.higherFallbackVersion,
     defaultCssModuleNames: env.SPIKE_DEFAULT_CSS_NAMES === 'true' || options.defaultCssModuleNames,
     getPublicPath: env.SPIKE_GET_PUBLIC_PATH ?? options.getPublicPath,
     tailwind: options.tailwind === undefined ? undefined : (env.SPIKE_PLUGIN_TW ?? options.tailwind),
@@ -122,9 +185,12 @@ function withEnv(options: PluginBuildOptions): PluginBuildOptions {
 export function definePluginConfig(input: PluginBuildOptions): RsbuildConfig {
   const options = withEnv(input);
   const shared: Record<string, object> = {};
+  const omitted = new Set((options.omitShared ?? []).flatMap((m) => (m === 'react-dom' ? ['react-dom', 'react-dom/'] : [m])));
+  const higher = (mod: string) => (mod.startsWith('@matrspace/') ? '0.0.1' : '19.99.0');
   for (const [mod, range] of options.noShared ? [] : Object.entries(sharedModules)) {
+    if (omitted.has(mod)) continue;
     shared[mod] = options.bundleSharedFallback
-      ? { singleton: true, requiredVersion: range }
+      ? { singleton: true, requiredVersion: range, ...(options.higherFallbackVersion ? { version: higher(mod) } : {}) }
       : { singleton: true, import: false, requiredVersion: range };
   }
   const prefix = options.name.replace(/[^a-zA-Z0-9]/g, '_');
@@ -135,6 +201,8 @@ export function definePluginConfig(input: PluginBuildOptions): RsbuildConfig {
       tailwind: options.tailwind ?? null,
       bundleSharedFallback: options.bundleSharedFallback === true,
       noShared: options.noShared === true,
+      omitShared: [...omitted],
+      higherFallbackVersion: options.higherFallbackVersion === true,
     }) + '\n',
   );
   return defineConfig({
@@ -166,6 +234,7 @@ export function definePluginConfig(input: PluginBuildOptions): RsbuildConfig {
           // 每个插件的分块加载全局变量互不相同。
           uniqueName: containerName(options.name),
         },
+        plugins: [new BundledPackagesPlugin()],
       },
     },
     output: {

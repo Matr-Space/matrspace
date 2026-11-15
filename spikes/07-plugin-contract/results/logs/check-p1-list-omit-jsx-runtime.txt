@@ -1,0 +1,10 @@
+PASS  api       pluginAPI >=0.0.0 <0.1.0 vs host 0.0.0
+PASS  publicpath publicPath auto
+PASS  exposes   2 exposed
+PASS  files     9 files ok
+PASS  shared    declared without copy: @matrspace/sdk, react, @matrspace/ui
+FAIL  bundled   bundles react@19.3.1
+FAIL  signature react/jsx-runtime in static/js/async/__federation_expose_GadgetTab.565b719c41.js (\$\$typeof:[\w$]+,type:[\w$]+,ke)
+PASS  tailwind  plugin ships no Tailwind output
+PASS  css       2 files, 16 selectors all scoped to .p1_list__, @font-face×2, 36 var() all --matr-* tokens
+REJECT

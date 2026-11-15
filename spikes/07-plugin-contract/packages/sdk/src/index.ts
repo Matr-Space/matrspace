@@ -161,3 +161,12 @@ export {
  * 本模块实例的随机标识。宿主与插件各读一次并比较，用来核对插件拿到的是宿主的单例（RFC 0003 §9.2）。
  */
 export const sdkInstanceId: string = Math.random().toString(36).slice(2);
+
+/**
+ * 副本标记（RFC 0003 §9.2，验证 7 复核后补）：本包的代码被打进某个产物时，下面这个字符串一定留在产物里——
+ * 入口文件列在 package.json 的 sideEffects 里，摇树不会跳过它，压缩器也不会删掉有副作用的语句。
+ * 控制器在插件的 JS 产物里找它，判断插件是否带了自己的副本（不依赖可能被摇树去掉的函数或报错文字）。
+ * 运行时同时计数：同一页面里本包被求值了几次，宿主可以据此发现插件带进来的第二份。
+ */
+const copies = ((globalThis as { __MATR_MODULE_COPIES__?: Record<string, number> }).__MATR_MODULE_COPIES__ ??= {});
+copies['matr-module-copy:@matrspace/sdk'] = (copies['matr-module-copy:@matrspace/sdk'] ?? 0) + 1;

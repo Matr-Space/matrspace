@@ -1,0 +1,12 @@
+{
+  "name": "px-globalcss",
+  "pluginAPI": ">=0.0.0 <0.1.0",
+  "contributions": [
+    { "type": "nav", "id": "px-globalcss.nav", "scope": "platform", "title": "px-globalcss.nav.title", "path": "/globalcss", "order": 390 },
+    { "type": "route", "id": "px-globalcss.route", "scope": "platform", "path": "/globalcss/*", "component": "./GlobalCssPage" }
+  ],
+  "messages": {
+    "zh-CN": { "px-globalcss.nav.title": "全局样式反例" },
+    "en": { "px-globalcss.nav.title": "Global CSS" }
+  }
+}

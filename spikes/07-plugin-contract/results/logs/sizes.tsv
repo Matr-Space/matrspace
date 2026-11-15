@@ -14,3 +14,9 @@ p1-list	noshared	3	188653	28169
 p1-list	getpublicpath	2	2396	1118
 p1-list	defaultcss	2	2252	1096
 p1-form	defaultcss	1	516	332
+p1-list	omit-sdk	2	2396	1118
+p1-list	omit-ui	3	188653	28169
+p1-list	omit-react	2	2396	1118
+p1-list	omit-jsx-runtime	2	2396	1118
+p1-list	fallback-higher	3	188653	28169
+px-globalcss	default	1	302	280

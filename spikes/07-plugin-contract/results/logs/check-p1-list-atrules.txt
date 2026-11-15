@@ -1,0 +1,10 @@
+PASS  api       pluginAPI >=0.0.0 <0.1.0 vs host 0.0.0
+PASS  publicpath publicPath auto
+PASS  exposes   2 exposed
+PASS  files     9 files ok
+PASS  shared    declared without copy: @matrspace/sdk, @matrspace/ui, react/jsx-runtime, react
+PASS  bundled   5 packages bundled, none shared-only
+PASS  signature no known module signatures
+PASS  tailwind  plugin ships no Tailwind output
+FAIL  css       6 problems: static/css/async/__federation_expose_GadgetTab.fab1c5eba4.css:1:1199 @property --matr-color-fg is not allowed | static/css/async/__federation_expose_GadgetTab.fab1c5eba4.css:1:1275 @font-face font-family 'Inter' (must start with the plugin name) | static/css/async/__federation_expose_GadgetTab.fab1c5eba4.css:1:1325 @layer utilities is not allowed | static/css/async/__federation_expose_WidgetsPage.fab1c5eba4.css:1:1199 @property --matr-color-fg is not allowed | static/css/async/__federation_expose_WidgetsPage.fab1c5eba4.css:1:1275 @font-face font-family 'Inter' (must start with the plugin name) | static/css/async/__federation_expose_WidgetsPage.fab1c5eba4.css:1:1325 @layer utilities is not allowed
+REJECT

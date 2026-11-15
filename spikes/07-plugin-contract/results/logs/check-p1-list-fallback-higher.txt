@@ -1,0 +1,10 @@
+PASS  api       pluginAPI >=0.0.0 <0.1.0 vs host 0.0.0
+PASS  publicpath publicPath auto
+PASS  exposes   2 exposed
+PASS  files     28 files ok
+FAIL  shared    bundles own copy: @matrspace/sdk@0.0.1 (1 assets); @matrspace/ui@0.0.1 (2 assets); react/jsx-runtime@19.99.0 (1 assets); react-dom@19.99.0 (2 assets); react@19.99.0 (1 assets)
+FAIL  bundled   bundles @matrspace/sdk@0.0.0, @matrspace/ui@0.0.0, react-dom@19.3.1, react@19.3.1
+FAIL  signature react in static/js/async/ef.5af4384e2c.js (isPureReactComponent=(?:!0|true)); react/jsx-runtime in static/js/async/1n.e5e6342a4e.js (\$\$typeof:[\w$]+,type:[\w$]+,ke); react-dom in static/js/async/b.b22d3222e1.js (__DOM_INTERNALS_DO_NOT_USE_OR_WA); @matrspace/sdk in static/js/async/e.0d5ca0028f.js (matr-module-copy:@matrspace\/sdk); @matrspace/ui in static/js/async/r.9521b3a83e.js (matr-module-copy:@matrspace\/ui)
+PASS  tailwind  plugin ships no Tailwind output
+FAIL  css       2492 problems: static/css/async/g.b8453e857f.css:1:1 selector ".monaco-editor": part ".monaco-editor" has no .p1_list__ class | static/css/async/g.b8453e857f.css:1:1 selector ".monaco-component": part ".monaco-component" has no .p1_list__ class | static/css/async/g.b8453e857f.css:1:1 selector ".monaco-component.context-view.fixed": part ".monaco-component.context-view.fixed" has no .p1_list__ class | static/css/async/g.b8453e857f.css:1:194 selector ".monaco-editor": part ".monaco-editor" has no .p1_list__ class | static/css/async/g.b8453e857f.css:1:209 declares custom property --monaco-monospace-font (only p1-list-* / p1_list__* allowed) | static/css/async/g.b8453e857f.css:1:348 selector ".monaco-menu .monaco-action-bar.vertical .action-item .action-menu-item:focus .action-label": part ".monaco-menu" has no .p1_list__ class
+REJECT

@@ -5,7 +5,10 @@
   "description": "验证 7 原型用的 SDK：复制自 console/packages/sdk，补了路由原语（RFC 0003 §9.6）",
   "license": "Apache-2.0",
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": [
+    "./src/index.ts",
+    "./dist/index.js"
+  ],
   "exports": {
     ".": "./src/index.ts",
     "./package.json": "./package.json"

@@ -1,0 +1,41 @@
+== platform: Darwin arm64, node v24.14.0, pnpm 11.17.0
++ typescript 6.0.3 (7.0.2 is available)
+
+Done in 1.1s using pnpm v11.17.0
+== d.ts resolved for @matrspace/sdk and @matrspace/ui
+@matrspace/sdk {"types":"./dist/index.d.ts","default":"./dist/index.js"}
+@matrspace/ui {"types":"./dist/index.d.ts","default":"./dist/index.js"}
+== @mf-types present: 0
+== tsc (skipLibCheck: true)
+node_modules/@matrspace/plugin-build/src/client.d.ts
+node_modules/@matrspace/sdk/dist/api/client.d.ts
+node_modules/@matrspace/sdk/dist/api/http.d.ts
+node_modules/@matrspace/sdk/dist/api/paths.d.ts
+node_modules/@matrspace/sdk/dist/api/types.d.ts
+node_modules/@matrspace/sdk/dist/extensions/registry.d.ts
+node_modules/@matrspace/sdk/dist/extensions/types.d.ts
+node_modules/@matrspace/sdk/dist/i18n.d.ts
+node_modules/@matrspace/sdk/dist/index.d.ts
+node_modules/@matrspace/sdk/dist/router.d.ts
+node_modules/@matrspace/sdk/dist/scope.d.ts
+node_modules/@matrspace/sdk/dist/version.d.ts
+node_modules/@matrspace/ui/dist/components/button.d.ts
+node_modules/@matrspace/ui/dist/components/form.d.ts
+node_modules/@matrspace/ui/dist/components/page.d.ts
+node_modules/@matrspace/ui/dist/components/primitives.d.ts
+node_modules/@matrspace/ui/dist/components/schema-form.d.ts
+node_modules/@matrspace/ui/dist/components/stack.d.ts
+node_modules/@matrspace/ui/dist/components/table.d.ts
+node_modules/@matrspace/ui/dist/components/tabs.d.ts
+node_modules/@matrspace/ui/dist/components/yaml-editor.d.ts
+node_modules/@matrspace/ui/dist/index.d.ts
+node_modules/@matrspace/ui/dist/tokens.d.ts
+RESULT skipLibCheck=true: PASS
+== tsc (skipLibCheck: false)
+RESULT skipLibCheck=false: PASS
+== tsc on the counter-example (negative/src/Bad.tsx), must fail
+negative/src/Bad.tsx(9,33): error TS2339: Property 'cluster' does not exist on type 'Scope'.
+  Property 'cluster' does not exist on type 'PlatformScope'.
+negative/src/Bad.tsx(11,18): error TS2322: Type '{ children: string; className: string; }' is not assignable to type 'IntrinsicAttributes & ButtonProps'.
+  Property 'className' does not exist on type 'IntrinsicAttributes & ButtonProps'.
+RESULT negative: FAIL as expected (error TS2322 error TS2339 )

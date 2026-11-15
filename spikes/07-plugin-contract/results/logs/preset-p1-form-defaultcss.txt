@@ -1,0 +1,6 @@
+plugin css rejected by the build preset (4 problems):
+  static/css/async/__federation_expose_WizardPage.5eed6b13e4.css:1:1 selector ".card-PTKTNN": part ".card-PTKTNN" has no .p1_form__ class
+  static/css/async/__federation_expose_WizardPage.5eed6b13e4.css:1:126 selector ".card-PTKTNN": part ".card-PTKTNN" has no .p1_form__ class
+  static/css/async/__federation_expose_WizardPage.5eed6b13e4.css:1:176 selector ".aside-b8o6XD": part ".aside-b8o6XD" has no .p1_form__ class
+  static/css/async/__federation_expose_WizardPage.5eed6b13e4.css:1:402 selector ".summary-Qd0_CF": part ".summary-Qd0_CF" has no .p1_form__ class
+build preset: css rejected

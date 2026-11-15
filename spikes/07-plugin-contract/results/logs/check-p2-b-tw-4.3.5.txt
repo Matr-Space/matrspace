@@ -3,6 +3,7 @@ PASS  publicpath publicPath auto
 PASS  exposes   1 exposed
 PASS  files     5 files ok
 PASS  shared    declared without copy: @matrspace/sdk, @matrspace/ui, react/jsx-runtime, react
+PASS  bundled   5 packages bundled, none shared-only
 PASS  signature no known module signatures
 PASS  tailwind  plugin 4.3.5 vs host 4.3.5
 PASS  css       skipped (plugin ships Tailwind output)

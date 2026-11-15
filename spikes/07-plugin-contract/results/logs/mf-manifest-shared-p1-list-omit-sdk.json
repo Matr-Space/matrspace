@@ -1,0 +1,17 @@
+[
+ {
+  "name": "react",
+  "version": "",
+  "js": 0
+ },
+ {
+  "name": "@matrspace/ui",
+  "version": "",
+  "js": 0
+ },
+ {
+  "name": "react/jsx-runtime",
+  "version": "",
+  "js": 0
+ }
+]

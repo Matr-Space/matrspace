@@ -3,7 +3,8 @@ PASS  publicpath publicPath auto
 PASS  exposes   2 exposed
 PASS  files     9 files ok
 PASS  shared    declared without copy: @matrspace/sdk, @matrspace/ui, react/jsx-runtime, react
+PASS  bundled   5 packages bundled, none shared-only
 PASS  signature no known module signatures
 PASS  tailwind  plugin ships no Tailwind output
-FAIL  css       selectors without .p1_list__: .card-PTKTNN .metric-SkDj0X .metricValue-tz0R06 .dot-_y1w1L .dot-_y1w1L[data-status=Ready]
+FAIL  css       16 problems: static/css/async/__federation_expose_GadgetTab.18223b52ee.css:1:158 selector ".card-PTKTNN": part ".card-PTKTNN" has no .p1_list__ class | static/css/async/__federation_expose_GadgetTab.18223b52ee.css:1:265 selector ".metric-SkDj0X": part ".metric-SkDj0X" has no .p1_list__ class | static/css/async/__federation_expose_GadgetTab.18223b52ee.css:1:502 selector ".metricValue-tz0R06": part ".metricValue-tz0R06" has no .p1_list__ class | static/css/async/__federation_expose_GadgetTab.18223b52ee.css:1:651 selector ".dot-_y1w1L": part ".dot-_y1w1L" has no .p1_list__ class | static/css/async/__federation_expose_GadgetTab.18223b52ee.css:1:801 selector ".dot-_y1w1L[data-status=Ready]": part ".dot-_y1w1L[data-status=Ready]" has no .p1_list__ class | static/css/async/__federation_expose_GadgetTab.18223b52ee.css:1:869 selector ".dot-_y1w1L[data-status=Progressing]": part ".dot-_y1w1L[data-status=Progressing]" has no .p1_list__ class
 REJECT

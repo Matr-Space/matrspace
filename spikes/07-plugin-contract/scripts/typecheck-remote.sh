@@ -26,6 +26,7 @@ REMOTE_DIR='validations/v07/spike'
 
 "${SSH[@]}" "$MATR_LAB_SSH" "rm -rf ~/$REMOTE_DIR && mkdir -p ~/$REMOTE_DIR/scripts ~/$REMOTE_DIR/out"
 rsync -a -e "${SSH[*]}" "$ROOT/scripts/typecheck-dist.sh" "$MATR_LAB_SSH:$REMOTE_DIR/scripts/"
-rsync -a --exclude node_modules --exclude '*.log' -e "${SSH[*]}" "$ROOT/out/typecheck-run" "$MATR_LAB_SSH:$REMOTE_DIR/out/"
+rsync -a --exclude node_modules --exclude '*.log' --exclude 'typecheck-*.txt' -e "${SSH[*]}" "$ROOT/out/typecheck-run" "$MATR_LAB_SSH:$REMOTE_DIR/out/"
 "${SSH[@]}" "$MATR_LAB_SSH" "bash -lc 'cd ~/$REMOTE_DIR && bash scripts/typecheck-dist.sh run'"
-rsync -a -e "${SSH[*]}" "$MATR_LAB_SSH:$REMOTE_DIR/out/typecheck-run/typecheck-linux.log" "$ROOT/out/typecheck-run/"
+mkdir -p "$ROOT/out/logs"
+rsync -a -e "${SSH[*]}" "$MATR_LAB_SSH:$REMOTE_DIR/out/typecheck-run/typecheck-linux.txt" "$ROOT/out/logs/"

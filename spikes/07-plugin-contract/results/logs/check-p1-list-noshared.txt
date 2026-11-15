@@ -3,7 +3,8 @@ PASS  publicpath publicPath auto
 PASS  exposes   2 exposed
 PASS  files     23 files ok
 PASS  shared    declared without copy: -
-FAIL  signature react in static/js/async/lib-react.400061f9f4.js; react/jsx-runtime in static/js/async/lib-react.400061f9f4.js; @matrspace/ui in static/js/async/__federation_expose_WidgetsPage.4ee83d89bd.js
+FAIL  bundled   bundles @matrspace/sdk@0.0.0, @matrspace/ui@0.0.0, react-dom@19.3.1, react@19.3.1
+FAIL  signature react in static/js/async/lib-react.6cb88c58bb.js (isPureReactComponent=(?:!0|true)); react/jsx-runtime in static/js/async/lib-react.6cb88c58bb.js (\$\$typeof:[\w$]+,type:[\w$]+,ke); @matrspace/sdk in static/js/async/kf.5463f0c93d.js (matr-module-copy:@matrspace\/sdk); @matrspace/ui in static/js/async/kf.5463f0c93d.js (matr-module-copy:@matrspace\/ui)
 PASS  tailwind  plugin ships no Tailwind output
-FAIL  css       selectors without .p1_list__: .monaco-editor .monaco-component .monaco-component.context-view.fixed .monaco-menu .monaco-action-bar.vertical .action-item .action-menu-item:focus .action-label .monaco-editor.vs-dark .monaco-menu .monaco-action-bar.vertical .action-menu-item:focus .action-label
+FAIL  css       2492 problems: static/css/async/g.b8453e857f.css:1:1 selector ".monaco-editor": part ".monaco-editor" has no .p1_list__ class | static/css/async/g.b8453e857f.css:1:1 selector ".monaco-component": part ".monaco-component" has no .p1_list__ class | static/css/async/g.b8453e857f.css:1:1 selector ".monaco-component.context-view.fixed": part ".monaco-component.context-view.fixed" has no .p1_list__ class | static/css/async/g.b8453e857f.css:1:194 selector ".monaco-editor": part ".monaco-editor" has no .p1_list__ class | static/css/async/g.b8453e857f.css:1:209 declares custom property --monaco-monospace-font (only p1-list-* / p1_list__* allowed) | static/css/async/g.b8453e857f.css:1:348 selector ".monaco-menu .monaco-action-bar.vertical .action-item .action-menu-item:focus .action-label": part ".monaco-menu" has no .p1_list__ class
 REJECT

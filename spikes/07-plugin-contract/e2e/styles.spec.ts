@@ -13,6 +13,7 @@ import { join } from 'node:path';
 
 import { expect, test, type Browser, type Page } from '@playwright/test';
 
+import { checkPluginCss } from '../packages/plugin-build/src/css-rules.mjs';
 import { comparePng, digest, OUT, path1, plugin, record, setState, waitHost, type PluginState } from './helpers';
 
 const LIMIT = 0.001;
@@ -127,15 +128,61 @@ function selectors(css: string): string[] {
 
 test.describe.configure({ mode: 'serial' });
 
-test('第一条路：插件样式只有带插件名前缀的类选择器（加 @font-face），没有全局选择器', () => {
-  const report: Record<string, { total: number; global: string[] }> = {};
+test('第一条路：插件样式只作用于插件自己的类（控制器的 css 规则），没有全局样式', () => {
+  // 复核后改为与控制器同一套规则（packages/plugin-build/src/css-rules.mjs）：选择器的每个复合部分都带
+  // .<插件名>__ 类；at 规则白名单；自定义属性只声明插件自己的；var() 只引用 --matr-* 令牌。
+  const report: Record<string, { total: number; global: string[]; problems: string[]; atRules: Record<string, number> }> = {};
   for (const name of ['p1-list', 'p1-form', 'p1-cards']) {
     const prefix = `.${name.replace(/-/g, '_')}__`;
-    const sels = cssFiles(name, 'default').flatMap((f) => selectors(readFileSync(f, 'utf8')));
-    report[name] = { total: sels.length, global: sels.filter((s) => !s.startsWith(prefix)) };
+    const files = cssFiles(name, 'default');
+    const sels = files.flatMap((f) => selectors(readFileSync(f, 'utf8')));
+    const checks = files.map((f) => checkPluginCss(readFileSync(f, 'utf8'), { name }));
+    const atRules: Record<string, number> = {};
+    for (const c of checks) for (const [k, v] of Object.entries(c.counts.atRules)) atRules[k] = (atRules[k] ?? 0) + v;
+    report[name] = { total: sels.length, global: sels.filter((s) => !s.startsWith(prefix)), problems: checks.flatMap((c) => c.problems), atRules };
   }
   record('styles', { scenario: 'path1-selectors', report });
-  for (const r of Object.values(report)) expect(r.global).toEqual([]);
+  for (const r of Object.values(report)) {
+    expect(r.global).toEqual([]);
+    expect(r.problems).toEqual([]);
+  }
+});
+
+test('第一条路（反例，复核后补）：带全局样式的插件对宿主页面的影响', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const vp = viewports[0];
+  const cases = [
+    { id: 'p1-list-default', state: plugin('p1-list'), path: '/widgets', ready: (p: Page) => expect(p.getByRole('heading', { level: 1, name: 'Widgets' })).toBeVisible() },
+    { id: 'p1-list-atrules', state: plugin('p1-list', 'atrules'), path: '/widgets', ready: (p: Page) => expect(p.getByRole('heading', { level: 1, name: 'Widgets' })).toBeVisible() },
+    { id: 'px-globalcss', state: plugin('px-globalcss'), path: '/globalcss', ready: (p: Page) => expect(p.getByTestId('px-globalcss')).toBeVisible() },
+  ];
+  const measure = (p: Page) =>
+    p.locator('main h1').first().evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { color: cs.color, letterSpacing: cs.letterSpacing };
+    });
+  const out: Record<string, { before: { color: string }; after: { color: string }; ratio: number }> = {};
+  for (const c of cases) {
+    setState({ plugins: [c.state] });
+    const { context, page } = await newPage(browser, vp, 'light');
+    await page.goto('/console/gadgets');
+    await waitHost(page);
+    const spec = hostPages[0] as PageSpec;
+    const shotBefore = await shot(page, spec);
+    const before = await measure(page);
+    await go(page, c.path);
+    await c.ready(page);
+    await go(page, spec.path);
+    const shotAfter = await shot(page, spec);
+    const after = await measure(page);
+    const r = comparePng(shotBefore, shotAfter, join(OUT, 'shots', 'path1-global-css', `${c.id}-list-1440x900-light.diff.png`));
+    const sheets = await pluginSheets(page);
+    out[c.id] = { before, after, ratio: r.ratio };
+    record('styles', { scenario: 'path1-global-css', case: c.id, before, after, diffPixels: r.diffPixels, ratio: r.ratio, sheets });
+    await context.close();
+  }
+  expect(out['p1-list-default']?.after).toEqual(out['p1-list-default']?.before);
+  expect(out['p1-list-atrules']?.after.color).toBe('rgb(255, 0, 0)');
 });
 
 test('第二条路：插件的 Tailwind 产物里有哪些非类选择器（不含 preflight 时）', () => {

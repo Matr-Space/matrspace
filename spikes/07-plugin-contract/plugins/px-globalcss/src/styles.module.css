@@ -1,0 +1,11 @@
+/* 反例：CSS Modules 里也能写出作用到宿主组件的样式。 */
+.wrap {
+  /* 在插件元素上改设计令牌：其中渲染的宿主组件跟着变 */
+  --matr-space-3: 2rem;
+  box-shadow: var(--tw-shadow, none);
+}
+
+/* 后代选择器：插件元素里的宿主组件（Card、Button）的内部元素也被选中 */
+.wrap button {
+  text-transform: uppercase;
+}

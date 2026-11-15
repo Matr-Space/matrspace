@@ -8,3 +8,4 @@ playwright-report/
 @mf-types/
 plugins/*/src/generated/
 .matr-build.json
+.matr-bundled.json

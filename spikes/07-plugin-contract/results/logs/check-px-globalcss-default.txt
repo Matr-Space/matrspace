@@ -1,0 +1,10 @@
+PASS  api       pluginAPI >=0.0.0 <0.1.0 vs host 0.0.0
+PASS  publicpath publicPath auto
+PASS  exposes   1 exposed
+PASS  files     5 files ok
+PASS  shared    declared without copy: @matrspace/ui, react/jsx-runtime
+PASS  bundled   5 packages bundled, none shared-only
+PASS  signature no known module signatures
+PASS  tailwind  plugin ships no Tailwind output
+FAIL  css       7 problems: static/css/async/__federation_expose_GlobalCssPage.85b1937969.css:1:1 @property --matr-color-fg is not allowed | static/css/async/__federation_expose_GlobalCssPage.85b1937969.css:1:77 @layer plugin-px is not allowed | static/css/async/__federation_expose_GlobalCssPage.85b1937969.css:1:94 @font-face font-family Inter (must start with the plugin name) | static/css/async/__federation_expose_GlobalCssPage.85b1937969.css:1:140 selector "h1": part "h1" has no .px_globalcss__ class | static/css/async/__federation_expose_GlobalCssPage.85b1937969.css:1:191 declares custom property --matr-space-3 (only px-globalcss-* / px_globalcss__* allowed) | static/css/async/__federation_expose_GlobalCssPage.85b1937969.css:1:211 references --tw-shadow (only --matr-* tokens or the plugin's own properties)
+REJECT

@@ -1,0 +1,9 @@
+PASS  api       pluginAPI >=0.0.0 <0.1.0 vs host 0.0.0
+PASS  publicpath publicPath auto
+PASS  exposes   2 exposed
+PASS  files     22 files ok
+PASS  shared    declared without copy: @matrspace/sdk, react/jsx-runtime, react-dom, react
+FAIL  signature @matrspace/ui in static/js/async/h.4d2bbc1291.js
+PASS  tailwind  plugin ships no Tailwind output
+FAIL  css       selectors without .p1_list__: .monaco-editor .monaco-component .monaco-component.context-view.fixed .monaco-menu .monaco-action-bar.vertical .action-item .action-menu-item:focus .action-label .monaco-editor.vs-dark .monaco-menu .monaco-action-bar.vertical .action-menu-item:focus .action-label
+REJECT

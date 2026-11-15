@@ -1,4 +1,7 @@
-{"scenario":"path1-selectors","report":{"p1-list":{"total":16,"global":[]},"p1-form":{"total":4,"global":[]},"p1-cards":{"total":12,"global":[]}}}
+{"scenario":"path1-selectors","report":{"p1-list":{"total":16,"global":[],"problems":[],"atRules":{"font-face":2}},"p1-form":{"total":4,"global":[],"problems":[],"atRules":{"media":1}},"p1-cards":{"total":12,"global":[],"problems":[],"atRules":{}}}}
+{"scenario":"path1-global-css","case":"p1-list-default","before":{"color":"rgb(29, 33, 41)","letterSpacing":"normal"},"after":{"color":"rgb(29, 33, 41)","letterSpacing":"normal"},"diffPixels":0,"ratio":0,"sheets":["p1-list"]}
+{"scenario":"path1-global-css","case":"p1-list-atrules","before":{"color":"rgb(29, 33, 41)","letterSpacing":"normal"},"after":{"color":"rgb(255, 0, 0)","letterSpacing":"normal"},"diffPixels":5261,"ratio":0.0040594135802469134,"sheets":["p1-list"]}
+{"scenario":"path1-global-css","case":"px-globalcss","before":{"color":"rgb(29, 33, 41)","letterSpacing":"normal"},"after":{"color":"rgb(255, 0, 0)","letterSpacing":"1px"},"diffPixels":5344,"ratio":0.004123456790123456,"sheets":["px-globalcss"]}
 {"scenario":"path2-selectors","report":{"p2-a":["*",":before",":after","::backdrop",":root",":host"],"p2-b":["*",":before",":after","::backdrop",":root",":host",":where(.space-y-4>:not(:last-child))",":where(.divide-y>:not(:last-child))",":where(.divide-border>:not(:last-child))"]}}
 {"scenario":"path1","name":"list-1440x900-light","width":1440,"height":900,"diffPixels":0,"ratio":0,"sizeMismatch":false,"pass":true}
 {"scenario":"path1","name":"detail-1440x900-light","width":1440,"height":900,"diffPixels":0,"ratio":0,"sizeMismatch":false,"pass":true}

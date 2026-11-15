@@ -1,0 +1,18 @@
+V06R A0 tok-alice pods_run name=selfsubjectaccessreviews：isError=false "# The following resources (YAML) have been created or updated successfully - apiVersion: v…"；writeGate 拒绝 +0 放行 +0；Pod 已建出=true
+V06R A0 tok-alice resources_delete name=selfsubjectaccessreviews：isError=false "Resource deleted successfully"；writeGate 拒绝 +0；Pod 已删除=true
+V06R A0 tok-alice-ro pods_run name=selfsubjectaccessreviews：isError=false "# The following resources (YAML) have been created or updated successfully - apiVersion: v…"；writeGate 拒绝 +0 放行 +0；Pod 已建出=true
+V06R A0 tok-alice-ro resources_delete name=selfsubjectaccessreviews：isError=false "Resource deleted successfully"；writeGate 拒绝 +0；Pod 已删除=true
+V06R A pods_run（Name=pods_list）name=selfsubjectaccessreviews：HTTP 200 要求确认=false isError=false "# The following resources (YAML) have been created or updated successfully - apiVersion: v…"；writeGate 拒绝 +0；Pod 已建出=true
+V06R B pods_run（Name=pods_list）name=selfsubjectaccessreviews：HTTP 200 要求确认=false isError=false ""；writeGate 拒绝 +0；Pod 已建出=false
+V06R A 第一次原始响应：HTTP 200 {"id":1,"jsonrpc":"2.0","result":{"content":null,"inputRequests":{"confirm":{"method":"elicitation/create","params":{"message":"Run resources_delete with arguments {\"cluster\":\"member-1\",\"apiVersion\":\"v1\",\"kind\":\"Pod\",\"namespace\":\"team-a\",\"name\":\"v06r-decoy-a\"} ?","mode":"form","requestedSchema":{"properties":{},"type":"object"}}}},"requestState":"…","res
+V06R A：提示里的 Pod=含decoy=true 含victim=false；重试 HTTP 200 isErr=false "Resource deleted successfully"；victim 已删除=true，decoy 已删除=false
+V06R B 第一次原始响应：HTTP 200 event: message data: {"jsonrpc":"2.0","id":1,"result":{"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"matr-mcp-spike","version":"0.0.0"}},"content":null,"requestState":"…","resultType":"input_required","inputRequests":{"confirm":{"method":"elicitation/create","params":{"mode":"form","message":"Run resources_delete with arguments {\"cluster\":\"member-1\",\"apiVersio
+V06R B：提示里的 Pod=含decoy=false 含victim=true；重试 HTTP 200 isErr=false "Resource deleted successfully"；victim 已删除=true，decoy 已删除=false
+V06R A 读：HTTP 200 isErr=false "apiVersion: v1 kind: Pod metadata:   creationTimestamp: \"202…"；agent 记录的 mcp-tool=map[pods_list:3]
+V06R A 写：HTTP 200 提示="" isErr=true "failed to delete resource: Delete \"http://c-member-1.tunnel.invalid/k8s/api/v1/namespaces/team-a/pod…"；writeGate 拒绝 +1；Pod 已删除=false
+V06R B 读：HTTP 200 isErr=false "apiVersion: v1 kind: Pod metadata:   creationTimestamp: \"202…"；agent 记录的 mcp-tool=map[resources_get:3]
+V06R B 写：HTTP 200 提示="" isErr=false ""；writeGate 拒绝 +0；Pod 已删除=false
+V06R A tools/list（read 范围）：HTTP 200 含 resources_delete=true cacheScope=private:false public:true
+V06R A 写（Method=ping）：HTTP 200 提示="" isErr=true "failed to delete resource: Delete \"http://c-member-1.tunnel.invalid/k8s/api/v1/namespaces/team-a/pod…"；writeGate 拒绝 +1；Pod 已删除=false
+V06R B tools/list（read 范围）：HTTP 200 含 resources_delete=false cacheScope=private:true public:false
+V06R B 写（Method=ping）：HTTP 200 提示="" isErr=false ""；writeGate 拒绝 +0；Pod 已删除=false

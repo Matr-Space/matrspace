@@ -1,1 +1,31 @@
-ok  	matrspace.com/matrspace/spikes/06-mcp-server-lib/adapter	1.066s
+=== RUN   TestConfirmerDecide
+--- PASS: TestConfirmerDecide (0.00s)
+=== RUN   TestProviderTargetMustMatchCall
+--- PASS: TestProviderTargetMustMatchCall (0.00s)
+=== RUN   TestShimRejectsAmbiguousBodies
+    shim_test.go:109: (a) arguments 与 Arguments    → 400 {"error":{"code":-32600,"message":"matr-mcp: request body is not canonical JSON: keys \"arguments\" and \"Arguments\" differ only in case at /params/Arguments"},"id":null,"jsonrpc":"2.0"}
+    shim_test.go:109: (b) name 与 Name              → 400 {"error":{"code":-32600,"message":"matr-mcp: request body is not canonical JSON: keys \"name\" and \"Name\" differ only in case at /params/Name"},"id":null,"jsonrpc":"2.0"}
+    shim_test.go:109: (c) 读工具名伪造 mcp-tool          → 400 {"error":{"code":-32600,"message":"matr-mcp: request body is not canonical JSON: keys \"name\" and \"Name\" differ only in case at /params/Name"},"id":null,"jsonrpc":"2.0"}
+    shim_test.go:109: (d) method 与 Method          → 400 {"error":{"code":-32600,"message":"matr-mcp: request body is not canonical JSON: keys \"method\" and \"Method\" differ only in case at /Method"},"id":null,"jsonrpc":"2.0"}
+    shim_test.go:109: 重复的 name                     → 400 {"error":{"code":-32600,"message":"matr-mcp: request body is not canonical JSON: duplicate key /params/name"},"id":null,"jsonrpc":"2.0"}
+    shim_test.go:109: 重复的 arguments                → 400 {"error":{"code":-32600,"message":"matr-mcp: request body is not canonical JSON: duplicate key /params/arguments"},"id":null,"jsonrpc":"2.0"}
+    shim_test.go:109: 参数里重复的键                      → 400 {"error":{"code":-32600,"message":"matr-mcp: request body is not canonical JSON: duplicate key /params/arguments/name"},"id":null,"jsonrpc":"2.0"}
+    shim_test.go:109: 参数名只差大小写                     → 400 {"error":{"code":-32600,"message":"matr-mcp: request body is not canonical JSON: keys \"name\" and \"NAME\" differ only in case at /params/arguments/NAME"},"id":null,"jsonrpc":"2.0"}
+    shim_test.go:109: Unicode 折叠（ſ 与 s）            → 400 {"error":{"code":-32600,"message":"matr-mcp: request body is not canonical JSON: keys \"arguments\" and \"argumentſ\" differ only in case at /params/argumentſ"},"id":null,"jsonrpc":"2.0"}
+    shim_test.go:109: 只有 Name 没有 name              → 400 {"error":{"code":-32600,"message":"matr-mcp: request body is not canonical JSON: key \"Name\" differs from protocol field \"name\" only in case"},"id":null,"jsonrpc":"2.0"}
+    shim_test.go:109: _meta 键只差大小写                 → 400 {"error":{"code":-32600,"message":"matr-mcp: request body is not canonical JSON: key \"IO.modelcontextprotocol/protocolVersion\" differs from protocol field \"io.modelcontextprotocol/protocolVersion\" only in case"},"id":null,"jsonrpc":"2.0"}
+    shim_test.go:109: 批量                           → 400 {"error":{"code":-32600,"message":"matr-mcp: request body is not canonical JSON: only a single JSON-RPC object per request is accepted (no batches)"},"id":null,"jsonrpc":"2.0"}
+    shim_test.go:109: 尾随第二条消息                      → 400 {"error":{"code":-32600,"message":"matr-mcp: request body is not canonical JSON: trailing data after the JSON value"},"id":null,"jsonrpc":"2.0"}
+    shim_test.go:109: 不是 JSON                      → 400 {"error":{"code":-32600,"message":"matr-mcp: request body is not canonical JSON: EOF"},"id":null,"jsonrpc":"2.0"}
+--- PASS: TestShimRejectsAmbiguousBodies (0.00s)
+=== RUN   TestShimForwardsCanonicalBytes
+--- PASS: TestShimForwardsCanonicalBytes (0.00s)
+=== RUN   TestShimConfirmPromptIsCanonical
+--- PASS: TestShimConfirmPromptIsCanonical (0.00s)
+=== RUN   TestShimToolsListFailsClosed
+--- PASS: TestShimToolsListFailsClosed (0.00s)
+=== RUN   TestWriteGate
+    writegate_test.go:95: writeGate 分类用例 38 个
+--- PASS: TestWriteGate (0.00s)
+PASS
+ok  	matrspace.com/matrspace/spikes/06-mcp-server-lib/adapter	0.579s

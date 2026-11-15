@@ -20,9 +20,9 @@ limitations under the License.
 //
 //	MCP 客户端（官方 Go SDK v1.8.0）
 //	  → httptest：网关认证过滤器（mcp 通道）→ 各接法的 handler
-//	      A    整体复用：上游 pkg/mcp.Server + adapter.Shim（确认与 tools/list 裁剪），两个副本轮转
-//	      A0   整体复用，Shim 不做确认：写调用全部落到 writeGate
-//	      B    部分复用：自建 SDK Server（Stateless）+ 上游 core 工具实现，两个副本轮转
+//	      A    上游服务端：上游 pkg/mcp.Server + adapter.Shim（规范化、确认与 tools/list 裁剪），两个副本轮转
+//	      A0   同 A，Shim 不做确认、不裁剪 tools/list：写调用全部落到 writeGate
+//	      B    只取工具实现：自建 SDK Server（Stateless）+ 上游 core 工具实现，两个副本轮转
 //	      U    对照：上游确认规则打开、回落取上游默认 allow、没有 writeGate
 //	      UD   对照：同 U，回落为 deny
 //	      S    对照：上游有状态模式（stateless=false）
@@ -364,7 +364,25 @@ func seed(ctx context.Context) error {
 	if err := grant(ctx, memberAdmin, "team-b", "reader", rbacv1.Subject{Kind: "Group", APIGroup: "rbac.authorization.k8s.io", Name: "matr:ws:b"}, []string{"pods", "configmaps", "events"}, []string{"get", "list", "watch"}); err != nil {
 		return err
 	}
-	if err := grant(ctx, memberAdmin, "team-a", "pod-writer", rbacv1.Subject{Kind: "User", APIGroup: "rbac.authorization.k8s.io", Name: "matr:user:alice"}, []string{"pods"}, []string{"delete", "create", "patch"}); err != nil {
+	alice := rbacv1.Subject{Kind: "User", APIGroup: "rbac.authorization.k8s.io", Name: "matr:user:alice"}
+	if err := grant(ctx, memberAdmin, "team-a", "pod-writer", alice, []string{"pods", "configmaps"}, []string{"delete", "create", "patch"}); err != nil {
+		return err
+	}
+	// alice 另可读与扩缩 team-a 的 Deployment（resources_scale：GET 与 PUT scale 子资源）。
+	if _, err := memberAdmin.RbacV1().Roles("team-a").Create(ctx, &rbacv1.Role{
+		ObjectMeta: metav1.ObjectMeta{Name: "deploy-scaler"},
+		Rules: []rbacv1.PolicyRule{
+			{APIGroups: []string{"apps"}, Resources: []string{"deployments", "deployments/scale"}, Verbs: []string{"get", "list"}},
+			{APIGroups: []string{"apps"}, Resources: []string{"deployments/scale"}, Verbs: []string{"update"}},
+		},
+	}, metav1.CreateOptions{}); err != nil {
+		return err
+	}
+	if _, err := memberAdmin.RbacV1().RoleBindings("team-a").Create(ctx, &rbacv1.RoleBinding{
+		ObjectMeta: metav1.ObjectMeta{Name: "deploy-scaler"},
+		RoleRef:    rbacv1.RoleRef{APIGroup: "rbac.authorization.k8s.io", Kind: "Role", Name: "deploy-scaler"},
+		Subjects:   []rbacv1.Subject{alice},
+	}, metav1.CreateOptions{}); err != nil {
 		return err
 	}
 	// dave（组 matr:ops）在成员集群与 hub 上有常用资源与节点的读，另有 nodes/proxy 的 get：

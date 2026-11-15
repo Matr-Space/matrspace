@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// 接法 B（部分复用）：只链接 adapter（上游 core 工具集），供 hack/deps.sh 比较。不运行。
+// 接法 B（只取工具实现）：只链接 adapter（上游 core 工具集），供 hack/deps.sh 比较。不运行。
 package main
 
 import (

@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// 接法 A（整体复用）：链接 whole（上游 pkg/mcp，连带全部工具集），供 hack/deps.sh 比较。不运行。
+// 接法 A（上游服务端）：链接 whole（上游 pkg/mcp，连带全部工具集），供 hack/deps.sh 比较。不运行。
 package main
 
 import (

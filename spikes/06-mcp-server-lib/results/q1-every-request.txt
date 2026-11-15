@@ -1,3 +1,3 @@
-member-1 agent：收到 2051 个请求，断言缺失或校验失败 0 个，带 Authorization 头 0 个；按主体 {"matr:user:alice":1071,"matr:user:bob":632,"matr:user:carol":348}；按类型 {"discovery":1074,"resource":537,"ssar":440}；按工具 {"":8,"pods_list_in_namespace":1752,"resources_get":291}
-hub 审计日志：impersonator 发出 1140 个请求，其中没有 impersonatedUser 的 0 个；按被模拟用户 {"matr:user:alice":416,"matr:user:bob":356,"matr:user:carol":368}
+member-1 agent：收到 2144 个请求，断言缺失或校验失败 0 个，带 Authorization 头 0 个；按主体 {"matr:user:alice":1100,"matr:user:bob":704,"matr:user:carol":340}；按类型 {"discovery":1126,"resource":563,"ssar":455}；按工具 {"":8,"pods_list_in_namespace":1812,"resources_get":324}
+hub 审计日志：impersonator 发出 1036 个请求，其中没有 impersonatedUser 的 0 个；按被模拟用户 {"matr:user:alice":340,"matr:user:bob":352,"matr:user:carol":344}
 hub 审计日志样例（bob 的 resources_list）：impersonatedUser={"username":"matr:user:bob","groups":["matr:authenticated","matr:ws:b","system:authenticated"],"extra":{"matrspace.com/channel":["mcp"],"matrspace.com/credential":["oidc"],"matrspace.com/mcp-client":["client-x"],"matrspace.com/mcp-tool":["resources_list"],"matrspace.com/path":["hub"],"matrspace.com/scope":["write"]}}

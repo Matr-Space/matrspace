@@ -42,8 +42,8 @@ fi
 
 out="${here}/results"
 mkdir -p "${out}"
-# deps.txt 由 hack/deps.sh 生成，这里不动。
-find "${out}" -maxdepth 1 -type f ! -name deps.txt -delete
+# deps.txt 由 hack/deps.sh 生成；review-repro-before-fix.txt 是复核探针在修复前的输出（见报告 5.3），这里都不动。
+find "${out}" -maxdepth 1 -type f ! -name deps.txt ! -name review-repro-before-fix.txt -delete
 raw="$(mktemp -d)"
 trap 'rm -rf "${raw}"' EXIT
 
@@ -57,7 +57,7 @@ cd "${here}"
   echo "go-sdk：$(go list -m -f '{{.Version}}' github.com/modelcontextprotocol/go-sdk)"
 } >"${out}/env.txt"
 
-go test -count=1 ./adapter/ >"${out}/unit.txt" 2>&1 || true
+go test -count=1 -v ./adapter/ >"${out}/unit.txt" 2>&1 || true
 status=0
 SPIKE_RESULTS_DIR="${raw}" go test -count=1 -v ./e2e/ >"${raw}/test.log" 2>&1 || status=$?
 

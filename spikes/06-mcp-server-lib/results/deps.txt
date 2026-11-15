@@ -98,8 +98,8 @@
 | 程序 | 链接的包 | 其中上游包 | 含 helm.sh/helm/v3 | 二进制 |
 |---|---|---|---|---|
 | base | 606 | 0 | 否 | 25.6 MiB |
-| b | 1079 | 16 | 否 | 65.2 MiB |
-| a | 1449 | 61 | 是 | 84.2 MiB |
+| b | 1081 | 16 | 否 | 65.2 MiB |
+| a | 1451 | 61 | 是 | 84.2 MiB |
 | 参照：现有 cmd/matr-apiserver（根 module 自己的版本） | 837 | 0 | 否 | 25.1 MiB |
 
 base：官方 Go SDK 的 Stateless handler + 网关认证过滤器 + client-go；b：接法 B（只注册 core 工具集）；a：接法 A（上游 pkg/mcp，连带全部工具集）。

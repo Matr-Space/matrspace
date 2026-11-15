@@ -12,7 +12,7 @@
 | `e2e/` | 在两套 envtest 控制面（hub、member-1）上跑三问的用例 |
 | `hack/run-e2e.sh` | 跑单元测试与 e2e，证据写进 `results/` |
 | `hack/deps.sh` | 依赖与二进制大小的测量（`hack/size/` 下三个只用于链接的 main） |
-| `results/` | 最近一次运行的证据；`review-repro-before-fix.txt` 是复核探针在修复前的输出，不由脚本重写 |
+| `results/` | 最近一次运行的证据。`review-repro-before-fix.txt`（复核的探针）与 `regression-on-first-version.txt`（`e2e/q3_review_test.go` 的两个用例）是在第 1 版代码 67491ca 上跑出的结果，不由脚本重写 |
 
 运行（需要 envtest 资产，见根目录 `make envtest`）：
 

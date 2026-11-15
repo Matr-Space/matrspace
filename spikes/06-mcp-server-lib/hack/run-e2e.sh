@@ -42,8 +42,9 @@ fi
 
 out="${here}/results"
 mkdir -p "${out}"
-# deps.txt 由 hack/deps.sh 生成；review-repro-before-fix.txt 是复核探针在修复前的输出（见报告 5.3），这里都不动。
-find "${out}" -maxdepth 1 -type f ! -name deps.txt ! -name review-repro-before-fix.txt -delete
+# deps.txt 由 hack/deps.sh 生成；review-repro-before-fix.txt 与 regression-on-first-version.txt 是在第 1 版代码
+# （67491ca）上跑出的结果（见报告 5.3），这里都不动。
+find "${out}" -maxdepth 1 -type f ! -name deps.txt ! -name review-repro-before-fix.txt ! -name regression-on-first-version.txt -delete
 raw="$(mktemp -d)"
 trap 'rm -rf "${raw}"' EXIT
 

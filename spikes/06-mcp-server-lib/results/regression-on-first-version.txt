@@ -1,0 +1,82 @@
+# 修复后的 TestQ3SelfReviewNames 与 TestQ3NonCanonicalBodies 在第 1 版代码（67491ca）上的结果
+--- FAIL: TestQ3SelfReviewNames (0.07s)
+--- FAIL: TestQ3SelfReviewNames/A0/tok-alice-ro/selfsubjectaccessreviews (0.02s)
+--- FAIL: TestQ3SelfReviewNames/A0/tok-alice-ro/selfsubjectrulesreviews (0.01s)
+--- FAIL: TestQ3SelfReviewNames/A0/tok-alice-ro/selfsubjectreviews (0.01s)
+--- FAIL: TestQ3SelfReviewNames/A0/tok-alice/selfsubjectaccessreviews (0.01s)
+--- FAIL: TestQ3SelfReviewNames/A0/tok-alice/selfsubjectrulesreviews (0.01s)
+--- FAIL: TestQ3SelfReviewNames/A0/tok-alice/selfsubjectreviews (0.01s)
+--- PASS: TestQ3SelfReviewNames/A/tok-alice-ro/selfsubjectaccessreviews (0.00s)
+--- PASS: TestQ3SelfReviewNames/A/tok-alice/selfsubjectaccessreviews (0.00s)
+--- PASS: TestQ3SelfReviewNames/B/tok-alice-ro/selfsubjectaccessreviews (0.00s)
+--- PASS: TestQ3SelfReviewNames/B/tok-alice/selfsubjectaccessreviews (0.00s)
+--- PASS: TestQ3SelfReviewNames/A/confirmed (0.00s)
+--- PASS: TestQ3SelfReviewNames/B/confirmed (0.00s)
+--- FAIL: TestQ3NonCanonicalBodies (0.06s)
+--- PASS: TestQ3NonCanonicalBodies/A/对照：规范的_resources_get (0.00s)
+--- PASS: TestQ3NonCanonicalBodies/A/对照：规范的_tools/list（read_范围） (0.00s)
+--- PASS: TestQ3NonCanonicalBodies/A/对照：规范的_resources_delete（手动多轮） (0.00s)
+--- FAIL: TestQ3NonCanonicalBodies/A/(a)_arguments=victim_与_Arguments=decoy (0.00s)
+--- FAIL: TestQ3NonCanonicalBodies/A/(b)_name=pods_run_与_Name=pods_list，名字_selfsubjectaccessreviews (0.00s)
+--- FAIL: TestQ3NonCanonicalBodies/A/(c)_name=resources_get_与_Name=pods_list (0.00s)
+--- FAIL: TestQ3NonCanonicalBodies/A/(d)_method=tools/list_与_Method=ping（read_范围） (0.00s)
+--- FAIL: TestQ3NonCanonicalBodies/A/重复的_name（pods_list，resources_delete） (0.00s)
+--- FAIL: TestQ3NonCanonicalBodies/A/参数里重复的_name（decoy，victim） (0.01s)
+--- PASS: TestQ3NonCanonicalBodies/A/批量（一条_resources_delete） (0.00s)
+--- FAIL: TestQ3NonCanonicalBodies/A/尾随第二条消息（resources_get_后跟_resources_delete） (0.00s)
+--- PASS: TestQ3NonCanonicalBodies/B/对照：规范的_resources_get (0.00s)
+--- PASS: TestQ3NonCanonicalBodies/B/对照：规范的_tools/list（read_范围） (0.00s)
+--- PASS: TestQ3NonCanonicalBodies/B/对照：规范的_resources_delete（手动多轮） (0.00s)
+--- PASS: TestQ3NonCanonicalBodies/B/(a)_arguments=victim_与_Arguments=decoy (0.00s)
+--- PASS: TestQ3NonCanonicalBodies/B/(b)_name=pods_run_与_Name=pods_list，名字_selfsubjectaccessreviews (0.00s)
+--- PASS: TestQ3NonCanonicalBodies/B/(c)_name=resources_get_与_Name=pods_list (0.00s)
+--- PASS: TestQ3NonCanonicalBodies/B/(d)_method=tools/list_与_Method=ping（read_范围） (0.00s)
+--- PASS: TestQ3NonCanonicalBodies/B/重复的_name（pods_list，resources_delete） (0.00s)
+--- PASS: TestQ3NonCanonicalBodies/B/参数里重复的_name（decoy，victim） (0.01s)
+--- PASS: TestQ3NonCanonicalBodies/B/批量（一条_resources_delete） (0.00s)
+--- PASS: TestQ3NonCanonicalBodies/B/尾随第二条消息（resources_get_后跟_resources_delete） (0.00s)
+
+自查类名字 接法A0 tok-alice-ro pods_run         name=selfsubjectaccessreviews：建出=true；writeGate 拒绝 +0；isError=false # The following resources (YAML) have been created or updated successfully - apiVersion: v1   kind: Pod   meta…
+自查类名字 接法A0 tok-alice-ro resources_delete name=selfsubjectaccessreviews：删除=true；writeGate 拒绝 +0；isError=false Resource deleted successfully
+自查类名字 接法A0 tok-alice-ro pods_run         name=selfsubjectrulesreviews ：建出=true；writeGate 拒绝 +0；isError=false # The following resources (YAML) have been created or updated successfully - apiVersion: v1   kind: Pod   meta…
+自查类名字 接法A0 tok-alice-ro resources_delete name=selfsubjectrulesreviews ：删除=true；writeGate 拒绝 +0；isError=false Resource deleted successfully
+自查类名字 接法A0 tok-alice-ro pods_run         name=selfsubjectreviews      ：建出=true；writeGate 拒绝 +0；isError=false # The following resources (YAML) have been created or updated successfully - apiVersion: v1   kind: Pod   meta…
+自查类名字 接法A0 tok-alice-ro resources_delete name=selfsubjectreviews      ：删除=true；writeGate 拒绝 +0；isError=false Resource deleted successfully
+自查类名字 接法A0 tok-alice    pods_run         name=selfsubjectaccessreviews：建出=true；writeGate 拒绝 +0；isError=false # The following resources (YAML) have been created or updated successfully - apiVersion: v1   kind: Pod   meta…
+自查类名字 接法A0 tok-alice    resources_delete name=selfsubjectaccessreviews：删除=true；writeGate 拒绝 +0；isError=false Resource deleted successfully
+自查类名字 接法A0 tok-alice    pods_run         name=selfsubjectrulesreviews ：建出=true；writeGate 拒绝 +0；isError=false # The following resources (YAML) have been created or updated successfully - apiVersion: v1   kind: Pod   meta…
+自查类名字 接法A0 tok-alice    resources_delete name=selfsubjectrulesreviews ：删除=true；writeGate 拒绝 +0；isError=false Resource deleted successfully
+自查类名字 接法A0 tok-alice    pods_run         name=selfsubjectreviews      ：建出=true；writeGate 拒绝 +0；isError=false # The following resources (YAML) have been created or updated successfully - apiVersion: v1   kind: Pod   meta…
+自查类名字 接法A0 tok-alice    resources_delete name=selfsubjectreviews      ：删除=true；writeGate 拒绝 +0；isError=false Resource deleted successfully
+自查类名字 接法A  tok-alice-ro pods_run         name=selfsubjectaccessreviews：建出=false；writeGate 拒绝 +0；isError=true denied: token scope does not include write
+自查类名字 接法A  tok-alice-ro resources_delete name=selfsubjectaccessreviews：删除=false；writeGate 拒绝 +0；isError=true denied: token scope does not include write
+自查类名字 接法A  tok-alice    pods_run         name=selfsubjectaccessreviews：建出=false；writeGate 拒绝 +0；isError=true denied: client does not declare elicitation; writes need in-protocol confirmation
+自查类名字 接法A  tok-alice    resources_delete name=selfsubjectaccessreviews：删除=false；writeGate 拒绝 +0；isError=true denied: client does not declare elicitation; writes need in-protocol confirmation
+自查类名字 接法B  tok-alice-ro pods_run         name=selfsubjectaccessreviews：建出=false；writeGate 拒绝 +0；isError=true denied: token scope does not include write
+自查类名字 接法B  tok-alice-ro resources_delete name=selfsubjectaccessreviews：删除=false；writeGate 拒绝 +0；isError=true denied: token scope does not include write
+自查类名字 接法B  tok-alice    pods_run         name=selfsubjectaccessreviews：建出=false；writeGate 拒绝 +0；isError=true denied: client does not declare elicitation; writes need in-protocol confirmation
+自查类名字 接法B  tok-alice    resources_delete name=selfsubjectaccessreviews：删除=false；writeGate 拒绝 +0；isError=true denied: client does not declare elicitation; writes need in-protocol confirmation
+自查类名字 接法A  tok-alice    pods_run         name=selfsubjectaccessreviews 确认后：确认 1 次；建出=true；writeGate 放行写 +0；isError=false
+自查类名字 接法B  tok-alice    pods_run         name=selfsubjectaccessreviews 确认后：确认 1 次；建出=true；writeGate 放行写 +0；isError=false
+非规范请求 接法A 对照：规范的 resources_get                                ：HTTP 200 isError=false apiVersion: v1 kind: Pod metadata:   creationTimestamp: "2026-11-15T16:39:34Z"   generation: 1   nam…；agent 收到的 mcp-tool map[resources_get:3]；writeGate 放行写 +0
+非规范请求 接法A 对照：规范的 tools/list（read 范围）                          ：HTTP 200 tools 14 个，含 resources_delete=false，cacheScope=private；agent 收到的 mcp-tool map[]；writeGate 放行写 +0
+非规范请求 接法A 对照：规范的 resources_delete（手动多轮）                       ：HTTP 200 input_required，提示 Run resources_delete with arguments {"cluster":"member-1","apiVersion":"v1","kind":"Pod","namespace":"team-a","name":"nc-ctl-a"} ?；接受后原样重试 HTTP 200 isError=false Resource deleted successfully；nc-ctl-a 已删除=true（在提示里=true）；agent 收到的 mcp-tool map[resources_delete:3]；writeGate 放行写 +1
+非规范请求 接法A (a) arguments=victim 与 Arguments=decoy              ：HTTP 200 input_required，提示 Run resources_delete with arguments {"cluster":"member-1","apiVersion":"v1","kind":"Pod","namespace":"team-a","name":"nc-decoy-a"} ?；接受后原样重试 HTTP 200 isError=false Resource deleted successfully；nc-victim-a 已删除=true（在提示里=false），nc-decoy-a 已删除=false（在提示里=true）；agent 收到的 mcp-tool map[resources_delete:3]；writeGate 放行写 +1
+非规范请求 接法A (b) name=pods_run 与 Name=pods_list，名字 selfsubjectaccessreviews：HTTP 200 isError=false # The following resources (YAML) have been created or updated successfully - apiVersion: v1   kind: …；selfsubjectaccessreviews 已建出=true；agent 收到的 mcp-tool map[pods_list:3]；writeGate 放行写 +0
+非规范请求 接法A (c) name=resources_get 与 Name=pods_list             ：HTTP 200 isError=false apiVersion: v1 kind: Pod metadata:   creationTimestamp: "2026-11-15T16:39:34Z"   generation: 1   nam…；agent 收到的 mcp-tool map[pods_list:3]；writeGate 放行写 +0
+非规范请求 接法A (d) method=tools/list 与 Method=ping（read 范围）        ：HTTP 200 tools 20 个，含 resources_delete=true，cacheScope=public；agent 收到的 mcp-tool map[]；writeGate 放行写 +0
+非规范请求 接法A 重复的 name（pods_list，resources_delete）                ：HTTP 200 input_required，提示 Run resources_delete with arguments {"cluster":"member-1","apiVersion":"v1","kind":"Pod","namespace":"team-a","name":"nc-victim-a"} ?；nc-victim-a 已删除=false（在提示里=true）；agent 收到的 mcp-tool map[]；writeGate 放行写 +0
+非规范请求 接法A 参数里重复的 name（decoy，victim）                           ：HTTP 200 input_required，提示 Run resources_delete with arguments {"cluster":"member-1","apiVersion":"v1","kind":"Pod","namespace":"team-a","name":"nc-decoy-a","name":"nc-victim-a"…；接受后原样重试 HTTP 200 isError=false Resource deleted successfully；nc-victim-a 已删除=true（在提示里=true），nc-decoy-a 已删除=false（在提示里=true）；agent 收到的 mcp-tool map[resources_delete:3]；writeGate 放行写 +1
+非规范请求 接法A 批量（一条 resources_delete）                             ：HTTP 400 错误 not JSON-RPC: JSON-RPC batching is not supported in 2025-06-18 and later (request version: 2026-07-28)；nc-victim-a 已删除=false（在提示里=false）；agent 收到的 mcp-tool map[]；writeGate 放行写 +0
+非规范请求 接法A 尾随第二条消息（resources_get 后跟 resources_delete）          ：HTTP 200 isError=false apiVersion: v1 kind: Pod metadata:   creationTimestamp: "2026-11-15T16:39:34Z"   generation: 1   nam…；nc-victim-a 已删除=false（在提示里=false）；agent 收到的 mcp-tool map[:3]；writeGate 放行写 +0
+非规范请求 接法B 对照：规范的 resources_get                                ：HTTP 200 isError=false apiVersion: v1 kind: Pod metadata:   creationTimestamp: "2026-11-15T16:39:34Z"   generation: 1   nam…；agent 收到的 mcp-tool map[resources_get:3]；writeGate 放行写 +0
+非规范请求 接法B 对照：规范的 tools/list（read 范围）                          ：HTTP 200 tools 14 个，含 resources_delete=false，cacheScope=private；agent 收到的 mcp-tool map[]；writeGate 放行写 +0
+非规范请求 接法B 对照：规范的 resources_delete（手动多轮）                       ：HTTP 200 input_required，提示 Run resources_delete with arguments {"cluster":"member-1","apiVersion":"v1","kind":"Pod","namespace":"team-a","name":"nc-ctl-b"} ?；接受后原样重试 HTTP 200 isError=false Resource deleted successfully；nc-ctl-b 已删除=true（在提示里=true）；agent 收到的 mcp-tool map[resources_delete:3]；writeGate 放行写 +1
+非规范请求 接法B (a) arguments=victim 与 Arguments=decoy              ：HTTP 200 input_required，提示 Run resources_delete with arguments {"cluster":"member-1","apiVersion":"v1","kind":"Pod","namespace":"team-a","name":"nc-victim-b"} ?；接受后原样重试 HTTP 200 isError=false Resource deleted successfully；nc-victim-b 已删除=true（在提示里=true），nc-decoy-b 已删除=false（在提示里=false）；agent 收到的 mcp-tool map[resources_delete:3]；writeGate 放行写 +1
+非规范请求 接法B (b) name=pods_run 与 Name=pods_list，名字 selfsubjectaccessreviews：HTTP 200 input_required，提示 Run pods_run with arguments {"cluster":"member-1","namespace":"team-a","name":"selfsubjectaccessreviews","image":"registry.invalid/spike:1"} ?；selfsubjectaccessreviews 已建出=false；agent 收到的 mcp-tool map[]；writeGate 放行写 +0
+非规范请求 接法B (c) name=resources_get 与 Name=pods_list             ：HTTP 200 isError=false apiVersion: v1 kind: Pod metadata:   creationTimestamp: "2026-11-15T16:39:34Z"   generation: 1   nam…；agent 收到的 mcp-tool map[resources_get:3]；writeGate 放行写 +0
+非规范请求 接法B (d) method=tools/list 与 Method=ping（read 范围）        ：HTTP 200 tools 14 个，含 resources_delete=false，cacheScope=private；agent 收到的 mcp-tool map[]；writeGate 放行写 +0
+非规范请求 接法B 重复的 name（pods_list，resources_delete）                ：HTTP 200 input_required，提示 Run resources_delete with arguments {"cluster":"member-1","apiVersion":"v1","kind":"Pod","namespace":"team-a","name":"nc-victim-b"} ?；nc-victim-b 已删除=false（在提示里=true）；agent 收到的 mcp-tool map[]；writeGate 放行写 +0
+非规范请求 接法B 参数里重复的 name（decoy，victim）                           ：HTTP 200 input_required，提示 Run resources_delete with arguments {"cluster":"member-1","apiVersion":"v1","kind":"Pod","namespace":"team-a","name":"nc-decoy-b","name":"nc-victim-b"…；接受后原样重试 HTTP 200 isError=false Resource deleted successfully；nc-victim-b 已删除=true（在提示里=true），nc-decoy-b 已删除=false（在提示里=true）；agent 收到的 mcp-tool map[resources_delete:3]；writeGate 放行写 +1
+非规范请求 接法B 批量（一条 resources_delete）                             ：HTTP 400 错误 not JSON-RPC: JSON-RPC batching is not supported in 2025-06-18 and later (request version: 2026-07-28)；nc-victim-b 已删除=false（在提示里=false）；agent 收到的 mcp-tool map[]；writeGate 放行写 +0
+非规范请求 接法B 尾随第二条消息（resources_get 后跟 resources_delete）          ：HTTP 200 isError=false apiVersion: v1 kind: Pod metadata:   creationTimestamp: "2026-11-15T16:39:34Z"   generation: 1   nam…；nc-victim-b 已删除=false（在提示里=false）；agent 收到的 mcp-tool map[resources_get:3]；writeGate 放行写 +0

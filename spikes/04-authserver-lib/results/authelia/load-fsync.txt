@@ -1,0 +1,16 @@
+# authelia / load-fsync  (2026-11-15T08:53:36-08:00, 607.3s, test failed=false)
+[PASS] 负载：令牌端点 P99 不超过 300 毫秒: P99=186.0ms（兑换 218.8ms，刷新 124.1ms），请求数=42000，时长=10m0s
+[PASS] 负载：没有失败的请求: 失败=0 map[]
+[FAIL] 负载：压缩后 etcd 在用大小的增长在 §8.1 的预算内（23 MiB）: 增长=74.0 MiB（2523136 → 80150528 字节），本轮新增授权记录=12000
+[FAIL] 负载：按实测对象大小外推，2 万条授权记录不超过 20 MiB: 每条 2731 字节 × 20000 = 52.1 MiB
+[VAL] etcd 磁盘指标（全程累计） = {"etcd_disk_backend_commit_duration_seconds":{"avg_ms":12.357467838369397,"count":5593,"p99_le_ms":32},"etcd_disk_wal_fsync_duration_seconds":{"avg_ms":4.281333812759698,"count":93591,"p99_le_ms":16}}
+[VAL] 一条授权记录的 JSON 字节数拆分 = {"managedFields":537,"rest":1387,"spec.request":835,"whole":2759}
+[VAL] 参数 = {"duration":"10m0s","etcd_unsafe_no_fsync":false,"logins_per_sec":20,"refresh_per_sec":50,"replicas":3,"warm":300}
+[VAL] 各副本存储操作合计（含预热与回收以外的全部请求） = {"creates":24600,"deletes":0,"gets":223800,"lists":12300,"updates":42300}
+[VAL] 对象的平均字节数（etcd 键加值） = {"code":1944,"grant":2731,"revocation":0}
+[VAL] 延迟（毫秒） = {"authorize":{"max":92.515,"n":12000,"p50":10.071,"p95":41.728,"p99":57.702},"token:all":{"max":281.852,"n":42000,"p50":22.414,"p95":115.2,"p99":186.047},"token:code":{"max":281.852,"n":12000,"p50":29.702,"p95":174.428,"p99":218.808},"token:refresh":{"max":175.968,"n":30000,"p50":15.134,"p95":97.219,"p99":124.074}}
+[VAL] 开始时（压缩后） = {"db_in_use":2523136,"db_size":4259840,"grants":300,"revision":1248}
+[VAL] 整理碎片之后的 etcd 数据库大小（字节） = {"after_defrag":44351488,"start_in_use":2523136}
+[VAL] 结束时（回收与压缩后） = {"codes":1157,"db_in_use":80150528,"db_size":250036224,"grants":12300,"revision":102807,"revocations":0}
+[VAL] 进度 = [{"codes":1499,"grants":1499,"t":"1m0s","token_p99_ms":184.068},{"codes":1397,"grants":2699,"t":"2m0s","token_p99_ms":174.173},{"codes":1397,"grants":3899,"t":"3m0s","token_p99_ms":167.531},{"codes":1397,"grants":5099,"t":"4m0s","token_p99_ms":176.32},{"codes":1396,"grants":6299,"t":"5m0s","token_p99_ms":170.327},{"codes":1394,"grants":7500,"t":"6m0s","token_p99_ms":173.309},{"codes":1395,"grants":8698,"t":"7m0s","token_p99_ms":182.903},{"codes":1390,"grants":9901,"t":"8m0s","token_p99_ms":184.499},{"codes":1384,"grants":11102,"t":"9m0s","token_p99_ms":188.054},{"codes":1397,"grants":12299,"t":"10m0s","token_p99_ms":186.047}]
+[VAL] 错误 = {}

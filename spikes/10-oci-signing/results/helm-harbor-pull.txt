@@ -1,0 +1,36 @@
+Login Succeeded
+Pulled: 172.17.0.1:21080/repl/widgets@sha256:99415a9ec8669dfb50756a4623a8f28b71165f3a18ac03cde7d419c19153bb17
+Digest: sha256:99415a9ec8669dfb50756a4623a8f28b71165f3a18ac03cde7d419c19153bb17
+pull hub by digest rc=0
+Pulled: 172.17.0.1:21080/repl/widgets@sha256:99415a9ec8669dfb50756a4623a8f28b71165f3a18ac03cde7d419c19153bb17
+Digest: sha256:99415a9ec8669dfb50756a4623a8f28b71165f3a18ac03cde7d419c19153bb17
+apiVersion: v2
+appVersion: 0.6.0
+description: spike chart (hub side)
+name: widgets
+type: application
+version: 0.6.0
+
+show hub rc=0
+Pulled: 172.17.0.1:21080/repl/widgets@sha256:f37cf0083f3c4ce100ba44a148c5e71221bf82da5725f1df307667cb33b2d2f3
+Digest: sha256:f37cf0083f3c4ce100ba44a148c5e71221bf82da5725f1df307667cb33b2d2f3
+pull agent by digest rc=0
+Pulled: 172.17.0.1:21080/repl/widgets@sha256:f37cf0083f3c4ce100ba44a148c5e71221bf82da5725f1df307667cb33b2d2f3
+Digest: sha256:f37cf0083f3c4ce100ba44a148c5e71221bf82da5725f1df307667cb33b2d2f3
+apiVersion: v2
+appVersion: 0.6.0
+description: spike chart (agent side)
+name: widgets-agent
+type: application
+version: 0.6.0
+
+show agent rc=0
+Pulled: 172.17.0.1:21080/repl/widgets:0.6.0
+Digest: sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e
+pull by tag (index) rc=0
+total 20
+drwxrwxr-x 2 user user 4096 Nov 15 15:26 .
+drwxrwxr-x 9 user user 4096 Nov 15 15:26 ..
+-rw-r--r-- 1 user user  338 Nov 15 15:26 widgets-0.6.0.tgz
+-rw-r--r-- 1 user user  334 Nov 15 15:26 widgets@sha256-99415a9ec8669dfb50756a4623a8f28b71165f3a18ac03cde7d419c19153bb17.tgz
+-rw-r--r-- 1 user user  338 Nov 15 15:26 widgets@sha256-f37cf0083f3c4ce100ba44a148c5e71221bf82da5725f1df307667cb33b2d2f3.tgz

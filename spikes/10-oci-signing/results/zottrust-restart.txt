@@ -1,0 +1,3 @@
+before restart: {"data":{"Image":{"IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false}]}}}
+after restart: {"data":{"Image":{"IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":true}]}}}
+after restart: {"data":{"Image":{"IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":true},{"Tool":"cosign","IsTrusted":true}]}}}

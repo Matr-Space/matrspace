@@ -1,0 +1,9 @@
+## project direct
+sha256:3381f4f231a7 UNKNOWN application/vnd.oci.image.index.v1+json application/vnd.matrspace.extension.v1 ['0.6.1'] [('signature.cosign', 'sha256:2d519de8fcf8'), ('signature.cosign', 'sha256:4b0b9e4bba7c')]
+sha256:dd09de52aca4 UNKNOWN application/vnd.oci.image.index.v1+json application/vnd.matrspace.extension.v1 ['0.6.0'] [('signature.cosign', 'sha256:eb6abe8bdf3a')]
+## project ext
+sha256:3381f4f231a7 UNKNOWN application/vnd.oci.image.index.v1+json application/vnd.matrspace.extension.v1 ['0.6.1'] [('signature.cosign', 'sha256:43c97f1e3090'), ('signature.cosign', 'sha256:7ab3c2c851ad')]
+sha256:dd09de52aca4 UNKNOWN application/vnd.oci.image.index.v1+json application/vnd.matrspace.extension.v1 ['0.6.0'] [('signature.cosign', 'sha256:05d672361c38')]
+## project repl
+sha256:3381f4f231a7 UNKNOWN application/vnd.oci.image.index.v1+json application/vnd.matrspace.extension.v1 ['0.6.1'] []
+sha256:dd09de52aca4 UNKNOWN application/vnd.oci.image.index.v1+json application/vnd.matrspace.extension.v1 ['0.6.0'] []

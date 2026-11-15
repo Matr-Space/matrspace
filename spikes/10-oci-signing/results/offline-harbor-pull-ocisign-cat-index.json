@@ -1,0 +1,19 @@
+{
+  "ref": "172.17.0.1:21080/repl/catalog:index",
+  "digest": "sha256:4aa96db645995e19cc01af44acfab507397f64dc9f6fc503b73d944ceb4b1106",
+  "mediaType": "application/vnd.oci.image.manifest.v1+json",
+  "artifactType": "application/vnd.matrspace.catalog.v1",
+  "referrers": {
+    "apiStatus": 200,
+    "fallbackTag": "sha256-4aa96db645995e19cc01af44acfab507397f64dc9f6fc503b73d944ceb4b1106",
+    "fallbackFound": false
+  },
+  "signatureSource": "none",
+  "bundles": null,
+  "verified": false,
+  "childrenOK": true,
+  "failReason": "SignatureUnavailable",
+  "timeMode": "current",
+  "trustKind": "publicKey",
+  "elapsedMs": 5513
+}

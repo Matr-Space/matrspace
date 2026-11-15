@@ -1,0 +1,7 @@
+signed after upload: zt-key/widgets:0.6.1 {"data":{"Image":{"IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":true}]}}}
+signed after upload: zt-ca/widgets:0.6.1 {"data":{"Image":{"IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":true}]}}}
+signed after upload: zt-ca-other/widgets:0.6.1 {"data":{"Image":{"IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false}]}}}
+before restart: ext/widgets:0.6.0 {"data":{"Image":{"IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":true}]}}}
+after restart: ext/widgets:0.6.0 {"data":{"Image":{"IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":true}]}}}
+after restart: ext/widgets:0.6.1 {"data":{"Image":{"IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":true},{"Tool":"cosign","IsTrusted":true}]}}}
+after restart: zt-ca-other/widgets:0.6.1 {"data":{"Image":{"IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false}]}}}

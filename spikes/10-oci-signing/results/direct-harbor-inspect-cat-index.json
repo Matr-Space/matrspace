@@ -1,0 +1,47 @@
+{
+  "descriptor": {
+    "mediaType": "application/vnd.oci.image.manifest.v1+json",
+    "digest": "sha256:a1caa6b816bb9f8f3d9f5133132916e5e4fc214e2d6383503a4ac8efa7fd2037",
+    "size": 444
+  },
+  "manifest": {
+    "schemaVersion": 2,
+    "mediaType": "application/vnd.oci.image.manifest.v1+json",
+    "artifactType": "application/vnd.matrspace.catalog.v1",
+    "config": {
+      "mediaType": "application/vnd.oci.empty.v1+json",
+      "digest": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "size": 2
+    },
+    "layers": [
+      {
+        "mediaType": "application/vnd.matrspace.catalog.v1+json",
+        "digest": "sha256:63af85c626c6edbe0f07cdd9d43fc190d8a95fa803b63200868d387487743640",
+        "size": 471
+      }
+    ]
+  },
+  "referrers": {
+    "apiStatus": 200,
+    "apiReferrers": [
+      {
+        "mediaType": "application/vnd.oci.image.manifest.v1+json",
+        "digest": "sha256:3edcd9f32c8543113217a5b829c7c48a1d80e2b66ccd14f3728ed305ad4e5a3b",
+        "size": 1014,
+        "annotations": {
+          "dev.sigstore.bundle.content": "dsse-envelope",
+          "dev.sigstore.bundle.predicateType": "https://sigstore.dev/cosign/sign/v1",
+          "org.opencontainers.image.created": "2026-11-15T15:15:50Z"
+        },
+        "artifactType": "application/vnd.dev.sigstore.bundle.v0.3+json"
+      }
+    ],
+    "fallbackTag": "sha256-a1caa6b816bb9f8f3d9f5133132916e5e4fc214e2d6383503a4ac8efa7fd2037",
+    "fallbackFound": false
+  },
+  "source": "referrers-api",
+  "tags": [
+    "index",
+    "revocations"
+  ]
+}

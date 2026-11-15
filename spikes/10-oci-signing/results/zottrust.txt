@@ -1,0 +1,34 @@
+### zot before upload
+ext/widgets:0.6.0 {"data":{"Image":{"Digest":"sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e","MediaType":"application/vnd.oci.image.index.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""}]}}}
+ext/widgets:0.6.1 {"data":{"Image":{"Digest":"sha256:3381f4f231a729958f313a59bdda0e0f6c5fa9011b8b4c391f5437b6b5691632","MediaType":"application/vnd.oci.image.index.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""},{"Tool":"cosign","IsTrusted":false,"Author":""}]}}}
+ext/catalog:index {"data":{"Image":{"Digest":"sha256:4aa96db645995e19cc01af44acfab507397f64dc9f6fc503b73d944ceb4b1106","MediaType":"application/vnd.oci.image.manifest.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""}]}}}
+eku-codesign/widgets:0.6.1 {"data":{"Image":{"Digest":"sha256:3381f4f231a729958f313a59bdda0e0f6c5fa9011b8b4c391f5437b6b5691632","MediaType":"application/vnd.oci.image.index.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""}]}}}
+upload pub1: 200
+upload CA root as key:  400
+### zot after uploading pub1
+ext/widgets:0.6.0 {"data":{"Image":{"Digest":"sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e","MediaType":"application/vnd.oci.image.index.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""}]}}}
+ext/widgets:0.6.1 {"data":{"Image":{"Digest":"sha256:3381f4f231a729958f313a59bdda0e0f6c5fa9011b8b4c391f5437b6b5691632","MediaType":"application/vnd.oci.image.index.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""},{"Tool":"cosign","IsTrusted":false,"Author":""}]}}}
+ext/catalog:index {"data":{"Image":{"Digest":"sha256:4aa96db645995e19cc01af44acfab507397f64dc9f6fc503b73d944ceb4b1106","MediaType":"application/vnd.oci.image.manifest.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""}]}}}
+eku-codesign/widgets:0.6.1 {"data":{"Image":{"Digest":"sha256:3381f4f231a729958f313a59bdda0e0f6c5fa9011b8b4c391f5437b6b5691632","MediaType":"application/vnd.oci.image.index.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""}]}}}
+upload leaf-codesign public key: 200
+### zot after uploading the leaf's public key
+ext/widgets:0.6.1 {"data":{"Image":{"Digest":"sha256:3381f4f231a729958f313a59bdda0e0f6c5fa9011b8b4c391f5437b6b5691632","MediaType":"application/vnd.oci.image.index.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""},{"Tool":"cosign","IsTrusted":false,"Author":""}]}}}
+eku-codesign/widgets:0.6.1 {"data":{"Image":{"Digest":"sha256:3381f4f231a729958f313a59bdda0e0f6c5fa9011b8b4c391f5437b6b5691632","MediaType":"application/vnd.oci.image.index.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""}]}}}
+ImageList {"data":{"ImageList":{"Results":[{"Tag":"0.6.0","Digest":"sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e","MediaType":"application/vnd.oci.image.index.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""}]},{"Tag":"0.6.1","Digest":"sha256:3381f4f231a729958f313a59bdda0e0f6c5fa9011b8b4c391f5437b6b5691632","MediaType":"application/vnd.oci.image.index.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""},{"Tool":"cosign","IsTrusted":false,"Author":""}]}]}}}
+### zot21 before upload
+ext/widgets:0.6.0 {"data":{"Image":{"Digest":"sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e","MediaType":"application/vnd.oci.image.index.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""}]}}}
+ext/widgets:0.6.1 {"data":{"Image":{"Digest":"sha256:3381f4f231a729958f313a59bdda0e0f6c5fa9011b8b4c391f5437b6b5691632","MediaType":"application/vnd.oci.image.index.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""},{"Tool":"cosign","IsTrusted":false,"Author":""}]}}}
+ext/catalog:index {"data":{"Image":{"Digest":"sha256:4aa96db645995e19cc01af44acfab507397f64dc9f6fc503b73d944ceb4b1106","MediaType":"application/vnd.oci.image.manifest.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""}]}}}
+eku-codesign/widgets:0.6.1 {"errors":[{"message":"repo metadata not found for given repo name","path":["Image"],"locations":[{"line":1,"column":2}]}],"data":null}
+upload pub1: 200
+upload CA root as key:  400
+### zot21 after uploading pub1
+ext/widgets:0.6.0 {"data":{"Image":{"Digest":"sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e","MediaType":"application/vnd.oci.image.index.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""}]}}}
+ext/widgets:0.6.1 {"data":{"Image":{"Digest":"sha256:3381f4f231a729958f313a59bdda0e0f6c5fa9011b8b4c391f5437b6b5691632","MediaType":"application/vnd.oci.image.index.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""},{"Tool":"cosign","IsTrusted":false,"Author":""}]}}}
+ext/catalog:index {"data":{"Image":{"Digest":"sha256:4aa96db645995e19cc01af44acfab507397f64dc9f6fc503b73d944ceb4b1106","MediaType":"application/vnd.oci.image.manifest.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""}]}}}
+eku-codesign/widgets:0.6.1 {"errors":[{"message":"repo metadata not found for given repo name","path":["Image"],"locations":[{"line":1,"column":2}]}],"data":null}
+upload leaf-codesign public key: 200
+### zot21 after uploading the leaf's public key
+ext/widgets:0.6.1 {"data":{"Image":{"Digest":"sha256:3381f4f231a729958f313a59bdda0e0f6c5fa9011b8b4c391f5437b6b5691632","MediaType":"application/vnd.oci.image.index.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""},{"Tool":"cosign","IsTrusted":false,"Author":""}]}}}
+eku-codesign/widgets:0.6.1 {"errors":[{"message":"repo metadata not found for given repo name","path":["Image"],"locations":[{"line":1,"column":2}]}],"data":null}
+ImageList {"data":{"ImageList":{"Results":[{"Tag":"0.6.0","Digest":"sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e","MediaType":"application/vnd.oci.image.index.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""}]},{"Tag":"0.6.1","Digest":"sha256:3381f4f231a729958f313a59bdda0e0f6c5fa9011b8b4c391f5437b6b5691632","MediaType":"application/vnd.oci.image.index.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""},{"Tool":"cosign","IsTrusted":false,"Author":""}]}]}}}

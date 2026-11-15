@@ -1,0 +1,88 @@
+{
+  "descriptor": {
+    "mediaType": "application/vnd.oci.image.index.v1+json",
+    "digest": "sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e",
+    "size": 1602
+  },
+  "manifest": {
+    "schemaVersion": 2,
+    "mediaType": "application/vnd.oci.image.index.v1+json",
+    "artifactType": "application/vnd.matrspace.extension.v1",
+    "manifests": [
+      {
+        "mediaType": "application/vnd.oci.image.manifest.v1+json",
+        "digest": "sha256:48e99aa48a074ef00387e4158189c6f84828d38adfb8dd03545269da5e403cc2",
+        "size": 466,
+        "annotations": {
+          "com.matrspace.extension.part": "metadata"
+        },
+        "artifactType": "application/vnd.matrspace.extension.metadata.v1"
+      },
+      {
+        "mediaType": "application/vnd.oci.image.manifest.v1+json",
+        "digest": "sha256:99415a9ec8669dfb50756a4623a8f28b71165f3a18ac03cde7d419c19153bb17",
+        "size": 511,
+        "annotations": {
+          "com.matrspace.extension.part": "hub-chart"
+        },
+        "artifactType": "application/vnd.cncf.helm.config.v1+json"
+      },
+      {
+        "mediaType": "application/vnd.oci.image.manifest.v1+json",
+        "digest": "sha256:f37cf0083f3c4ce100ba44a148c5e71221bf82da5725f1df307667cb33b2d2f3",
+        "size": 517,
+        "annotations": {
+          "com.matrspace.extension.part": "agent-chart"
+        },
+        "artifactType": "application/vnd.cncf.helm.config.v1+json"
+      },
+      {
+        "mediaType": "application/vnd.oci.image.manifest.v1+json",
+        "digest": "sha256:de8f391b37aafd325055c8ead05c99e7bc5b8db1778202e231ecf721eff6f3ac",
+        "size": 458,
+        "annotations": {
+          "com.matrspace.extension.part": "ui"
+        },
+        "artifactType": "application/vnd.matrspace.extension.ui.v1"
+      },
+      {
+        "mediaType": "application/vnd.oci.image.manifest.v1+json",
+        "digest": "sha256:44d92c0183e1aa6d8280213aaac0a2c44da69e50a4f8cc21627d98f2cf667a2f",
+        "size": 472,
+        "annotations": {
+          "com.matrspace.extension.part": "resources"
+        },
+        "artifactType": "application/vnd.matrspace.extension.resources.v1"
+      }
+    ],
+    "annotations": {
+      "com.matrspace.extension.name": "widgets",
+      "com.matrspace.extension.version": "0.6.0"
+    }
+  },
+  "referrers": {
+    "apiStatus": 404,
+    "fallbackTag": "sha256-dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e",
+    "fallbackFound": true,
+    "fallbackReferrers": [
+      {
+        "mediaType": "application/vnd.oci.image.manifest.v1+json",
+        "digest": "sha256:496a51b9e5f164b3cbfeaadd9dc095e1c43cdc092d721bef98e3c9bfa0fb7bca",
+        "size": 1012,
+        "annotations": {
+          "dev.sigstore.bundle.content": "dsse-envelope",
+          "dev.sigstore.bundle.predicateType": "https://sigstore.dev/cosign/sign/v1",
+          "org.opencontainers.image.created": "2026-11-15T15:14:56Z"
+        },
+        "artifactType": "application/vnd.dev.sigstore.bundle.v0.3+json"
+      }
+    ]
+  },
+  "source": "fallback-tag",
+  "tags": [
+    "sha256-dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e",
+    "sha256-3381f4f231a729958f313a59bdda0e0f6c5fa9011b8b4c391f5437b6b5691632",
+    "0.6.1",
+    "0.6.0"
+  ]
+}

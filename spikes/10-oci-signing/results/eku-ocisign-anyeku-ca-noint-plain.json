@@ -1,0 +1,72 @@
+{
+  "ref": "127.0.0.1:21000/eku-anyeku/widgets:0.6.1",
+  "digest": "sha256:3381f4f231a729958f313a59bdda0e0f6c5fa9011b8b4c391f5437b6b5691632",
+  "mediaType": "application/vnd.oci.image.index.v1+json",
+  "artifactType": "application/vnd.matrspace.extension.v1",
+  "referrers": {
+    "apiStatus": 200,
+    "apiReferrers": [
+      {
+        "mediaType": "application/vnd.oci.image.manifest.v1+json",
+        "digest": "sha256:e485226751f38fd8f7a823763dbd2b82c9d9aab6b3b1f8bcc1e928fd903f1f42",
+        "size": 1013,
+        "annotations": {
+          "dev.sigstore.bundle.content": "dsse-envelope",
+          "dev.sigstore.bundle.predicateType": "https://sigstore.dev/cosign/sign/v1",
+          "org.opencontainers.image.created": "2026-11-15T15:22:57Z"
+        },
+        "artifactType": "application/vnd.dev.sigstore.bundle.v0.3+json"
+      }
+    ],
+    "fallbackTag": "sha256-3381f4f231a729958f313a59bdda0e0f6c5fa9011b8b4c391f5437b6b5691632",
+    "fallbackFound": false
+  },
+  "signatureSource": "referrers-api",
+  "bundles": [
+    {
+      "referrer": "sha256:e485226751f38fd8f7a823763dbd2b82c9d9aab6b3b1f8bcc1e928fd903f1f42",
+      "kind": "certificate",
+      "ok": false,
+      "error": "failed to verify leaf certificate: leaf certificate verification failed",
+      "san": "release@acme.example",
+      "subject": "CN=acme anyeku,O=Acme Spike",
+      "eku": "any",
+      "content": "dsse",
+      "predicate": "https://sigstore.dev/cosign/sign/v1",
+      "verificationMaterial": "certificate"
+    }
+  ],
+  "children": [
+    {
+      "part": "metadata",
+      "digest": "sha256:a8640a7a9602a97e9138e0434ead47ad0ed01572fabb074f6b3e73464075f0c5",
+      "ok": true
+    },
+    {
+      "part": "hub-chart",
+      "digest": "sha256:5400d7b2e88caef42651a744fadcb0cb9d20fe6d875aeea8032864606f4fd600",
+      "ok": true
+    },
+    {
+      "part": "agent-chart",
+      "digest": "sha256:7e2c1e88e83ddbd2352ffc29ffd032841c18beb990a1d78f1df04a00741cde1b",
+      "ok": true
+    },
+    {
+      "part": "ui",
+      "digest": "sha256:2f2ec138f4ed87e2562380eeba08b538504c3805e8265edaae35eb6de079edc8",
+      "ok": true
+    },
+    {
+      "part": "resources",
+      "digest": "sha256:44d92c0183e1aa6d8280213aaac0a2c44da69e50a4f8cc21627d98f2cf667a2f",
+      "ok": true
+    }
+  ],
+  "verified": false,
+  "childrenOK": true,
+  "failReason": "SignatureInvalid",
+  "timeMode": "current",
+  "trustKind": "privateCA",
+  "elapsedMs": 199
+}

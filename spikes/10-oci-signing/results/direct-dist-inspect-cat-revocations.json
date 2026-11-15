@@ -1,0 +1,49 @@
+{
+  "descriptor": {
+    "mediaType": "application/vnd.oci.image.manifest.v1+json",
+    "digest": "sha256:13cddf2bc5e6f5731345baf6f82f26152945356fab6e4a1625a02c203edb7cb9",
+    "size": 468
+  },
+  "manifest": {
+    "schemaVersion": 2,
+    "mediaType": "application/vnd.oci.image.manifest.v1+json",
+    "artifactType": "application/vnd.matrspace.catalog.revocations.v1",
+    "config": {
+      "mediaType": "application/vnd.oci.empty.v1+json",
+      "digest": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "size": 2
+    },
+    "layers": [
+      {
+        "mediaType": "application/vnd.matrspace.catalog.revocations.v1+json",
+        "digest": "sha256:5d3c3cf28d7ea859e8bba5662a8de4e8478f6430b0c8022d6958a6f73ca48a65",
+        "size": 238
+      }
+    ]
+  },
+  "referrers": {
+    "apiStatus": 404,
+    "fallbackTag": "sha256-13cddf2bc5e6f5731345baf6f82f26152945356fab6e4a1625a02c203edb7cb9",
+    "fallbackFound": true,
+    "fallbackReferrers": [
+      {
+        "mediaType": "application/vnd.oci.image.manifest.v1+json",
+        "digest": "sha256:1ce8012725503e3c3468ecb654895b8357ef4ca91dee6b3654778d3502fa89e1",
+        "size": 1014,
+        "annotations": {
+          "dev.sigstore.bundle.content": "dsse-envelope",
+          "dev.sigstore.bundle.predicateType": "https://sigstore.dev/cosign/sign/v1",
+          "org.opencontainers.image.created": "2026-11-15T15:14:49Z"
+        },
+        "artifactType": "application/vnd.dev.sigstore.bundle.v0.3+json"
+      }
+    ]
+  },
+  "source": "fallback-tag",
+  "tags": [
+    "index",
+    "revocations",
+    "sha256-13cddf2bc5e6f5731345baf6f82f26152945356fab6e4a1625a02c203edb7cb9",
+    "sha256-ad586f1f9d927d5b7f530824907f021d0a6f8211eaba9d626088896cc877fff0"
+  ]
+}

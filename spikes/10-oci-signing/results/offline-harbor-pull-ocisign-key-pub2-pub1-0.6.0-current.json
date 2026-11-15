@@ -1,0 +1,46 @@
+{
+  "ref": "172.17.0.1:21080/repl/widgets:0.6.0",
+  "digest": "sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e",
+  "mediaType": "application/vnd.oci.image.index.v1+json",
+  "artifactType": "application/vnd.matrspace.extension.v1",
+  "referrers": {
+    "apiStatus": 200,
+    "fallbackTag": "sha256-dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e",
+    "fallbackFound": false
+  },
+  "signatureSource": "none",
+  "bundles": null,
+  "children": [
+    {
+      "part": "metadata",
+      "digest": "sha256:48e99aa48a074ef00387e4158189c6f84828d38adfb8dd03545269da5e403cc2",
+      "ok": true
+    },
+    {
+      "part": "hub-chart",
+      "digest": "sha256:99415a9ec8669dfb50756a4623a8f28b71165f3a18ac03cde7d419c19153bb17",
+      "ok": true
+    },
+    {
+      "part": "agent-chart",
+      "digest": "sha256:f37cf0083f3c4ce100ba44a148c5e71221bf82da5725f1df307667cb33b2d2f3",
+      "ok": true
+    },
+    {
+      "part": "ui",
+      "digest": "sha256:de8f391b37aafd325055c8ead05c99e7bc5b8db1778202e231ecf721eff6f3ac",
+      "ok": true
+    },
+    {
+      "part": "resources",
+      "digest": "sha256:44d92c0183e1aa6d8280213aaac0a2c44da69e50a4f8cc21627d98f2cf667a2f",
+      "ok": true
+    }
+  ],
+  "verified": false,
+  "childrenOK": true,
+  "failReason": "SignatureUnavailable",
+  "timeMode": "current",
+  "trustKind": "publicKey",
+  "elapsedMs": 4062
+}

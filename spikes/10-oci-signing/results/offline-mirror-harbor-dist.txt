@@ -1,0 +1,28 @@
+ocisign trust=key-pub1 ref=0.6.0 time=current expect=pass rc=0
+ocisign trust=key-pub1 ref=0.6.1 time=current expect=pass rc=0
+ocisign trust=key-pub2-pub1 ref=0.6.0 time=current expect=pass rc=0
+ocisign trust=key-pub2 ref=0.6.0 time=current expect=fail rc=0
+ocisign trust=key-pub1-expired ref=0.6.0 time=current expect=fail rc=0
+ocisign trust=key-pub1-expired ref=0.6.0 time=none expect=pass rc=0
+ocisign trust=key-pub1-window ref=0.6.0 time=current expect=pass rc=0
+ocisign trust=ca ref=0.6.1 time=current expect=pass rc=0
+ocisign trust=ca ref=0.6.0 time=current expect=fail rc=0
+ocisign trust=ca-wrongid ref=0.6.1 time=current expect=fail rc=0
+ocisign catalog=index expect=pass rc=0
+ocisign catalog=revocations expect=pass rc=0
+ocisign-sg130 trust=key-pub1 ref=0.6.0 time=current expect=pass rc=0
+ocisign-sg130 trust=key-pub1 ref=0.6.1 time=current expect=pass rc=0
+ocisign-sg130 trust=key-pub2-pub1 ref=0.6.0 time=current expect=pass rc=0
+ocisign-sg130 trust=key-pub2 ref=0.6.0 time=current expect=fail rc=0
+ocisign-sg130 trust=key-pub1-expired ref=0.6.0 time=current expect=fail rc=0
+ocisign-sg130 trust=key-pub1-expired ref=0.6.0 time=none expect=pass rc=0
+ocisign-sg130 trust=key-pub1-window ref=0.6.0 time=current expect=pass rc=0
+ocisign-sg130 trust=ca ref=0.6.1 time=current expect=pass rc=0
+ocisign-sg130 trust=ca ref=0.6.0 time=current expect=fail rc=0
+ocisign-sg130 trust=ca-wrongid ref=0.6.1 time=current expect=fail rc=0
+ocisign-sg130 catalog=index expect=pass rc=0
+ocisign-sg130 catalog=revocations expect=pass rc=0
+wget: bad address 'tuf-repo-cdn.sigstore.dev'
+egress-tuf rc=1
+wget: bad address 'ghcr.io'
+egress-ghcr rc=1

@@ -1,0 +1,40 @@
+{
+  "ref": "127.0.0.1:21004/direct/catalog:index",
+  "digest": "sha256:ce1eeafe9066bedd480eae20497907f20edb10ef01b9e3c33d7cdff635e718d4",
+  "mediaType": "application/vnd.oci.image.manifest.v1+json",
+  "artifactType": "application/vnd.matrspace.catalog.v1",
+  "referrers": {
+    "apiStatus": 404,
+    "fallbackTag": "sha256-ce1eeafe9066bedd480eae20497907f20edb10ef01b9e3c33d7cdff635e718d4",
+    "fallbackFound": true,
+    "fallbackReferrers": [
+      {
+        "mediaType": "application/vnd.oci.image.manifest.v1+json",
+        "digest": "sha256:f2556aca43032ab73bac7f7bf2270d92957ed585a4ee4ed1ca517e7a982ab076",
+        "size": 1014,
+        "annotations": {
+          "dev.sigstore.bundle.content": "dsse-envelope",
+          "dev.sigstore.bundle.predicateType": "https://sigstore.dev/cosign/sign/v1",
+          "org.opencontainers.image.created": "2026-11-15T15:15:02Z"
+        },
+        "artifactType": "application/vnd.dev.sigstore.bundle.v0.3+json"
+      }
+    ]
+  },
+  "signatureSource": "fallback-tag",
+  "bundles": [
+    {
+      "referrer": "sha256:f2556aca43032ab73bac7f7bf2270d92957ed585a4ee4ed1ca517e7a982ab076",
+      "kind": "key",
+      "ok": true,
+      "content": "dsse",
+      "predicate": "https://sigstore.dev/cosign/sign/v1",
+      "verificationMaterial": "publicKey"
+    }
+  ],
+  "verified": true,
+  "childrenOK": true,
+  "timeMode": "current",
+  "trustKind": "publicKey",
+  "elapsedMs": 200
+}

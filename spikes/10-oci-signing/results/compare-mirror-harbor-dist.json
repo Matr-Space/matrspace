@@ -1,0 +1,85 @@
+{
+  "allOK": true,
+  "ext/catalog=fromharbor/catalog": [
+    {
+      "tag": "index",
+      "srcDigest": "sha256:4aa96db645995e19cc01af44acfab507397f64dc9f6fc503b73d944ceb4b1106",
+      "dstDigest": "sha256:4aa96db645995e19cc01af44acfab507397f64dc9f6fc503b73d944ceb4b1106",
+      "digestEqual": true,
+      "dstArtifactType": "application/vnd.matrspace.catalog.v1",
+      "childrenTotal": 3,
+      "childrenFetched": 3,
+      "srcReferrers": [
+        "sha256:ed0b47f3c140b20727610ee4bae46b3b36253b77d022d943828ea3988a91990d"
+      ],
+      "dstReferrers": [
+        "sha256:ed0b47f3c140b20727610ee4bae46b3b36253b77d022d943828ea3988a91990d"
+      ],
+      "dstReferrerSource": "fallback-tag",
+      "dstReferrersAPIStatus": 404,
+      "dstFallbackTag": true,
+      "ok": true
+    },
+    {
+      "tag": "revocations",
+      "srcDigest": "sha256:5784343ecb13f046c90ea0c029286a25b5b7f055c44c0ec08c75a15d343c71cf",
+      "dstDigest": "sha256:5784343ecb13f046c90ea0c029286a25b5b7f055c44c0ec08c75a15d343c71cf",
+      "digestEqual": true,
+      "dstArtifactType": "application/vnd.matrspace.catalog.revocations.v1",
+      "childrenTotal": 3,
+      "childrenFetched": 3,
+      "srcReferrers": [
+        "sha256:95b1c006ca14eee3224ce77729e65efd6e74cc64a1b0c084501d8f13ff64f04f"
+      ],
+      "dstReferrers": [
+        "sha256:95b1c006ca14eee3224ce77729e65efd6e74cc64a1b0c084501d8f13ff64f04f"
+      ],
+      "dstReferrerSource": "fallback-tag",
+      "dstReferrersAPIStatus": 404,
+      "dstFallbackTag": true,
+      "ok": true
+    }
+  ],
+  "ext/widgets=fromharbor/widgets": [
+    {
+      "tag": "0.6.0",
+      "srcDigest": "sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e",
+      "dstDigest": "sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e",
+      "digestEqual": true,
+      "dstArtifactType": "application/vnd.matrspace.extension.v1",
+      "childrenTotal": 16,
+      "childrenFetched": 16,
+      "srcReferrers": [
+        "sha256:05d672361c38557446e4f6c63b8af876143b6831a7e316300e2b748c8eb2a524"
+      ],
+      "dstReferrers": [
+        "sha256:05d672361c38557446e4f6c63b8af876143b6831a7e316300e2b748c8eb2a524"
+      ],
+      "dstReferrerSource": "fallback-tag",
+      "dstReferrersAPIStatus": 404,
+      "dstFallbackTag": true,
+      "ok": true
+    },
+    {
+      "tag": "0.6.1",
+      "srcDigest": "sha256:3381f4f231a729958f313a59bdda0e0f6c5fa9011b8b4c391f5437b6b5691632",
+      "dstDigest": "sha256:3381f4f231a729958f313a59bdda0e0f6c5fa9011b8b4c391f5437b6b5691632",
+      "digestEqual": true,
+      "dstArtifactType": "application/vnd.matrspace.extension.v1",
+      "childrenTotal": 16,
+      "childrenFetched": 16,
+      "srcReferrers": [
+        "sha256:43c97f1e3090edda3d89fc02d207f1e75e104706aac9bd9df1e0b2e7a94af3bc",
+        "sha256:7ab3c2c851adace6bf8723913cb9addb1580017115f6994f15eb8dba464e2ebe"
+      ],
+      "dstReferrers": [
+        "sha256:43c97f1e3090edda3d89fc02d207f1e75e104706aac9bd9df1e0b2e7a94af3bc",
+        "sha256:7ab3c2c851adace6bf8723913cb9addb1580017115f6994f15eb8dba464e2ebe"
+      ],
+      "dstReferrerSource": "fallback-tag",
+      "dstReferrersAPIStatus": 404,
+      "dstFallbackTag": true,
+      "ok": true
+    }
+  ]
+}

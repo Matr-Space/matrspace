@@ -16,7 +16,7 @@
 | `internal/oci/sign.go` | 不经 cosign 命令行的签名（与 cosign v3.1.4 相同的 bundle 与 referrer 形状），备用 |
 | `internal/oci/pki.go` | 测试用私有 CA：根、中间、八类叶证书（代码签名、只有 serverAuth、没有 EKU、anyExtendedKeyUsage、别的 SAN、已过期、只有 DNS SAN、不受信的根） |
 | `lab/` | 在验证服务器上跑的脚本：`pull.sh`（按上游 digest 拉镜像）、`up-registries.sh`、`harbor.sh`、`up-sync.sh`、`matrix.sh`（全部阶段）、`summarize.py`（汇总成表）、`cfg/`（zot 与 distribution 的配置） |
-| `results/` | 一次完整运行的原始输出（已去掉主机信息），报告里的数字出自这里 |
+| `results/` | 一次完整运行的原始输出（主机路径已换成 `$WORK`），报告里的数字出自这里；`summary.md` 是 `summarize.py` 的输出，`run.log` 是各阶段的摘要行 |
 
 ## 两个 go.mod
 
@@ -34,7 +34,7 @@ GOTOOLCHAIN=local    go build -modfile go.sg130.mod -o $WORK/bin/ocisign-sg130 .
 # cosign v3.1.4 与 helm v4.3.2 用 go install 从源码构建到 $WORK/bin、$WORK/helm432
 lab/pull.sh
 lab/up-registries.sh && lab/harbor.sh up
-lab/matrix.sh setup publish direct offsign mirror sync harbor eku zottrust helm offline
+lab/matrix.sh setup publish direct offsign mirror sync harbor eku attest zottrust zottrust2 helm offline
 python3 -I lab/summarize.py $WORK/out/matrix
 ```
 

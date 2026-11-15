@@ -1,7 +1,7 @@
 #!/bin/bash
 # 验证 10 的矩阵（RFC 0003 §17）：仓库 × 镜像方式，每格六项，另测代码签名用途与证书身份。
 # 在验证服务器上运行；仓库由 up-registries.sh、harbor.sh、up-sync.sh 起好。
-# 用法：WORK=~/validations/v10 matrix.sh <阶段>...   阶段：setup publish direct mirror sync harbor offline eku zottrust helm
+# 用法：WORK=~/validations/v10 matrix.sh <阶段>...   阶段：setup publish direct offsign mirror sync harbor eku attest zottrust zottrust2 helm offline
 # 每个阶段的原始输出写到 $OUT 下的 JSON / 日志，summarize.py 汇总成表。
 set -uo pipefail
 WORK=${WORK:-$HOME/validations/v10}
@@ -288,6 +288,20 @@ offsign() {
   echo "verify offline-signed rc=$?" | tee -a "$OUT/offsign.log" "$OUT/run.log"
 }
 
+# 同一把钥匙签的 in-toto 声明（cosign attest）也以 index 为 subject：验签路径不能把它当作签名
+attest() {
+  log attest
+  local reg=${REG[zot]} dg
+  $OCISIGN build -reg "$reg" -prefix attest -name widgets -versions 0.6.1 > /dev/null
+  dg=$(dgof "$reg" attest/widgets 0.6.1)
+  echo '{"note":"spike predicate"}' > "$OUT/attest-predicate.json"
+  $COSIGN attest -y --key "$WORK/keys/pub1.key" --type https://example.com/spike-sbom/v1 --predicate "$OUT/attest-predicate.json" \
+    --signing-config "$WORK/keys/signing-config-offline.json" --allow-http-registry --allow-insecure-registry "$reg/attest/widgets@$dg" > "$OUT/attest.log" 2>&1
+  echo "cosign attest rc=$?" | tee -a "$OUT/run.log"
+  $OCISIGN verify -reg "$reg" -repo attest/widgets -ref 0.6.1 -trust trust/key-pub1.yaml -expect fail > "$OUT/attest-verify.json"
+  echo "verify attestation-only (expect fail) rc=$?" | tee -a "$OUT/run.log"
+}
+
 # ⑥：zot 内置的签名校验（imagetrust 扩展）
 zq() { curl -s -G --data-urlencode "query=$2" "http://$1/v2/_zot/ext/search"; }
 zottrust() {
@@ -314,6 +328,27 @@ zottrust() {
     done
     echo "ImageList $(zq $reg '{ImageList(repo:"ext/widgets"){Results{Tag Digest MediaType IsSigned SignatureInfo{Tool IsTrusted Author}}}}')" >> "$f"
   done
+  cat "$f" | tee -a "$OUT/run.log"
+}
+
+# ⑥ 续：公钥上传之后再推送的签名怎样判定；重启 zot 之后旧签名是否重新判定（zottrust 之后跑）
+zottrust2() {
+  log "zot trust (after upload)"
+  local reg=${REG[zot]} f="$OUT/zottrust2.txt" q
+  : > "$f"
+  q() { zq "$reg" "{Image(image:\"$1\"){IsSigned SignatureInfo{Tool IsTrusted}}}"; }
+  for spec in "zt-key pub1 -" "zt-ca leaf-codesign codesign" "zt-ca-other leaf-other other"; do
+    set -- $spec
+    $OCISIGN build -reg "$reg" -prefix "$1" -name widgets -versions 0.6.1 > /dev/null
+    if [ "$3" = - ]; then csign "$reg" "$1/widgets" 0.6.1 "$2" ""; else csign "$reg" "$1/widgets" 0.6.1 "$2" "$3"; fi
+  done
+  sleep 5
+  for r in zt-key zt-ca zt-ca-other; do echo "signed after upload: $r/widgets:0.6.1 $(q $r/widgets:0.6.1)" >> "$f"; done
+  echo "before restart: ext/widgets:0.6.0 $(q ext/widgets:0.6.0)" >> "$f"
+  docker restart v10-zot > /dev/null
+  for i in $(seq 1 30); do curl -sf -o /dev/null "http://$reg/v2/" && break; sleep 1; done
+  sleep 20
+  for img in ext/widgets:0.6.0 ext/widgets:0.6.1 zt-ca-other/widgets:0.6.1; do echo "after restart: $img $(q $img)" >> "$f"; done
   cat "$f" | tee -a "$OUT/run.log"
 }
 
@@ -351,7 +386,7 @@ helm() {
 for phase in "$@"; do
   case $phase in
     setup) setup;; publish) publish;; direct) direct;; mirror) mirror;; sync) sync;;
-    harbor) harbor_repl;; offline) offline;; eku) eku;; offsign) offsign;; zottrust) zottrust;; helm) helm;;
+    harbor) harbor_repl;; offline) offline;; eku) eku;; offsign) offsign;; attest) attest;; zottrust) zottrust;; zottrust2) zottrust2;; helm) helm;;
     *) echo "unknown phase $phase"; exit 2;;
   esac
 done

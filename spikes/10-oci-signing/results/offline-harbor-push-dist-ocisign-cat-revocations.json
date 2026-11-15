@@ -1,0 +1,19 @@
+{
+  "ref": "v10-dist:5000/fromharborrepl/catalog:revocations",
+  "digest": "sha256:5784343ecb13f046c90ea0c029286a25b5b7f055c44c0ec08c75a15d343c71cf",
+  "mediaType": "application/vnd.oci.image.manifest.v1+json",
+  "artifactType": "application/vnd.matrspace.catalog.revocations.v1",
+  "referrers": {
+    "apiStatus": 404,
+    "fallbackTag": "sha256-5784343ecb13f046c90ea0c029286a25b5b7f055c44c0ec08c75a15d343c71cf",
+    "fallbackFound": false
+  },
+  "signatureSource": "none",
+  "bundles": null,
+  "verified": false,
+  "childrenOK": true,
+  "failReason": "SignatureUnavailable",
+  "timeMode": "current",
+  "trustKind": "publicKey",
+  "elapsedMs": 66
+}

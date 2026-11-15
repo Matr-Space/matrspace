@@ -1,0 +1,26 @@
+{
+  "direct/catalog:index": {
+    "mediaType": "application/vnd.oci.image.manifest.v1+json",
+    "digest": "sha256:ad586f1f9d927d5b7f530824907f021d0a6f8211eaba9d626088896cc877fff0",
+    "size": 444,
+    "artifactType": "application/vnd.matrspace.catalog.v1"
+  },
+  "direct/catalog:revocations": {
+    "mediaType": "application/vnd.oci.image.manifest.v1+json",
+    "digest": "sha256:13cddf2bc5e6f5731345baf6f82f26152945356fab6e4a1625a02c203edb7cb9",
+    "size": 468,
+    "artifactType": "application/vnd.matrspace.catalog.revocations.v1"
+  },
+  "direct/widgets:0.6.0": {
+    "mediaType": "application/vnd.oci.image.index.v1+json",
+    "digest": "sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e",
+    "size": 1602,
+    "artifactType": "application/vnd.matrspace.extension.v1"
+  },
+  "direct/widgets:0.6.1": {
+    "mediaType": "application/vnd.oci.image.index.v1+json",
+    "digest": "sha256:3381f4f231a729958f313a59bdda0e0f6c5fa9011b8b4c391f5437b6b5691632",
+    "size": 1602,
+    "artifactType": "application/vnd.matrspace.extension.v1"
+  }
+}

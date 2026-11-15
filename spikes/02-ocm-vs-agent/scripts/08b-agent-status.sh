@@ -15,12 +15,17 @@ for d in klusterlet-registration-agent klusterlet-work-agent klusterlet-agent; d
   echo "-- ${d} 最近 10 分钟的日志（去重）"
   kc "${CLUSTER}" -n "${NS}" logs "deploy/${d}" --since=10m 2>&1 \
     | grep -oE 'is forbidden: User [^ ]* cannot [a-z]* resource [^ ]*|code = [A-Za-z]+ desc = [^"]*|grpc is connected[^\n]*' \
-    | sort | uniq -c
+    | sort | uniq -c || echo "      （没有报错行）"   # 没有匹配行时 grep 返回 1，不能让 pipefail 中断调用方
 done
 echo "-- 网关替身访问日志"
-if [[ "$(cat "${STATE_DIR}/gw-mode")" == l7 ]]; then
-  docker logs "${GW_NAME}" 2>/dev/null | grep -oE 'HTTP/[0-9.]+" [0-9]{3}' | sort | uniq -c
-  docker logs "${GW_NAME}" 2>/dev/null | grep -oE 'client_cert="CN=[^,]*' | sort | uniq -c
-else
-  docker logs "${GW_NAME}" 2>/dev/null | grep -oE 'sni="[^"]*" -> [0-9.:]+' | sort | uniq -c
-fi
+case "$(cat "${STATE_DIR}/gw-mode")" in
+  l7)
+    docker logs "${GW_NAME}" 2>/dev/null | grep -oE 'HTTP/[0-9.]+" [0-9]{3}' | sort | uniq -c
+    docker logs "${GW_NAME}" 2>/dev/null | grep -oE 'client_cert="CN=[^,]*' | sort | uniq -c ;;
+  l7fp|l7gw)   # 状态码 × 证书校验结果 × 转交的用户
+    docker logs "${GW_NAME}" 2>/dev/null \
+      | sed -nE 's/.*HTTP\/[0-9.]+" ([0-9]{3}) .* verify=([^ ]*) fp_user="([^"]*)".*/\1 verify=\2 fp_user="\3"/p' \
+      | sed -E 's/(fp_user="[^"]*:)[a-z0-9]{5}"/\1<随机>"/' | sort | uniq -c ;;
+  *)
+    docker logs "${GW_NAME}" 2>/dev/null | grep -oE 'sni="[^"]*" -> [0-9.:]+' | sort | uniq -c ;;
+esac

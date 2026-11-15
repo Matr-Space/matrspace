@@ -22,4 +22,18 @@ fi
 
 kc "${HUB}" config view --raw -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' \
   | base64 -d > hub-ca.crt
+
+# 以下供 l7fp / l7gw 形态（复核意见 r02-01 之后补做）。
+# 1. hub 的 front-proxy 客户端证书（kubeadm 生成，CN=front-proxy-client，在 --requestheader-allowed-names 里）。
+docker exec "${HUB}-control-plane" cat /etc/kubernetes/pki/front-proxy-client.crt > fp-client.crt
+docker exec "${HUB}-control-plane" cat /etc/kubernetes/pki/front-proxy-client.key > fp-client.key
+chmod 644 fp-client.key   # 测试用：nginx-unprivileged 以 uid 101 读
+# 2. 另配的 kube-apiserver-client 签发 CA：hub kube-apiserver 的 --client-ca-file 里没有它（17-hub-signer.sh 用）。
+if [[ ! -f apiclient-ca.crt ]]; then
+  openssl req -x509 -newkey rsa:2048 -nodes -days 30 \
+    -keyout apiclient-ca.key -out apiclient-ca.crt -subj "/CN=v02-apiclient-ca" \
+    -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign,digitalSignature" 2>/dev/null
+fi
+# 3. l7gw 形态下网关替身自己发的引导令牌（只有网关替身认）。
+[[ -s "${GW_TOKEN_FILE}" ]] || { openssl rand -hex 24 > "${GW_TOKEN_FILE}"; chmod 600 "${GW_TOKEN_FILE}"; }
 log "PKI 就绪：$(ls "${PKI_DIR}" | tr '\n' ' ')"

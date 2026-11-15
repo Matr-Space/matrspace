@@ -28,12 +28,16 @@ clusteradm get token --kubeconfig "${KUBE_DIR}/${HUB}.kubeconfig" 2>/dev/null \
   | sed -n 's/.*--hub-token \([^ ]*\).*/\1/p' | head -1 > "${STATE_DIR}/hub-token"
 
 case "${MODE}" in
-  l7) CA="${PKI_DIR}/gw-ca.crt"; GRPC_CA="${PKI_DIR}/gw-ca.crt" ;;
+  l7|l7fp|l7gw) CA="${PKI_DIR}/gw-ca.crt"; GRPC_CA="${PKI_DIR}/gw-ca.crt" ;;
   l4) CA="${PKI_DIR}/hub-ca.crt"; GRPC_CA="${PKI_DIR}/grpc-ca.crt" ;;
 esac
 
+# l7gw：成员拿到的引导令牌是网关替身自己发的，hub 不认（网关替身把它换成引导身份转交）。
+TOKEN_FILE="${STATE_DIR}/hub-token"
+[[ "${MODE}" == l7gw ]] && TOKEN_FILE="${GW_TOKEN_FILE}"
+
 args=(join --kubeconfig "${KUBE_DIR}/${CLUSTER}.kubeconfig"
-  --hub-token "$(cat "${STATE_DIR}/hub-token")"
+  --hub-token "$(cat "${TOKEN_FILE}")"
   --hub-apiserver "https://${GW_MEM_IP}:443" --ca-file "${CA}"
   --cluster-name "${CLUSTER}" --bundle-version "${OCM_VERSION#v}" --wait=false)
 if [[ "${AUTH}" == grpc ]]; then

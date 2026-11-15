@@ -1,0 +1,78 @@
+# 网关替身，L7 + front-proxy 转交形态（复核意见 r02-01 之后补做）。
+# 与 nginx-l7.conf.tmpl 一样在 443 上终结 TLS；不同的是网关替身自己认证成员，
+# 再用 hub 的 front-proxy 客户端证书连 hub kube-apiserver，把认证出的身份放进
+# X-Remote-User / X-Remote-Group（kube-apiserver 原生的 requestheader 认证，hub 不改参数）。
+#
+# 两种用法（由 03-gw.sh 填占位符）：
+#   l7fp：按 hub kube CA 校验客户端证书；引导令牌（hub 上的 ServiceAccount 令牌）照常放行给 hub 认证。
+#   l7gw：按另配的 kube-apiserver-client 签发 CA 校验客户端证书（17-hub-signer.sh）；
+#         引导阶段只认网关自己发的令牌，换成引导身份转交；Authorization 头一律不转发。
+# 成员自带的 X-Remote-User / X-Remote-Group 被 proxy_set_header 覆盖；X-Remote-Extra-* 没有处理
+# （nginx 不能按前缀删头），18-gw-header-probe.sh 专门测这一点。
+worker_processes 2;
+pid /tmp/nginx.pid;
+error_log /dev/stderr notice;
+
+events { worker_connections 4096; }
+
+http {
+  log_format gw '$time_iso8601 $remote_addr "$request" $status $body_bytes_sent '
+                'rt=$request_time client_cert="$ssl_client_s_dn" verify=$ssl_client_verify '
+                'fp_user="$fp_user" fp_g1="$fp_g1" fp_g2="$fp_g2" up=$upstream_addr';
+  access_log /dev/stdout gw;
+
+  map_hash_bucket_size 128;   # 令牌那几条 map 的键超过默认的 64 字节；必须写在第一个 map 之前
+  map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+
+  # 证书认证：只有校验通过（SUCCESS）才取 CN 与两个 O。
+  map "$ssl_client_verify|$ssl_client_s_dn" $cert_user { "~^SUCCESS\|CN=(?<c>[^,]+)" $c; default ""; }
+  map "$ssl_client_verify|$ssl_client_s_dn" $cert_g1 { "~^SUCCESS\|[^,]*,O=(?<a>[^,+]+)" $a; default ""; }
+  map "$ssl_client_verify|$ssl_client_s_dn" $cert_g2 { "~^SUCCESS\|.*\+O=(?<b>[^,+]+)" $b; default ""; }
+
+  # 令牌认证（只在 l7gw 下有条目）：网关自己发的引导令牌换成 OCM 的引导身份。
+  map $http_authorization $tok_user { @TOKEN_USER_MAP@ default ""; }
+  map $http_authorization $tok_g1 { @TOKEN_G1_MAP@ default ""; }
+  map $http_authorization $tok_g2 { @TOKEN_G2_MAP@ default ""; }
+
+  map "$cert_user|$tok_user" $fp_user { "~^(?<u>[^|]+)\|" $u; "~^\|(?<t>.+)$" $t; default ""; }
+  map "$cert_user|$tok_user" $fp_g1 { "~^[^|]+\|" $cert_g1; "~^\|.+$" $tok_g1; default ""; }
+  map "$cert_user|$tok_user" $fp_g2 { "~^[^|]+\|" $cert_g2; "~^\|.+$" $tok_g2; default ""; }
+
+  upstream hub_kube { server @HUB_IP@:6443; }
+  upstream hub_grpc { server @HUB_IP@:@GRPC_NODEPORT@; }
+
+  server {
+    listen 443 ssl;
+    http2 on;
+    ssl_certificate     /etc/gw/gw.crt;
+    ssl_certificate_key /etc/gw/gw.key;
+    ssl_client_certificate /etc/gw/@CLIENT_CA@;
+    ssl_verify_client   optional;
+    ssl_verify_depth    2;
+    client_max_body_size 16m;
+
+@GRPC_LOCATION@
+
+    location / {
+      proxy_pass https://hub_kube;
+      proxy_ssl_trusted_certificate /etc/gw/hub-ca.crt;
+      proxy_ssl_verify on;
+      proxy_ssl_name kubernetes;
+      proxy_ssl_server_name on;
+      # front-proxy 客户端证书（kubeadm 生成的 front-proxy-client，在 hub 的 --requestheader-allowed-names 里）。
+      proxy_ssl_certificate     /etc/gw/fp-client.crt;
+      proxy_ssl_certificate_key /etc/gw/fp-client.key;
+      proxy_set_header X-Remote-User  $fp_user;
+      proxy_set_header X-Remote-Group $fp_g1;
+      proxy_set_header X-Remote-Group $fp_g2;
+@AUTH_HEADER@
+      proxy_http_version 1.1;
+      proxy_set_header Upgrade $http_upgrade;
+      proxy_set_header Connection $connection_upgrade;
+      proxy_buffering off;
+      proxy_request_buffering off;
+      proxy_read_timeout 3600s;
+      proxy_send_timeout 3600s;
+    }
+  }
+}

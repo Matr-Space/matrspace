@@ -42,6 +42,9 @@ CLUSTER_PROXY_VERSION=v0.13.0
 # 网关替身：现成的 nginx（官方 unprivileged 镜像，直接从 quay.io 按 digest 拉取）。
 GW_IMAGE="quay.io/nginx/nginx-unprivileged:1.30.6-alpine@sha256:6b0610b60dff09248d642643a29393543a92eb355b00bbd1d12c7af562ef94c4"
 
+# l7gw 形态下网关替身自己发给成员的引导令牌（只有网关替身认，hub 不认；02-gw-certs.sh 生成）。
+GW_TOKEN_FILE="${STATE_DIR}/gw-token"
+
 kc() { local c="$1"; shift; kubectl --kubeconfig "${KUBE_DIR}/${c}.kubeconfig" "$@"; }
 log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*"; }
 node_ip() { docker inspect -f "{{(index .NetworkSettings.Networks \"$2\").IPAddress}}" "$1-control-plane"; }

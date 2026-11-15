@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
 # 验证 2 的完整流程（在验证服务器上、本目录同步到 ~/validations/v02/spike 后执行）。
 # 各步骤也可以单独跑；结果写进 ~/validations/v02/logs/。报告引用的日志编号与这里的步骤一一对应。
+#
+# 这是事后整理的顺序，与首轮实际运行有三处差别（复核意见 r02-03）：
+#   1. 实际运行中有几步是分开手工执行、出错后重跑的。20a-rejoin-grpc-l4.log、23a-rejoin-singleton.log
+#      是重跑时 09-unjoin.sh 与 06-join.sh 的输出；19-tenant-scale.keep.log 是 19 的一份副本，内容相同。
+#   2. 首轮跑第 7 点（15-tenant-scale.sh）时还没有预先给 work agent 授 ResourceQuota 的写权限，
+#      是运行到 T+644 秒时手工补的；现在的脚本开头已经预先授权，照本文件跑复现不出报告里那约 11 分钟的耽误。
+#   3. 首轮第 7 点紧接在第 4 点第 2 轮之后、与它的观察窗口重叠（本文件里两步也是连着的）。
+# 复核意见 r02-01 之后的补做（l7fp、l7gw 两种网关形态）在另一套集群上跑，见 30-review-round.sh。
 source "$(dirname "$0")/env.sh"
 S="$(dirname "$0")"
 L="${LOG_DIR}"

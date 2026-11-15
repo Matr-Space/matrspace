@@ -78,12 +78,8 @@ func TestIdentity(t *testing.T) {
 		t.Fatalf("rejectedAuth delta = %d, want 2", got)
 	}
 
-	// 5. 公共端口上带 peer 认证头（即使令牌正确）也不会成为 peer：头被删掉，会话键仍取自证书。
-	//    这里给服务端登记一个 peer，令牌已知，然后由 cl-0002 的 agent 带着这对头从公共端口连入。
-	f.srv.rd.PeerID = "gw-test"
-	f.srv.rd.PeerToken = "known-token"
-	f.srv.AddPeer("ws://127.0.0.1:1/unused", "gw-other", "known-token")
-	defer f.srv.RemovePeer("gw-other")
+	// 5. 公共端口上没有 peer 认证：带着 remotedialer 的 peer 认证头连入的 agent 仍按证书登记为普通会话，
+	//    不会成为 peer；公共端口上也没有 peer 链路的路径。
 	cert2, err := pki.AgentPair(f.dir, pki.ClusterID(2))
 	if err != nil {
 		t.Fatal(err)
@@ -96,11 +92,12 @@ func TestIdentity(t *testing.T) {
 	}
 	defer ws.Close()
 	waitFor(t, "cl-0002 session", func() bool { return f.srv.Connected(tunnel.ClusterID(pki.ClusterID(2))) })
-	if f.srv.Stats.RejectedPeerHd.Load() != 1 {
-		t.Fatalf("peer headers not stripped")
+	if f.srv.Connected("gw-other") || len(f.srv.PeerStatus()) != 0 {
+		t.Fatal("public port registered a peer")
 	}
-	if f.srv.Connected("gw-other") {
-		t.Fatal("public port registered a peer session")
+	peerURL := strings.Replace(f.url, "/agent/v1/tunnel", PeerLinkPath, 1)
+	if _, resp, err := d.Dial(peerURL, nil); err == nil || resp == nil || resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("peer link on public port: err=%v resp=%v, want 404", err, resp)
 	}
 
 	// 6. 拨号只按 ID：cl-0003 没有会话时返回 ErrNoSession，不落到别的会话上。

@@ -11,14 +11,13 @@ mkdir -p "$RUN"
 . "$(dirname "$0")/common.sh"
 trap 'stop_all' EXIT
 N=500
-TOKEN=$(head -c 18 /dev/urandom | base64 | tr -d '/+=')
 supervise lb "$BIN/v03-lb" -listen 127.0.0.1:20300 -backends 127.0.0.1:20301,127.0.0.1:20302 -admin 127.0.0.1:20397
 gw() {
   local r=$1 peers=() admins=()
   for o in 1 2 3; do [[ $o == "$r" ]] || { peers+=("gw-$o=127.0.0.1:2031$o"); admins+=("127.0.0.1:2033$o"); }; done
   supervise gw-$r "$BIN/v03-gateway" -impl a -id gw-$r -pki "$PKI" -listen 127.0.0.1:2030$r -frontend 127.0.0.1:2032$r \
-    -admin 127.0.0.1:2033$r -peer-listen 127.0.0.1:2031$r -peer-egress 127.0.0.1:2031$((r + 3)) \
-    -peers "$(IFS=,; echo "${peers[*]}")" -peer-token "$TOKEN" -rebalance -peer-admins "$(IFS=,; echo "${admins[*]}")"
+    -admin 127.0.0.1:2033$r -peer-listen 127.0.0.1:2031$r \
+    -peers "$(IFS=,; echo "${peers[*]}")" -rebalance -peer-admins "$(IFS=,; echo "${admins[*]}")"
 }
 gw 1; gw 2
 sleep 3

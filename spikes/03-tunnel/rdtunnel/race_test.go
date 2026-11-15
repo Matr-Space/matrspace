@@ -6,6 +6,7 @@ package rdtunnel
 //   - TestConnectorCancelNoRace：上游 issue #269（Session.pingCancel）在包装层的规避的回归用例。
 //     上游的复现做法是连接建立后很快取消传给 ConnectToProxy 的上下文；Connector 用同样的时序取消，
 //     必须没有竞争报告。
+//   - ping、pong 处理函数的写超时竞争（第三处）的回归用例在 pingpong_test.go。
 //   - TestStressConcurrentDisconnect：多个会话、复用与独占两种连接、并发请求，同时从 agent 一侧与
 //     网关一侧随机断开会话、取消并重启 agent；核对不串集群。
 
@@ -59,10 +60,15 @@ func newFixture(t *testing.T, n int) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := NewServer("gw-test", "", agentCAs)
+	gwCAs, err := pki.Pool(dir, "gateway-ca")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewServer("gw-test", agentCAs, gwCert, gwCAs)
 	mux := http.NewServeMux()
 	mux.Handle("/agent/v1/tunnel", s.AgentHandler())
 	ts := httptest.NewUnstartedServer(mux)
+	ts.Listener = WrapListener(ts.Listener)
 	ts.TLS = &tls.Config{Certificates: []tls.Certificate{entry}, ClientAuth: tls.RequestClientCert}
 	ts.Config.ConnContext = func(ctx context.Context, c net.Conn) context.Context { return WithConn(ctx, c) }
 	ts.StartTLS()

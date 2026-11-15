@@ -20,9 +20,11 @@ import (
 
 // Connector 是 agent 一侧（实现 tunnel.Connector）。
 //
-// 包装层对上游 issue #269（Session.pingCancel 在 startPings 与 Close 之间的数据竞争）的规避：
-// 传给 ConnectToProxyWithDialer 的上下文在连接期间从不取消。要断开时关闭底层 TCP 连接，
-// 让 Serve 先返回、经结果通道排序，再执行延迟的 Close。见 race_test.go 的回归用例。
+// 第二版不用 ConnectToProxyWithDialer：自己拨 WebSocket（底层连接带写超时，见 wsconn.go），用
+// NewClientSessionWithDialer 包成会话，换掉 ping、pong 处理函数，再在同一个协程里依次 Serve、Close。
+// 上游 #269（Session.pingCancel 在 startPings 与 Close 之间的竞争）只在 ConnectToProxy* 经
+// ctx.Done() 返回、Serve 协程还在运行时出现；这里 Close 总在 Serve 返回之后，窗口不存在。
+// 要断开时关闭底层 TCP 连接，让 Serve 返回。回归用例见 race_test.go。
 type Connector struct {
 	ID        string
 	URL       string      // wss://<入口>/agent/v1/tunnel
@@ -36,6 +38,9 @@ type Connector struct {
 	Failures    atomic.Int64
 	connected   atomic.Bool
 	connectedAt atomic.Int64
+
+	// testLocalDial 只用于测试：替换放行伪地址之后的本地拨号。
+	testLocalDial func(ctx context.Context, network, address string) (net.Conn, error)
 
 	mu  sync.Mutex
 	cur net.Conn
@@ -94,6 +99,9 @@ func (c *Connector) Serve(ctx context.Context, h http.Handler) error {
 		default:
 			return nil, fmt.Errorf("refused %s %s", network, address)
 		}
+		if c.testLocalDial != nil {
+			return c.testLocalDial(dctx, network, address)
+		}
 		a, b := net.Pipe()
 		if err := target.Push(dctx, b); err != nil {
 			_ = a.Close()
@@ -106,16 +114,9 @@ func (c *Connector) Serve(ctx context.Context, h http.Handler) error {
 		return proto == "tcp" && (address == PseudoAddr || address == PseudoAddrPlain)
 	}
 
-	// ctx 取消时关闭底层连接，而不是取消传给 remotedialer 的上下文（见类型注释）。
-	stop := make(chan struct{})
-	go func() {
-		select {
-		case <-ctx.Done():
-			c.Disconnect()
-		case <-stop:
-		}
-	}()
-	defer close(stop)
+	// ctx 取消时关闭底层连接，让 Serve 返回。
+	stop := context.AfterFunc(ctx, func() { c.Disconnect() })
+	defer stop()
 
 	attempt := 0
 	for {
@@ -131,25 +132,24 @@ func (c *Connector) Serve(ctx context.Context, h http.Handler) error {
 					return nil, err
 				}
 				c.setCur(n)
-				// ctx 在拨号期间被取消时，上面的监视协程看到的 cur 还是 nil、什么也没关；这里补关，
-				// 否则会话建立后没有人关闭它，Serve 不返回。
+				// ctx 在拨号期间被取消时，AfterFunc 看到的 cur 还是 nil、什么也没关；这里补关。
 				if ctx.Err() != nil {
 					_ = n.Close()
 					return nil, ctx.Err()
 				}
-				return n, nil
+				return newWriteTimeoutConn(n), nil
 			},
 		}
 		c.connectedAt.Store(0)
-		onConnect := func(context.Context, *remotedialer.Session) error {
+		ws, _, err := dialer.DialContext(ctx, c.URL, nil)
+		if err == nil {
+			sess := remotedialer.NewClientSessionWithDialer(authorize, ws, localDialer)
+			installHandlers(ws)
 			c.connectedAt.Store(time.Now().UnixNano())
-			c.connected.Store(true)
 			c.Connects.Add(1)
-			return nil
+			c.connected.Store(true)
+			_ = serveSession(ctx, sess, ws)
 		}
-		// 拨号由 NetDialContext 的超时与 HandshakeTimeout 约束。传入的上下文同时用于服务会话，
-		// 所以用不会被取消的 Background（见类型注释）。
-		_ = remotedialer.ConnectToProxyWithDialer(context.Background(), c.URL, nil, authorize, dialer, localDialer, onConnect)
 		c.connected.Store(false)
 		c.setCur(nil)
 		if ctx.Err() != nil {

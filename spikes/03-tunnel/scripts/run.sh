@@ -3,11 +3,14 @@
 #
 # 用法：run.sh <a|b> [full|race]
 #   环境变量：N（集群数，默认 500）、DUR（主负载时长，默认 60m）、WATCH_ONLY（只有 watch 的阶段，默认 5m）、
-#             BENCH_AT（主负载开始后多少秒做一次负载下的开销测量，默认 1920；0 为不做）。
+#             BENCH_AT（主负载开始后多少秒做一次负载下的开销测量，默认 1920；0 为不做）、
+#             PROF（每次快照时取网关与模拟 agent 的堆与协程剖析，默认 1）、PROF_AT（主负载开始后这些秒数
+#             各取一次快照与剖析，空格分隔，默认 "900 2700"）。
 #
 # 拓扑（全部在本机回环上，端口都在 20300–20399）：
 #   v03-lb 20300（hub 入口的替身，四层直通）→ 3 个网关副本 20301–20303
-#   (a) 网关内嵌 remotedialer；peer 端口 20311–20313，peer 转发 20314–20316
+#   (a) 网关内嵌 remotedialer（第二版：只用会话层，peering 由包装层做）；peer 端口 20311–20313，
+#       副本之间直接双向 TLS（第一版的回环 peer 转发 20314–20316 与共享令牌不再使用）
 #   (b) 每个副本另有一个 proxy-server（agent 端口 20361–20363，frontend 20371–20373），网关在 20301–20303
 #       上接住 agent 的 gRPC 流并改写标识后转给 proxy-server（(b1)）；每集群一个 proxy-agent 进程
 #   网关面向用户的前端 20321–20323（h2c），管理端口 20331–20333；模拟 agent 的管理端口 20345
@@ -39,13 +42,12 @@ remotedialer=v0.6.2 apiserver-network-proxy=v0.37.1 konnectivity-client=v0.37.1 
 P
 
 supervise lb "$B/v03-lb" -listen 127.0.0.1:20300 -backends 127.0.0.1:20301,127.0.0.1:20302,127.0.0.1:20303 -admin 127.0.0.1:20397
-TOKEN=$(head -c 18 /dev/urandom | base64 | tr -d '/+=')
 for r in 1 2 3; do
   common=(-id gw-$r -pki "$PKI" -listen 127.0.0.1:2030$r -frontend 127.0.0.1:2032$r -admin 127.0.0.1:2033$r -direct-kubeconfig "$KC")
   if [[ $IMPL == a ]]; then
     peers=(); for o in 1 2 3; do [[ $o == "$r" ]] || peers+=("gw-$o=127.0.0.1:2031$o"); done
     supervise gw-$r "$B/v03-gateway" -impl a "${common[@]}" -peer-listen 127.0.0.1:2031$r \
-      -peer-egress 127.0.0.1:2031$((r + 3)) -peers "$(IFS=,; echo "${peers[*]}")" -peer-token "$TOKEN"
+      -peers "$(IFS=,; echo "${peers[*]}")"
   else
     supervise ps-$r "$B/proxy-server" --mode=grpc --server-id=ps-$r --server-count=3 \
       --server-port=2037$r --server-bind-address=127.0.0.1 \
@@ -102,6 +104,15 @@ snapshot() { # snapshot <标签>
   for r in 1 2 3; do jget http://127.0.0.1:2033$r/debug/stats >"$RUN/gw-$r-$tag.json"; done
   jget http://127.0.0.1:20345/debug/stats >"$RUN/agents-$tag.json"
   ps -o pid,rss,etimes,time,args -u "$(id -u)" | grep -E "v03-|proxy-" | grep -v grep | cut -c1-200 >"$RUN/ps-$tag.txt"
+  if [[ ${PROF:-1} == 1 ]]; then # 复核意见 r03-2：把每会话内存拆成隧道库与原型网关两部分（scripts/memsplit.py）
+    mkdir -p "$RUN/prof"
+    for r in 1 2 3; do
+      curl -s -m 60 -o "$RUN/prof/gw-$r-$tag.heap" "http://127.0.0.1:2033$r/debug/pprof/heap"
+      curl -s -m 60 -o "$RUN/prof/gw-$r-$tag.goroutine" "http://127.0.0.1:2033$r/debug/pprof/goroutine"
+      jget http://127.0.0.1:2033$r/debug/stats >"$RUN/prof/gw-$r-$tag.stats.json"
+    done
+    curl -s -m 60 -o "$RUN/prof/agents-$tag.heap" "http://127.0.0.1:20345/debug/pprof/heap"
+  fi
 }
 bench() { # bench <标签> <target>
   local q="rps=100&dur=${BENCH_DUR:-60s}&target=$2&paths=/api/v1/namespaces/default/configmaps,/api/v1/namespaces/default/configmaps/cm-1,/api/v1/namespaces/kube-system/serviceaccounts,/version"
@@ -133,6 +144,14 @@ cat >"$RUN/kill.sh" <<K
 exec bash '$(dirname "$(readlink -f "$0")")/kill-replica.sh' '$RUN' '$IMPL'
 K
 chmod +x "$RUN/kill.sh"
+dur_s=$(python3 -I -c "import re,sys; m=re.fullmatch(r'(\d+)([smh]?)', sys.argv[1]); print(int(m.group(1))*{'':1,'s':1,'m':60,'h':3600}[m.group(2)])" "$DUR")
+if [[ ${PROF:-1} == 1 ]]; then
+  for at in ${PROF_AT:-900 2700}; do
+    (( at < dur_s )) || continue
+    ( sleep "$at"; snapshot "t$at" ) &
+    echo $! >"$RUN/pids/prof-$at.sup"   # stop_all 收尾时杀掉，避免落到下一次运行上
+  done
+fi
 bpid=
 if [[ $BENCH_AT != 0 ]]; then
   ( sleep "$BENCH_AT"; snapshot load; bench load direct; bench load tunnel; bench load tunnel-plain; bench load2 direct; snapshot load-after-bench ) &

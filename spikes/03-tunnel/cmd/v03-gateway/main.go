@@ -45,9 +45,7 @@ var (
 	pkiDir      = flag.String("pki", "pki", "PKI directory")
 	listen      = flag.String("listen", "127.0.0.1:20301", "public TLS listener (tunnel, pull, b1 forward)")
 	peerListen  = flag.String("peer-listen", "", "(a) peer mTLS listener")
-	egress      = flag.String("peer-egress", "", "(a) loopback peer egress listener")
 	peers       = flag.String("peers", "", "(a) id=host:port of other replicas' peer listeners, comma separated")
-	peerToken   = flag.String("peer-token", "", "(a) shared peer token")
 	frontend    = flag.String("frontend", "127.0.0.1:20321", "user-facing h2c listener")
 	admin       = flag.String("admin", "127.0.0.1:20331", "admin listener")
 	psFrontends = flag.String("proxy-servers", "", "(b) proxy-server frontend addresses, comma separated")
@@ -82,32 +80,32 @@ func main() {
 
 	switch *impl {
 	case "a":
-		rd = rdtunnel.NewServer(*replicaID, *peerToken, agentCAs)
+		// 第二版：只用库的会话层，peering 由包装层做（rdtunnel/peer.go），peer 之间直接双向 TLS。
+		rd = rdtunnel.NewServer(*replicaID, agentCAs, gwCert, gwCAs)
 		tun = rd
 		plainDial = tunnel.DialFunc(rd.DialPlain)
 		publicMux.Handle("/agent/v1/tunnel", rd.AgentHandler())
 		if *peerListen != "" {
-			go servePeer(rd, *peerListen, gwCert, gwCAs)
+			go servePeer(rd, *peerListen, gwCert)
 		}
-		if *egress != "" && *peers != "" {
-			eg := rdtunnel.NewPeerEgress(gwCert, gwCAs)
-			go func() {
-				log.Fatal((&http.Server{Addr: *egress, Handler: eg, ReadHeaderTimeout: 10 * time.Second}).ListenAndServe())
-			}()
-			for _, p := range strings.Split(*peers, ",") {
-				id, addr, _ := strings.Cut(p, "=")
-				eg.SetTarget(id, addr)
-				rd.AddPeer("ws://"+*egress+"/peer/"+id, id, *peerToken)
-			}
+		for _, p := range split(*peers) {
+			id, addr, _ := strings.Cut(p, "=")
+			rd.AddPeer(ctx, id, addr)
 		}
 		dialStats = func() map[string]int64 {
-			return map[string]int64{
+			m := map[string]int64{
 				"accepted": rd.Stats.Accepted.Load(), "rejectedAuth": rd.Stats.RejectedAuth.Load(),
-				"rejectedDup": rd.Stats.RejectedDup.Load(), "rejectedPeerHeader": rd.Stats.RejectedPeerHd.Load(),
-				"ended": rd.Stats.Ended.Load(), "dialOK": rd.Stats.DialOK.Load(),
+				"rejectedDup": rd.Stats.RejectedDup.Load(), "upgradeFailed": rd.Stats.UpgradeFailed.Load(),
+				"ended": rd.Stats.Ended.Load(), "dialOK": rd.Stats.DialOK.Load(), "dialViaPeer": rd.Stats.DialViaPeer.Load(),
 				"dialNoSession": rd.Stats.DialNoSession.Load(), "dialFailed": rd.Stats.DialFailed.Load(),
-				"localSessions": int64(rd.LocalCount()),
+				"peerServed": rd.Stats.PeerServed.Load(), "peerLinksIn": rd.Stats.PeerLinksIn.Load(),
+				"registryDrops": rd.Stats.RegistryDrops.Load(), "noWriteTimeout": rd.Stats.NoWriteTO.Load(),
+				"writeTimeouts": rdtunnel.WriteTimeouts(), "localSessions": int64(rd.LocalCount()),
 			}
+			for id, n := range rd.PeerStatus() {
+				m["peer:"+id] = int64(n)
+			}
+			return m
 		}
 		if *rebalance {
 			go rebalanceLoop(ctx, rd)
@@ -419,6 +417,7 @@ func servePublic(h http.Handler, entry tls.Certificate, agentCAs interface{ Subj
 	if err != nil {
 		log.Fatal(err)
 	}
+	ln = rdtunnel.WrapListener(ln) // (a) 的隧道连接在升级前开启写超时；其他连接不受影响
 	srv := &http.Server{
 		Handler:           h,
 		ReadHeaderTimeout: 10 * time.Second,
@@ -437,12 +436,16 @@ func servePublic(h http.Handler, entry tls.Certificate, agentCAs interface{ Subj
 	log.Fatal(srv.ServeTLS(ln, "", ""))
 }
 
-func servePeer(rd *rdtunnel.Server, addr string, cert tls.Certificate, gwCAs interface{}) {
+func servePeer(rd *rdtunnel.Server, addr string, cert tls.Certificate) {
 	pool := must(pki.Pool(*pkiDir, "gateway-ca"))
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		log.Fatal(err)
+	}
 	srv := &http.Server{
-		Addr:              addr,
 		Handler:           rd.PeerHandler(),
 		ReadHeaderTimeout: 10 * time.Second,
+		ConnContext:       rdtunnel.WithConn,
 		TLSConfig: &tls.Config{
 			Certificates: []tls.Certificate{cert},
 			ClientAuth:   tls.RequireAndVerifyClientCert,
@@ -451,7 +454,7 @@ func servePeer(rd *rdtunnel.Server, addr string, cert tls.Certificate, gwCAs int
 			MinVersion:   tls.VersionTLS13,
 		},
 	}
-	log.Fatal(srv.ListenAndServeTLS("", ""))
+	log.Fatal(srv.ServeTLS(rdtunnel.WrapListener(ln), "", ""))
 }
 
 func serveH2C(addr string, h http.Handler) {

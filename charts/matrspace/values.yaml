@@ -1,0 +1,146 @@
+# matrspace（内核）chart 的默认值。
+#
+# 内核 = matr-apiserver（网关）与 matr-controller-manager 两个 Deployment（总体设计 3.2）。
+# 对象名与 ServiceAccount 名是固定的（RFC 0001 §9.1 以 matr-apiserver 作网关进程的身份），
+# 所以一个集群只装一份本 chart。
+#
+# 内核依赖（内置仓库、cert-manager）不由本 chart 安装：用 Helm 装在已有集群上时由用户自备
+# （总体设计 3.2 交付形态表）；由 matrctl 引导的 hub 在引导流程里安装它们。
+
+global:
+  # 镜像仓库地址：主机名[:端口][/路径前缀]，不带协议。必填（或在各组件的 image.registry 里给出），
+  # 为空时渲染失败：既不误向公共仓库拉取未发布的镜像名，也不在漏改时去拉节点本机 localhost 上的镜像。
+  # 离线安装时填 hub 初始化时固定的内置仓库地址；用户自带仓库时填用户的仓库（总体设计 3.2、4.10）。
+  # 本地 kind 开发用 ci/kind-hub-values.yaml 里的 localhost:5001（镜像经 kind load 预载）。
+  imageRegistry: ""
+  # 拉取镜像用的 Secret（与本 release 同命名空间），例如 [{name: regcred}]。
+  imagePullSecrets: []
+
+# 是否创建两个组件的 ClusterRole、Role 与绑定。目前只是占位，见 templates/*-rbac.yaml 里的 TODO。
+rbac:
+  create: true
+
+# 两个组件可写的 /tmp（emptyDir）的大小上限：进程出错或被攻破时写不满节点磁盘。
+tmpSizeLimit: 64Mi
+
+# 两个组件共用的 Pod 与容器安全上下文。镜像以非 root 用户运行，根文件系统只读，可写目录只有 /tmp。
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+apiserver:
+  # 开发期 1 个。
+  # TODO(RFC 0001 §7.2)：签名密钥的多副本共享与密钥管理器选主定下后，再给多副本的默认值与 PodDisruptionBudget。
+  replicas: 1
+  image:
+    # 为空时用 global.imageRegistry。
+    registry: ""
+    repository: matr-apiserver
+    # 为空时用 Chart.yaml 的 appVersion。
+    tag: ""
+    # 形如 sha256:<64 位十六进制>。设了就按 digest 引用，忽略 tag（总体设计 4.10：制品按 digest 校验）。
+    digest: ""
+    pullPolicy: IfNotPresent
+  # 端口与二进制的默认值一致：8443 业务（HTTPS），8081 健康检查（HTTP，/healthz 与 /readyz）。
+  ports:
+    https: 8443
+    health: 8081
+  service:
+    type: ClusterIP
+    # Service 对外的 HTTPS 端口，转发到 ports.https。
+    port: 443
+    # type 为 NodePort 或 LoadBalancer 时可固定节点端口。本地 kind 的 hub 用 30443：
+    # test/e2e/kind/hub.yaml 把它映射到宿主机的 127.0.0.1:30443，成员集群经 hub 节点在 kind 网络里的地址访问它。
+    nodePort: null
+    annotations: {}
+  # hub 的对外入口地址（首装时固定，总体设计 4.6），形如 https://hub.example.internal，传给 --external-url：
+  # 允许的 Origin 由它推出（RFC 0001 §6.2）。为空时不传。
+  externalURL: ""
+  # 网关的服务端证书。网关是 hub 的唯一入口，承载会话 cookie、API 令牌与 OAuth 授权码，必须走 TLS：
+  # - secretName 非空：挂载这个 kubernetes.io/tls Secret（与本 release 同命名空间），传给 --tls-cert-file 与 --tls-private-key-file。
+  # - certManager.enabled 为 true：由 cert-manager 签发到 secretName（为空时用 matr-apiserver-tls）。需要集群里已有 cert-manager。
+  # - 两者都不设时渲染失败；只有显式设 insecurePlaintext: true 才以明文 HTTP 提供服务（传 --insecure-serve-plaintext），
+  #   只用于开发与测试。本地 kind 开发同样走 TLS（hack/devpki，make dev-pki）。
+  # TODO(RFC 0002 §4.3)：入口证书按草案由服务端中间 CA 在 matr-pki-server 里签发、网关按名字读取，评审后改这里的落点；
+  # 有效期与续签参数待总体设计 4.6 证书清单定值。
+  tls:
+    secretName: ""
+    insecurePlaintext: false
+    certManager:
+      enabled: false
+      issuerRef:
+        group: cert-manager.io
+        kind: ClusterIssuer
+        name: ""
+      # 除 Service 的集群内域名之外再加的名字，例如 hub 的对外入口域名（首装时固定，总体设计 4.6）。
+      dnsNames: []
+      ipAddresses: []
+  # 追加到容器的命令行参数与环境变量。二进制拒绝未知参数（未知参数会让 Pod 启动即退出）；
+  # 日志参数是 --zap-log-level、--zap-encoder 等（internal/logging），不是 klog 的 --v。
+  extraArgs: []
+  extraEnv: []
+  # 总体设计 3.2 的目标：内核两个 Deployment 空载内存合计不超过 1 GiB。
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+  serviceAccount:
+    annotations: {}
+  podAnnotations: {}
+  podLabels: {}
+  priorityClassName: ""
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+controllerManager:
+  # 多副本时靠选主只有一个副本在调谐。
+  replicas: 1
+  leaderElection: true
+  image:
+    registry: ""
+    repository: matr-controller-manager
+    tag: ""
+    digest: ""
+    pullPolicy: IfNotPresent
+  # 端口与二进制的默认值一致：8081 健康检查（/healthz 与 /readyz），8443 指标（/metrics，HTTPS，
+  # 经 TokenReview 认证、SubjectAccessReview 授权；抓取方绑定 ClusterRole matr:metrics-reader）。
+  ports:
+    health: 8081
+    metrics: 8443
+  metrics:
+    # 指标的 Service，默认不建：指标里有 rest_client 的目标主机、控制器与工作队列的名字。
+    # TODO(总体设计 10.2)：抓取方式（ServiceMonitor 等）随可观测扩展定，定下后再决定默认值。
+    service:
+      enabled: false
+      type: ClusterIP
+      port: 8443
+      annotations: {}
+  extraArgs: []
+  extraEnv: []
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+  serviceAccount:
+    annotations: {}
+  podAnnotations: {}
+  podLabels: {}
+  priorityClassName: ""
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}

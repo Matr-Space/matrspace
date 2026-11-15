@@ -1,0 +1,116 @@
+# MatrSpace
+
+MatrSpace 是一个微内核、声明式、可完全自托管的 Kubernetes 全生命周期平台：从集群的创建、纳管、升级、治理，到其上的租户、应用、可观测与 AI 工作负载，全部通过同一套 Kubernetes 风格 API 管理。控制台、kubectl、GitOps 与 AI Agent 是平权的客户端。全部自有代码以 Apache-2.0 开源。
+
+> **状态：开工脚手架（M0）。** 总体设计 v0.2（修订 1）已评审；四份 RFC 是初稿，尚未评审。仓库里目前只有目录骨架、构建系统与接口占位，没有业务逻辑。设计仍待 RFC 评审或限时验证的地方，代码里以 `TODO(RFC 000N §x)` 标出依据。
+
+## 文档
+
+| 文档 | 内容 |
+|---|---|
+| [总体设计](docs/design/00-overall-design.md) | 定位、总体架构、核心子系统、领域模型、工程组织、路线图 |
+| [调研记录](docs/design/research/README.md) | 上游选型的核实记录 |
+| [评审记录](docs/design/review/v0.2-review.md) | 总体设计 v0.2 的评审 |
+| [RFC 0001](docs/rfcs/0001-api-identity-authz.md) | API、身份与授权模型 |
+| [RFC 0002](docs/rfcs/0002-agent-tunnel-delivery.md) | agent、隧道与下发 |
+| [RFC 0003](docs/rfcs/0003-extension-contract.md) | 扩展契约 |
+| [RFC 0004](docs/rfcs/0004-host-provider-cluster-lifecycle.md) | 已有主机 provider 与集群生命周期 |
+
+术语（hub、成员集群、网关、agent、通道等）以总体设计文首的“术语”表为准。
+
+## 目录结构
+
+按总体设计 10.1。每个目录里的 `doc.go` 或 `README.md` 写明用途与对应的设计章节。
+
+```
+MatrSpace/
+├── api/                        平台 API 类型，只有内核六组（独立 Go module：matrspace.com/matrspace/api）
+├── cmd/
+│   ├── matr-apiserver/         网关：hub 的唯一入口
+│   ├── matr-controller-manager/  hub 上的控制器
+│   ├── matr-agent/             成员集群里的 agent
+│   ├── matr-hostagent/         自建集群每台主机上的主机 agent
+│   └── matrctl/                命令行：hub 引导、备份恢复、离线包、登录等
+├── internal/
+│   ├── gateway/                过滤器链、代理、查询、审计、MCP
+│   ├── authserver/             内嵌授权服务器、会话、断言签发
+│   ├── controllers/            iam、tenant、cluster、registration、extension、delivery、ops、crds
+│   ├── agent/                  拉取与应用、租户同步、查询、impersonation
+│   ├── tunnel/                 拨号接口与实现（单集群模式的本地实现在 tunnel/local）
+│   ├── assertion/              网关与 agent 共用的集群断言契约（头名、声明集、受众、rth）
+│   └── hostops/                主机执行库：预检、离线制品安装、kubeadm 操作
+├── providers/host/             已有主机的 Cluster API provider（API 类型在 providers/host/api/，CRD 在 providers/host/config/crd/bases/）
+├── console/                    控制台：pnpm workspace（shell、sdk、ui、内置模块）
+├── extensions/                 一方扩展
+├── charts/                     内核 Helm chart
+├── config/                     kustomize 清单；crd/bases/（内核 CRD）由 make generate 生成
+├── test/e2e/                   kind 多集群端到端测试
+├── hack/                       构建脚本、许可头样板、工具说明
+├── docs/                       设计文档与 RFC
+└── bin/                        项目本地工具与构建产物（不提交）
+```
+
+## 前置条件
+
+| 工具 | 版本 | 用途 |
+|---|---|---|
+| Go | 1.26.x | 构建与测试 |
+| GNU Make | 3.81 及以上（macOS 自带的 3.81 即可） | 构建入口 |
+| golangci-lint | 2.x，用本机已安装的 | `make lint` |
+| Node.js、pnpm | Node 24、pnpm 11 | 控制台 |
+| Helm | 4.x | `make helm-lint`、`make deploy-dev` |
+| kubectl、Docker | 当前版本 | kind 本地集群、`make images` |
+
+controller-gen、setup-envtest、kind、kustomize 不需要预先安装：`make tools` 按钉定的版本装到项目内的 `bin/`，不动全局环境。版本与说明见 [hack/README.md](hack/README.md)。
+
+## Go module 与网络
+
+- 根 module 是 `matrspace.com/matrspace`，API 类型是独立 module `matrspace.com/matrspace/api`（目录 `api/`）。这两个路径眼下不能从网络解析，商标检索完成前也不对外发布（总体设计第 6 节约定、13.2 第 2 项）。根 `go.mod` 用 `replace matrspace.com/matrspace/api => ./api` 引用本地的 api module；`go.work` 供编辑器与 gopls 使用。
+- 为了不让 module 路径被拿去做代理或校验和查询，Makefile 统一 export 以下变量。在命令行直接运行 go 命令时也要带上：
+
+  ```sh
+  GOPRIVATE=matrspace.com GONOSUMDB=matrspace.com GONOPROXY=matrspace.com GOFLAGS=-mod=mod GOWORK=off GOTOOLCHAIN=local go build ./...
+  ```
+
+- 工作区模式不接受 `-mod=mod`，所以 make 里的 go 命令都带 `GOWORK=off`，根 module 与 api module 分别运行。
+- `GOTOOLCHAIN=local`：依赖要求更高的 Go 版本时直接报错，不静默下载另一个工具链。
+- 不要对 `matrspace.com/...` 执行 `go get`，不要对本仓库执行 `go get -u` 与 `go list -m -u`，不要用 `go env -w` 修改全局配置。
+- `GONOPROXY` 等于直连 `matrspace.com`：一处无法解析的导入就会把域名与 module 路径发到网络上。`make verify-imports` 先在 `-mod=readonly` 下检查，CI 全程用 `-mod=readonly`（详见 [hack/README.md](hack/README.md)）。IDE 要配同样的变量，见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+## 常用 make 目标
+
+运行 `make help` 列出全部目标。
+
+| 目标 | 作用 |
+|---|---|
+| `make tools` | 安装 controller-gen、setup-envtest、kind、kustomize 到 `bin/`，并打印版本 |
+| `make generate` | 用 controller-gen 生成 deepcopy、CRD（内核 → `config/crd/bases/`，已有主机 provider → `providers/host/config/crd/bases/`）与控制器的 RBAC（`config/rbac/`，controller-manager 的规则另复制到 `charts/matrspace/files/`） |
+| `make fmt` / `make vet` / `make lint` | 格式化（就地改写）、静态检查、golangci-lint（根 module 与 api module；vet 与 lint 另对带 `e2e` 标签的 `test/e2e` 运行一次） |
+| `make envtest` | 下载 envtest 所需的 kube-apiserver 与 etcd 到 `bin/k8s/`（需要网络，只需一次） |
+| `make test` | 运行根 module 与 api module 的测试；envtest 资产只取本地已下载的，找不到时打印警告并跳过 envtest 测试（设 `MATR_REQUIRE_ENVTEST=1` 时失败，CI 这样设） |
+| `make build` | 构建 `matr-apiserver`、`matr-controller-manager`、`matr-agent`、`matr-hostagent`、`matrctl`，以及主机 provider `matr-host-provider`（`providers/host/cmd/manager`）到 `bin/`，带 `-trimpath`；版本、提交与构建时间注入 `internal/version`（`VERSION`、`GIT_COMMIT`、`SOURCE_DATE_EPOCH` 可覆盖） |
+| `make build-linux` | 交叉编译 linux 二进制到 `bin/linux_<架构>/`（供 `make images`） |
+| `make test-e2e` | 对 `make kind-up` 拉起的三个 kind 集群运行冒烟测试（`go test -tags e2e ./test/e2e/...`） |
+| `make tidy` | 先 `make verify-imports`，再对 api module 与根 module 执行 `go mod tidy` |
+| `make console-install` / `console-build` / `console-test` / `console-lint` / `console-typecheck` | 控制台的安装、构建、测试、检查（`pnpm -C console ...`） |
+| `make console-dev` | 控制台 dev server（页面在 `/console/`），网关路径代理到 `MATR_DEV_HUB`（默认 kind 的 hub），信任开发 CA |
+| `make kind-up` / `make kind-down` | 用 kind 拉起或删除本地开发集群（`hack/kind-up.sh`、`hack/kind-down.sh`） |
+| `make dev` | 一条命令拉起本地开发环境（总体设计 10.2）：`kind-up`、`dev-pki`、`console-build`、`images`、`kind-load`、`install-crds`、`deploy-dev`。前后端热更新见 Makefile 的 TODO；不进容器的快速回路用 `run-apiserver`、`run-controller-manager` 加 `console-dev` |
+| `make dev-pki` / `images` / `kind-load` / `install-crds` / `install-provider-crds` / `deploy-dev` | `make dev` 的各步：开发 CA 与网关证书（`hack/devpki`）、开发镜像（`hack/images/Dockerfile`）、装进 kind、装内核 CRD、只在需要自建集群时装集群生命周期系统扩展的 CRD、装两个 chart 并滚动重启 |
+| `make run-apiserver` / `run-controller-manager` | 在本机运行网关或控制器管理器，用 `--kubeconfig hack/.kube/matr-hub.kubeconfig --zap-devel` 连 kind 的 hub |
+| `make helm-lint` | 对 `charts/` 下每个 chart 用 `ci/minimal-values.yaml` 执行 `helm lint`（默认取值按设计渲染失败） |
+| `make verify-charts` | 断言每个 chart 的默认取值渲染失败；用 `ci/*.yaml` 执行 `helm lint --strict` 与 `helm template`，并检查不含 CRD（`hack/verify-charts.sh`） |
+| `make verify-boilerplate` | 检查 Go、shell、Makefile、Dockerfile、workflow、Helm 模板与控制台源码的许可头，以及 `LICENSE` 副本（`hack/verify-boilerplate.sh`） |
+| `make verify-imports` | 在 `-mod=readonly` 下列出全部依赖，确认没有无法解析的导入（不联网查询本项目的 module 路径） |
+| `make verify-fmt` / `verify-scripts` / `verify-identity-headers` / `verify-binaries` / `verify-gomod` | gofmt 只检查不改写；脚本 `bash -n`；身份类请求头的字面量只在允许的包里；二进制带 `-trimpath` 且不含本机路径；go 命令没有改写 `go.mod` 与 `go.sum` |
+| `make ci-go` / `ci-console` / `ci-helm` | CI 三个 job 各调用一个，检查清单只在 Makefile 里维护一份 |
+| `make verify` | 依次运行 `ci-go`、`ci-console`、`ci-helm`，与 CI 一致 |
+| `make clean` / `make clean-tools` | 删除构建产物与覆盖率文件 / 删除整个 `bin/` |
+
+## 参与贡献
+
+见 [CONTRIBUTING.md](CONTRIBUTING.md)。贡献采用 DCO，重大设计变更先写 RFC。安全问题请按 [SECURITY.md](SECURITY.md) 私下报告，不要公开提 issue。
+
+## 许可
+
+[Apache License 2.0](LICENSE)。

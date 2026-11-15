@@ -1,0 +1,53 @@
+# 只给 hack/verify-charts.sh 用：打开各个可选分支，检查模板都能渲染。不是推荐的配置。
+global:
+  imageRegistry: registry.example.internal:5000/platform/
+  imagePullSecrets:
+    - name: regcred
+image:
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+replicas: 2
+leaderElection: true
+hub:
+  address: https://hub.example.internal
+  caBundle: |
+    -----BEGIN CERTIFICATE-----
+    MIIBexample
+    -----END CERTIFICATE-----
+enrollment:
+  tokenSecretName: matr-agent-join-token
+privilegeProfile: Restricted
+metrics:
+  bindHost: ""
+  service:
+    enabled: true
+    annotations:
+      example.internal/scrape: "true"
+tmpSizeLimit: 128Mi
+extraArgs:
+  - --zap-log-level=debug
+extraEnv:
+  - name: EXAMPLE
+    value: "1"
+serviceAccount:
+  annotations:
+    example.internal/sa: agent
+podAnnotations:
+  example.internal/note: ci
+podLabels:
+  example.internal/tier: agent
+priorityClassName: system-cluster-critical
+nodeSelector:
+  kubernetes.io/os: linux
+tolerations:
+  - key: node-role.kubernetes.io/control-plane
+    operator: Exists
+    effect: NoSchedule
+affinity:
+  podAntiAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: matr-agent

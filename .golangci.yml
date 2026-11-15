@@ -1,0 +1,177 @@
+# Copyright 2026 The MatrSpace Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# golangci-lint v2 配置（make lint 使用本机已有的 golangci-lint 2.x）。
+# 脚手架阶段只启用一组常用、误报少的 linter；要收紧时在这里逐个加，并先跑通 make lint。
+#
+# 两条 CI 门禁写在这里：
+#   - forbidigo：身份类请求头只能由网关的 hub 代理包、agent 的 impersonation 包写入（RFC 0001 §5.1 第 3 点）。
+#     forbidigo 管不到字符串字面量，字面量由 hack/verify-identity-headers.sh 检查。
+#   - depguard：包之间的依赖方向（hub 侧与成员集群侧互不引用、内核不引用系统扩展、测试工具不进产品代码）。
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+
+linters:
+  # standard：errcheck、govet、ineffassign、staticcheck、unused。
+  default: standard
+  enable:
+    - asciicheck # 标识符只用 ASCII（标识符用英文）
+    - bodyclose
+    - copyloopvar
+    - depguard # 包之间的依赖方向
+    - forbidigo # 身份类请求头与 impersonation 的静态门禁
+    - durationcheck
+    - errorlint
+    - ginkgolinter
+    - goheader # 每个 Go 源文件带 hack/boilerplate.go.txt 的许可头
+    - loggercheck
+    - misspell
+    - nakedret
+    - nilerr
+    - nolintlint
+    - unconvert
+    - unparam
+    - usestdlibvars
+    - whitespace
+  settings:
+    depguard:
+      rules:
+        # hub 侧（网关、授权服务器）不引用成员集群侧与控制器。单集群模式的组装放在 cmd/matr-apiserver
+        # （RFC 0002 §13.1）。
+        hub-side:
+          list-mode: lax
+          files:
+            - "**/internal/gateway/**"
+            - "**/internal/authserver/**"
+          deny:
+            - pkg: matrspace.com/matrspace/internal/agent
+              desc: 网关与 agent 只共用 internal/assertion 与 internal/tunnel 的接口
+            - pkg: matrspace.com/matrspace/internal/controllers
+              desc: 网关不引用控制器
+        # 成员集群侧不引用 hub 侧。
+        member-side:
+          list-mode: lax
+          files:
+            - "**/internal/agent/**"
+          deny:
+            - pkg: matrspace.com/matrspace/internal/gateway
+              desc: agent 与网关只共用 internal/assertion 与 internal/tunnel 的接口
+            - pkg: matrspace.com/matrspace/internal/authserver
+              desc: agent 与网关只共用 internal/assertion 与 internal/tunnel 的接口
+        # 内核不引用系统扩展（总体设计 3.2；RFC 0004 §17.7）。
+        kernel:
+          list-mode: lax
+          files:
+            - "**/internal/**"
+          deny:
+            - pkg: matrspace.com/matrspace/providers
+              desc: 已有主机 provider 属于集群生命周期系统扩展，内核不依赖它
+        # 测试用的内存隧道不进产品代码。
+        no-test-doubles-in-product:
+          list-mode: lax
+          files:
+            - "$all"
+            - "!$test"
+          deny:
+            - pkg: matrspace.com/matrspace/internal/tunnel/tunneltest
+              desc: tunneltest 只用于测试；单集群模式用 internal/tunnel/local
+            - pkg: matrspace.com/matrspace/internal/assertion/assertiontest
+              desc: assertiontest 只用于测试
+    forbidigo:
+      # 按类型匹配：p 对着“包名.标识符”匹配，pkg 对着导入路径匹配，别名改不掉。
+      analyze-types: true
+      forbid:
+        - pattern: ^transport\.NewImpersonatingRoundTripper$
+          pkg: ^k8s\.io/client-go/transport$
+          msg: 身份类请求头只能在 internal/gateway/hubproxy 与 internal/agent/impersonation 里构造（RFC 0001 §5.1 第 3 点）
+        - pattern: ^rest\.ImpersonationConfig$
+          pkg: ^k8s\.io/client-go/rest$
+          msg: 身份类请求头只能在 internal/gateway/hubproxy 与 internal/agent/impersonation 里构造（RFC 0001 §5.1 第 3 点）
+        - pattern: ^transport\.ImpersonationConfig$
+          pkg: ^k8s\.io/client-go/transport$
+          msg: 身份类请求头只能在 internal/gateway/hubproxy 与 internal/agent/impersonation 里构造（RFC 0001 §5.1 第 3 点）
+        - pattern: ^proxy\.NewUpgradeAwareHandler$
+          pkg: ^k8s\.io/apimachinery/pkg/util/proxy$
+          msg: 可升级代理只能在 hub 代理与 agent 的 impersonation 代理里用（RFC 0001 §5.1 第 3 点）
+        - pattern: ^v1\.Impersonate.*$
+          pkg: ^k8s\.io/api/authentication/v1$
+          msg: Impersonate-* 头名只能在 internal/gateway/filters、hubproxy 与 internal/agent/impersonation 里用（RFC 0001 §5.1 第 3 点）
+    goheader:
+      values:
+        regexp:
+          # 许可头里的年份是文件创建的年份，不随当年变化。
+          COPYRIGHT_YEAR: "20[0-9]{2}"
+      # 与 hack/boilerplate.go.txt 一致（去掉注释符号）。
+      template: |-
+        Copyright {{ COPYRIGHT_YEAR }} The MatrSpace Authors.
+
+        Licensed under the Apache License, Version 2.0 (the "License");
+        you may not use this file except in compliance with the License.
+        You may obtain a copy of the License at
+
+            http://www.apache.org/licenses/LICENSE-2.0
+
+        Unless required by applicable law or agreed to in writing, software
+        distributed under the License is distributed on an "AS IS" BASIS,
+        WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+        See the License for the specific language governing permissions and
+        limitations under the License.
+    misspell:
+      locale: US
+    nolintlint:
+      require-specific: true
+      allow-unused: false
+  exclusions:
+    # controller-gen 生成的 zz_generated.*.go 带 “Code generated ... DO NOT EDIT.” 标记，按生成文件处理。
+    generated: lax
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+      - std-error-handling
+    rules:
+      - path: _test\.go
+        linters:
+          - unparam
+      # 身份类请求头与 impersonation 只在这三个包里放行（RFC 0001 §5.1 第 3 点）：入站检查的
+      # internal/gateway/filters，出站构造的 internal/gateway/hubproxy（将来）与 internal/agent/impersonation。
+      - path: (^|/)internal/(gateway/filters|gateway/hubproxy|agent/impersonation)/
+        linters:
+          - forbidigo
+    paths:
+      - (^|/)node_modules/
+      - (^|/)bin/
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    gofmt:
+      simplify: true
+    goimports:
+      local-prefixes:
+        - matrspace.com/matrspace
+  exclusions:
+    generated: lax
+    paths:
+      - (^|/)node_modules/
+      - (^|/)bin/
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

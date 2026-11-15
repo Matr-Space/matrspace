@@ -1,0 +1,108 @@
+/*
+Copyright 2026 The MatrSpace Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+/*
+ * 设计令牌：以稳定的 CSS 变量暴露，变量名与语义属于版本化的插件 API
+ * （总体设计 4.8“插件样式约定”；RFC 0003 §9.1、§9.7）。
+ *
+ * - 这个文件只定义变量，不含任何选择器样式与全局重置，插件的 CSS Modules 可以直接引用。
+ * - 变量名一律以 --matr- 开头；新增变量是兼容变更，改名或删除按 RFC 0003 §9.8 的弃用策略。
+ * - 与 src/tokens.ts 的 designTokens 一一对应，单测核对两边一致。
+ *
+ * TODO(RFC 0003 §9.7、§17 验证 7)：两条样式路的取舍未定，工作假设为第一条路
+ * （插件只用宿主组件、布局原语与令牌）；取舍定下后补齐令牌清单与语义说明。
+ */
+
+:root {
+  color-scheme: light;
+
+  /* 颜色 */
+  --matr-color-bg: #f7f8fa;
+  --matr-color-surface: #ffffff;
+  --matr-color-fg: #1d2129;
+  --matr-color-fg-muted: #4e5969;
+  --matr-color-border: #e5e6eb;
+  --matr-color-primary: #1f5eff;
+  --matr-color-primary-hover: #1748cc;
+  --matr-color-primary-fg: #ffffff;
+  --matr-color-danger: #d92d20;
+  --matr-color-danger-fg: #ffffff;
+  --matr-color-focus-ring: #7aa2ff;
+
+  /* 圆角 */
+  --matr-radius-sm: 0.25rem;
+  --matr-radius-md: 0.375rem;
+  --matr-radius-lg: 0.5rem;
+
+  /* 间距：4px 网格，与布局原语 Stack 的 gap 档位一致 */
+  --matr-space-1: 0.25rem;
+  --matr-space-2: 0.5rem;
+  --matr-space-3: 0.75rem;
+  --matr-space-4: 1rem;
+  --matr-space-6: 1.5rem;
+  --matr-space-8: 2rem;
+
+  /* 字体 */
+  --matr-font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  --matr-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --matr-font-size-sm: 0.8125rem;
+  --matr-font-size-md: 0.875rem;
+  --matr-font-size-lg: 1rem;
+  --matr-font-size-xl: 1.25rem;
+
+  /* 阴影 */
+  --matr-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.06);
+}
+
+/* 暗色主题：显式设置 data-theme="dark"，或未显式指定时跟随系统 */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --matr-color-bg: #17171a;
+  --matr-color-surface: #232324;
+  --matr-color-fg: #f2f3f5;
+  --matr-color-fg-muted: #a9aeb8;
+  --matr-color-border: #3a3a3d;
+  --matr-color-primary: #4c7dff;
+  --matr-color-primary-hover: #6b93ff;
+  --matr-color-primary-fg: #ffffff;
+  --matr-color-danger: #f0544a;
+  --matr-color-danger-fg: #ffffff;
+  --matr-color-focus-ring: #4c7dff;
+
+  --matr-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+
+    --matr-color-bg: #17171a;
+    --matr-color-surface: #232324;
+    --matr-color-fg: #f2f3f5;
+    --matr-color-fg-muted: #a9aeb8;
+    --matr-color-border: #3a3a3d;
+    --matr-color-primary: #4c7dff;
+    --matr-color-primary-hover: #6b93ff;
+    --matr-color-primary-fg: #ffffff;
+    --matr-color-danger: #f0544a;
+    --matr-color-danger-fg: #ffffff;
+    --matr-color-focus-ring: #4c7dff;
+
+    --matr-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
+  }
+}

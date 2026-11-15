@@ -1,0 +1,14 @@
+# 本地 kind 的 hub（test/e2e/kind/hub.yaml）用的取值，make deploy-dev 用它安装；hack/verify-charts.sh 也用它检查模板。
+# 镜像先用 make kind-load 预载到 matr-hub 集群，IfNotPresent 不会去拉；localhost:5001 只出现在 kind 的取值里。
+global:
+  imageRegistry: localhost:5001
+apiserver:
+  service:
+    # test/e2e/kind/hub.yaml 把节点端口 30443 映射到宿主机的 127.0.0.1:30443；
+    # 成员集群经 hub 节点在 kind 网络里的地址加 30443 访问它。
+    type: NodePort
+    nodePort: 30443
+  # 开发环境同样走 TLS：make dev-pki 用 hack/devpki 签出网关证书，make deploy-dev 把它写成这个 Secret。
+  # apiserver.externalURL 由 make deploy-dev 按 hub 节点的地址传入。
+  tls:
+    secretName: matr-apiserver-tls

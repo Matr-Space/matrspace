@@ -1,0 +1,12 @@
+# kind 集群：成员集群 member-1（只用于本地开发与 e2e，总体设计 10.2）。
+# 由 hack/kind-up.sh 以集群名 matr-member-1 创建，集群名以命令行的 --name 为准。
+# 按纳管集群对待：只要求出站，agent 连 hub、节点连仓库（总体设计 3.3），所以不映射任何端口。
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+networking:
+  podSubnet: 10.11.0.0/16
+  serviceSubnet: 10.111.0.0/16
+nodes:
+  - role: control-plane
+    # TODO(RFC 0001 §9.2、§9.3；总体设计 11.1 第 5 项)：受限 impersonation 的特性门控与成员集群 apiserver 的审计配置
+    # （集群审计记录 agent 的身份与被模拟的平台用户，总体设计 3.4 第 4 步），待验证后经 kubeadmConfigPatches 加入。

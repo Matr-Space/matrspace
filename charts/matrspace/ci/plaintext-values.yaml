@@ -1,0 +1,6 @@
+# 只给 hack/verify-charts.sh 用：检查显式明文（只用于开发与测试）这一分支能渲染，并带上 --insecure-serve-plaintext。
+global:
+  imageRegistry: registry.invalid
+apiserver:
+  tls:
+    insecurePlaintext: true

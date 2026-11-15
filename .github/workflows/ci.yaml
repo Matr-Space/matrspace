@@ -1,0 +1,176 @@
+# Copyright 2026 The MatrSpace Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# CI：Go（根 module 与 api module）、控制台（pnpm workspace）与 Helm chart 的检查（总体设计 10.2）。
+# 只做检查，不发布制品；多架构镜像、OCI chart、离线包、SBOM 与签名的发布流水线另行编写（总体设计 10.2、10.4），
+# 沿用同一组构建参数（-trimpath、SOURCE_DATE_EPOCH）。
+#
+# 检查清单只在 Makefile 里维护一份：每个 job 只装工具，再调用 make ci-go、ci-console、ci-helm 之一
+# （本地的 make verify 依次调用这三个）。
+#
+# 供应链（总体设计 4.10、10.2）：
+# - 第三方 action 一律钉到 40 位提交 SHA，注释里写对应的版本 tag；升级时到上游的 release 页面核对 SHA。
+# - golangci-lint 与 Helm 不经 action 安装：下载上游发布的压缩包，对照下面钉住的 sha256 校验后放进 bin/。
+# - pnpm 的版本与完整性哈希取自 console/package.json 的 packageManager。
+# - 以后启用 Dependabot 时只开 github-actions 生态，不开 gomod：本项目的 module 路径不得被拿去查询
+#   （hack/README.md）。
+#
+# 工具版本与本机开发环境一致（hack/README.md）：Go 1.26.1、golangci-lint v2.12.2、Node 24.14.0、
+# pnpm 11.17.0、Helm v4.2.3。
+name: ci
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # 与 Makefile 顶部的 export 一致：本项目的 module 路径不得被拿去做代理或校验和查询（hack/README.md）。
+  # make ci-go 另以命令行变量把 GOFLAGS 收紧为 -mod=readonly：CI 里不允许 go 命令改写 go.mod 与 go.sum。
+  GOPRIVATE: matrspace.com
+  GONOSUMDB: matrspace.com
+  GONOPROXY: matrspace.com
+  GOFLAGS: -mod=mod
+  GOWORK: "off"
+  GOTOOLCHAIN: local
+
+jobs:
+  go:
+    name: Go
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      GOLANGCI_LINT_VERSION: "2.12.2"
+      # https://github.com/golangci/golangci-lint/releases/download/v2.12.2/golangci-lint-2.12.2-checksums.txt
+      GOLANGCI_LINT_SHA256: 8df580d2670fed8fa984aac0507099af8df275e665215f5c7a2ae3943893a553
+      # envtest 资产找不到时失败而不是跳过（internal/envtestutil），保证 envtest 在 CI 里一定真跑。
+      MATR_REQUIRE_ENVTEST: "1"
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: 安装 Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: "1.26.1"
+          cache-dependency-path: |
+            go.sum
+            api/go.sum
+
+      - name: 安装 golangci-lint（校验 sha256）
+        run: |
+          set -euo pipefail
+          f="golangci-lint-${GOLANGCI_LINT_VERSION}-linux-amd64.tar.gz"
+          curl -fsSLo "/tmp/${f}" "https://github.com/golangci/golangci-lint/releases/download/v${GOLANGCI_LINT_VERSION}/${f}"
+          echo "${GOLANGCI_LINT_SHA256}  /tmp/${f}" | sha256sum -c -
+          mkdir -p bin
+          tar -xzf "/tmp/${f}" -C bin --strip-components=1 "golangci-lint-${GOLANGCI_LINT_VERSION}-linux-amd64/golangci-lint"
+          bin/golangci-lint version
+
+      - name: 下载 envtest 资产
+        run: make envtest
+
+      # tools、导入检查、许可头、脚本语法、身份类请求头、generate、gofmt、vet、lint、test、build、
+      # 二进制检查，最后检查 go.mod 与 go.sum 没有被改写（Makefile 的 ci-go）。
+      # 二进制的 --version 输出提交号：Makefile 不调用 git，由这里传入；构建时间取提交时间（可复现构建）。
+      - name: make ci-go
+        run: |
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          make ci-go GOFLAGS=-mod=readonly GOLANGCI_LINT="${PWD}/bin/golangci-lint" GIT_COMMIT="$(git rev-parse --short=12 HEAD)"
+
+      # 生成文件不应有未提交的变化（make ci-go 已检查 go.mod 与 go.sum，这里再兜底整个工作区）。
+      - name: 检查工作区没有未提交的变化
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            git status --porcelain
+            git diff
+            echo "::error::工作区有未提交的变化：请在本地运行 make generate、make tidy 后提交结果"
+            exit 1
+          fi
+
+  console:
+    name: Console
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      # pnpm 的版本与完整性哈希取自 console/package.json 的 packageManager 字段。
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        with:
+          package_json_file: console/package.json
+
+      - name: 安装 Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: "24.14.0"
+          cache: pnpm
+          cache-dependency-path: console/pnpm-lock.yaml
+
+      # CI 环境下 pnpm install 默认带 --frozen-lockfile，锁文件与 package.json 不一致时失败。
+      - name: install
+        run: make console-install
+
+      # lint、typecheck、test、build（Makefile 的 ci-console）。
+      - name: make ci-console
+        run: make ci-console
+
+  helm:
+    name: Helm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      HELM_VERSION: v4.2.3
+      # https://get.helm.sh/helm-v4.2.3-linux-amd64.tar.gz.sha256sum
+      HELM_SHA256: e9b88b4ee95b18c706839c28d3a0220e5bc470e9cd9262410c90793c45ff8b7c
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: 安装 Helm（校验 sha256）
+        run: |
+          set -euo pipefail
+          f="helm-${HELM_VERSION}-linux-amd64.tar.gz"
+          curl -fsSLo "/tmp/${f}" "https://get.helm.sh/${f}"
+          echo "${HELM_SHA256}  /tmp/${f}" | sha256sum -c -
+          mkdir -p bin
+          tar -xzf "/tmp/${f}" -C bin --strip-components=1 linux-amd64/helm
+          bin/helm version
+
+      # helm lint（ci/minimal-values.yaml）；默认取值应渲染失败；ci/*.yaml 的各组取值执行 helm lint --strict 与
+      # helm template，并检查没有 crds/ 目录、渲染结果里没有 CRD（Makefile 的 ci-helm，总体设计 4.6）。
+      - name: make ci-helm
+        run: make ci-helm HELM="${PWD}/bin/helm"
+
+  # TODO(总体设计 10.2、10.6)：依赖许可证扫描卡在 CI 里（Go 用 go-licenses，控制台读本地 node_modules 的许可证
+  # 清单，对照 CNCF 的许可允许清单），工具与清单定下后加进 ci-go 与 ci-console，见 Makefile 的同名 TODO。
+  # TODO(总体设计 10.2)：kind 多集群 e2e（make kind-up 加 make test-e2e）随两条垂直切片的用例加入；
+  # 装机矩阵 e2e 在一级系统的虚拟机上、强制断网的环境里运行，不在本 workflow 里。

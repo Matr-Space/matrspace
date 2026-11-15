@@ -1,0 +1,163 @@
+{{- /*
+Copyright 2026 The MatrSpace Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/ -}}
+{{- /*
+matr-agent：拉取并应用期望状态、租户同步、本地查询、身份断言校验与 impersonation、状态上报、隧道客户端（总体设计 3.2）。
+命令行参数是与二进制约定的接口：--health-probe-bind-address、--metrics-bind-address、--leader-elect、--privilege-profile；
+只在设了对应取值时才传 --hub-address、--hub-ca-file 与 --enrollment-token-file。参数一律经 quote 输出：取值里的换行
+不能多注入一条参数。
+
+进程只挂载 matr-agent 自己的令牌；其余身份的令牌由各模块经 TokenRequest 取得（RFC 0002 §7.1）。
+TODO(RFC 0002 §9)：隧道实现待 11.1 第 3 项验证；选 proxy-agent 方案时成员集群要多一个进程（总体设计 3.2）。
+*/ -}}
+{{- if and .Values.metrics.service.enabled .Values.metrics.bindHost -}}
+{{- fail "metrics.service.enabled 为 true 时 metrics.bindHost 必须为空（指标只在回环地址上监听时 Service 访问不到）" -}}
+{{- end -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: matr-agent
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "matr-agent.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas }}
+  selector:
+    matchLabels:
+      {{- include "matr-agent.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "matr-agent.labels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: matr-agent
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: agent
+          image: {{ include "matr-agent.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - {{ printf "--health-probe-bind-address=:%v" .Values.ports.health | quote }}
+            - {{ printf "--metrics-bind-address=%s:%v" .Values.metrics.bindHost .Values.ports.metrics | quote }}
+            - {{ printf "--leader-elect=%t" .Values.leaderElection | quote }}
+            - {{ printf "--privilege-profile=%s" .Values.privilegeProfile | quote }}
+            {{- with .Values.hub.address }}
+            - {{ printf "--hub-address=%s" . | quote }}
+            {{- end }}
+            {{- if .Values.hub.caBundle }}
+            - "--hub-ca-file=/etc/matrspace/hub-ca/ca.crt"
+            {{- end }}
+            {{- if .Values.enrollment.tokenSecretName }}
+            - "--enrollment-token-file=/etc/matrspace/enrollment/token"
+            {{- end }}
+            {{- with .Values.extraArgs }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: health
+              containerPort: {{ .Values.ports.health }}
+              protocol: TCP
+            - name: metrics
+              containerPort: {{ .Values.ports.metrics }}
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            {{- if .Values.enrollment.tokenSecretName }}
+            - name: enrollment
+              mountPath: /etc/matrspace/enrollment
+              readOnly: true
+            {{- end }}
+            {{- if .Values.hub.caBundle }}
+            - name: hub-ca
+              mountPath: /etc/matrspace/hub-ca
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: {{ .Values.tmpSizeLimit | quote }}
+        {{- if .Values.enrollment.tokenSecretName }}
+        # join token 是一次性的；入网成功后 Secret 可以删除，所以挂载设为 optional。
+        # 令牌只让 Pod 的 fsGroup（65532）读，不对容器里的其他用户可读。
+        - name: enrollment
+          secret:
+            secretName: {{ .Values.enrollment.tokenSecretName | quote }}
+            optional: true
+            defaultMode: 0440
+            items:
+              - key: token
+                path: token
+        {{- end }}
+        {{- if .Values.hub.caBundle }}
+        - name: hub-ca
+          configMap:
+            name: matr-agent-hub-ca
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

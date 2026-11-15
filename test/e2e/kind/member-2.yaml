@@ -1,0 +1,11 @@
+# kind 集群：成员集群 member-2（只用于本地开发与 e2e，总体设计 10.2）。
+# 由 hack/kind-up.sh 以集群名 matr-member-2 创建，集群名以命令行的 --name 为准。
+# 与 member-1 相同，按纳管集群对待，不映射任何端口；两个成员集群用来测跨集群的隔离（总体设计 10.2 的安全回归）。
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+networking:
+  podSubnet: 10.12.0.0/16
+  serviceSubnet: 10.112.0.0/16
+nodes:
+  - role: control-plane
+    # TODO(RFC 0001 §9.2、§9.3；总体设计 11.1 第 5 项)：同 member-1。

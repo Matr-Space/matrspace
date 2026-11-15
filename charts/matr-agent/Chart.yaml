@@ -1,0 +1,13 @@
+# 成员集群 agent 的 Helm chart（总体设计 3.2、4.4）。由成员集群管理员安装在命名空间 matr-system（RFC 0002 §7.1）。
+apiVersion: v2
+name: matr-agent
+description: MatrSpace 成员集群 agent（matr-agent）：拉取并应用期望状态、租户同步、本地查询、impersonation、状态上报、隧道客户端。
+type: application
+# chart 与内核同版本发布（总体设计 10.4 的版本元组）；开发期固定为 0.0.0-dev。
+version: 0.0.0-dev
+appVersion: "v0.0.0-dev"
+# 纳管集群为上游在维的三个次版本（当前 1.35–1.37），hub 注册为 Hub 类型的 Cluster 时为 1.33–1.37（总体设计 7.1）；取两者的下限。
+kubeVersion: ">=1.33.0-0"
+keywords:
+  - kubernetes
+  - multicluster

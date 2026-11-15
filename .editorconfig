@@ -1,0 +1,42 @@
+# EditorConfig：https://editorconfig.org
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 2
+
+# Go 源文件按 gofmt 用制表符缩进。
+[*.go]
+indent_style = tab
+indent_size = 4
+
+[{go.mod,go.work}]
+indent_style = tab
+indent_size = 4
+
+# Makefile 的配方行必须以制表符开头。
+[{Makefile,*.mk}]
+indent_style = tab
+indent_size = 4
+
+[*.sh]
+indent_style = space
+indent_size = 2
+
+[*.{yaml,yml,json,jsonc,ts,tsx,js,jsx,mjs,cjs,css,html}]
+indent_style = space
+indent_size = 2
+
+# Markdown 行尾的两个空格表示换行，不要删。
+[*.md]
+trim_trailing_whitespace = false
+
+# 原样复制的上游文件，不按本仓库的格式规则改写。
+[LICENSE]
+indent_style = unset
+indent_size = unset
+trim_trailing_whitespace = unset

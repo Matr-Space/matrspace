@@ -1,0 +1,9 @@
+# UpgradePlan：一个自建集群的升级计划（带命名空间，在 matr-capi-<集群名> 里；所属集群由命名空间推出，不设 clusterRef，RFC 0004 §21）。
+# 名称与字段待 RFC 评审；脚手架阶段 spec 只留空骨架。
+# TODO(RFC 0004 §12.2)：目标版本、批准 spec.approval、暂停 spec.paused 等字段；批准只经控制台会话加重新认证。
+apiVersion: ops.matrspace.com/v1alpha1
+kind: UpgradePlan
+metadata:
+  name: upgradeplan-sample
+  namespace: matr-capi-cluster-sample
+spec: {}

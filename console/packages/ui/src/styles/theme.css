@@ -1,0 +1,64 @@
+/*
+Copyright 2026 The MatrSpace Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+/*
+ * Tailwind v4 主题：只给宿主（控制台外壳）用，接在宿主样式入口的 @import "tailwindcss" 之后。
+ *
+ * - 把设计令牌映射成 Tailwind 的主题变量，组件内部的工具类（bg-surface、text-fg 等）由此取值。
+ * - @source 让宿主的 Tailwind 扫描本包的组件源码，组件用到的工具类随宿主样式一起生成。
+ * - 插件不引用这个文件，也不写 Tailwind 工具类（RFC 0003 §9.7 第一条路，工作假设）。
+ */
+
+@import './tokens.css';
+
+@source '../';
+
+@theme inline {
+  --font-sans: var(--matr-font-sans);
+  --font-mono: var(--matr-font-mono);
+
+  --color-bg: var(--matr-color-bg);
+  --color-surface: var(--matr-color-surface);
+  --color-fg: var(--matr-color-fg);
+  --color-fg-muted: var(--matr-color-fg-muted);
+  --color-border: var(--matr-color-border);
+  --color-primary: var(--matr-color-primary);
+  --color-primary-hover: var(--matr-color-primary-hover);
+  --color-primary-fg: var(--matr-color-primary-fg);
+  --color-danger: var(--matr-color-danger);
+  --color-danger-fg: var(--matr-color-danger-fg);
+  --color-focus-ring: var(--matr-color-focus-ring);
+
+  --radius-sm: var(--matr-radius-sm);
+  --radius-md: var(--matr-radius-md);
+  --radius-lg: var(--matr-radius-lg);
+
+  --text-sm: var(--matr-font-size-sm);
+  --text-md: var(--matr-font-size-md);
+  --text-lg: var(--matr-font-size-lg);
+  --text-xl: var(--matr-font-size-xl);
+
+  --shadow-sm: var(--matr-shadow-sm);
+}
+
+@layer base {
+  html {
+    font-family: var(--matr-font-sans);
+    font-size: 100%;
+    background-color: var(--matr-color-bg);
+    color: var(--matr-color-fg);
+  }
+}

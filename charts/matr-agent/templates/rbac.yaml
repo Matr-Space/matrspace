@@ -1,0 +1,57 @@
+{{- /*
+Copyright 2026 The MatrSpace Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/ -}}
+{{- /*
+agent 进程（matr-agent）的 RBAC 占位：只有本命名空间里选主用的 Lease 与事件。
+
+TODO(RFC 0002 §7.1)：matr-agent 的其余权限待评审后加入：
+- 为固定名字的各身份经 TokenRequest 取令牌（serviceaccounts/token 的 create，resourceNames 逐个列出）；
+- 读写本命名空间里自己的状态 Secret（matr-agent-identity、matr-trust、matr-agent-inventory-<n>）与本地状态 ConfigMap，
+  读本地开关 matr-agent-local；
+- 写 About API 的 ClusterProperty（集群级）。
+它对其余命名空间没有权限，也不应用任何内容；应用由各应用身份负责。
+*/ -}}
+{{- if .Values.rbac.create -}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: matr-agent
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "matr-agent.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["", "events.k8s.io"]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: matr-agent
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "matr-agent.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: matr-agent
+subjects:
+  - kind: ServiceAccount
+    name: matr-agent
+    namespace: {{ .Release.Namespace }}
+{{- end }}

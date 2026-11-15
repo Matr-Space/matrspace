@@ -1,0 +1,8 @@
+# Catalog：扩展目录（集群级）：读一份由目录签名者签名的目录索引制品（RFC 0003 §5.1）。总体设计 4.7。
+# 名称与字段待 RFC 评审；脚手架阶段 spec 只留空骨架。
+# TODO(RFC 0003 §5.1)：来源（目录索引或仓库列表）、签名者、maxIndexAge、版本保留数。
+apiVersion: extension.matrspace.com/v1alpha1
+kind: Catalog
+metadata:
+  name: catalog-sample
+spec: {}

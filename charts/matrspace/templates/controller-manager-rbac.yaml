@@ -1,0 +1,94 @@
+{{- /*
+Copyright 2026 The MatrSpace Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/ -}}
+{{- /*
+控制器管理器的 RBAC。集群范围的规则直接取 controller-gen 从 internal/controllers 的 +kubebuilder:rbac 标记生成的结果
+（files/controller-manager-rules.yaml，由 make generate 从 config/rbac/controller-manager/role.yaml 复制，make verify-generate
+检查），不手写、不用通配：chart 与标记始终一致。
+
+TODO(总体设计 4.6)：内核 CRD 由本组件安装与升级、自带存储版本迁移器（internal/controllers/crds），实现时在那里加
+apiextensions.k8s.io 的 +kubebuilder:rbac 标记；在那之前开发期手工装 CRD（make install-crds）。
+TODO(RFC 0002 §5、§13.2；RFC 0003 §7.5)：注册控制器、delivery 控制器、扩展控制器各自的写权限与命名空间落点，随 RFC 评审
+以标记补齐。
+*/ -}}
+{{- if .Values.rbac.create -}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: matr:controller-manager
+  labels:
+    {{- include "matrspace.labels" (dict "root" . "name" "matr-controller-manager" "component" "controller-manager") | nindent 4 }}
+rules:
+  {{- .Files.Get "files/controller-manager-rules.yaml" | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: matr:controller-manager
+  labels:
+    {{- include "matrspace.labels" (dict "root" . "name" "matr-controller-manager" "component" "controller-manager") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: matr:controller-manager
+subjects:
+  - kind: ServiceAccount
+    name: matr-controller-manager
+    namespace: {{ .Release.Namespace }}
+---
+# 选主与事件，只在本 release 的命名空间内。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: matr-controller-manager-leader-election
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "matrspace.labels" (dict "root" . "name" "matr-controller-manager" "component" "controller-manager") | nindent 4 }}
+rules:
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["", "events.k8s.io"]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: matr-controller-manager-leader-election
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "matrspace.labels" (dict "root" . "name" "matr-controller-manager" "component" "controller-manager") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: matr-controller-manager-leader-election
+subjects:
+  - kind: ServiceAccount
+    name: matr-controller-manager
+    namespace: {{ .Release.Namespace }}
+---
+# 读 matr-controller-manager 指标的权限，供抓取方（Prometheus 等）的身份绑定。指标端点经 SubjectAccessReview
+# 检查调用方对非资源路径 /metrics 的 get。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: matr:metrics-reader
+  labels:
+    {{- include "matrspace.labels" (dict "root" . "name" "matr-controller-manager" "component" "controller-manager") | nindent 4 }}
+rules:
+  - nonResourceURLs: ["/metrics"]
+    verbs: ["get"]
+{{- end }}

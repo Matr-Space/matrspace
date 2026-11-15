@@ -1,0 +1,66 @@
+{{- /*
+Copyright 2026 The MatrSpace Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/ -}}
+{{- /*
+网关的 RBAC 占位：只放 RFC 0001 §9.1 网关权限表里集群范围、只读或只创建审查对象的几行。
+
+TODO(RFC 0001 §9.1)：网关的权限以 RFC 0001 §9.1 的表为准，评审后逐项补齐。下列各项不在这里：
+- matr-keys、matr-identity、matr-registration、matr-gateway-certs 里 Secret 与 Lease 的权限：随这些命名空间一起建；
+- serviceaccounts/token 的 create：逐个名字绑定（hub 侧两个 impersonator、各集群命名空间的 matr-agent、
+  matr-hosts 里每台主机的身份），由对应的控制器随身份一起建绑定，不按命名空间放开；
+- users 的 create/update/patch、accesstokens、approvalrequests/status、enrollments 与 enrollments/status、
+  hubepochs 与 recoveries 的读、ClusterRole 的读（§10.4）。
+网关没有任何 RBAC 写权限，没有 impersonate 与 impersonate-on 类动词，对 kube-system 没有任何权限（RFC 0001 §9.1）。
+*/ -}}
+{{- if .Values.rbac.create -}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: matr:apiserver
+  labels:
+    {{- include "matrspace.labels" (dict "root" . "name" "matr-apiserver" "component" "apiserver") | nindent 4 }}
+rules:
+  # 组展开、路由、策略；集群索引与 Enrollment 的轮询（RFC 0001 §9.1）。
+  - apiGroups:
+      - iam.matrspace.com
+      - tenant.matrspace.com
+      - cluster.matrspace.com
+      - extension.matrspace.com
+    resources: ["*"]
+    verbs: ["get", "list", "watch"]
+  # 访问检查（RFC 0001 §4.2、§11）。
+  - apiGroups: ["authorization.k8s.io"]
+    resources: ["subjectaccessreviews"]
+    verbs: ["create"]
+  # 核对扩展工作负载的投射令牌（RFC 0003 §8.6）。
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["tokenreviews"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: matr:apiserver
+  labels:
+    {{- include "matrspace.labels" (dict "root" . "name" "matr-apiserver" "component" "apiserver") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: matr:apiserver
+subjects:
+  - kind: ServiceAccount
+    name: matr-apiserver
+    namespace: {{ .Release.Namespace }}
+{{- end }}

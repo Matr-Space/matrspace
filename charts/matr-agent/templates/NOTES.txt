@@ -1,0 +1,32 @@
+{{- /*
+Copyright 2026 The MatrSpace Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/ -}}
+已在命名空间 {{ .Release.Namespace }} 安装 matr-agent {{ .Chart.AppVersion }}（权限档位 {{ .Values.privilegeProfile }}）：
+
+  健康检查 {{ .Values.ports.health }}（/healthz、/readyz），指标 {{ printf "%s:%v" .Values.metrics.bindHost .Values.ports.metrics }}（/metrics{{ if .Values.metrics.service.enabled }}，Service matr-agent-metrics{{ end }}）
+
+{{- if ne .Release.Namespace "matr-system" }}
+
+警告：agent 与它的全部身份应当在命名空间 matr-system 里（RFC 0002 §7.1），当前装在 {{ .Release.Namespace }}。
+请卸载后用 --namespace matr-system 重新安装。
+{{- end }}
+{{- if not .Values.hub.address }}
+
+注意：没有设置 hub.address，agent 不知道要连接哪个 hub。
+{{- end }}
+{{- if not .Values.enrollment.tokenSecretName }}
+
+注意：没有设置 enrollment.tokenSecretName，agent 没有首次入网用的 join token（总体设计 4.4）。
+{{- end }}

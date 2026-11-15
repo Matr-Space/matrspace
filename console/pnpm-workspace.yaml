@@ -1,0 +1,54 @@
+# 控制台 pnpm workspace（总体设计 10.1：shell、sdk、ui 与内置模块）。
+#
+# pnpm 11 只从 .npmrc 读取源与认证设置，其余设置都写在这里。
+# 内部包一律设 "private": true，互相引用写 "workspace:*"，不会向 npm 源查询 @matrspace/*。
+
+packages:
+  - apps/*
+  - packages/*
+  # TODO(总体设计 3.2、10.1)：内置模块（基础监控、GPU 监控、集群创建向导）按扩展点编写，
+  # 落点待定（例如 modules/*），加入时在这里登记。
+
+# 依赖版本集中在 catalog，各包写 "catalog:" 引用，保证同一依赖在 workspace 内只有一个版本。
+# 版本按脚手架约定（2026-11-14 核对）钉死。
+catalog:
+  # 运行时：宿主以单例共享（RFC 0003 §9.2）
+  react: 19.3.1
+  react-dom: 19.3.1
+  '@tanstack/react-router': 1.170.46
+  '@tanstack/react-query': 5.107.1
+  radix-ui: 1.8.1
+  # 构建
+  '@rsbuild/core': 2.3.2
+  '@rsbuild/plugin-react': 2.1.1
+  # @module-federation/enhanced 不单独登记：没有包直接引用它，它随 rsbuild-plugin 的依赖安装。
+  '@module-federation/rsbuild-plugin': 2.9.3
+  tailwindcss: 4.3.5
+  '@tailwindcss/postcss': 4.3.5
+  # 类型
+  # TypeScript 7.0.2 不再提供 JS 编译器 API（包入口只有 lib/version.cjs），
+  # typescript-eslint 8.72.2 要求 typescript >=4.8.4 <6.1.0，所以退到 6.0.3。
+  typescript: 6.0.3
+  '@types/react': 19.3.0
+  '@types/react-dom': 19.3.0
+  '@types/node': 24.19.2
+  # 测试
+  vitest: 5.1.0
+  vite: 8.3.8
+  happy-dom: 21.0.4
+  '@testing-library/react': 16.3.3
+  '@testing-library/dom': 10.4.2
+  # 端到端（总体设计 10.2）：脚手架阶段只留配置，不下载浏览器
+  '@playwright/test': 1.65.1
+  # 代码检查
+  eslint: 10.15.0
+  '@eslint/js': 10.0.1
+  typescript-eslint: 8.72.2
+  eslint-plugin-react-hooks: 7.1.1
+  globals: 17.14.0
+
+# 只有列在这里的依赖可以运行安装脚本（pnpm 11 默认拒绝其余全部）。
+allowBuilds: {}
+
+# 新发布的包 1 天内不解析（pnpm 11 默认值），这里显式写出，防止被全局配置改小。
+minimumReleaseAge: 1440

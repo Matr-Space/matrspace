@@ -1,0 +1,47 @@
+/*
+Copyright 2026 The MatrSpace Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+// Package v1alpha1 是 iam.matrspace.com 组的 v1alpha1 版本：平台的身份与授权资源。
+//
+// 归属：内核。依据：总体设计 4.2、4.3、第 6 节；RFC 0001（API、身份与授权模型）§14。
+//
+// 本组的资源如下，名称与字段都待 RFC 评审；各类型的注释写明用途、范围与依据：
+//
+//   - User（集群级）
+//   - Group（集群级）
+//   - IdentityProvider（集群级）
+//   - AccessToken（带命名空间）
+//   - OAuthClient（集群级）
+//   - RoleTemplate（集群级）
+//   - GlobalRole（集群级）
+//   - GlobalRoleBinding（集群级）
+//   - MemberClusterRole（集群级）
+//   - MemberClusterRoleBinding（带命名空间）
+//   - WorkspaceRole（集群级）
+//   - WorkspaceRoleBinding（带命名空间）
+//   - ProjectRole（集群级）
+//   - ProjectRoleBinding（带命名空间）
+//   - Revocation（带命名空间）
+//   - MCPAccessPolicy（集群级）
+//   - PlatformServiceAccount（带命名空间）
+//
+// TODO(RFC 0001 §8.2)：授权记录（暂名 OAuthGrant）与授权码（暂名 OAuthAuthorizationCode）
+// 只在验证 4 的结论为候选 B 时才落 CRD（RFC 0001 §14），脚手架不建；结论出来后在本组补上，
+// 放在 matr-identity 命名空间。
+//
+// +kubebuilder:object:generate=true
+// +groupName=iam.matrspace.com
+package v1alpha1

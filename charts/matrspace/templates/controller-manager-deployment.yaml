@@ -1,0 +1,113 @@
+{{- /*
+Copyright 2026 The MatrSpace Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/ -}}
+{{- /*
+matr-controller-manager：IAM、租户与 RBAC 编译、集群注册、扩展生命周期、分发编排、CRD 生命周期（总体设计 3.2）。
+命令行参数是与二进制约定的接口：--health-probe-bind-address、--metrics-bind-address、--leader-elect。
+指标端点是 HTTPS，经 TokenReview 认证、SubjectAccessReview 授权（controller-runtime 的 metrics filters）。
+*/ -}}
+{{- $values := .Values.controllerManager -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: matr-controller-manager
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "matrspace.labels" (dict "root" . "name" "matr-controller-manager" "component" "controller-manager") | nindent 4 }}
+spec:
+  replicas: {{ $values.replicas }}
+  selector:
+    matchLabels:
+      {{- include "matrspace.selectorLabels" (dict "root" . "name" "matr-controller-manager") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "matrspace.labels" (dict "root" . "name" "matr-controller-manager" "component" "controller-manager") | nindent 8 }}
+        {{- with $values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with $values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: matr-controller-manager
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $values.priorityClassName }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: manager
+          image: {{ include "matrspace.image" (dict "root" . "image" $values.image) | quote }}
+          imagePullPolicy: {{ $values.image.pullPolicy }}
+          args:
+            - {{ printf "--health-probe-bind-address=:%v" $values.ports.health | quote }}
+            - {{ printf "--metrics-bind-address=:%v" $values.ports.metrics | quote }}
+            - {{ printf "--leader-elect=%t" $values.leaderElection | quote }}
+            {{- with $values.extraArgs }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          env:
+            {{- include "matrspace.podEnv" . | nindent 12 }}
+            {{- with $values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: health
+              containerPort: {{ $values.ports.health }}
+              protocol: TCP
+            - name: metrics
+              containerPort: {{ $values.ports.metrics }}
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            {{- toYaml $values.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: {{ .Values.tmpSizeLimit | quote }}
+      {{- with $values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

@@ -1,0 +1,19 @@
+# 示例对象（字段留空骨架），按 API 组与资源命名：<组>_<版本>_<资源>.yaml。
+# 用法：bin/kustomize build config/samples | kubectl apply -f -（先装好 CRD，见 config/README.md）。
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - iam_v1alpha1_user.yaml
+  - iam_v1alpha1_globalrole.yaml
+  - tenant_v1alpha1_workspace.yaml
+  - tenant_v1alpha1_project.yaml
+  - cluster_v1alpha1_cluster.yaml
+  - cluster_v1alpha1_clusterset.yaml
+  - delivery_v1alpha1_bundle.yaml
+  - delivery_v1alpha1_bundledeployment.yaml
+  - extension_v1alpha1_catalog.yaml
+  - extension_v1alpha1_installation.yaml
+  - ops_v1alpha1_supportbundle.yaml
+  - ops_v1alpha1_upgradeplan.yaml
+  - infrastructure_v1alpha1_host.yaml
+  - infrastructure_v1alpha1_hostpool.yaml

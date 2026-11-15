@@ -1,0 +1,110 @@
+# matr-agent chart 的默认值。
+#
+# agent 与它的全部身份都在成员集群的命名空间 matr-system 里（RFC 0002 §7.1），安装时用
+#   helm install matr-agent charts/matr-agent --namespace matr-system --create-namespace
+# 对象名与 ServiceAccount 名是固定的，一个集群只装一份。
+
+global:
+  # 镜像仓库地址：主机名[:端口][/路径前缀]，不带协议。必填（或给出 image.registry），为空时渲染失败：既不误向公共
+  # 仓库拉取未发布的镜像名，也不在漏改时去拉节点本机 localhost 上的镜像。
+  # 填该集群可达的仓库：纳管集群是用户在 Cluster 上声明的仓库地址，自建集群是 hub 的内置仓库（总体设计 3.3、4.10）。
+  # 本地 kind 开发用 ci/kind-member-values.yaml 里的 localhost:5001（镜像经 kind load 预载）。
+  imageRegistry: ""
+  imagePullSecrets: []
+
+image:
+  # 为空时用 global.imageRegistry。
+  registry: ""
+  repository: matr-agent
+  # 为空时用 Chart.yaml 的 appVersion。
+  tag: ""
+  # 形如 sha256:<64 位十六进制>。设了就按 digest 引用，忽略 tag。
+  digest: ""
+  pullPolicy: IfNotPresent
+
+# 多副本时靠成员集群里的选主 Lease 只有一个副本工作（RFC 0002 §7.1）。
+replicas: 1
+leaderElection: true
+
+# 端口与二进制的默认值一致：8081 健康检查（/healthz 与 /readyz），8080 指标（/metrics）。
+# agent 只出站连接 hub（总体设计 3.3），没有业务端口。
+ports:
+  health: 8081
+  metrics: 8080
+
+metrics:
+  # 指标的监听主机。默认只在 Pod 的回环地址上监听：RFC 0002 §7.1 没有给 matr-agent 创建 TokenReview 与
+  # SubjectAccessReview 的权限，所以做不了带认证与授权的指标端点，不能让集群里的任意 Pod 读到指标
+  # （里面有 hub 地址、控制器与工作队列的名字）。设为空串时在 Pod 的全部地址上监听（明文、不认证）。
+  # TODO(RFC 0002 §7.1)：RFC 补上这两项权限后改为带认证与授权的 HTTPS，并默认在 Pod 地址上监听。
+  bindHost: "127.0.0.1"
+  # 指标的 Service，默认不建；打开时 bindHost 必须为空。
+  service:
+    enabled: false
+    type: ClusterIP
+    port: 8080
+    annotations: {}
+
+hub:
+  # hub 的对外入口地址，形如 https://hub.example.internal 或 https://<VIP>:<端口>。
+  # 首装 hub 时固定，agent 按它登记（总体设计 4.6）。为空时不传给 agent。
+  # 本地 kind：https://<matr-hub-control-plane 在 kind 网络里的地址>:30443（make deploy-dev 会传入）。
+  address: ""
+  # hub 入口证书的 CA 包（PEM 内容），只用于开发：信任 hack/devpki 签发的网关证书（make deploy-dev 用
+  # --set-file hub.caBundle=hack/.pki/ca.crt 传入）。非空时写进 ConfigMap matr-agent-hub-ca，传 --hub-ca-file。
+  # TODO(RFC 0002 §4.2、§4.3)：入网时钉住入口信任锚之后删除这个取值与 agent 的 --hub-ca-file。
+  caBundle: ""
+
+enrollment:
+  # 存放一次性 join token 的 Secret（与本 release 同命名空间，键为 token）。为空时不挂载。
+  # TODO(RFC 0002 §4.2)：入网流程（先在本地生成密钥对并写身份 Secret、取信任锚、提交 Enrollment）评审后定 Secret 的格式。
+  tokenSecretName: ""
+
+# 权限档位（RFC 0002 §7.2）：Full（完整档，默认）或 Restricted（受限档，只对纳管集群提供）。
+# 档位由成员集群管理员在安装时选定，hub 改不了它；改档位要重新执行 Helm。
+# TODO(RFC 0002 §7.2)：受限档随 chart 安装的准入策略、护栏与预先创建的 impersonator ClusterRole 待评审后加入。
+privilegeProfile: Full
+
+# 是否创建 agent 进程自己的 Role 与绑定。目前只是占位，见 templates/rbac.yaml 里的 TODO。
+rbac:
+  create: true
+
+# 可写的 /tmp（emptyDir）的大小上限：进程出错或被攻破时写不满节点磁盘。
+tmpSizeLimit: 64Mi
+
+# 追加到容器的命令行参数与环境变量。二进制拒绝未知参数（未知参数会让 Pod 启动即退出）；
+# 日志参数是 --zap-log-level、--zap-encoder 等（internal/logging），不是 klog 的 --v。
+extraArgs: []
+extraEnv: []
+
+# TODO(RFC 0002 §10)：agent 的内存主要取决于常驻缓存的资源清单，清单定下后按压测结果给值。
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+
+serviceAccount:
+  annotations: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+podAnnotations: {}
+podLabels: {}
+priorityClassName: ""
+nodeSelector: {}
+tolerations: []
+affinity: {}

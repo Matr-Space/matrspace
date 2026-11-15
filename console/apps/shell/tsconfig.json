@@ -1,0 +1,7 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": ["src", "test", "e2e", "rsbuild.config.ts", "vitest.config.ts", "playwright.config.ts"]
+}

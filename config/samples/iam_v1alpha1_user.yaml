@@ -1,0 +1,8 @@
+# User：平台用户（集群级）。总体设计第 6 节；身份模型见 RFC 0001 §3。
+# 名称与字段待 RFC 评审；脚手架阶段 spec 只留空骨架。
+# TODO(RFC 0001 §8.4、§14)：spec.identities[]（身份源、签发方、上游主体标识、组快照，只有网关能写）、禁用标记等字段。
+apiVersion: iam.matrspace.com/v1alpha1
+kind: User
+metadata:
+  name: user-sample
+spec: {}

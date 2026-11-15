@@ -1,0 +1,72 @@
+# 只给 hack/verify-charts.sh 用：打开各个可选分支，检查模板都能渲染。不是推荐的配置。
+global:
+  imageRegistry: registry.example.internal:5000/platform/
+  imagePullSecrets:
+    - name: regcred
+apiserver:
+  replicas: 2
+  image:
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  service:
+    type: LoadBalancer
+    nodePort: 30443
+    annotations:
+      example.internal/lb: internal
+  externalURL: https://hub.example.internal
+  tls:
+    certManager:
+      enabled: true
+      issuerRef:
+        kind: ClusterIssuer
+        name: example-issuer
+      dnsNames:
+        - hub.example.internal
+      ipAddresses:
+        - 192.0.2.10
+  extraArgs:
+    - --zap-log-level=debug
+  extraEnv:
+    - name: EXAMPLE
+      value: "1"
+  podAnnotations:
+    example.internal/note: ci
+  podLabels:
+    example.internal/tier: core
+  priorityClassName: system-cluster-critical
+  nodeSelector:
+    kubernetes.io/os: linux
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      operator: Exists
+      effect: NoSchedule
+  affinity:
+    podAntiAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          podAffinityTerm:
+            topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: matr-apiserver
+  serviceAccount:
+    annotations:
+      example.internal/sa: apiserver
+controllerManager:
+  replicas: 2
+  leaderElection: true
+  metrics:
+    service:
+      enabled: true
+      annotations:
+        example.internal/scrape: "true"
+  image:
+    registry: other-registry.example.internal
+    tag: v0.0.1
+  extraArgs:
+    - --zap-log-level=debug
+  serviceAccount:
+    annotations:
+      example.internal/sa: controller-manager
+rbac:
+  create: true
+tmpSizeLimit: 128Mi

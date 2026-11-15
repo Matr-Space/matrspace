@@ -1,0 +1,22 @@
+# kind 集群：hub（只用于本地开发与 e2e，产品的任何路径都不依赖 kind，总体设计 10.2）。
+# 由 hack/kind-up.sh 以集群名 matr-hub 创建，集群名以命令行的 --name 为准。
+# 节点镜像默认取 bin/kind 版本自带的（kind v0.33.0 为 Kubernetes v1.37.0），可用环境变量 KIND_NODE_IMAGE 覆盖。
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+networking:
+  # 三个集群用互不重叠的 Pod 与 Service 网段（hub 10.10/10.110，member-1 10.11/10.111，member-2 10.12/10.112），
+  # 排障时从地址就能看出属于哪个集群。
+  podSubnet: 10.10.0.0/16
+  serviceSubnet: 10.110.0.0/16
+nodes:
+  - role: control-plane
+    # 网关的节点端口映射到宿主机，供本机的浏览器、kubectl 与 matrctl 访问 https://127.0.0.1:30443。
+    # 内核 chart 要设 apiserver.service.type=NodePort、apiserver.service.nodePort=30443
+    # （charts/matrspace/ci/kind-hub-values.yaml）。成员集群里的 agent 不经宿主机，
+    # 直接访问 hub 节点在 kind 网络里的地址加 30443（hack/kind-up.sh 结束时会打印）。
+    extraPortMappings:
+      - containerPort: 30443
+        hostPort: 30443
+        listenAddress: 127.0.0.1
+        protocol: TCP
+    # TODO(RFC 0001 §9.2；总体设计 11.1 第 5 项)：受限 impersonation 的特性门控与 hub apiserver 的审计配置，待验证后经 kubeadmConfigPatches 加入。

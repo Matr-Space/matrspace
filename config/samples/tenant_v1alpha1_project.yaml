@@ -1,0 +1,9 @@
+# Project：项目（带命名空间，在 matr-ws-<企业空间> 里，RFC 0001 §14）。总体设计 4.3。
+# 名称与字段待 RFC 评审；脚手架阶段 spec 只留空骨架。
+# TODO(RFC 0001 §10.1、§10.2)：各环境认领的集群与命名空间；status 里的 hub 命名空间名与认领时的集群 UID。
+apiVersion: tenant.matrspace.com/v1alpha1
+kind: Project
+metadata:
+  name: project-sample
+  namespace: matr-ws-workspace-sample
+spec: {}

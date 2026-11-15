@@ -1,0 +1,15 @@
+# 内核的 Helm chart：matr-apiserver（网关）与 matr-controller-manager 两个 Deployment（总体设计 3.2）。
+# CRD 不放在 crds/ 目录，由平台控制器安装与升级（总体设计 4.6），原因见 README.md。
+apiVersion: v2
+name: matrspace
+description: MatrSpace 内核（matr-apiserver 与 matr-controller-manager）。CRD 由平台控制器安装，不随本 chart 安装。
+type: application
+# chart 与内核同版本发布（总体设计 10.4 的版本元组）；开发期固定为 0.0.0-dev。
+version: 0.0.0-dev
+# 与 Makefile 的 VERSION 默认值一致；镜像 tag 留空时用它。
+appVersion: "v0.0.0-dev"
+# hub 须在所用 Cluster API 版本的管理集群支持范围内：当前 1.33–1.37（总体设计 7.1）。
+kubeVersion: ">=1.33.0-0"
+keywords:
+  - kubernetes
+  - multicluster

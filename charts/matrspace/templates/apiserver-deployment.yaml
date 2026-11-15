@@ -1,0 +1,141 @@
+{{- /*
+Copyright 2026 The MatrSpace Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/ -}}
+{{- /*
+matr-apiserver：网关（总体设计 3.2）。业务端口 HTTPS，健康检查单独一个 HTTP 端口。
+命令行参数是与二进制约定的接口：--bind-address、--health-probe-bind-address、--tls-cert-file、--tls-private-key-file、
+--insecure-serve-plaintext、--external-url。没有证书时二进制拒绝启动，除非显式 --insecure-serve-plaintext（internal/gateway）。
+参数一律经 quote 输出：取值里的换行不能多注入一条参数。
+*/ -}}
+{{- $values := .Values.apiserver -}}
+{{- $tlsSecret := include "matrspace.apiserver.tlsSecretName" . -}}
+{{- if and (not $tlsSecret) (not $values.tls.insecurePlaintext) -}}
+{{- fail "必须配置 apiserver.tls.secretName 或 apiserver.tls.certManager，或者在开发环境显式设置 apiserver.tls.insecurePlaintext=true" -}}
+{{- end -}}
+{{- if and $tlsSecret $values.tls.insecurePlaintext -}}
+{{- fail "apiserver.tls.insecurePlaintext 不能与 apiserver.tls.secretName 或 apiserver.tls.certManager 同时设置" -}}
+{{- end -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: matr-apiserver
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "matrspace.labels" (dict "root" . "name" "matr-apiserver" "component" "apiserver") | nindent 4 }}
+spec:
+  replicas: {{ $values.replicas }}
+  selector:
+    matchLabels:
+      {{- include "matrspace.selectorLabels" (dict "root" . "name" "matr-apiserver") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "matrspace.labels" (dict "root" . "name" "matr-apiserver" "component" "apiserver") | nindent 8 }}
+        {{- with $values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with $values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: matr-apiserver
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $values.priorityClassName }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: apiserver
+          image: {{ include "matrspace.image" (dict "root" . "image" $values.image) | quote }}
+          imagePullPolicy: {{ $values.image.pullPolicy }}
+          args:
+            - {{ printf "--bind-address=:%v" $values.ports.https | quote }}
+            - {{ printf "--health-probe-bind-address=:%v" $values.ports.health | quote }}
+            {{- if $tlsSecret }}
+            - "--tls-cert-file=/etc/matrspace/tls/tls.crt"
+            - "--tls-private-key-file=/etc/matrspace/tls/tls.key"
+            {{- else }}
+            - "--insecure-serve-plaintext"
+            {{- end }}
+            {{- with $values.externalURL }}
+            - {{ printf "--external-url=%s" . | quote }}
+            {{- end }}
+            {{- with $values.extraArgs }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          env:
+            {{- include "matrspace.podEnv" . | nindent 12 }}
+            {{- with $values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: https
+              containerPort: {{ $values.ports.https }}
+              protocol: TCP
+            - name: health
+              containerPort: {{ $values.ports.health }}
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            {{- toYaml $values.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            {{- if $tlsSecret }}
+            - name: tls
+              mountPath: /etc/matrspace/tls
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: {{ .Values.tmpSizeLimit | quote }}
+        {{- if $tlsSecret }}
+        # 私钥只让 Pod 的 fsGroup（65532）读，不对容器里的其他用户可读。
+        - name: tls
+          secret:
+            secretName: {{ $tlsSecret | quote }}
+            defaultMode: 0440
+        {{- end }}
+      {{- with $values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

@@ -1,0 +1,119 @@
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: matr:controller-manager
+rules:
+- apiGroups:
+  - authentication.k8s.io
+  resources:
+  - tokenreviews
+  verbs:
+  - create
+- apiGroups:
+  - authorization.k8s.io
+  resources:
+  - subjectaccessreviews
+  verbs:
+  - create
+- apiGroups:
+  - cluster.matrspace.com
+  resources:
+  - clusters
+  - enrollments
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - cluster.matrspace.com
+  resources:
+  - clusters/status
+  - enrollments/status
+  verbs:
+  - get
+  - patch
+  - update
+- apiGroups:
+  - delivery.matrspace.com
+  resources:
+  - bundles
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - delivery.matrspace.com
+  resources:
+  - bundles/status
+  verbs:
+  - get
+  - patch
+  - update
+- apiGroups:
+  - extension.matrspace.com
+  resources:
+  - installations
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - extension.matrspace.com
+  resources:
+  - installations/status
+  verbs:
+  - get
+  - patch
+  - update
+- apiGroups:
+  - iam.matrspace.com
+  resources:
+  - mcpaccesspolicies
+  - users
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - iam.matrspace.com
+  resources:
+  - mcpaccesspolicies/status
+  - users/status
+  verbs:
+  - get
+  - patch
+  - update
+- apiGroups:
+  - ops.matrspace.com
+  resources:
+  - collectiontasks
+  - supportbundles
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - ops.matrspace.com
+  resources:
+  - supportbundles/status
+  verbs:
+  - get
+  - patch
+  - update
+- apiGroups:
+  - tenant.matrspace.com
+  resources:
+  - workspaces
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - tenant.matrspace.com
+  resources:
+  - workspaces/status
+  verbs:
+  - get
+  - patch
+  - update

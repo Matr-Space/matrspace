@@ -1,0 +1,7 @@
+# 只给 make helm-lint 与 hack/verify-charts.sh 用：渲染所需的最少取值（默认取值按设计渲染失败：
+# 必须给出镜像仓库地址与网关证书）。registry.invalid 是保留的不可解析域名。
+global:
+  imageRegistry: registry.invalid
+apiserver:
+  tls:
+    secretName: matr-apiserver-tls

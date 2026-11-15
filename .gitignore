@@ -1,0 +1,61 @@
+# 项目本地工具与构建产物（make tools、make build、make envtest 都装到这里）
+/bin/
+
+# Go 测试与覆盖率
+*.test
+*.out
+cover.out
+coverage.out
+coverage.txt
+coverage.html
+*.coverprofile
+/test/e2e/_artifacts/
+/test/e2e/junit*.xml
+
+# 控制台（pnpm workspace）
+/console/**/node_modules/
+/console/node_modules/
+/console/**/dist/
+/console/**/coverage/
+/console/**/.rsbuild/
+/console/**/.turbo/
+/console/**/*.tsbuildinfo
+/console/**/playwright-report/
+/console/**/test-results/
+/console/**/blob-report/
+/console/**/.vite/
+/console/.pnpm-store/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Helm 打包产物（依赖拉取后的 charts/*/charts/ 与 .tgz）
+/charts/*/charts/
+/charts/**/*.tgz
+
+# 本地 kind 集群与凭据，不要提交
+*.kubeconfig
+kubeconfig
+/hack/.kube/
+.env
+.env.*
+!.env.example
+# 证书、私钥与令牌（开发 PKI 的产物在 hack/.pki/，见 hack/devpki）。确实要提交的测试证书放在
+# testdata/ 下，由下面的 ! 规则放行。
+/hack/.pki/
+/hack/certs/
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+*.token
+!**/testdata/**
+
+# 编辑器与系统文件
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
+*~

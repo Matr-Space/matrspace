@@ -1,0 +1,10 @@
+# 本地 kind 的成员集群（test/e2e/kind/member-*.yaml）用的取值，make deploy-dev 用它安装；hack/verify-charts.sh 也用它检查模板。
+# 镜像先用 make kind-load 预载到成员集群，IfNotPresent 不会去拉；localhost:5001 只出现在 kind 的取值里。
+global:
+  imageRegistry: localhost:5001
+hub:
+  # 占位：实际值是 matr-hub-control-plane 在 kind 网络里的地址，make deploy-dev 用 --set 传入；
+  # hub.caBundle 由 make deploy-dev 用 --set-file hub.caBundle=hack/.pki/ca.crt 传入（开发环境同样走 TLS）。
+  address: https://172.18.0.2:30443
+enrollment:
+  tokenSecretName: matr-agent-join-token

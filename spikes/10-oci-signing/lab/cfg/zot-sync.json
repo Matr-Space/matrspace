@@ -1,0 +1,21 @@
+{
+  "distSpecVersion": "1.1.1",
+  "storage": {"rootDirectory": "/var/lib/registry"},
+  "http": {"address": "0.0.0.0", "port": "5000"},
+  "log": {"level": "debug"},
+  "extensions": {
+    "search": {"enable": true},
+    "trust": {"enable": true, "cosign": true, "notation": false},
+    "sync": {
+      "enable": true,
+      "registries": [
+        {"urls": ["http://v10-zot:5000"], "onDemand": false, "pollInterval": "30s", "tlsVerify": false,
+         "maxRetries": 3, "retryDelay": "10s",
+         "content": [{"prefix": "ext/**"}]},
+        {"urls": ["http://v10-dist:5000"], "onDemand": false, "pollInterval": "30s", "tlsVerify": false,
+         "maxRetries": 3, "retryDelay": "10s",
+         "content": [{"prefix": "ext/**", "destination": "/fromdist"}]}
+      ]
+    }
+  }
+}

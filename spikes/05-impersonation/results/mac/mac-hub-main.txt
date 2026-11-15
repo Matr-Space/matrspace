@@ -1,0 +1,30 @@
+== 一、/apis（hub 侧 impersonator）
+PASS [ok] console 发现：api-resources 列出平台组 | NAME      SHORTNAMES   APIVERSION                      NAMESPACED   KIND
+PASS [ok] console apply widget（低风险） | widget.tenant.matrspace.com/w-low created
+PASS [ok] console apply --server-side widget（高风险） | widget.tenant.matrspace.com/w-high serverside-applied
+PASS [ok] console get / list widgets | NAME     AGE
+PASS [ok] console watch widgets（5 秒）
+PASS [ok] console patch widget | widget.tenant.matrspace.com/w-low patched
+PASS [deny] console 越出用户 RBAC（读审批对象之外的命名空间） | Error from server (Forbidden): widgets.tenant.matrspace.com is forbidden: User "matr:user:alice" cannot list resource "widgets" in API group "tenant.matrspace.com" in the namespace "default"
+PASS [deny] /apis 下非平台组（apps）被网关拒绝 | Error from server (NotFound): Unable to list "apps/v1, Resource=deployments": the server could not find the requested resource (get deployments.apps)
+PASS [ok] mcp list widgets（hub 读清单内） | NAME     AGE
+PASS [deny] mcp 建 widget（hub 上 mcp 不写平台资源） | Error from server (Forbidden): error when applying patch:
+PASS [ok] mcp 创建审批对象（§12.3：只可创建） | approvalrequest.iam.matrspace.com/ar-mcp created
+PASS [deny] mcp 改审批对象 | Error from server (Forbidden): approvalrequests.iam.matrspace.com "ar-mcp" is forbidden: User "system:serviceaccount:matr-platform:matr-hub-impersonator-mcp" cannot impersonate-on:user-info:patch resource "approvalrequests" in API group "iam.matrspace.com" in the namespace "ws-shop"
+PASS [ok] alice 创建审批对象 | approvalrequest.iam.matrspace.com/ar-alice created
+PASS [ok] 管理员创建自己的审批对象 | approvalrequest.iam.matrspace.com/ar-admin created
+PASS [deny] 管理员批准自己的审批对象（批准人准入拒绝） | The approvalrequests "ar-admin" is invalid: : ValidatingAdmissionPolicy 'v05-hub-distinct-approver' with binding 'v05-hub-distinct-approver' denied request: v05: 申请人 matr:user:admin 不能批准自己的审批对象
+PASS [ok] 管理员批准 alice 的审批对象 | approvalrequest.iam.matrspace.com/ar-alice patched
+PASS [deny] mcp 批准审批对象（mcp 不能批准） | Error from server (Forbidden): approvalrequests.iam.matrspace.com "ar-admin" is forbidden: User "system:serviceaccount:matr-platform:matr-hub-impersonator-mcp" cannot impersonate-on:user-info:get resource "approvalrequests/status" in API group "iam.matrspace.com" in the namespace "ws-shop"
+PASS [deny] 管理员删除高危 widget，没有重新认证（准入拒绝） | The widgets "w-high" is invalid: : ValidatingAdmissionPolicy 'v05-hub-reauth-high-risk-delete' with binding 'v05-hub-reauth-high-risk-delete' denied request: v05: 删除高危对象要求本次操作的重新认证（reauth=true）
+PASS [ok] 管理员删除高危 widget，带 reauth=true | widget.tenant.matrspace.com "w-high" deleted from ws-shop namespace
+PASS [ok] alice 删除低风险 widget | widget.tenant.matrspace.com "w-low" deleted from ws-shop namespace
+PASS [ok] 新用户 bob 读 widgets（hub 上 RBAC 未改动） | No resources found in ws-shop namespace.
+== 三、hub 侧身份的钉值（直接请求 apiserver）
+PASS [200] {"case":"hub console 合法（对照）","class":"not-forbidden","code":200,"message":"","sa":"matr-hub-impersonator-console"}
+PASS [403] {"case":"hub console 写 path=member","class":"value-not-allowed:userextras/member","code":403,"details":{"name":"member","group":"authentication.k8s.io","kind":"userextras"},"message":"userextras.authentication.k8s.io \"member\" is forbidden: User \"system:serviceaccount:matr-platform:matr-hub-impersonator-console\" cannot impersonate:user-info resource \"userextras/matrspace.com/path\" in API group \"authentication.k8s.io\" at the cluster scope","sa":"matr-hub-impersonator-console"}
+PASS [200] {"case":"hub console 写 reauth=true（允许）","class":"not-forbidden","code":200,"message":"","sa":"matr-hub-impersonator-console"}
+PASS [403] {"case":"hub mcp 写 reauth=true","class":"value-not-allowed:userextras/true","code":403,"details":{"name":"true","group":"authentication.k8s.io","kind":"userextras"},"message":"userextras.authentication.k8s.io \"true\" is forbidden: User \"system:serviceaccount:matr-platform:matr-hub-impersonator-mcp\" cannot impersonate:user-info resource \"userextras/matrspace.com/reauth\" in API group \"authentication.k8s.io\" at the cluster scope","sa":"matr-hub-impersonator-mcp"}
+PASS [403] {"case":"hub mcp 写 channel=console","class":"value-not-allowed:userextras/console","code":403,"details":{"name":"console","group":"authentication.k8s.io","kind":"userextras"},"message":"userextras.authentication.k8s.io \"console\" is forbidden: User \"system:serviceaccount:matr-platform:matr-hub-impersonator-mcp\" cannot impersonate:user-info resource \"userextras/matrspace.com/channel\" in API group \"authentication.k8s.io\" at the cluster scope","sa":"matr-hub-impersonator-mcp"}
+PASS [403] {"case":"hub console 读 hub 的 Secret（hub 侧上限只在白名单）","class":"action-not-allowed:secrets","code":403,"details":{"kind":"secrets"},"message":"secrets is forbidden: User \"system:serviceaccount:matr-platform:matr-hub-impersonator-console\" cannot impersonate-on:user-info:list resource \"secrets\" in API group \"\" in the namespace \"kube-system\"","sa":"matr-hub-impersonator-console"}
+合计：27/27 通过（hub（gw-apis））

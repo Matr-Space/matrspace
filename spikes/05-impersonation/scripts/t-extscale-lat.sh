@@ -17,7 +17,7 @@ ids() {
   echo "$s"
 }
 start() { # <名字> <端口> <扩展数>
-  [ -f "$RUN/$1.pid" ] && kill "$(cat "$RUN/$1.pid")" 2>/dev/null; sleep 1
+  if [ -f "$RUN/$1.pid" ]; then kill "$(cat "$RUN/$1.pid")" 2>/dev/null || true; fi; sleep 1
   nohup "$BIN" agent -cluster-id "$ID_M1" -pki "$RUN/pki" -inner-listen "127.0.0.1:$2" -kubeconfig "$AGENT_KC" \
     -namespace matr-scale -identities "$(ids "$3")" -mode constrained -path member > "$RUN/$1.log" 2>&1 &
   echo $! > "$RUN/$1.pid"

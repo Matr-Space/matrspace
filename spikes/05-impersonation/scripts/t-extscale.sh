@@ -31,7 +31,7 @@ ids() { # <扩展数>
 stats() { curl -s --noproxy "*" --cacert "$RUN/pki/ca.crt" --cert "$RUN/pki/tunnel-client.crt" --key "$RUN/pki/tunnel-client.key" \
   --resolve "$ID_M1.agent.matr.invalid:20514:127.0.0.1" "https://$ID_M1.agent.matr.invalid:20514/debug/stats"; }
 run_agent() { # <身份串>
-  [ -f "$RUN/agent-ext.pid" ] && kill "$(cat "$RUN/agent-ext.pid")" 2>/dev/null; sleep 1
+  if [ -f "$RUN/agent-ext.pid" ]; then kill "$(cat "$RUN/agent-ext.pid")" 2>/dev/null || true; fi; sleep 1
   nohup "$BIN" agent -cluster-id "$ID_M1" -pki "$RUN/pki" -inner-listen 127.0.0.1:20514 -kubeconfig "$KUBE/agent-ext.kubeconfig" \
     -namespace matr-scale -identities "$1" -mode constrained -path member > "$RUN/agent-ext.log" 2>&1 &
   echo $! > "$RUN/agent-ext.pid"; sleep 5

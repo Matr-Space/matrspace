@@ -1,0 +1,29 @@
+== 一、防提权（§10.1：带角色组，或对角色有 bind，满足其一）
+PASS [ok] A 的管理员在 A 绑定 admin（带角色组，规则①） | projectrolebinding.iam.matrspace.com/b-admin-1 created
+PASS [ok] binder 在 A 绑定 admin（不带角色组、对 admin 有 bind，规则②） | projectrolebinding.iam.matrspace.com/b-admin-2 created
+PASS [ok] operator 在 A 绑定 developer（对 developer 有 bind） | projectrolebinding.iam.matrspace.com/b-dev created
+PASS [deny] operator 在 A 绑定 admin（既不带该角色组、也没有 bind） | The projectrolebindings "b-admin-3" is invalid: : ValidatingAdmissionPolicy 'v05-iam-bind-escalation' with binding 'v05-iam-bind-escalation' denied request: v05: 绑定角色 admin 要求请求者带组 matr:project:shop:pa:admin，或对该角色有 bind
+PASS [deny] operator 把已有的 developer 绑定改成 admin（UPDATE 同样检查） | The projectrolebindings "b-dev" is invalid: : ValidatingAdmissionPolicy 'v05-iam-bind-escalation' with binding 'v05-iam-bind-escalation' denied request: v05: 绑定角色 admin 要求请求者带组 matr:project:shop:pa:admin，或对该角色有 bind
+PASS [deny] developer 在 A 建绑定（没有绑定的写权限，RBAC） | Error from server (Forbidden): error when creating "$V05_DIR/run/iam-tmp/a-dev-by-dev.yaml": projectrolebindings.iam.matrspace.com is forbidden: User "matr:u
+== 二、§13 申请人等于请求的用户
+PASS [ok] A 的开发者建审批对象，申请人是自己 | approvalrequest.iam.matrspace.com/ar-a-1 created
+PASS [ok] B 的开发者建审批对象，申请人是自己（三个） | approvalrequest.iam.matrspace.com/ar-b-1 created
+PASS [deny] B 的开发者建审批对象，申请人写成别人 | The approvalrequests "ar-b-spoof" is invalid: : ValidatingAdmissionPolicy 'v05-iam-requester' with binding 'v05-iam-requester' denied request: v05: 申请人 matr:user:frank 不等于请求的用户
+PASS [ok] B 的管理员建自己的审批对象 | approvalrequest.iam.matrspace.com/ar-b-own created
+== 三、项目隔离（§10.1）
+PASS [deny] A 的管理员在 B 建绑定 | Error from server (Forbidden): error when creating "$V05_DIR/run/iam-tmp/b-admin-by-paadm.yaml": projectrolebindings.iam.matrspace.com is forbidden: User "ma
+PASS [deny] A 的管理员列出 B 的审批对象 | Error from server (Forbidden): approvalrequests.iam.matrspace.com is forbidden: User "matr:user:carol" cannot list resource "approvalrequests" in API group "iam.matrspace.com" in the namespace "matr-proj-5f1c2a7e-0000-4000-8000-00000000000b"
+PASS [deny] A 的管理员读取 B 的审批对象 | Error from server (Forbidden): approvalrequests.iam.matrspace.com "ar-b-1" is forbidden: User "matr:user:carol" cannot get resource "approvalrequests" in API group "iam.matrspace.com" in the namespace "matr-proj-5f1c2a7e-0000-4000-8000-00000000000b"
+PASS [deny] A 的管理员（带重新认证）批准 B 的审批对象 | Error from server (Forbidden): approvalrequests.iam.matrspace.com "ar-b-1" is forbidden: User "matr:user:carol" cannot get resource "approvalrequests/status" in API group "iam.matrspace.com" in the namespace "matr-proj-5f1c2a7e-0000-4000-8000-00000000000b"
+PASS [ok] A 的管理员列出 A 的审批对象（对照） | NAME     AGE
+== 四、§13 批准的条件
+PASS [deny] B 的管理员批准，没有重新认证 | The approvalrequests "ar-b-1" is invalid: : ValidatingAdmissionPolicy 'v05-iam-approve' with binding 'v05-iam-approve' denied request: v05: 批准要求本次操作的重新认证
+PASS [deny] B 的管理员用个人访问令牌（带重新认证）批准：凭据类别不是 session | The approvalrequests "ar-b-1" is invalid: : ValidatingAdmissionPolicy 'v05-iam-approve' with binding 'v05-iam-approve' denied request: v05: 批准只接受 console 通道、session 类别
+PASS [deny] B 的管理员经 mcp 批准 | Error from server (Forbidden): approvalrequests.iam.matrspace.com "ar-b-1" is forbidden: User "system:serviceaccount:matr-platform:matr-hub-impersonator-mcp" cannot impersonate-on:user-info:get resource "approvalrequests/status" in API group "iam.matrspace.com" in the namespace "matr-proj-5f1c2a7e-0
+PASS [deny] B 的管理员（带重新认证）批准时把批准人写成别人 | The approvalrequests "ar-b-1" is invalid: : ValidatingAdmissionPolicy 'v05-iam-approve' with binding 'v05-iam-approve' denied request: v05: 批准人必须等于请求的用户
+PASS [deny] operator（能写 status、没有 approve，带重新认证）批准 A 的审批对象 | The approvalrequests "ar-a-1" is invalid: : ValidatingAdmissionPolicy 'v05-iam-approve' with binding 'v05-iam-approve' denied request: v05: 没有 approve
+PASS [deny] B 的管理员（带重新认证）批准自己的审批对象（两人规则） | The approvalrequests "ar-b-own" is invalid: : ValidatingAdmissionPolicy 'v05-hub-distinct-approver' with binding 'v05-hub-distinct-approver' denied request: v05: 申请人 matr:user:frank 不能批准自己的审批对象
+PASS [ok] B 的管理员（带重新认证）批准 B 的开发者的审批对象（对照） | approvalrequest.iam.matrspace.com/ar-b-1 patched
+== 五、绕过网关，以 hub console 身份直接请求 apiserver：准入看到的“用户”由谁决定
+PASS [200] {"case":"主路径 impersonator 自报用户名 zed，批准人写 zed：放行（hub 侧 users 不限名）","class":"not-forbidden","code":200,"message":"","sa":"matr-hub-impersonator-console"}
+合计：23/23 通过（iam（gw-apis））

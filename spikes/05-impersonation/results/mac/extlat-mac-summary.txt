@@ -1,0 +1,4 @@
+-mac-open-u500 | base 2.59 / 5.43 / 2.43 (14999) | A direct 2.81 / 5.70 / 2.70 (7447) | A cb 2.95 / 6.48 / 2.82 (7552) | cbP99-baseP99 +1.05 | cbMean-baseMean +0.39 | Adir P99-base +0.27 | rss -1 -1
+-mac-list1000-u500 | base 4.50 / 14.28 / 4.69 (15000) | A direct 4.77 / 14.60 / 4.84 (7444) | A cb 5.63 / 15.42 / 5.53 (7550) | cbP99-baseP99 +1.14 | cbMean-baseMean +0.84 | Adir P99-base +0.32 | rss -1 -1
+-mac-open-u50 | base 3.12 / 5.71 / 2.95 (9000) | A direct 3.19 / 4.83 / 3.04 (4499) | A cb 3.37 / 5.67 / 3.28 (4501) | cbP99-baseP99 -0.03 | cbMean-baseMean +0.33 | Adir P99-base -0.88 | rss -1 -1
+-mac-open-u5000 | base 3.28 / 5.90 / 3.12 (9000) | A direct 3.32 / 5.37 / 3.15 (4511) | A cb 3.41 / 5.74 / 3.28 (4489) | cbP99-baseP99 -0.16 | cbMean-baseMean +0.16 | Adir P99-base -0.53 | rss -1 -1

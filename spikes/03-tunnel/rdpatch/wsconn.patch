@@ -1,0 +1,29 @@
+--- a/wsconn.go	2026-11-15 20:10:10.646491554 +0000
++++ b/wsconn.go	2026-11-15 20:10:10.690266961 +0000
+@@ -81,19 +81,22 @@
+ 	w.conn.SetPingHandler(func(string) error {
+ 		w.Lock()
+ 		err := w.conn.WriteControl(websocket.PongMessage, []byte(""), time.Now().Add(PingWaitDuration))
++		if err == nil {
++			// SetWriteDeadline is a write method: hold the same lock as WriteMessage.
++			err = w.conn.SetWriteDeadline(time.Now().Add(PingWaitDuration))
++		}
+ 		w.Unlock()
+ 		if err != nil {
+ 			return err
+ 		}
+-		if err := w.conn.SetReadDeadline(time.Now().Add(PingWaitDuration)); err != nil {
+-			return err
+-		}
+-		return w.conn.SetWriteDeadline(time.Now().Add(PingWaitDuration))
++		return w.conn.SetReadDeadline(time.Now().Add(PingWaitDuration))
+ 	})
+ 	w.conn.SetPongHandler(func(string) error {
+ 		if err := w.conn.SetReadDeadline(time.Now().Add(PingWaitDuration)); err != nil {
+ 			return err
+ 		}
++		w.Lock()
++		defer w.Unlock()
+ 		return w.conn.SetWriteDeadline(time.Now().Add(PingWaitDuration))
+ 	})
+ 

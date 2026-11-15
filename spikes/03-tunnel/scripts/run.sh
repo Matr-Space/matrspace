@@ -17,6 +17,7 @@ set -uo pipefail
 IMPL=${1:?a or b}; MODE=${2:-full}
 N=${N:-500}; DUR=${DUR:-60m}; WATCH_ONLY=${WATCH_ONLY:-5m}; BENCH_AT=${BENCH_AT:-1920}
 B=$BIN; [[ $MODE == race ]] && B=$BIN/race
+B=${BINDIR:-$B}   # 例如打过补丁的 -race 构建：BINDIR=$BIN/race-patched
 RUN=${RUN:-$V03/run/$IMPL-$MODE-$(date +%m%d-%H%M)}
 export RUN
 mkdir -p "$RUN"

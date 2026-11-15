@@ -5,6 +5,15 @@ set -euo pipefail
 . "$(dirname "$0")/env.sh"
 out=$BIN; flags=()
 if [[ "${1:-}" == race ]]; then out=$BIN/race; flags=(-race); fi
+# MODFILE：换一份 go.mod 构建原型（patched-races.sh 生成的、replace 到打过补丁的 remotedialer），
+# 产物放 $OUT（默认 $BIN/race-patched）。只构建原型，不构建上游二进制。
+if [[ -n "${MODFILE:-}" ]]; then
+  out=${OUT:-$BIN/race-patched}; mkdir -p "$out"; cd "$SPIKE"
+  for c in v03-pki v03-lb v03-gateway v03-agents v03-load; do
+    go build "${flags[@]}" -modfile="$MODFILE" -o "$out/$c" ./cmd/$c
+  done
+  ls -la "$out"; exit 0
+fi
 mkdir -p "$out"
 cd "$SPIKE"
 for c in v03-pki v03-lb v03-gateway v03-agents v03-load; do

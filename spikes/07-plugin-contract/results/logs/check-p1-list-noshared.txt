@@ -1,7 +1,9 @@
 PASS  api       pluginAPI >=0.0.0 <0.1.0 vs host 0.0.0
+PASS  publicpath publicPath auto
 PASS  exposes   2 exposed
 PASS  files     23 files ok
 PASS  shared    declared without copy: -
 FAIL  signature react in static/js/async/lib-react.400061f9f4.js; react/jsx-runtime in static/js/async/lib-react.400061f9f4.js; @matrspace/ui in static/js/async/__federation_expose_WidgetsPage.4ee83d89bd.js
 PASS  tailwind  plugin ships no Tailwind output
+FAIL  css       selectors without .p1_list__: .monaco-editor .monaco-component .monaco-component.context-view.fixed .monaco-menu .monaco-action-bar.vertical .action-item .action-menu-item:focus .action-label .monaco-editor.vs-dark .monaco-menu .monaco-action-bar.vertical .action-menu-item:focus .action-label
 REJECT

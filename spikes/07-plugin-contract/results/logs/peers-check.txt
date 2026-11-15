@@ -1,0 +1,28 @@
+Issues with peer dependencies found
+
+✕ unmet peer react
+  Installed: 19.3.1
+  Wanted:
+    ^18.3.0:
+      @perses-dev/client@0.55.1
+      @perses-dev/components@0.55.1
+      @perses-dev/dashboards@0.55.1
+      @perses-dev/explore@0.55.1
+      @perses-dev/plugin-system@0.55.1
+      @perses-dev/prometheus-plugin@0.59.1
+      @perses-dev/timeseries-chart-plugin@0.14.1
+    "16.8.0 - 18":
+      use-resize-observer@9.1.0
+
+✕ unmet peer react-dom
+  Installed: 19.3.1
+  Wanted:
+    ^18.3.0:
+      @perses-dev/components@0.55.1
+      @perses-dev/dashboards@0.55.1
+      @perses-dev/explore@0.55.1
+      @perses-dev/plugin-system@0.55.1
+      @perses-dev/prometheus-plugin@0.59.1
+      @perses-dev/timeseries-chart-plugin@0.14.1
+    "16.8.0 - 18":
+      use-resize-observer@9.1.0

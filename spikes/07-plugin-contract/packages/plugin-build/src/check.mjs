@@ -10,6 +10,10 @@
 //   shared     （清单法）五个共享模块若出现在清单的 shared 里，都不带自己的副本（version 为空、assets 为空）
 //   signature  （产物法）JS 产物里没有这五个模块的特征字符串
 //   tailwind   插件带 Tailwind 产物时，它的 主.次 与宿主相同；声明的版本与 CSS 注释里的版本一致
+//   css        （第一条样式路）样式产物里只有带 "<插件名>__" 前缀的类选择器（@font-face 等 at 规则除外），
+//              即没有全局选择器，也不会与别的插件同名的类相撞
+//   publicpath 清单的 publicPath 为 auto，且没有 getPublicPath（它在运行时经 new Function 求值，CSP 下不能用，
+//              也意味着基路径写死在产物里，RFC 0003 §9.5）
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
@@ -43,6 +47,13 @@ const cmp = (a, b) => {
   const m = /^>=(\S+)\s+<(\S+)$/.exec(plugin.pluginAPI ?? '');
   const ok = m !== null && cmp(parse(hostApi), parse(m[1])) >= 0 && cmp(parse(hostApi), parse(m[2])) < 0;
   add('api', ok, `pluginAPI ${plugin.pluginAPI} vs host ${hostApi}`);
+}
+
+// --- publicpath ---
+{
+  const meta = mf.metaData ?? {};
+  const ok = meta.publicPath === 'auto' && meta.getPublicPath === undefined;
+  add('publicpath', ok, ok ? 'publicPath auto' : `publicPath=${JSON.stringify(meta.publicPath)} getPublicPath=${JSON.stringify(meta.getPublicPath)}`);
 }
 
 // --- exposes ---
@@ -118,6 +129,26 @@ const signatures = {
     const consistent = versions.size === 1;
     const sameMinor = [...versions].every((v) => mm(v) === mm(hostTailwind));
     add('tailwind', consistent && sameMinor, `plugin ${[...versions].join(',')} vs host ${hostTailwind}${consistent ? '' : ' (declared and css disagree)'}`);
+  }
+}
+
+// --- css（第一条样式路）：只对不带 Tailwind 产物的插件核对 ---
+{
+  const usesTailwind = (plugin.build?.tailwind ?? null) !== null || (plugin.build?.tailwindFromCss ?? []).length > 0;
+  if (usesTailwind) {
+    add('css', true, 'skipped (plugin ships Tailwind output)');
+  } else {
+    const prefix = `.${plugin.name.replace(/[^a-zA-Z0-9]/g, '_')}__`;
+    const bad = [];
+    for (const f of walk(dist).filter((p) => p.endsWith('.css'))) {
+      const text = readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+      for (const m of text.matchAll(/([^{};]+)\{/g)) {
+        const sel = m[1].trim();
+        if (sel === '' || sel.startsWith('@') || /^(from|to|\d+%)$/.test(sel)) continue;
+        for (const part of sel.split(',').map((x) => x.trim())) if (!part.startsWith(prefix)) bad.push(part);
+      }
+    }
+    add('css', bad.length === 0, bad.length === 0 ? `all selectors start with ${prefix}` : `selectors without ${prefix}: ${[...new Set(bad)].slice(0, 5).join(' ')}`);
   }
 }
 

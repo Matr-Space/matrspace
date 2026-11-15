@@ -1,7 +1,9 @@
 PASS  api       pluginAPI >=0.0.0 <0.1.0 vs host 0.0.0
+PASS  publicpath publicPath auto
 PASS  exposes   1 exposed
 PASS  files     5 files ok
 PASS  shared    declared without copy: @matrspace/sdk, @matrspace/ui, react/jsx-runtime, react
 PASS  signature no known module signatures
 PASS  tailwind  plugin ships no Tailwind output
-ACCEPT
+FAIL  css       selectors without .p1_form__: .card-PTKTNN .aside-b8o6XD .summary-Qd0_CF
+REJECT

@@ -1,0 +1,18 @@
+# 管理集群的制品。值取自 GitHub release API 的 assets[].digest（2026-11-15 读取），
+# 服务器 $V01/ 下的文件逐个用 `sha256sum -c` 核对（在 $V01 下执行）。
+# 来源：
+#   cluster-api v1.14.4   https://github.com/kubernetes-sigs/cluster-api/releases/tag/v1.14.4
+#   k0smotron v2.3.1      https://github.com/k0sproject/k0smotron/releases/tag/v2.3.1
+#   cert-manager v1.21.3  https://github.com/cert-manager/cert-manager/releases/tag/v1.21.3（clusterctl v1.14.4 的默认版本）
+#   calico v3.33.0        https://raw.githubusercontent.com/projectcalico/calico/v3.33.0/manifests/calico.yaml（tag 下的清单，无单独 digest）
+0030264eb0a0d90ebacc9da8f6bbb717bee32e45ffadc4a74784fb5ad7b9bb0b  repo/cluster-api/v1.14.4/core-components.yaml
+c470906f551ac3e3e9aedc9a3e733b5a5994428693df43e95f65ea67c035f9fe  repo/cluster-api/v1.14.4/metadata.yaml
+cf805775f24d197581b06e938bcd0eb9a9ed49d675f67e0f689ce7b71e5e397c  repo/bootstrap-kubeadm/v1.14.4/bootstrap-components.yaml
+c470906f551ac3e3e9aedc9a3e733b5a5994428693df43e95f65ea67c035f9fe  repo/bootstrap-kubeadm/v1.14.4/metadata.yaml
+7fecb41843dcff7e05ab539dbe497c050a9aa7c888d4fb68be12d3c1805be438  repo/control-plane-kubeadm/v1.14.4/control-plane-components.yaml
+c470906f551ac3e3e9aedc9a3e733b5a5994428693df43e95f65ea67c035f9fe  repo/control-plane-kubeadm/v1.14.4/metadata.yaml
+2ee917daa38693296d8f5e8acd1e92e65a47d818a3e6324597a46af58cac53ca  repo/infrastructure-k0sproject-k0smotron/v2.3.1/infrastructure-components.yaml
+bda5593b47bf5e7a50bff3e48e803ab5996c4200ebdbb41726f879e3382a01b4  repo/infrastructure-k0sproject-k0smotron/v2.3.1/metadata.yaml
+c04a51295adda2b1a775146751f973e787190778c7f35180861d9678876e5c74  repo/cert-manager/v1.21.3/cert-manager.yaml
+c7301a8515ed329562b06c958463051dd55d9649fac591393f5df54a868fa79b  bin/clusterctl
+2de8f47595fb9c41b3f47d7b767a1f8e72ecf84057af834738ff12689a234da5  calico/calico.yaml

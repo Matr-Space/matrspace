@@ -1,0 +1,24 @@
+# 上游镜像与 digest（2026-11-15 由 upstream-digests.sh 读取）。工作负载集群用；cluster-api 三个用于管理集群。
+registry.k8s.io/cluster-api/cluster-api-controller:v1.14.4 sha256:ee7b274a4c237d7831840c1a05a950c383f11a1755d3cca6292103cabb00bd26
+registry.k8s.io/cluster-api/kubeadm-bootstrap-controller:v1.14.4 sha256:674dd5e666d209c7bdb72525dd3bb40a670c068bd12d610b596b532a84463e62
+registry.k8s.io/cluster-api/kubeadm-control-plane-controller:v1.14.4 sha256:49f5cc1a0f9b3f909434e1cccf87d5d868e85e5c9ce849e8ae65ff409458befc
+registry.k8s.io/kube-apiserver:v1.37.2 sha256:3e563afb5cb5b72a10bac7012698dd09f5a42bde7d22de8d7d3c12e654df86b4
+registry.k8s.io/kube-controller-manager:v1.37.2 sha256:28e62daf706ed815a8bd1dd27b03294ba09421b2e1674e9a83bbac38e24ceb0c
+registry.k8s.io/kube-scheduler:v1.37.2 sha256:028c847fc321b8a7f9787f7b1c0840f832d6b68439be2e5c09279ffb14203d6b
+registry.k8s.io/kube-proxy:v1.37.2 sha256:b2e075697d7ab4f0878775dff9e5dccf818b67644437175210ce72fc1ec70551
+registry.k8s.io/coredns/coredns:v1.14.6 sha256:900f9c109f7a33545d3c811516e8376df9019147b750f5ce3e254468769176ea
+registry.k8s.io/pause:3.10.2 sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4
+registry.k8s.io/etcd:3.7.0-0 sha256:6ecefbe2510c4a30573a62a4d6dd175acf881ca67003fcd91849a16df7a724d5
+registry.k8s.io/kube-apiserver:v1.36.6 sha256:c627b6c01a056b30feab4f277aecc0d690afab061f935615c0d67b32e39d7823
+registry.k8s.io/kube-controller-manager:v1.36.6 sha256:8548e3b0aa48070c69535a13b5728e337d99176451ddd5656a8d5203dedb937b
+registry.k8s.io/kube-scheduler:v1.36.6 sha256:a3f959875bf26c1219e5aa33032c673aee9c394d4bc10a48b9b1ac5e5c819068
+registry.k8s.io/kube-proxy:v1.36.6 sha256:70871b645aecbca013bfb8254ce29f49143822054b743b78485db1f5f0d5de2c
+registry.k8s.io/coredns/coredns:v1.14.2 sha256:e7e6440cfd1e919280958f5b5a6ab2b184d385bba774c12ad2a9e1e4183f90d9
+registry.k8s.io/etcd:3.6.8-0 sha256:397189418d1a00e500c0605ad18d1baf3b541a1004d768448c367e48071622e5
+ghcr.io/kube-vip/kube-vip:v1.3.1 sha256:1962f9daf226503f7e6b107f595cb28b7917fd2d0113957075e19a3e5a6c1e33
+registry.k8s.io/etcd:3.6.11-0 sha256:fbab3d2954652f592b2653cc1b9decdbe2a633de9320735e9f364b185b6b309a
+quay.io/calico/calico:v3.33.0 sha256:4ebc20730127bc9e8bf1db5f5a2d8b58cf37fe0e891b3c7b5471992221d213e5
+quay.io/calico/node:v3.33.0 sha256:565d8db3200e443955557f8f28ff44ab8a4a456754bc74a19c4f2f3444af9b1c
+quay.io/calico/third-party-cni-plugins:v3.33.0 sha256:0f32f48279484c0d6f0e0d0e767b2d0e1a6c6ca34cb3421a61b989d992f3df41
+# 管理集群（已在 kind 节点核对）：quay.io/k0sproject/k0smotron:v2.3.1 sha256:e4149f54acf79bc6bcfad86a8790655a461e04bb0b1ffaf6fee066a7c918399e
+# 管理集群（已在 kind 节点核对）：quay.io/jetstack/cert-manager-controller:v1.21.3 sha256:9f4f96a33c7774cef24466fcd85031997531a03a8d117f151126baa8d1290dcc

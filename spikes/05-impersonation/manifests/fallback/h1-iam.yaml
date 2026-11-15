@@ -1,0 +1,106 @@
+# (h1)（hub 落在回退档）下 05-iam.yaml 的补充，与 hub/06-iam-main.yaml 一一对应：
+# - 组清单分片改用旧动词 impersonate，旧模式下 users、groups 在核心组 ""（h1.yaml 的形态）；
+# - §13 里比较用户身份的两条，改读附加信息 matrspace.com/user：被模拟的用户名是占位名 matr:proxy。
+#   这个键的取值不能按值限定（h1.yaml），比较是否正确取决于网关写进去的值（RFC 0001 §9.4 (h1) 的第三项代价）。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: "matr:hub-impersonator:groups:iam:legacy"}
+rules:
+  - apiGroups: [""]
+    resources: ["groups"]
+    verbs: ["impersonate"]
+    resourceNames:
+      - "matr:project:shop:pa:admin"
+      - "matr:project:shop:pa:developer"
+      - "matr:project:shop:pa:operator"
+      - "matr:project:shop:pa:binder"
+      - "matr:project:shop:pb:admin"
+      - "matr:project:shop:pb:developer"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: "matr:hub-impersonator:groups:iam:legacy"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "matr:hub-impersonator:groups:iam:legacy"}
+subjects:
+  - {kind: ServiceAccount, name: matr-hub-impersonator-console, namespace: matr-platform}
+  - {kind: ServiceAccount, name: matr-hub-impersonator-mcp, namespace: matr-platform}
+---
+# §13：申请人字段等于请求的认证用户。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: v05-h1-iam-requester}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["iam.matrspace.com"]
+        apiVersions: ["*"]
+        resources: ["approvalrequests"]
+        operations: ["CREATE"]
+  variables:
+    - name: user
+      expression: "has(request.userInfo.extra) && 'matrspace.com/user' in request.userInfo.extra && size(request.userInfo.extra['matrspace.com/user']) == 1 ? request.userInfo.extra['matrspace.com/user'][0] : ''"
+  validations:
+    - expression: "variables.user != '' && object.spec.requester == variables.user"
+      messageExpression: "'v05(h1): 申请人 ' + object.spec.requester + ' 不等于请求的用户'"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: v05-h1-iam-requester}
+spec:
+  policyName: v05-h1-iam-requester
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchExpressions: [{key: matrspace.com/project, operator: Exists}]
+---
+# §13：阶段迁到“已批准”只接受 console 通道、session 类别、带重新认证标记、没有 extension、
+# 批准人等于请求的用户、有 approve、两人规则（测试里开启）。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: v05-h1-iam-approve}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["iam.matrspace.com"]
+        apiVersions: ["*"]
+        resources: ["approvalrequests/status"]
+        operations: ["UPDATE"]
+  variables:
+    - name: approving
+      expression: >-
+        has(object.status) && has(object.status.phase) && object.status.phase == 'Approved' &&
+        !(has(oldObject.status) && has(oldObject.status.phase) && oldObject.status.phase == 'Approved')
+    - name: user
+      expression: "has(request.userInfo.extra) && 'matrspace.com/user' in request.userInfo.extra && size(request.userInfo.extra['matrspace.com/user']) == 1 ? request.userInfo.extra['matrspace.com/user'][0] : ''"
+  validations:
+    - expression: >-
+        !variables.approving || (has(request.userInfo.extra) &&
+        'matrspace.com/channel' in request.userInfo.extra && request.userInfo.extra['matrspace.com/channel'] == ['console'] &&
+        'matrspace.com/credential' in request.userInfo.extra && request.userInfo.extra['matrspace.com/credential'] == ['session'])
+      message: "v05(h1): 批准只接受 console 通道、session 类别"
+    - expression: >-
+        !variables.approving || (has(request.userInfo.extra) && 'matrspace.com/reauth' in request.userInfo.extra &&
+        'true' in request.userInfo.extra['matrspace.com/reauth'])
+      message: "v05(h1): 批准要求本次操作的重新认证"
+    - expression: "!variables.approving || !has(request.userInfo.extra) || !('matrspace.com/extension' in request.userInfo.extra)"
+      message: "v05(h1): 扩展回调不能批准"
+    - expression: "!variables.approving || (has(object.status.approver) && variables.user != '' && object.status.approver == variables.user)"
+      message: "v05(h1): 批准人必须等于请求的用户"
+    - expression: >-
+        !variables.approving || authorizer.group('iam.matrspace.com').resource('approvalrequests')
+          .namespace(object.metadata.namespace).name(object.metadata.name).check('approve').allowed()
+      message: "v05(h1): 没有 approve"
+    - expression: "!variables.approving || object.spec.requester != variables.user"
+      message: "v05(h1): 两人规则：申请人不能批准自己的审批对象"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: v05-h1-iam-approve}
+spec:
+  policyName: v05-h1-iam-approve
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchExpressions: [{key: matrspace.com/project, operator: Exists}]

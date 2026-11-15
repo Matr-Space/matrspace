@@ -1,0 +1,223 @@
+# RFC 0001 §10.1 的防提权与项目隔离，及 §13 里比较用户身份的批准条件（补测 (h1) 用；主路径与 (h1) 共用这一份）。
+# 只为验证，不是平台的 API：
+# - projectroles.iam.matrspace.com：集群级的角色定义（§10.1：1.0 内四种角色都是集群级的定义）；
+# - projectrolebindings.iam.matrspace.com：项目的 hub 命名空间 matr-proj-<项目 UID> 里的绑定（§10.1）；
+# - 两个项目 pa、pb 的 hub 命名空间，标签写明企业空间与项目；
+# - 编译出的 hub 规则（只绑定到组，§10.3）：项目级角色 admin、developer、operator，另有测试用的 binder；
+# - 防提权准入策略（§10.1）：创建或修改绑定时满足其一即放行：① 请求者的组里有目标作用域里同名角色的组；
+#   ② authorizer 在绑定所在的命名空间对 projectroles/<roleRef 名> 检查 bind。两条都只看组与 authorizer，
+#   不比较用户名，所以主路径与 (h1) 用同一份。
+# 比较用户名的两条（申请人等于请求的用户、批准人等于请求的用户）在 06-iam-main.yaml 与 fallback/h1-iam.yaml 里各写一份。
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: {name: projectroles.iam.matrspace.com}
+spec:
+  group: iam.matrspace.com
+  scope: Cluster
+  names: {plural: projectroles, singular: projectrole, kind: ProjectRole, listKind: ProjectRoleList}
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              properties:
+                description: {type: string}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: {name: projectrolebindings.iam.matrspace.com}
+spec:
+  group: iam.matrspace.com
+  scope: Namespaced
+  names: {plural: projectrolebindings, singular: projectrolebinding, kind: ProjectRoleBinding, listKind: ProjectRoleBindingList}
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [roleRef, subjects]
+              properties:
+                roleRef:
+                  type: object
+                  required: [name]
+                  properties:
+                    name: {type: string}
+                subjects:
+                  type: array
+                  items:
+                    type: object
+                    required: [kind, name]
+                    properties:
+                      kind: {type: string, enum: [User, Group, PlatformServiceAccount]}
+                      name: {type: string}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: matr-proj-5f1c2a7e-0000-4000-8000-00000000000a
+  labels: {matrspace.com/workspace: shop, matrspace.com/project: pa}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: matr-proj-5f1c2a7e-0000-4000-8000-00000000000b
+  labels: {matrspace.com/workspace: shop, matrspace.com/project: pb}
+---
+# hub 上编译出的项目级角色规则。admin 的 bind 只列 developer、operator，不含 admin 本身：
+# 这样“项目管理员绑定 admin”只能经规则 ①（带角色组）放行，两条规则能分开测。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: "matr:project:admin:hub"}
+rules:
+  - apiGroups: ["iam.matrspace.com"]
+    resources: ["projectrolebindings"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["iam.matrspace.com"]
+    resources: ["approvalrequests"]
+    verbs: ["get", "list", "watch", "create", "approve"]
+  - apiGroups: ["iam.matrspace.com"]
+    resources: ["approvalrequests/status"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: ["iam.matrspace.com"]
+    resources: ["projectroles"]
+    verbs: ["bind"]
+    resourceNames: ["developer", "operator"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: "matr:project:developer:hub"}
+rules:
+  - apiGroups: ["iam.matrspace.com"]
+    resources: ["projectrolebindings"]
+    verbs: ["get", "list"]
+  - apiGroups: ["iam.matrspace.com"]
+    resources: ["approvalrequests"]
+    verbs: ["get", "list", "watch", "create"]
+---
+# operator：能写绑定、只对 developer 有 bind；能写审批对象的 status，但没有 approve（§13：status 的写权限不等于批准权限）。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: "matr:project:operator:hub"}
+rules:
+  - apiGroups: ["iam.matrspace.com"]
+    resources: ["projectrolebindings"]
+    verbs: ["get", "list", "create", "update", "patch"]
+  - apiGroups: ["iam.matrspace.com"]
+    resources: ["projectroles"]
+    verbs: ["bind"]
+    resourceNames: ["developer"]
+  - apiGroups: ["iam.matrspace.com"]
+    resources: ["approvalrequests"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["iam.matrspace.com"]
+    resources: ["approvalrequests/status"]
+    verbs: ["get", "update", "patch"]
+---
+# binder（测试用）：能建绑定，对 admin 有 bind，但不带 admin 的角色组：只能经规则 ② 放行。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: "v05-binder:hub"}
+rules:
+  - apiGroups: ["iam.matrspace.com"]
+    resources: ["projectrolebindings"]
+    verbs: ["get", "list", "create"]
+  - apiGroups: ["iam.matrspace.com"]
+    resources: ["projectroles"]
+    verbs: ["bind"]
+    resourceNames: ["admin"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: "matr:project:admin", namespace: matr-proj-5f1c2a7e-0000-4000-8000-00000000000a}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "matr:project:admin:hub"}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: "matr:project:shop:pa:admin"}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: "matr:project:developer", namespace: matr-proj-5f1c2a7e-0000-4000-8000-00000000000a}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "matr:project:developer:hub"}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: "matr:project:shop:pa:developer"}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: "matr:project:operator", namespace: matr-proj-5f1c2a7e-0000-4000-8000-00000000000a}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "matr:project:operator:hub"}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: "matr:project:shop:pa:operator"}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: "v05-binder", namespace: matr-proj-5f1c2a7e-0000-4000-8000-00000000000a}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "v05-binder:hub"}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: "matr:project:shop:pa:binder"}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: "matr:project:admin", namespace: matr-proj-5f1c2a7e-0000-4000-8000-00000000000b}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "matr:project:admin:hub"}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: "matr:project:shop:pb:admin"}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: "matr:project:developer", namespace: matr-proj-5f1c2a7e-0000-4000-8000-00000000000b}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "matr:project:developer:hub"}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: "matr:project:shop:pb:developer"}]
+---
+# §10.1 防提权：满足其一即放行。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: v05-iam-bind-escalation}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["iam.matrspace.com"]
+        apiVersions: ["*"]
+        resources: ["projectrolebindings"]
+        operations: ["CREATE", "UPDATE"]
+  variables:
+    - name: roleGroup
+      expression: >-
+        'matr:project:' + namespaceObject.metadata.labels['matrspace.com/workspace'] + ':' +
+        namespaceObject.metadata.labels['matrspace.com/project'] + ':' + object.spec.roleRef.name
+  validations:
+    - expression: >-
+        variables.roleGroup in request.userInfo.groups ||
+        authorizer.group('iam.matrspace.com').resource('projectroles').namespace(object.metadata.namespace)
+          .name(object.spec.roleRef.name).check('bind').allowed()
+      messageExpression: "'v05: 绑定角色 ' + object.spec.roleRef.name + ' 要求请求者带组 ' + variables.roleGroup + '，或对该角色有 bind'"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: v05-iam-bind-escalation}
+spec:
+  policyName: v05-iam-bind-escalation
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchExpressions: [{key: matrspace.com/project, operator: Exists}]
+---
+apiVersion: iam.matrspace.com/v1alpha1
+kind: ProjectRole
+metadata: {name: admin}
+spec: {description: 项目管理员}
+---
+apiVersion: iam.matrspace.com/v1alpha1
+kind: ProjectRole
+metadata: {name: developer}
+spec: {description: 开发者}
+---
+apiVersion: iam.matrspace.com/v1alpha1
+kind: ProjectRole
+metadata: {name: operator}
+spec: {description: 运维（测试用）}

@@ -8,7 +8,8 @@ RUN="$V05_DIR/run"
 KUBE="$V05_DIR/kube"
 BIN="${BIN:-$V05_DIR/bin/v05}"
 OUT="$V05_DIR/out"
-export PATH="/usr/local/go/bin:/usr/local/bin:$PATH"
+# V05_PATH_PREFIX：在 Mac 上补做实验时，让 envtest 自带的 kubectl 排在前面。
+export PATH="${V05_PATH_PREFIX:+$V05_PATH_PREFIX:}/usr/local/go/bin:/usr/local/bin:$PATH"
 export GOPROXY=https://goproxy.cn,direct GOFLAGS=-mod=mod GOWORK=off GOTOOLCHAIN=local
 mkdir -p "$RUN" "$KUBE" "$OUT" "$V05_DIR/bin"
 kc() { kubectl --kubeconfig "$KUBE/$1.kubeconfig" "${@:2}"; }

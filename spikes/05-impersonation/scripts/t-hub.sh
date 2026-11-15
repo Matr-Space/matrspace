@@ -51,7 +51,8 @@ kx "管理员删除高危 widget，带 reauth=true"             ok   $P-t-admin-
 kx "alice 删除低风险 widget"                          ok   $P-t-alice-console -n $WS delete widget w-low
 kx "新用户 bob 读 widgets（hub 上 RBAC 未改动）"        ok   $P-t-bob-console -n $WS get widgets
 
-if [ -z "${H1:-}" ]; then
+# NO_MEMBER=1：没有成员路径（Mac 上的 envtest 没有 agent 与工作负载）时跳过第二段。
+if [ -z "${H1:-}" ] && [ -z "${NO_MEMBER:-}" ]; then
 echo "== 二、/clusters/hub（成员角色，path=member）"
 kx "成员路径读环境命名空间的 Pod"                       ok   gw-hub-t-alice-console -n shop-storefront get pods
 kx "成员路径写环境命名空间的 ConfigMap"                  ok   gw-hub-t-alice-console -n shop-storefront create cm hubtype-cm
@@ -88,4 +89,4 @@ ix "(h1) 平台管理员组经 hub console 读 kube-system 的 ConfigMap（上�
 else
 ix "hub console 读 hub 的 Secret（hub 侧上限只在白名单）" 403 "${H[@]}" -sa matr-hub-impersonator-console -user matr:user:admin -groups matr:authenticated,matr:platform:admin -extra "matrspace.com/channel=console" -path /api/v1/namespaces/kube-system/secrets
 fi
-summary "hub（$P）"
+summary "hub（${P}）"

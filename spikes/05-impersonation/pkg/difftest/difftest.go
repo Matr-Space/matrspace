@@ -199,6 +199,8 @@ type gen struct {
 	userRule map[int][]ruleAt
 	ceilRule map[int][]ruleAt
 	wh       []selRule
+	mcpSel   int // 带按选择器规则的允许清单数
+	userSel  int // 带按选择器规则的用户数
 }
 
 type ruleAt struct {
@@ -630,7 +632,11 @@ func Main(ctx context.Context, fs *flag.FlagSet, args []string) error {
 		b, _ := json.Marshal(c)
 		fmt.Println(string(b))
 	}
-	b, _ := json.MarshalIndent(map[string]any{"seed": *seed, "stats": stats, "mismatch": mismatch, "cases": cases}, "", " ")
+	// 记下本轮的参数，结果文件自己说明覆盖面（复核意见 r05-4）。
+	params := map[string]any{"cases": *nCases, "mcpAllowlists": *nMCP, "users": *nUsers, "readsOnly": *readsOnly,
+		"connectCreate": *connectCreate, "webhook": *whListen != "", "mcpAllowlistsWithSelectorRule": g.mcpSel, "usersWithSelectorRule": g.userSel}
+	fmt.Printf("参数 %v\n", params)
+	b, _ := json.MarshalIndent(map[string]any{"seed": *seed, "params": params, "stats": stats, "mismatch": mismatch, "cases": cases}, "", " ")
 	return os.WriteFile(*out, b, 0o644)
 }
 
@@ -652,6 +658,12 @@ func ignoreExists(err error) error {
 func setup(ctx context.Context, cs kubernetes.Interface, g *gen, nMCP, nUsers int, withWebhook bool) error {
 	for _, ns := range append([]string{saNS}, testNamespaces...) {
 		if _, err := cs.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: meta(ns)}, metav1.CreateOptions{}); ignoreExists(err) != nil {
+			return err
+		}
+		// 真实集群里 default ServiceAccount 由控制器建；envtest 没有控制器，ServiceAccount 准入插件会让
+		// 建 Pod 的请求因找不到它而 403（与授权无关的伪差异）。这里补建，kind 上已存在时忽略。
+		d := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: ns}}
+		if _, err := cs.CoreV1().ServiceAccounts(ns).Create(ctx, d, metav1.CreateOptions{}); ignoreExists(err) != nil {
 			return err
 		}
 	}
@@ -709,6 +721,7 @@ func setup(ctx context.Context, cs kubernetes.Interface, g *gen, nMCP, nUsers in
 				Verbs: []string{"impersonate-on:user-info:list", "impersonate-on:user-info:watch"}}
 			g.wh = append(g.wh, sr)
 			g.ceilRule[k] = append(g.ceilRule[k], ruleAt{rule: rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: sr.Verbs}})
+			g.mcpSel++
 		}
 	}
 	if err := create(&rbacv1.ClusterRoleBinding{ObjectMeta: meta(whoRole), RoleRef: rbacv1.RoleRef{APIGroup: "rbac.authorization.k8s.io", Kind: "ClusterRole", Name: whoRole}, Subjects: whoSubjects}); err != nil {
@@ -759,6 +772,7 @@ func setup(ctx context.Context, cs kubernetes.Interface, g *gen, nMCP, nUsers in
 			sr := selRule{User: uname, Resource: "pods", Namespace: pick(g.r, testNamespaces), Field: g.r.Intn(2) == 0, Verbs: []string{"list", "watch", "deletecollection"}}
 			g.wh = append(g.wh, sr)
 			g.userRule[u] = append(g.userRule[u], ruleAt{rule: rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: sr.Verbs}, ns: sr.Namespace})
+			g.userSel++
 		}
 	}
 	return nil

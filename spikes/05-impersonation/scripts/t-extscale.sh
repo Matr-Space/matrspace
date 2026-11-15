@@ -28,7 +28,7 @@ ids() { # <扩展数>
   for ((e=0; e<$1; e++)); do s="$s,$(printf 'ext:ext%02d:console=imp-ext%02d-console,ext:ext%02d:mcp=imp-ext%02d-mcp' $e $e $e $e)"; done
   echo "$s"
 }
-stats() { curl -s --cacert "$RUN/pki/ca.crt" --cert "$RUN/pki/tunnel-client.crt" --key "$RUN/pki/tunnel-client.key" \
+stats() { curl -s --noproxy "*" --cacert "$RUN/pki/ca.crt" --cert "$RUN/pki/tunnel-client.crt" --key "$RUN/pki/tunnel-client.key" \
   --resolve "$ID_M1.agent.matr.invalid:20514:127.0.0.1" "https://$ID_M1.agent.matr.invalid:20514/debug/stats"; }
 run_agent() { # <身份串>
   [ -f "$RUN/agent-ext.pid" ] && kill "$(cat "$RUN/agent-ext.pid")" 2>/dev/null; sleep 1

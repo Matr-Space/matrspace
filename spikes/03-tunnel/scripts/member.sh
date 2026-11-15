@@ -9,8 +9,11 @@ ASSETS=${ASSETS:-$HOME/src/matrspace/bin/k8s/1.37.0-linux-amd64}
 M=$V03/member
 case "${1:-start}" in
 stop)
-  pkill -f "$M/etcd-data" || true
+  # 先停 apiserver 再停 etcd：etcd 先没了，apiserver 的优雅退出会一直等下去。
   pkill -f "secure-port=20344" || true
+  for _ in $(seq 1 20); do pgrep -f "secure-port=20344" >/dev/null || break; sleep 1; done
+  pkill -9 -f "secure-port=20344" || true
+  pkill -f "$M/etcd-data" || true
   exit 0 ;;
 esac
 mkdir -p "$M"

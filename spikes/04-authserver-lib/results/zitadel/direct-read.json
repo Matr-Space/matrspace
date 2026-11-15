@@ -1,0 +1,25 @@
+{
+  "failed": false,
+  "items": [
+    {
+      "check": "直读：刚签发的授权码在另一副本上立即兑换",
+      "ok": true,
+      "detail": "失败 0/10"
+    },
+    {
+      "check": "直读：r0 轮换后立即在 r1 上用新的一代",
+      "ok": true,
+      "detail": "r1 status=200 "
+    },
+    {
+      "check": "进行中的授权请求不依赖副本（各跳落在不同副本）",
+      "ok": true,
+      "detail": "hops=[/login /oauth/authorize/callback /cb] err=\u003cnil\u003e"
+    }
+  ],
+  "lib": "zitadel",
+  "scenario": "direct-read",
+  "seconds": 0.0536845,
+  "start": "2026-11-15T07:54:44-08:00",
+  "values": {}
+}

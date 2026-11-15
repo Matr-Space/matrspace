@@ -1,0 +1,108 @@
+=== RUN   TestSuite
+=== RUN   TestSuite/credentials
+    results.go:51: [PASS] MCP 令牌：授权码 + PKCE + resource 签发: <nil>
+    results.go:61: [VAL] MCP 客户端的令牌响应是否带 ID token（scope 不含 openid） = false
+    results.go:61: [VAL] MCP 令牌：头与声明 = {"aud":["https://matr.spike.test/mcp"],"claims":["aud","client_id","cred","exp","gid","iat","iss","jti","nbf","scope","sub","uid"],"iss":"https://matr.spike.test","kid":"oidc-fad5b2d0cbb4","typ":"at+jwt"}
+    results.go:61: [VAL] MCP 授权响应参数 = ["code","iss","scope","state"]
+    results.go:51: [PASS] MCP 令牌：响应带刷新令牌: len=85
+    results.go:51: [PASS] matrctl：oidc 访问令牌签发: <nil>
+    results.go:61: [VAL] matrctl 访问令牌：头与声明 = {"aud":["matr:api"],"claims":["aud","client_id","cred","exp","gid","iat","iss","jti","nbf","scope","sub","uid"],"iss":"https://matr.spike.test","kid":"oidc-fad5b2d0cbb4","typ":"at+jwt"}
+    results.go:51: [PASS] 直连令牌：按集群受众签发 c-7a1f0e2d: status=200 issued_token_type=https://matrspace.com/oauth/token-type/direct 
+    results.go:61: [VAL] 直连令牌：头与声明 = {"aud":"matr:cluster:c-7a1f0e2d","claims":["aud","exp","iat","iss","jti","matr_cred","matr_groups","matr_typ","matr_uid","matr_username","nbf"],"iss":"https://matr.spike.test/oauth/direct","kid":"direct-19d90620ff2e","typ":"matr-direct+jwt"}
+    results.go:51: [PASS] 直连令牌：未开直连的集群拒绝 c-3b9c41aa: status=400 error=invalid_target
+    results.go:51: [PASS] 助手委托令牌：令牌交换签发: status=200  
+    results.go:61: [VAL] 委托令牌：头与声明 = {"aud":["https://matr.spike.test/mcp"],"claims":["act","aud","client_id","cred","exp","gid","iat","iss","jti","nbf","scope","sid","sub","uid"],"iss":"https://matr.spike.test","kid":"oidc-fad5b2d0cbb4","typ":"at+jwt"}
+    results.go:51: [PASS] 委托令牌：带 act 声明且为助手客户端: act=map[client_id:assistant sub:system:serviceaccount:matr-ext-assistant:assistant]
+    results.go:51: [PASS] 委托令牌：有效期不超过 5 分钟: exp-iat=60
+    results.go:61: [VAL] 委托令牌的有效期（秒；扩展身份凭据本身 60 秒） = 60
+    results.go:51: [PASS] 委托令牌：不发刷新令牌: refresh_token len=0
+    results.go:51: [PASS] 集群断言：按集群受众签发 c-7a1f0e2d: <nil>
+    results.go:51: [PASS] 集群断言：按集群受众签发 c-3b9c41aa: <nil>
+    results.go:51: [PASS] 浏览器会话：签发: <nil>
+    results.go:51: [PASS] 浏览器会话：网关能打开，不含组: <nil>
+    results.go:51: [PASS] 浏览器会话：篡改后打不开: cipher: message authentication failed
+    results.go:51: [PASS] 验证方矩阵：api: 接受=[/apis] 期望=[/apis] 
+    results.go:51: [PASS] 验证方矩阵：assertion(c-3b9c41aa): 接受=[agent(c-3b9c41aa)] 期望=[agent(c-3b9c41aa)] 
+    results.go:51: [PASS] 验证方矩阵：assertion(c-7a1f0e2d): 接受=[agent(c-7a1f0e2d)] 期望=[agent(c-7a1f0e2d)] 
+    results.go:51: [PASS] 验证方矩阵：delegated: 接受=[/mcp] 期望=[/mcp] 
+    results.go:51: [PASS] 验证方矩阵：direct(c-7a1f0e2d): 接受=[apiserver(c-7a1f0e2d)] 期望=[apiserver(c-7a1f0e2d)] 
+    results.go:51: [PASS] 验证方矩阵：ext: 接受=[ext-backend] 期望=[ext-backend] 
+    results.go:51: [PASS] 验证方矩阵：mcp: 接受=[/mcp] 期望=[/mcp] 
+    results.go:51: [PASS] 验证方矩阵：session: 接受=[] 期望=[] 
+    results.go:61: [VAL] 验证方矩阵 = {"api":["/apis"],"assertion(c-3b9c41aa)":["agent(c-3b9c41aa)"],"assertion(c-7a1f0e2d)":["agent(c-7a1f0e2d)"],"delegated":["/mcp"],"direct(c-7a1f0e2d)":["apiserver(c-7a1f0e2d)"],"ext":["ext-backend"],"mcp":["/mcp"],"session":[]}
+    results.go:61: [VAL] 不核对 typ 时 oidc 密钥签的令牌被哪个受众接受 = {"api":["matr:api"],"delegated":["https://matr.spike.test/mcp"],"mcp":["https://matr.spike.test/mcp"]}
+=== RUN   TestSuite/probes
+    results.go:51: [PASS] 库原生：委托令牌（自定义 subject_token_type、actor_token、resource）: status=200 error= desc= typ=at+jwt kid=oidc-fad5b2d0cbb4 iss=https://matr.spike.test aud=[https://matr.spike.test/mcp] act=map[client_id:assistant sub:system:serviceaccount:matr-ext-assistant:assistant]
+    results.go:51: [FAIL] 库原生：委托令牌（通用 jwt 类型的 subject_token，不带 actor）: status=400 error=invalid_request desc=The request is missing a required parameter, includes an invalid parameter value, includes a parameter more than once, or is otherwise malformed. The 'urn:ietf:params:oauth:token-type:jwt' token type is not supported as a 'subject_token_type'.
+    results.go:51: [FAIL] 库原生：直连令牌（公开客户端 matrctl、自定义 requested_token_type、audience）: status=400 error=invalid_grant desc=The provided authorization grant (e.g., authorization code, resource owner credentials) or refresh token is invalid, expired, revoked, does not match the redirection URI used in the authorization request, or was issued to another client. The OAuth 2.0 Client is marked as public and is thus not allowed to use authorization grant 'urn:ietf:params:oauth:grant-type:token-exchange'.
+    results.go:51: [FAIL] 库原生：直连令牌（matrctl 以 Basic 头带 client_id、空密钥）: status=400 error=invalid_grant desc=The provided authorization grant (e.g., authorization code, resource owner credentials) or refresh token is invalid, expired, revoked, does not match the redirection URI used in the authorization request, or was issued to another client. The OAuth 2.0 Client is marked as public and is thus not allowed to use authorization grant 'urn:ietf:params:oauth:grant-type:token-exchange'.
+    results.go:61: [VAL] 库签出的自定义类型令牌：头与声明 = {"aud":["matr:cluster:c-7a1f0e2d"],"claims":["aud","client_id","exp","iat","iss","jti","sub"],"iss":"https://matr.spike.test/oauth/direct","kid":"oidc-fad5b2d0cbb4","typ":"JWT"}
+    results.go:51: [PASS] 库原生：自定义 requested_token_type 由机密客户端发起: status=200 error= desc= typ=JWT kid=oidc-fad5b2d0cbb4 iss=https://matr.spike.test/oauth/direct aud=[matr:cluster:c-7a1f0e2d] act=<nil>
+    results.go:51: [PASS] RFC 8707：授权端点拒绝未登记的 resource: err=authorize: invalid_target: The requested resource is invalid, missing, unknown, or malformed. Ensure the requested resource is an absolute URI without a fragment component that identifies a resource server known to the authorization server and that it is permitted for this client. redirect_error=invalid_target
+    results.go:51: [PASS] RFC 8707：令牌端点拒绝与授权时不同的 resource: status=400 error=invalid_target desc=The requested resource is invalid, missing, unknown, or malformed. Ensure the requested resource is an absolute URI without a fragment component that identifies a resource server known to the authorization server and that it is permitted for this client.
+    results.go:51: [PASS] RFC 9207：授权响应带 iss 且等于签发方: iss="https://matr.spike.test" params=[code iss scope state]
+    results.go:51: [PASS] PKCE：公开客户端不带 code_challenge 被拒绝: 授权端点拒绝：authorize: invalid_request: The request is missing a required parameter, includes an invalid parameter value, includes a parameter more than once, or is otherwise malformed. Clients must include a 'code_challenge' when performing the authorize code flow, but it is missing.
+    results.go:51: [PASS] CIMD：以 URL 形式的 client_id 完成授权: err=<nil>
+    results.go:61: [VAL] 发现文档 /.well-known/openid-configuration = {"authorization_endpoint":"https://matr.spike.test/oauth/authorize","authorization_response_iss_parameter_supported":true,"client_id_metadata_document_supported":true,"grant_types_supported":["authorization_code","refresh_token","urn:ietf:params:oauth:grant-type:token-exchange"],"issuer":"https://matr.spike.test","jwks_uri":"https://matr.spike.test/oauth/jwks","token_endpoint":"https://matr.spike.test/oauth/token"}
+    results.go:61: [VAL] 发现文档 /.well-known/oauth-authorization-server = {"authorization_endpoint":"https://matr.spike.test/oauth/authorize","authorization_response_iss_parameter_supported":true,"client_id_metadata_document_supported":true,"grant_types_supported":["authorization_code","refresh_token","urn:ietf:params:oauth:grant-type:token-exchange"],"issuer":"https://matr.spike.test","jwks_uri":"https://matr.spike.test/oauth/jwks","token_endpoint":"https://matr.spike.test/oauth/token"}
+=== RUN   TestSuite/keys
+    results.go:61: [VAL] oidc 密钥环 = {"oidc-c0f68d867e57":"standby","oidc-d9d7997e78f7":"retired","oidc-fad5b2d0cbb4":"active"}
+    results.go:51: [PASS] ① 多把密钥并存，/oauth/jwks 发布了环里全部密钥: 发布=[oidc-c0f68d867e57 oidc-d9d7997e78f7 oidc-fad5b2d0cbb4] 环=[oidc-c0f68d867e57 oidc-d9d7997e78f7 oidc-fad5b2d0cbb4]
+    results.go:51: [PASS] ③ 只用在用密钥签名：mcp: kid=oidc-fad5b2d0cbb4 active=oidc-fad5b2d0cbb4
+    results.go:51: [PASS] ③ 只用在用密钥签名：api: kid=oidc-fad5b2d0cbb4 active=oidc-fad5b2d0cbb4
+    results.go:51: [PASS] ③ 只用在用密钥签名：delegated: kid=oidc-fad5b2d0cbb4 active=oidc-fad5b2d0cbb4
+    results.go:51: [PASS] ④ 库经外部提供的 crypto.Signer 签名（私钥不交给库）: 各副本 oidc 在用密钥的签名次数合计=6
+=== RUN   TestSuite/code-race-same
+    results.go:51: [PASS] 一次性：3 个副本、并发 100 次兑换同一个授权码，恰好 1 次成功（same，20 轮）: 恰好 1 次成功的轮数=20/20
+    results.go:61: [VAL] 各响应的分布（状态码 错误） = {"200 ":20,"400 invalid_grant":1980}
+    results.go:61: [VAL] 重复兑换之后胜出者的授权被撤销的轮数 = "20/20"
+=== RUN   TestSuite/code-race-cross
+    results.go:51: [PASS] 一次性：3 个副本、并发 100 次兑换同一个授权码，恰好 1 次成功（cross，20 轮）: 恰好 1 次成功的轮数=20/20
+    results.go:61: [VAL] 各响应的分布（状态码 错误） = {"200 ":20,"400 invalid_grant":1980}
+    results.go:61: [VAL] 重复兑换之后胜出者的授权被撤销的轮数 = "20/20"
+=== RUN   TestSuite/refresh-race
+    results.go:51: [PASS] 轮换：并发 50 次刷新同一个刷新令牌，恰好 1 次成功（10 轮）: 恰好 1 次成功的轮数=10/10
+    results.go:61: [VAL] 并发刷新各响应的分布（状态码 错误） = {"200 ":10,"400 invalid_grant":274,"400 invalid_request":216}
+    results.go:51: [PASS] 轮换：败者得到明确的错误（400，invalid_grant 或 invalid_request）: map[200 :10 400 invalid_grant:274 400 invalid_request:216]
+    results.go:51: [PASS] 轮换：败者不触发整族撤销（胜者的新一代仍可用）: 10/10
+    results.go:51: [PASS] 判定表：上一代且距轮换不到 10 秒，只拒绝: status=400 invalid_grant
+    results.go:51: [PASS] 判定表：上述重试之后整族仍有效: status=200 
+    results.go:51: [PASS] 判定表：族存在而哪一代都不匹配，只拒绝: status=400 invalid_grant
+    results.go:51: [PASS] 判定表：伪造令牌之后整族仍有效: status=200 
+    results.go:51: [PASS] 判定表：落后超过 3 代的令牌按“哪一代都不匹配”处理，只拒绝: rt0 status=400；之后最新一代 status=200
+    results.go:51: [PASS] 判定表：更早的一代（记录里的第 3 代）判为重放，被拒绝: status=400 invalid_grant
+    results.go:51: [PASS] 判定表：重放之后整族作废（最新一代也不能用）: status=400 invalid_grant
+    results.go:51: [PASS] 判定表：上一代且超过 10 秒，判为重放并作废整族: 上一代 status=400，最新一代 status=400
+=== RUN   TestSuite/direct-read
+    results.go:51: [PASS] 直读：刚签发的授权码在另一副本上立即兑换: 失败 0/10
+    results.go:51: [PASS] 直读：r0 轮换后立即在 r1 上用新的一代: r1 status=200 
+    results.go:51: [PASS] 进行中的授权请求不依赖副本（各跳落在不同副本）: hops=[/cb] err=<nil>
+=== RUN   TestSuite/limits
+    results.go:51: [PASS] 软上限：同一（用户, 客户端）登录 7 次后授权记录至多 5 条: 条数=5
+    results.go:51: [PASS] 全局上限：授权记录到上限时新的授权被拒绝: status=500 error=server_error err=token endpoint 500 server_error: The authorization server encountered an unexpected condition that prevented it from fulfilling the request.
+    results.go:51: [PASS] 全局上限：不淘汰别人的记录: 之前=28 之后=28
+    results.go:51: [PASS] 全局上限：授权码到上限时授权端点失败: err=authorize: server_error: The authorization server encountered an unexpected condition that prevented it from fulfilling the request. kstore: object count quota exceeded: oauthauthorizationcodes.iam.matrspace.com 'c-1885fde5eefe5838990c551f1ba0ebb09a44011c886542f189766160f119c52b' is forbidden: exceeded quota: identity-objects, requested: count/oauthauthorizationcodes.iam.matrspace.com=1, used: count/oauthauthorizationcodes.iam.matrspace.com=77, limited: count/oauthauthorizationcodes.iam.matrspace.com=77 status=303 body=
+    results.go:51: [PASS] TTL：到期的授权码、授权记录、撤销条目被回收: codes=1 grants=1 revocations=1 err=<nil>
+    results.go:51: [PASS] TTL：未到期的授权记录保留: 回收前=28 回收后=28
+=== RUN   TestSuite/lagged-control
+    results.go:51: [PASS] 对照：读缓存落后 2s 时，刚签发的授权码在另一副本上立即兑换: 失败 10/10（直读时应为 0）
+    results.go:61: [VAL] 对照：跨副本立即兑换失败数 = 10
+    results.go:51: [PASS] 对照：r0 轮换后立即在 r1 上用新的一代: r0 status=200；r1 status=400 invalid_grant（直读时应为 200）
+    results.go:61: [VAL] 对照：轮换后跨副本立即刷新的状态码 = 400
+    results.go:61: [VAL] 对照：r0 再轮换后立即在 r1 上用上一代，再在 r0 上用最新一代 = "r1(上一代) status=400 invalid_request；r0(最新) status=400 invalid_grant"
+--- PASS: TestSuite (33.92s)
+    --- PASS: TestSuite/credentials (0.03s)
+    --- PASS: TestSuite/probes (0.01s)
+    --- PASS: TestSuite/keys (0.00s)
+    --- PASS: TestSuite/code-race-same (3.06s)
+    --- PASS: TestSuite/code-race-cross (1.65s)
+    --- PASS: TestSuite/refresh-race (12.33s)
+    --- PASS: TestSuite/direct-read (0.08s)
+    --- PASS: TestSuite/limits (2.83s)
+    --- PASS: TestSuite/lagged-control (9.07s)
+=== RUN   TestKidSelection
+    results.go:51: [PASS] ② 已退役密钥签的令牌（kid 正确）能验过: <nil>
+    results.go:51: [PASS] ② 头里的 kid 与签名密钥不符时验不过（按 kid 选钥，不逐个尝试）: go-jose/go-jose: error in cryptographic primitive
+--- PASS: TestKidSelection (0.00s)
+PASS
+ok  	spike.local/authserverlib/authelia/autheliaas	34.768s

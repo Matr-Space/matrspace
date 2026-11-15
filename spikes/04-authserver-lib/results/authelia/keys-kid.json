@@ -1,0 +1,20 @@
+{
+  "failed": false,
+  "items": [
+    {
+      "check": "② 已退役密钥签的令牌（kid 正确）能验过",
+      "ok": true,
+      "detail": "\u003cnil\u003e"
+    },
+    {
+      "check": "② 头里的 kid 与签名密钥不符时验不过（按 kid 选钥，不逐个尝试）",
+      "ok": true,
+      "detail": "go-jose/go-jose: error in cryptographic primitive"
+    }
+  ],
+  "lib": "authelia",
+  "scenario": "keys-kid",
+  "seconds": 0.001670209,
+  "start": "2026-11-15T07:55:34-08:00",
+  "values": {}
+}

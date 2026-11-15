@@ -1,0 +1,28 @@
+=== RUN   TestLoad
+    results.go:61: [VAL] 参数 = {"duration":"10m0s","logins_per_sec":20,"refresh_per_sec":50,"replicas":3,"warm":300}
+    results.go:61: [VAL] 开始时（压缩后） = {"db_in_use":1949696,"db_size":3293184,"grants":300,"revision":1244}
+    scenarios.go:916: progress map[codes:1499 grants:1499 t:1m0s token_p99_ms:11.769]
+    scenarios.go:916: progress map[codes:1399 grants:2699 t:2m0s token_p99_ms:12.681]
+    scenarios.go:916: progress map[codes:1398 grants:3900 t:3m0s token_p99_ms:11.983]
+    scenarios.go:916: progress map[codes:1398 grants:5100 t:4m0s token_p99_ms:12.274]
+    scenarios.go:916: progress map[codes:1391 grants:6300 t:5m0s token_p99_ms:12.575]
+    scenarios.go:916: progress map[codes:1383 grants:7500 t:6m0s token_p99_ms:12.442]
+    scenarios.go:916: progress map[codes:1381 grants:8700 t:7m0s token_p99_ms:12.484]
+    scenarios.go:916: progress map[codes:1365 grants:9901 t:8m0s token_p99_ms:12.59]
+    scenarios.go:916: progress map[codes:1318 grants:11101 t:9m0s token_p99_ms:12.794]
+    scenarios.go:916: progress map[codes:1399 grants:12299 t:10m0s token_p99_ms:13.03]
+    results.go:61: [VAL] 进度 = [{"codes":1499,"grants":1499,"t":"1m0s","token_p99_ms":11.769},{"codes":1399,"grants":2699,"t":"2m0s","token_p99_ms":12.681},{"codes":1398,"grants":3900,"t":"3m0s","token_p99_ms":11.983},{"codes":1398,"grants":5100,"t":"4m0s","token_p99_ms":12.274},{"codes":1391,"grants":6300,"t":"5m0s","token_p99_ms":12.575},{"codes":1383,"grants":7500,"t":"6m0s","token_p99_ms":12.442},{"codes":1381,"grants":8700,"t":"7m0s","token_p99_ms":12.484},{"codes":1365,"grants":9901,"t":"8m0s","token_p99_ms":12.59},{"codes":1318,"grants":11101,"t":"9m0s","token_p99_ms":12.794},{"codes":1399,"grants":12299,"t":"10m0s","token_p99_ms":13.03}]
+    results.go:61: [VAL] 延迟（毫秒） = {"authorize":{"max":31.731,"n":12000,"p50":2.335,"p95":4.718,"p99":5.958},"token:all":{"max":50.118,"n":42000,"p50":2.918,"p95":9.321,"p99":13.03},"token:code":{"max":50.118,"n":12000,"p50":7.099,"p95":11.049,"p99":19.48},"token:refresh":{"max":33.112,"n":30000,"p50":2.669,"p95":5.29,"p99":7.428}}
+    results.go:61: [VAL] 错误 = {}
+    results.go:51: [PASS] 负载：令牌端点 P99 不超过 300 毫秒: P99=13.0ms（兑换 19.5ms，刷新 7.4ms），请求数=42000，时长=10m0s
+    results.go:51: [PASS] 负载：没有失败的请求: 失败=0 map[]
+    results.go:61: [VAL] 结束时（回收与压缩后） = {"codes":1179,"db_in_use":67354624,"db_size":192724992,"grants":12300,"revision":102616,"revocations":0}
+    results.go:61: [VAL] 对象的平均字节数（etcd 键加值） = {"code":1286,"grant":2142,"revocation":0}
+    results.go:61: [VAL] 一条授权记录的 JSON 字节数拆分 = {"managedFields":536,"rest":1315,"spec.request":302,"whole":2153}
+    results.go:61: [VAL] 整理碎片之后的 etcd 数据库大小（字节） = {"after_defrag":35602432,"start_in_use":1949696}
+    results.go:51: [FAIL] 负载：压缩后 etcd 在用大小的增长在 §8.1 的预算内（23 MiB）: 增长=62.4 MiB（1949696 → 67354624 字节），本轮新增授权记录=12000
+    results.go:51: [FAIL] 负载：按实测对象大小外推，2 万条授权记录不超过 20 MiB: 每条 2142 字节 × 20000 = 40.9 MiB
+    results.go:61: [VAL] 各副本存储操作合计（含预热与回收以外的全部请求） = {"creates":24600,"deletes":0,"gets":84600,"lists":12300,"updates":42300}
+--- PASS: TestLoad (609.98s)
+PASS
+ok  	spike.local/authserverlib/zitadelas	610.689s

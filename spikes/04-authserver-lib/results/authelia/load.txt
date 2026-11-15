@@ -1,0 +1,15 @@
+# authelia / load  (2026-11-15T07:43:32-08:00, 604.9s, test failed=false)
+[PASS] 负载：令牌端点 P99 不超过 300 毫秒: P99=18.7ms（兑换 24.6ms，刷新 13.5ms），请求数=42000，时长=10m0s
+[PASS] 负载：没有失败的请求: 失败=0 map[]
+[FAIL] 负载：压缩后 etcd 在用大小的增长在 §8.1 的预算内（23 MiB）: 增长=76.3 MiB（2572288 → 82624512 字节），本轮新增授权记录=12000
+[FAIL] 负载：按实测对象大小外推，2 万条授权记录不超过 20 MiB: 每条 2733 字节 × 20000 = 52.1 MiB
+[VAL] 一条授权记录的 JSON 字节数拆分 = {"managedFields":537,"rest":1387,"spec.request":811,"whole":2735}
+[VAL] 参数 = {"duration":"10m0s","logins_per_sec":20,"refresh_per_sec":50,"replicas":3,"warm":300}
+[VAL] 各副本存储操作合计（含预热与回收以外的全部请求） = {"creates":24600,"deletes":0,"gets":223800,"lists":12300,"updates":42300}
+[VAL] 对象的平均字节数（etcd 键加值） = {"code":1919,"grant":2733,"revocation":0}
+[VAL] 延迟（毫秒） = {"authorize":{"max":39.583,"n":12000,"p50":1.9,"p95":3.324,"p99":6.156},"token:all":{"max":82.866,"n":42000,"p50":4.088,"p95":11.237,"p99":18.723},"token:code":{"max":82.866,"n":12000,"p50":8.983,"p95":14.198,"p99":24.598},"token:refresh":{"max":76.916,"n":30000,"p50":3.822,"p95":7.532,"p99":13.46}}
+[VAL] 开始时（压缩后） = {"db_in_use":2572288,"db_size":4440064,"grants":300,"revision":1264}
+[VAL] 整理碎片之后的 etcd 数据库大小（字节） = {"after_defrag":44630016,"start_in_use":2572288}
+[VAL] 结束时（回收与压缩后） = {"codes":1187,"db_in_use":82624512,"db_size":250118144,"grants":12300,"revision":102630,"revocations":0}
+[VAL] 进度 = [{"codes":1500,"grants":1499,"t":"1m0s","token_p99_ms":11.282},{"codes":1387,"grants":2699,"t":"2m0s","token_p99_ms":22.581},{"codes":1386,"grants":3899,"t":"3m0s","token_p99_ms":20.433},{"codes":1386,"grants":5100,"t":"4m0s","token_p99_ms":22.316},{"codes":1376,"grants":6300,"t":"5m0s","token_p99_ms":20.785},{"codes":1373,"grants":7500,"t":"6m0s","token_p99_ms":19.742},{"codes":1367,"grants":8700,"t":"7m0s","token_p99_ms":19.282},{"codes":1357,"grants":9900,"t":"8m0s","token_p99_ms":18.911},{"codes":1342,"grants":11100,"t":"9m0s","token_p99_ms":19.012},{"codes":1387,"grants":12299,"t":"10m0s","token_p99_ms":18.723}]
+[VAL] 错误 = {}

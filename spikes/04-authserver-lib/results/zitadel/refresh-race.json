@@ -1,0 +1,70 @@
+{
+  "failed": false,
+  "items": [
+    {
+      "check": "轮换：并发 50 次刷新同一个刷新令牌，恰好 1 次成功（10 轮）",
+      "ok": true,
+      "detail": "恰好 1 次成功的轮数=10/10"
+    },
+    {
+      "check": "轮换：败者得到明确的错误（400，invalid_grant 或 invalid_request）",
+      "ok": true,
+      "detail": "map[200 :10 400 invalid_grant:490]"
+    },
+    {
+      "check": "轮换：败者不触发整族撤销（胜者的新一代仍可用）",
+      "ok": true,
+      "detail": "10/10"
+    },
+    {
+      "check": "判定表：上一代且距轮换不到 10 秒，只拒绝",
+      "ok": true,
+      "detail": "status=400 invalid_grant"
+    },
+    {
+      "check": "判定表：上述重试之后整族仍有效",
+      "ok": true,
+      "detail": "status=200 "
+    },
+    {
+      "check": "判定表：族存在而哪一代都不匹配，只拒绝",
+      "ok": true,
+      "detail": "status=400 invalid_grant"
+    },
+    {
+      "check": "判定表：伪造令牌之后整族仍有效",
+      "ok": true,
+      "detail": "status=200 "
+    },
+    {
+      "check": "判定表：落后超过 3 代的令牌按“哪一代都不匹配”处理，只拒绝",
+      "ok": true,
+      "detail": "rt0 status=400；之后最新一代 status=200"
+    },
+    {
+      "check": "判定表：更早的一代（记录里的第 3 代）判为重放，被拒绝",
+      "ok": true,
+      "detail": "status=400 invalid_grant"
+    },
+    {
+      "check": "判定表：重放之后整族作废（最新一代也不能用）",
+      "ok": true,
+      "detail": "status=400 invalid_grant"
+    },
+    {
+      "check": "判定表：上一代且超过 10 秒，判为重放并作废整族",
+      "ok": true,
+      "detail": "上一代 status=400，最新一代 status=400"
+    }
+  ],
+  "lib": "zitadel",
+  "scenario": "refresh-race",
+  "seconds": 12.198604792,
+  "start": "2026-11-15T07:54:31-08:00",
+  "values": {
+    "并发刷新各响应的分布（状态码 错误）": {
+      "200 ": 10,
+      "400 invalid_grant": 490
+    }
+  }
+}

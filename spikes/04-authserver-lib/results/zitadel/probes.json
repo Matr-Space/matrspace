@@ -1,0 +1,76 @@
+{
+  "failed": false,
+  "items": [
+    {
+      "check": "库原生：委托令牌（自定义 subject_token_type、actor_token、resource）",
+      "ok": false,
+      "detail": "status=400 error=invalid_request desc=subject_token_type is not supported"
+    },
+    {
+      "check": "库原生：委托令牌（通用 jwt 类型的 subject_token，不带 actor）",
+      "ok": true,
+      "detail": "status=200 error= desc= typ=JWT kid=oidc-c5a223c194f6 iss=https://matr.spike.test aud=[https://matr.spike.test/mcp] act=map[client_id:assistant]"
+    },
+    {
+      "check": "库原生：直连令牌（公开客户端 matrctl、自定义 requested_token_type、audience）",
+      "ok": false,
+      "detail": "status=401 error=invalid_client desc=invalid client_id / client_secret"
+    },
+    {
+      "check": "库原生：直连令牌（matrctl 以 Basic 头带 client_id、空密钥）",
+      "ok": false,
+      "detail": "status=400 error=invalid_request desc=requested_token_type is not supported"
+    },
+    {
+      "check": "库原生：自定义 requested_token_type 由机密客户端发起",
+      "ok": false,
+      "detail": "status=400 error=invalid_request desc=requested_token_type is not supported"
+    },
+    {
+      "check": "RFC 8707：授权端点拒绝未登记的 resource",
+      "ok": true,
+      "detail": "err=authorize: invalid_target: resource not registered for client redirect_error=invalid_target"
+    },
+    {
+      "check": "RFC 8707：令牌端点拒绝与授权时不同的 resource",
+      "ok": true,
+      "detail": "status=400 error=invalid_grant desc=invalid code"
+    },
+    {
+      "check": "RFC 9207：授权响应带 iss 且等于签发方",
+      "ok": false,
+      "detail": "iss=\"\" params=[code state]"
+    },
+    {
+      "check": "PKCE：公开客户端不带 code_challenge 被拒绝",
+      "ok": true,
+      "detail": "授权端点放行，令牌端点 status=400"
+    },
+    {
+      "check": "CIMD：以 URL 形式的 client_id 完成授权",
+      "ok": false,
+      "detail": "err=authorize: no redirect to client, status 400: unable to retrieve client by id\n"
+    }
+  ],
+  "lib": "zitadel",
+  "scenario": "probes",
+  "seconds": 0.008770875,
+  "start": "2026-11-15T07:54:28-08:00",
+  "values": {
+    "发现文档 /.well-known/oauth-authorization-server": "status=404 err=\u003cnil\u003e",
+    "发现文档 /.well-known/openid-configuration": {
+      "authorization_endpoint": "https://matr.spike.test/oauth/authorize",
+      "device_authorization_endpoint": "https://matr.spike.test/device_authorization",
+      "grant_types_supported": [
+        "authorization_code",
+        "implicit",
+        "refresh_token",
+        "urn:ietf:params:oauth:grant-type:token-exchange",
+        "urn:ietf:params:oauth:grant-type:jwt-bearer"
+      ],
+      "issuer": "https://matr.spike.test",
+      "jwks_uri": "https://matr.spike.test/oauth/jwks",
+      "token_endpoint": "https://matr.spike.test/oauth/token"
+    }
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "failed": false,
+  "items": [
+    {
+      "check": "软上限：同一（用户, 客户端）登录 7 次后授权记录至多 5 条",
+      "ok": true,
+      "detail": "条数=5"
+    },
+    {
+      "check": "全局上限：授权记录到上限时新的授权被拒绝",
+      "ok": true,
+      "detail": "status=500 error=server_error err=token endpoint 500 server_error: grant quota exceeded"
+    },
+    {
+      "check": "全局上限：不淘汰别人的记录",
+      "ok": true,
+      "detail": "之前=28 之后=28"
+    },
+    {
+      "check": "全局上限：授权码到上限时授权端点失败",
+      "ok": true,
+      "detail": "err=authorize: server_error: kstore: object count quota exceeded: oauthauthorizationcodes.iam.matrspace.com \"c-c6c7fafc307d2297c55c9f4e85f36a6275f9d24844b4356856d8d2153adaa002\" is forbidden: exceeded quota: identity-objects, requested: count/oauthauthorizationcodes.iam.matrspace.com=1, used: count/oauthauthorizationcodes.iam.matrspace.com=77, limited: count/oauthauthorizationcodes.iam.matrspace.com=77 status=302 body="
+    },
+    {
+      "check": "TTL：到期的授权码、授权记录、撤销条目被回收",
+      "ok": true,
+      "detail": "codes=1 grants=1 revocations=1 err=\u003cnil\u003e"
+    },
+    {
+      "check": "TTL：未到期的授权记录保留",
+      "ok": true,
+      "detail": "回收前=28 回收后=28"
+    }
+  ],
+  "lib": "zitadel",
+  "scenario": "limits",
+  "seconds": 2.695698083,
+  "start": "2026-11-15T07:54:44-08:00",
+  "values": {}
+}

@@ -1,0 +1,41 @@
+{
+  "failed": false,
+  "items": [
+    {
+      "check": "① 多把密钥并存，/oauth/jwks 发布了环里全部密钥",
+      "ok": true,
+      "detail": "发布=[oidc-c0f68d867e57 oidc-d9d7997e78f7 oidc-fad5b2d0cbb4] 环=[oidc-c0f68d867e57 oidc-d9d7997e78f7 oidc-fad5b2d0cbb4]"
+    },
+    {
+      "check": "③ 只用在用密钥签名：mcp",
+      "ok": true,
+      "detail": "kid=oidc-fad5b2d0cbb4 active=oidc-fad5b2d0cbb4"
+    },
+    {
+      "check": "③ 只用在用密钥签名：api",
+      "ok": true,
+      "detail": "kid=oidc-fad5b2d0cbb4 active=oidc-fad5b2d0cbb4"
+    },
+    {
+      "check": "③ 只用在用密钥签名：delegated",
+      "ok": true,
+      "detail": "kid=oidc-fad5b2d0cbb4 active=oidc-fad5b2d0cbb4"
+    },
+    {
+      "check": "④ 库经外部提供的 crypto.Signer 签名（私钥不交给库）",
+      "ok": true,
+      "detail": "各副本 oidc 在用密钥的签名次数合计=6"
+    }
+  ],
+  "lib": "authelia",
+  "scenario": "keys",
+  "seconds": 0.000709958,
+  "start": "2026-11-15T07:55:04-08:00",
+  "values": {
+    "oidc 密钥环": {
+      "oidc-c0f68d867e57": "standby",
+      "oidc-d9d7997e78f7": "retired",
+      "oidc-fad5b2d0cbb4": "active"
+    }
+  }
+}

@@ -1,0 +1,32 @@
+接法A server/discover：HTTP 200，Content-Type=text/event-stream，Mcp-Session-Id=""，响应 event: message data: {"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"kubernetes-mcp-server","title":"kubernetes-mcp-server","version":"0.0.0","websiteUrl":…
+接法A 不经握手直接 tools/call（2026-07-28，_meta 带协议版本与能力）：HTTP 200，Mcp-Session-Id=""，含 a-pod-1=true，含 resultType=true
+接法A 同一请求不带 Mcp-Method/Mcp-Name 头：HTTP 400 {"jsonrpc":"2.0","id":2,"error":{"code":-32020,"message":"missing required Mcp-Method header"}}
+接法A GET（独立 SSE 流）：HTTP 405
+接法B server/discover：HTTP 200，Content-Type=text/event-stream，Mcp-Session-Id=""，响应 event: message data: {"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"matr-mcp-spike","version":"0.0.0"}},"ttlMs":0,"cacheScope":"public","supportedVersions…
+接法B 不经握手直接 tools/call（2026-07-28，_meta 带协议版本与能力）：HTTP 200，Mcp-Session-Id=""，含 a-pod-1=true，含 resultType=true
+接法B 同一请求不带 Mcp-Method/Mcp-Name 头：HTTP 400 {"jsonrpc":"2.0","id":2,"error":{"code":-32020,"message":"missing required Mcp-Method header"}}
+接法B GET（独立 SSE 流）：HTTP 405
+接法A 2026-07-28 pods_log 的返回（envtest 没有 kubelet，Pod 未调度）：isError=false "The pod a-pod-1 in namespace team-a has not logged any message yet"
+接法A 客户端请求 2026-07-28 → 协商到 2026-07-28；tools/list 14 个（scope=read，已裁剪写工具）：api_resources_list,events_list,namespaces_list,nodes_log,nodes_stats_summary,nodes_top,pods_get,pods_list,pods_list_in_namespace,pods_log,pods_top,projects_list,resources_get,resources_list
+接法A 2026-07-28 读工具调用成功 9 个：api_resources_list,events_list,namespaces_list,pods_get,pods_list,pods_list_in_namespace,pods_log,resources_get,resources_list
+接法A 2026-07-28 读工具返回工具错误 5 个：nodes_log=failed to get node log for n1: failed to get node logs: Get "http://c-member-1.tunnel.invalid/k8s/api/v1/nodes… | nodes_stats_summary=failed to get node stats summary for n1: failed to get node stats summary: Get "http://c-member-1.tunnel.inval… | nodes_top=failed to get nodes top: metrics API is not available | pods_top=failed to get pods top: metrics API is not available | projects_list=failed to list projects: no matches for kind "Project" in version "project.openshift.io/v1"
+接法A 2026-07-28 两个副本各收到 HTTP 请求 8 / 8
+接法A 2025-11-25 pods_log 的返回（envtest 没有 kubelet，Pod 未调度）：isError=false "The pod a-pod-1 in namespace team-a has not logged any message yet"
+接法A 客户端请求 2025-11-25 → 协商到 2025-11-25；tools/list 14 个（scope=read，已裁剪写工具）：api_resources_list,events_list,namespaces_list,nodes_log,nodes_stats_summary,nodes_top,pods_get,pods_list,pods_list_in_namespace,pods_log,pods_top,projects_list,resources_get,resources_list
+接法A 2025-11-25 读工具调用成功 9 个：api_resources_list,events_list,namespaces_list,pods_get,pods_list,pods_list_in_namespace,pods_log,resources_get,resources_list
+接法A 2025-11-25 读工具返回工具错误 5 个：nodes_log=failed to get node log for n1: failed to get node logs: Get "http://c-member-1.tunnel.invalid/k8s/api/v1/nodes… | nodes_stats_summary=failed to get node stats summary for n1: failed to get node stats summary: Get "http://c-member-1.tunnel.inval… | nodes_top=failed to get nodes top: metrics API is not available | pods_top=failed to get pods top: metrics API is not available | projects_list=failed to list projects: no matches for kind "Project" in version "project.openshift.io/v1"
+接法A 2025-11-25 两个副本各收到 HTTP 请求 9 / 8
+接法B 2026-07-28 pods_log 的返回（envtest 没有 kubelet，Pod 未调度）：isError=false "The pod a-pod-1 in namespace team-a has not logged any message yet"
+接法B 客户端请求 2026-07-28 → 协商到 2026-07-28；tools/list 14 个（scope=read，已裁剪写工具）：api_resources_list,events_list,namespaces_list,nodes_log,nodes_stats_summary,nodes_top,pods_get,pods_list,pods_list_in_namespace,pods_log,pods_top,projects_list,resources_get,resources_list
+接法B 2026-07-28 读工具调用成功 9 个：api_resources_list,events_list,namespaces_list,pods_get,pods_list,pods_list_in_namespace,pods_log,resources_get,resources_list
+接法B 2026-07-28 读工具返回工具错误 5 个：nodes_log=failed to get node log for n1: failed to get node logs: Get "http://c-member-1.tunnel.invalid/k8s/api/v1/nodes… | nodes_stats_summary=failed to get node stats summary for n1: failed to get node stats summary: Get "http://c-member-1.tunnel.inval… | nodes_top=failed to get nodes top: metrics API is not available | pods_top=failed to get pods top: metrics API is not available | projects_list=failed to list projects: no matches for kind "Project" in version "project.openshift.io/v1"
+接法B 2026-07-28 两个副本各收到 HTTP 请求 8 / 8
+接法B 2025-11-25 pods_log 的返回（envtest 没有 kubelet，Pod 未调度）：isError=false "The pod a-pod-1 in namespace team-a has not logged any message yet"
+接法B 客户端请求 2025-11-25 → 协商到 2025-11-25；tools/list 14 个（scope=read，已裁剪写工具）：api_resources_list,events_list,namespaces_list,nodes_log,nodes_stats_summary,nodes_top,pods_get,pods_list,pods_list_in_namespace,pods_log,pods_top,projects_list,resources_get,resources_list
+接法B 2025-11-25 读工具调用成功 9 个：api_resources_list,events_list,namespaces_list,pods_get,pods_list,pods_list_in_namespace,pods_log,resources_get,resources_list
+接法B 2025-11-25 读工具返回工具错误 5 个：nodes_log=failed to get node log for n1: failed to get node logs: Get "http://c-member-1.tunnel.invalid/k8s/api/v1/nodes… | nodes_stats_summary=failed to get node stats summary for n1: failed to get node stats summary: Get "http://c-member-1.tunnel.inval… | nodes_top=failed to get nodes top: metrics API is not available | pods_top=failed to get pods top: metrics API is not available | projects_list=failed to list projects: no matches for kind "Project" in version "project.openshift.io/v1"
+接法B 2025-11-25 两个副本各收到 HTTP 请求 9 / 8
+以上用例中客户端看到 Mcp-Session-Id 的响应数：0
+tools/list 按请求裁剪 接法A：scope=write 20 个（写工具 [pods_delete pods_exec pods_run resources_create_or_update resources_delete resources_scale]）；scope=read 14 个（写工具 []）
+tools/list 按请求裁剪 接法A0：scope=write 20 个（写工具 [pods_delete pods_exec pods_run resources_create_or_update resources_delete resources_scale]）；scope=read 20 个（写工具 [pods_delete pods_exec pods_run resources_create_or_update resources_delete resources_scale]）
+tools/list 按请求裁剪 接法B：scope=write 20 个（写工具 [pods_delete pods_exec pods_run resources_create_or_update resources_delete resources_scale]）；scope=read 14 个（写工具 []）

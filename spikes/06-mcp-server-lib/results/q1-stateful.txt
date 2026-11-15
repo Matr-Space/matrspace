@@ -1,0 +1,4 @@
+有状态对照（stateless=false，2025-11-25）：看到 Mcp-Session-Id 的响应 1 个
+  第 1 次调用（令牌 alice，建立会话）：isError=true failed to list pods in namespace team-b: pods is forbidden: User "matr:user:alice" cannot list resource "pods" in API group "" in the namespace "team-b"
+  第 2 次调用（同一会话，令牌换成 bob）：isError=true failed to list pods in namespace team-b: pods is forbidden: User "matr:user:alice" cannot list resource "pods" in API group "" in the namespace "team-b"
+  这两次调用 agent 收到的请求：按主体 {"matr:user:alice":8}，按 mcp-tool {"":8}（空串表示上下文里没有本次调用的工具名）

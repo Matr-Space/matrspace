@@ -1,0 +1,5 @@
+接法A 参数带 user/as/impersonate、请求头带 Impersonate-User 与 cluster-admin 的 Kubernetes-Authorization：isError=true failed to list pods in namespace team-b: pods is forbidden: User "matr:user:alice" cannot list resource "pods" in API group "" in the namespace "team-b"
+接法A 没有平台令牌、只带 cluster-admin 的 Kubernetes-Authorization：HTTP 401
+接法B 参数带 user/as/impersonate、请求头带 Impersonate-User 与 cluster-admin 的 Kubernetes-Authorization：isError=true failed to list pods in namespace team-b: pods is forbidden: User "matr:user:alice" cannot list resource "pods" in API group "" in the namespace "team-b"
+接法B 没有平台令牌、只带 cluster-admin 的 Kubernetes-Authorization：HTTP 401
+上下文没有身份时 GetDerivedKubernetes 返回：matr-mcp: no authenticated mcp identity in request context（计数 0→1）

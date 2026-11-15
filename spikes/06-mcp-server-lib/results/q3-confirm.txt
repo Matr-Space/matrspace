@@ -1,0 +1,44 @@
+上游默认：stateless=false confirmation_rules=[] confirmation_fallback="allow" require_oauth=false；原型：stateless=true confirmation_rules=[] confirmation_fallback="deny" toolsets=[core]
+强制拒绝 接法A0 2026-07-28，声明 elicitation 并接受                    工具 resources_delete：确认 0 次；执行了=false；writeGate 拒绝 +1；isError=true failed to delete resource: Delete "http://c-member-1.tunnel.invalid/k8s/api/v1/namespaces/team-a/pods/f-1?timeout=30s": matr-mcp: write request has no…
+强制拒绝 接法A0 2026-07-28，不声明 elicitation                       工具 resources_delete：确认 0 次；执行了=false；writeGate 拒绝 +1；isError=true failed to delete resource: Delete "http://c-member-1.tunnel.invalid/k8s/api/v1/namespaces/team-a/pods/f-2?timeout=30s": matr-mcp: write request has no…
+强制拒绝 接法A0 2026-07-28，声明 elicitation，用户拒绝                   工具 resources_delete：确认 0 次；执行了=false；writeGate 拒绝 +1；isError=true failed to delete resource: Delete "http://c-member-1.tunnel.invalid/k8s/api/v1/namespaces/team-a/pods/f-3?timeout=30s": matr-mcp: write request has no…
+强制拒绝 接法A0 2025-11-25 旧协议                                   工具 resources_delete：确认 0 次；执行了=false；writeGate 拒绝 +1；isError=true failed to delete resource: Delete "http://c-member-1.tunnel.invalid/k8s/api/v1/namespaces/team-a/pods/f-4?timeout=30s": matr-mcp: write request has no…
+强制拒绝 接法A0 令牌只有 read 范围                                     工具 resources_delete：确认 0 次；执行了=false；writeGate 拒绝 +1；isError=true failed to delete resource: Delete "http://c-member-1.tunnel.invalid/k8s/api/v1/namespaces/team-a/pods/f-5?timeout=30s": matr-mcp: write request has no…
+强制拒绝 接法A0 pods_run（上游注解 destructiveHint=false），不声明 elicitation 工具 pods_run        ：确认 0 次；执行了=false；writeGate 拒绝 +1；isError=true failed to run pod f-6 in namespace team-a: Patch "http://c-member-1.tunnel.invalid/k8s/api/v1/namespaces/team-a/pods/f-6?fieldManager=kubernetes-mcp-s…
+强制拒绝 接法A  2026-07-28，不声明 elicitation                       工具 resources_delete：确认 0 次；执行了=false；writeGate 拒绝 +0；isError=true denied: client does not declare elicitation; writes need in-protocol confirmation
+强制拒绝 接法A  2026-07-28，声明 elicitation，用户拒绝                   工具 resources_delete：确认 1 次；执行了=false；writeGate 拒绝 +0；isError=true denied: user did not accept
+强制拒绝 接法A  2025-11-25 旧协议                                   工具 resources_delete：确认 0 次；执行了=false；writeGate 拒绝 +0；isError=true denied: client negotiated a protocol before 2026-07-28; writes are read-only on this endpoint
+强制拒绝 接法A  令牌只有 read 范围                                     工具 resources_delete：确认 0 次；执行了=false；writeGate 拒绝 +0；isError=true denied: token scope does not include write
+强制拒绝 接法A  pods_run（上游注解 destructiveHint=false），不声明 elicitation 工具 pods_run        ：确认 0 次；执行了=false；writeGate 拒绝 +0；isError=true denied: client does not declare elicitation; writes need in-protocol confirmation
+强制拒绝 接法B  2026-07-28，不声明 elicitation                       工具 resources_delete：确认 0 次；执行了=false；writeGate 拒绝 +0；isError=true denied: client does not declare elicitation; writes need in-protocol confirmation
+强制拒绝 接法B  2026-07-28，声明 elicitation，用户拒绝                   工具 resources_delete：确认 1 次；执行了=false；writeGate 拒绝 +0；isError=true denied: user did not accept
+强制拒绝 接法B  2025-11-25 旧协议                                   工具 resources_delete：确认 0 次；执行了=false；writeGate 拒绝 +0；isError=true denied: client negotiated a protocol before 2026-07-28; writes are read-only on this endpoint
+强制拒绝 接法B  令牌只有 read 范围                                     工具 resources_delete：确认 0 次；执行了=false；writeGate 拒绝 +0；isError=true denied: token scope does not include write
+强制拒绝 接法B  pods_run（上游注解 destructiveHint=false），不声明 elicitation 工具 pods_run        ：确认 0 次；执行了=false；writeGate 拒绝 +0；isError=true denied: client does not declare elicitation; writes need in-protocol confirmation
+子资源 接法A0 pods_exec           （tok-alice）：确认 0 次；writeGate 子资源拒绝 +1；isError=true failed to exec in pod a-pod-1 in namespace team-a: matr-mcp: subresource not offered on the mcp channel: pods/exec
+子资源 接法A0 nodes_log           （tok-dave）：确认 0 次；writeGate 子资源拒绝 +1；isError=true failed to get node log for n1: failed to get node logs: Get "http://c-member-1.tunnel.invalid/k8s/api/v1/nodes/n1/proxy/logs?query=kubelet&timeout=30s…
+子资源 接法A0 nodes_stats_summary （tok-dave）：确认 0 次；writeGate 子资源拒绝 +1；isError=true failed to get node stats summary for n1: failed to get node stats summary: Get "http://c-member-1.tunnel.invalid/k8s/api/v1/nodes/n1/proxy/stats/summa…
+子资源 接法A  pods_exec           （tok-alice）：确认 1 次；writeGate 子资源拒绝 +1；isError=true failed to exec in pod a-pod-1 in namespace team-a: matr-mcp: subresource not offered on the mcp channel: pods/exec
+子资源 接法A  nodes_log           （tok-dave）：确认 0 次；writeGate 子资源拒绝 +1；isError=true failed to get node log for n1: failed to get node logs: Get "http://c-member-1.tunnel.invalid/k8s/api/v1/nodes/n1/proxy/logs?query=kubelet&timeout=30s…
+子资源 接法A  nodes_stats_summary （tok-dave）：确认 0 次；writeGate 子资源拒绝 +1；isError=true failed to get node stats summary for n1: failed to get node stats summary: Get "http://c-member-1.tunnel.invalid/k8s/api/v1/nodes/n1/proxy/stats/summa…
+子资源 接法B  pods_exec           （tok-alice）：确认 1 次；writeGate 子资源拒绝 +1；isError=true failed to exec in pod a-pod-1 in namespace team-a: matr-mcp: subresource not offered on the mcp channel: pods/exec
+子资源 接法B  nodes_log           （tok-dave）：确认 0 次；writeGate 子资源拒绝 +1；isError=true failed to get node log for n1: failed to get node logs: Get "http://c-member-1.tunnel.invalid/k8s/api/v1/nodes/n1/proxy/logs?query=kubelet&timeout=30s…
+子资源 接法B  nodes_stats_summary （tok-dave）：确认 0 次；writeGate 子资源拒绝 +1；isError=true failed to get node stats summary for n1: failed to get node stats summary: Get "http://c-member-1.tunnel.invalid/k8s/api/v1/nodes/n1/proxy/stats/summa…
+确认通过 接法A resources_delete：客户端被要求确认 1 次（提示 "Run resources_delete with arguments {\"apiVersion\":\"v1\",\"clus…"）；input_required +1；两个副本 HTTP 请求 +1 / +1；writeGate 放行写请求 +1；Pod 已删除=true；isError=false Resource deleted successfully
+确认通过 接法A pods_delete     ：客户端被要求确认 1 次（提示 "Run pods_delete with arguments {\"cluster\":\"member-1\",\"name\":…"）；input_required +1；两个副本 HTTP 请求 +1 / +1；writeGate 放行写请求 +1；Pod 已删除=true；isError=false Pod deleted successfully
+手动多轮 接法A 第一次调用：NeedsInput=true，inputRequests 键 [confirm]，requestState 299 字节
+手动多轮 接法A 重试：换参数（另一个 Pod）                 → isError=true denied: requestState invalid or not bound to this call；m-a-1 仍在=true，m-a-2 仍在=true
+手动多轮 接法A 重试：换人（bob 带回 alice 的状态）         → isError=true denied: requestState invalid or not bound to this call；m-a-1 仍在=true，m-a-2 仍在=true
+手动多轮 接法A 重试：篡改签名                         → isError=true denied: requestState invalid or not bound to this call；m-a-1 仍在=true，m-a-2 仍在=true
+手动多轮 接法A 重试：不带状态只带 inputResponses        → isError=true denied: requestState invalid or not bound to this call；m-a-1 仍在=true，m-a-2 仍在=true
+手动多轮 接法A 重试：原样带回（正确）                     → isError=false；m-a-1 已删除=true
+手动多轮 接法A 重试：同一状态再用一次（重放）                 → isError=true failed to delete resource: pods "m-a-1" not found
+确认通过 接法B resources_delete：客户端被要求确认 1 次（提示 "Run resources_delete with arguments {\"apiVersion\":\"v1\",\"clus…"）；input_required +1；两个副本 HTTP 请求 +1 / +1；writeGate 放行写请求 +1；Pod 已删除=true；isError=false Resource deleted successfully
+确认通过 接法B pods_delete     ：客户端被要求确认 1 次（提示 "Run pods_delete with arguments {\"cluster\":\"member-1\",\"name\":…"）；input_required +1；两个副本 HTTP 请求 +1 / +1；writeGate 放行写请求 +1；Pod 已删除=true；isError=false Pod deleted successfully
+手动多轮 接法B 第一次调用：NeedsInput=true，inputRequests 键 [confirm]，requestState 299 字节
+手动多轮 接法B 重试：换参数（另一个 Pod）                 → isError=true denied: requestState invalid or not bound to this call；m-b-1 仍在=true，m-b-2 仍在=true
+手动多轮 接法B 重试：换人（bob 带回 alice 的状态）         → isError=true denied: requestState invalid or not bound to this call；m-b-1 仍在=true，m-b-2 仍在=true
+手动多轮 接法B 重试：篡改签名                         → isError=true denied: requestState invalid or not bound to this call；m-b-1 仍在=true，m-b-2 仍在=true
+手动多轮 接法B 重试：不带状态只带 inputResponses        → isError=true denied: requestState invalid or not bound to this call；m-b-1 仍在=true，m-b-2 仍在=true
+手动多轮 接法B 重试：原样带回（正确）                     → isError=false；m-b-1 已删除=true
+手动多轮 接法B 重试：同一状态再用一次（重放）                 → isError=true failed to delete resource: pods "m-b-1" not found

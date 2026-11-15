@@ -4,6 +4,7 @@
 #  - 引导：本机的引导日志、哨兵文件、RemoteMachine 的工作目录；
 #  - 清理：清理日志与残留（kubeadm / kubelet / etcd 目录、CNI 配置、接口、iptables 与 nftables 规则、容器）；
 #  - SSH：v01-capi 这把公钥是否仍在 authorized_keys 里。
+export PATH=/usr/local/sbin:/usr/local/bin:${PATH}
 echo "## $(hostname) $(date -u +%FT%TZ)"
 echo "### S2 探针"
 [ -e /var/tmp/v01-probe-bootcmd ] && echo "bootcmd: 执行了（/var/tmp/v01-probe-bootcmd 存在）" || echo "bootcmd: 没有痕迹"

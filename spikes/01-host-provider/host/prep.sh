@@ -4,6 +4,8 @@
 # kubelet、containerd 已在主机上）。对应 RFC 0004 里主机 agent 的 Remediate 与 StageArtifacts。
 # 参数：$1 = 放着缓存文件的目录（push-host.sh 复制过来的）
 set -o errexit -o nounset -o pipefail
+# Rocky 9 的 sudo 用 secure_path，不含 /usr/local/bin（containerd、ctr、crictl 在那里）
+export PATH=/usr/local/sbin:/usr/local/bin:${PATH}
 
 SRC="$1"
 . "${SRC}/versions.env"

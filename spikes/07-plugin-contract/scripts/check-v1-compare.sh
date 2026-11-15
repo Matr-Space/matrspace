@@ -25,8 +25,10 @@ for nv in p1-list:default p1-list:noshared p1-list:fallback p1-list:fallback-hig
   name=${nv%%:*} variant=${nv#*:}
   node "$OUT/check-v1.mjs" "$OUT/build/$name/$variant" --host-api 0.0.0 --host-tailwind 4.3.5 >"$OUT/logs/check-v1-$name-$variant.txt" 2>&1 || true
 done
-printf '%-28s %-8s %-8s\n' build v1 now
-for f in "$OUT"/logs/check-v1-*.txt; do
-  b=$(basename "$f" .txt); b=${b#check-v1-}
-  printf '%-28s %-8s %-8s\n' "$b" "$(tail -1 "$f")" "$(tail -1 "$OUT/logs/check-$b.txt")"
-done | tee "$OUT/logs/check-v1-compare.txt"
+{
+  printf '%-28s %-8s %-8s\n' build v1 now
+  for f in "$OUT"/logs/check-v1-p*.txt; do
+    b=$(basename "$f" .txt); b=${b#check-v1-}
+    printf '%-28s %-8s %-8s\n' "$b" "$(tail -1 "$f")" "$(tail -1 "$OUT/logs/check-$b.txt")"
+  done
+} | tee "$OUT/logs/check-v1-compare.txt"

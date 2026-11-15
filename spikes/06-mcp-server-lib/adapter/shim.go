@@ -20,9 +20,11 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -35,14 +37,14 @@ const maxShimBody = 4 << 20
 // Shim 是接法 A 的适配层挂点。上游 pkg/mcp.Server 不暴露 SDK 的 Server，适配层加不了接收中间件，
 // 也包不住上游的工具 handler，所以只能在 HTTP 层、进入 SDK 之前处理 JSON-RPC：
 //
-//   - tools/call：从请求体取工具名写进上下文（供 mcp-tool 附加信息）；对写工具调用 Confirmer.Decide。
-//     需要确认或被拒绝时由 Shim 自己写 JSON-RPC 响应；确认通过时把确认标记放进请求上下文再交给上游。
-//     这依赖无状态模式：工具 handler 的上下文来自这一次 HTTP 请求。
+//   - 每个 POST 先经 canonicalMessage：严格解析（重复键、只差大小写的键、批量、尾随数据都拒绝），
+//     再重新编码成规范字节；交给上游的只有这份字节（canonical.go）。
+//   - tools/call：取工具名与目标集群写进上下文（供 mcp-tool 附加信息，并让 Provider 核对上游要取的
+//     目标）；对写工具调用 Confirmer.Decide。需要确认或被拒绝时由 Shim 自己写 JSON-RPC 响应；
+//     确认通过时把确认标记放进请求上下文再交给上游。这依赖无状态模式：工具 handler 的上下文来自
+//     这一次 HTTP 请求。
 //   - tools/list：缓冲上游的响应，按本次请求的权限范围删掉写工具，cacheScope 改为 private，再写回
-//     （FilterToolsList）。
-//
-// 无状态模式下一个 POST 只有一条 JSON-RPC 消息。批量请求（只有 2025-03-26 允许）原样交给上游，
-// 其中的写调用没有确认标记，会被 writeGate 拒绝。
+//     （FilterToolsList）。改写不了时整个响应作废，不原样放行。
 type Shim struct {
 	Next http.Handler
 	// Confirmer 为 nil 时不做确认：写调用原样交给上游，由 writeGate 拒绝（接法 A0）。
@@ -69,12 +71,19 @@ func (s *Shim) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	r.Body = io.NopCloser(bytes.NewReader(body))
-	var msg rpcMsg
-	if t := bytes.TrimLeft(body, " \t\r\n"); len(t) == 0 || t[0] != '{' || json.Unmarshal(body, &msg) != nil {
-		s.Next.ServeHTTP(w, r)
+	canon, err := canonicalMessage(body)
+	if err != nil {
+		writeRPCError(w, http.StatusBadRequest, nil, -32600, err.Error())
 		return
 	}
+	var msg rpcMsg
+	if err := sdkUnmarshal(canon, &msg); err != nil {
+		writeRPCError(w, http.StatusBadRequest, nil, -32600, "matr-mcp: invalid JSON-RPC envelope: "+err.Error())
+		return
+	}
+	r.Body = io.NopCloser(bytes.NewReader(canon))
+	r.ContentLength = int64(len(canon))
+	r.Header.Set("Content-Length", strconv.Itoa(len(canon)))
 	switch msg.Method {
 	case "tools/call":
 		s.toolsCall(w, r, msg)
@@ -97,11 +106,15 @@ func (s *Shim) toolsCall(w http.ResponseWriter, r *http.Request, msg rpcMsg) {
 		RequestState   string               `json:"requestState"`
 		Meta           map[string]any       `json:"_meta"`
 	}
-	if json.Unmarshal(msg.Params, &p) != nil {
-		s.Next.ServeHTTP(w, r) // SDK 给出协议错误
+	if err := sdkUnmarshal(msg.Params, &p); err != nil {
+		writeRPCError(w, http.StatusOK, msg.ID, -32602, "matr-mcp: invalid tools/call params: "+err.Error())
 		return
 	}
-	ctx := WithCallInfo(r.Context(), CallInfo{Tool: p.Name})
+	// 与上游 GoSdkToolCallParamsToToolCallRequest 相同的取法：参数解成 map，cluster 不是字符串时用默认目标。
+	var am map[string]any
+	_ = json.Unmarshal(p.Arguments, &am)
+	target, _ := am["cluster"].(string)
+	ctx := WithCallInfo(r.Context(), CallInfo{Tool: p.Name, Target: target, Bound: true})
 	if s.ReadOnly[p.Name] || s.Confirmer == nil {
 		s.Next.ServeHTTP(w, r.WithContext(ctx))
 		return
@@ -127,6 +140,16 @@ func (s *Shim) toolsCall(w http.ResponseWriter, r *http.Request, msg rpcMsg) {
 	s.Next.ServeHTTP(w, r.WithContext(cctx))
 }
 
+func writeRPCError(w http.ResponseWriter, status int, id json.RawMessage, code int, message string) {
+	if len(id) == 0 {
+		id = json.RawMessage("null")
+	}
+	out, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": code, "message": message}})
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(out)
+}
+
 // protocolOf 取本次请求的协议版本：2026-07-28 起在 _meta 里，旧协议在 Mcp-Protocol-Version 头里。
 func protocolOf(r *http.Request, meta map[string]any) string {
 	if v, ok := meta["io.modelcontextprotocol/protocolVersion"].(string); ok && v != "" {
@@ -148,7 +171,7 @@ func capabilitiesOf(meta map[string]any) *mcp.ClientCapabilities {
 		return nil
 	}
 	var caps mcp.ClientCapabilities
-	if json.Unmarshal(b, &caps) != nil {
+	if sdkUnmarshal(b, &caps) != nil {
 		return nil
 	}
 	return &caps
@@ -178,7 +201,7 @@ func writeRPCResult(w http.ResponseWriter, id json.RawMessage, res *mcp.CallTool
 }
 
 // toolsList 缓冲上游的 tools/list 响应并按权限范围裁剪。上游在无状态模式下对单个请求回一条
-// SSE 事件（text/event-stream）；也处理 application/json。
+// SSE 事件（text/event-stream）；也处理 application/json。带结果却改写不了时返回 502，不放行原文。
 func (s *Shim) toolsList(w http.ResponseWriter, r *http.Request) {
 	rec := &bufferedWriter{header: http.Header{}, status: http.StatusOK}
 	s.Next.ServeHTTP(rec, r)
@@ -186,11 +209,16 @@ func (s *Shim) toolsList(w http.ResponseWriter, r *http.Request) {
 	keepWrite := ok && slices.Contains(id.Extra()[ExtraScope], "write")
 	body := rec.buf.Bytes()
 	ct := rec.header.Get("Content-Type")
+	var err error
 	switch {
 	case strings.HasPrefix(ct, "text/event-stream"):
-		body = s.rewriteSSE(body, keepWrite)
+		body, err = s.rewriteSSE(body, keepWrite)
 	case strings.HasPrefix(ct, "application/json"):
-		body = s.rewriteJSON(body, keepWrite)
+		body, err = s.rewriteJSON(body, keepWrite)
+	}
+	if err != nil {
+		http.Error(w, "matr-mcp: cannot filter tools/list: "+err.Error(), http.StatusBadGateway)
+		return
 	}
 	for k, v := range rec.header {
 		if k != "Content-Length" {
@@ -201,57 +229,66 @@ func (s *Shim) toolsList(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(body)
 }
 
-func (s *Shim) rewriteSSE(body []byte, keepWrite bool) []byte {
+func (s *Shim) rewriteSSE(body []byte, keepWrite bool) ([]byte, error) {
 	var out bytes.Buffer
 	sc := bufio.NewScanner(bytes.NewReader(body))
 	sc.Buffer(make([]byte, 64<<10), maxShimBody)
 	for sc.Scan() {
 		line := sc.Text()
 		if data, ok := strings.CutPrefix(line, "data: "); ok {
-			line = "data: " + string(s.rewriteJSON([]byte(data), keepWrite))
+			b, err := s.rewriteJSON([]byte(data), keepWrite)
+			if err != nil {
+				return nil, err
+			}
+			line = "data: " + string(b)
 		}
 		out.WriteString(line)
 		out.WriteByte('\n')
 	}
-	return out.Bytes()
+	if err := sc.Err(); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
 }
 
 // rewriteJSON 改写一条 tools/list 响应：结果随令牌而变，cacheScope 一律改为 private（上游用 SDK 的
-// 默认值 public，且不能配置）；令牌没有写范围时删掉写工具。
-func (s *Shim) rewriteJSON(b []byte, keepWrite bool) []byte {
+// 默认值 public，且不能配置）；令牌没有写范围时删掉写工具。没有 result 的（错误响应）原样返回。
+func (s *Shim) rewriteJSON(b []byte, keepWrite bool) ([]byte, error) {
 	var m map[string]json.RawMessage
-	if json.Unmarshal(b, &m) != nil || m["result"] == nil {
-		return b
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	if m["result"] == nil {
+		return b, nil
 	}
 	var res map[string]json.RawMessage
-	if json.Unmarshal(m["result"], &res) != nil || res["tools"] == nil {
-		return b
+	if err := json.Unmarshal(m["result"], &res); err != nil {
+		return nil, err
+	}
+	if res["tools"] == nil {
+		return nil, errors.New("result has no tools")
 	}
 	if _, ok := res["cacheScope"]; ok { // 只有 2026-07-28 的结果带这个字段
 		res["cacheScope"] = json.RawMessage(`"private"`)
 	}
 	if !keepWrite {
 		var tools []json.RawMessage
-		if json.Unmarshal(res["tools"], &tools) != nil {
-			return b
+		if err := json.Unmarshal(res["tools"], &tools); err != nil {
+			return nil, err
 		}
 		kept := tools[:0]
 		for _, t := range tools {
 			var named struct {
 				Name string `json:"name"`
 			}
-			if json.Unmarshal(t, &named) == nil && s.ReadOnly[named.Name] {
+			if sdkUnmarshal(t, &named) == nil && s.ReadOnly[named.Name] {
 				kept = append(kept, t)
 			}
 		}
 		res["tools"], _ = json.Marshal(kept)
 	}
 	m["result"], _ = json.Marshal(res)
-	out, err := json.Marshal(m)
-	if err != nil {
-		return b
-	}
-	return out
+	return json.Marshal(m)
 }
 
 type bufferedWriter struct {

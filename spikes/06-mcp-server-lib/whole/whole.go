@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package whole 是接法 A（整体复用）的组装：上游 pkg/mcp.Server 原样使用，只换成 adapter.Provider，
+// Package whole 是接法 A（上游服务端）的组装：上游 pkg/mcp.Server 原样使用，只换成 adapter.Provider，
 // 外面套网关的认证过滤器与 adapter.Shim。单独成包，是为了让只用接法 B 的程序不引入 pkg/mcp：
 // pkg/mcp 的 modules.go 无条件导入全部 12 个工具集（含 helm、kubevirt、tekton 等），见 hack/deps.sh。
 package whole

@@ -33,6 +33,10 @@ const (
 // CallInfo 是一次 tools/call 的标识，由适配层写进上下文，Provider 据此填 mcp-tool。
 type CallInfo struct {
 	Tool string
+	// Target 是适配层从参数里读到的 cluster（不是字符串或没有时为空，表示默认目标，与上游的
+	// GetString 同一规则）。Bound 为 true 时 Provider 核对上游要取的目标与它一致。
+	Target string
+	Bound  bool
 }
 
 type callInfoKey struct{}

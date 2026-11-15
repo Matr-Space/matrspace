@@ -43,6 +43,7 @@ const (
 	DenyNoElicitation  = "denied: client does not declare elicitation; writes need in-protocol confirmation"
 	DenyBadState       = "denied: requestState invalid or not bound to this call"
 	DenyDeclined       = "denied: user did not accept"
+	DenyBadArguments   = "denied: arguments are not canonical JSON (duplicate keys or keys differing only in case)"
 )
 
 // NewProtocol 是支持多轮往返（MRTR，SEP-2322）的最低协议版本。
@@ -108,9 +109,9 @@ func (c *Confirmer) Decide(ctx context.Context, id *identity.Identity, call Call
 	if !slices.Contains(id.Extra()[ExtraScope], "write") {
 		return nil, c.deny(DenyScope)
 	}
-	digest, err := argsDigest(call.Tool, call.Arguments)
+	digest, canon, err := argsDigest(call.Tool, call.Arguments)
 	if err != nil {
-		return nil, c.deny(DenyBadState)
+		return nil, c.deny(DenyBadArguments)
 	}
 	client := first(id.Extra()[ExtraMCPClient])
 	if len(call.InputResponses) > 0 || call.RequestState != "" {
@@ -139,8 +140,9 @@ func (c *Confirmer) Decide(ctx context.Context, id *identity.Identity, call Call
 	return nil, &mcp.CallToolResult{
 		InputRequests: mcp.InputRequestMap{
 			"confirm": &mcp.ElicitParams{
-				Mode:            "form",
-				Message:         fmt.Sprintf("Run %s with arguments %s ?", call.Tool, string(call.Arguments)),
+				Mode: "form",
+				// 提示用规范化后的参数：与签进 requestState 的摘要、与交给上游的（接法 A）是同一份内容。
+				Message:         fmt.Sprintf("Run %s with arguments %s ?", call.Tool, canon),
 				RequestedSchema: map[string]any{"type": "object", "properties": map[string]any{}},
 			},
 		},
@@ -188,20 +190,15 @@ func (c *Confirmer) open(s string) (*confirmState, error) {
 	return &st, nil
 }
 
-// argsDigest 对参数做规范化（解析后重新序列化，键按字典序）再取摘要。
-func argsDigest(tool string, raw json.RawMessage) (string, error) {
-	var v any
-	if len(raw) > 0 {
-		if err := json.Unmarshal(raw, &v); err != nil {
-			return "", err
-		}
-	}
-	canon, err := json.Marshal(v)
+// argsDigest 对参数做规范化（严格解析后重新编码，键按字典序，数字保留字面量）再取摘要，同时返回
+// 规范化的参数。重复键或参数名只差大小写的，不予确认。
+func argsDigest(tool string, raw json.RawMessage) (string, []byte, error) {
+	canon, err := canonicalArguments(raw)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	sum := sha256.Sum256(append([]byte(tool+"\n"), canon...))
-	return hex.EncodeToString(sum[:]), nil
+	return hex.EncodeToString(sum[:]), canon, nil
 }
 
 func nonce() string {

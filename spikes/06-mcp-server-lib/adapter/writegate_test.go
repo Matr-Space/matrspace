@@ -33,39 +33,64 @@ func (o *okRT) RoundTrip(*http.Request) (*http.Response, error) {
 
 func TestWriteGate(t *testing.T) {
 	confirmed := withConfirmed(context.Background(), confirmation{Tool: "x"})
+	bg := context.Background()
 	cases := []struct {
-		method, url string
-		ctx         context.Context
-		want        error
+		prefix, method, url string
+		ctx                 context.Context
+		want                error
 	}{
-		{"GET", "/api/v1/namespaces/a/pods", context.Background(), nil},
-		{"GET", "/k8s/api/v1/namespaces/a/pods?watch=true", context.Background(), nil},
-		{"POST", "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews", context.Background(), nil},
-		{"POST", "/api/v1/namespaces/a/pods?dryRun=All", context.Background(), nil},
-		{"DELETE", "/api/v1/namespaces/a/pods/p", context.Background(), ErrWriteNotConfirmed},
-		{"POST", "/api/v1/namespaces/a/pods", context.Background(), ErrWriteNotConfirmed},
-		{"PATCH", "/apis/apps/v1/namespaces/a/deployments/d", context.Background(), ErrWriteNotConfirmed},
-		{"PUT", "/apis/apps/v1/namespaces/a/deployments/d/scale", context.Background(), ErrWriteNotConfirmed},
-		{"POST", "/apis/authorization.k8s.io/v1/subjectaccessreviews", context.Background(), ErrWriteNotConfirmed},
-		{"DELETE", "/api/v1/namespaces/a/pods/p", confirmed, nil},
-		{"GET", "/api/v1/namespaces/a/pods/p/exec?command=id", confirmed, ErrSubresourceDenied},
-		{"POST", "/api/v1/namespaces/a/pods/p/attach", confirmed, ErrSubresourceDenied},
-		{"POST", "/api/v1/namespaces/a/pods/p/portforward", confirmed, ErrSubresourceDenied},
-		{"GET", "/api/v1/nodes/n1/proxy/logs", context.Background(), ErrSubresourceDenied},
-		{"GET", "/api/v1/namespaces/a/services/s/proxy/", context.Background(), ErrSubresourceDenied},
-		{"POST", "/api/v1/namespaces/a/serviceaccounts/sa/token", confirmed, ErrSubresourceDenied},
-		{"GET", "/api/v1/namespaces/a/pods/p/log", context.Background(), nil},
+		{"", "GET", "/api/v1/namespaces/a/pods", bg, nil},
+		{"/k8s", "GET", "/k8s/api/v1/namespaces/a/pods?watch=true", bg, nil},
+		{"", "POST", "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews", bg, nil},
+		{"", "POST", "/apis/authorization.k8s.io/v1/selfsubjectrulesreviews", bg, nil},
+		{"", "POST", "/apis/authentication.k8s.io/v1/selfsubjectreviews", bg, nil},
+		{"/k8s", "POST", "/k8s/apis/authorization.k8s.io/v1/selfsubjectaccessreviews", bg, nil},
+		{"", "POST", "/api/v1/namespaces/a/pods?dryRun=All", bg, nil},
+		{"", "DELETE", "/api/v1/namespaces/a/pods/p", bg, ErrWriteNotConfirmed},
+		{"", "POST", "/api/v1/namespaces/a/pods", bg, ErrWriteNotConfirmed},
+		{"", "PATCH", "/apis/apps/v1/namespaces/a/deployments/d", bg, ErrWriteNotConfirmed},
+		{"", "PUT", "/apis/apps/v1/namespaces/a/deployments/d/scale", bg, ErrWriteNotConfirmed},
+		{"", "POST", "/apis/authorization.k8s.io/v1/subjectaccessreviews", bg, ErrWriteNotConfirmed},
+		// 复核 r06-01：对象名恰好是自查类资源名的写请求，路径以同样的后缀结尾，必须仍按写处理。
+		{"", "PATCH", "/api/v1/namespaces/a/pods/selfsubjectaccessreviews", bg, ErrWriteNotConfirmed},
+		{"", "DELETE", "/api/v1/namespaces/a/pods/selfsubjectaccessreviews", bg, ErrWriteNotConfirmed},
+		{"/k8s", "PATCH", "/k8s/api/v1/namespaces/a/pods/selfsubjectaccessreviews?fieldManager=x", bg, ErrWriteNotConfirmed},
+		{"", "PUT", "/api/v1/namespaces/a/configmaps/selfsubjectrulesreviews", bg, ErrWriteNotConfirmed},
+		{"", "DELETE", "/api/v1/namespaces/a/configmaps/selfsubjectreviews/", bg, ErrWriteNotConfirmed},
+		{"", "POST", "/api/v1/namespaces/selfsubjectaccessreviews", bg, ErrWriteNotConfirmed},
+		{"", "POST", "/apis/example.com/v1/selfsubjectaccessreviews", bg, ErrWriteNotConfirmed},
+		{"", "POST", "/apis/authorization.k8s.io/v1/namespaces/a/selfsubjectaccessreviews", bg, ErrWriteNotConfirmed},
+		{"", "DELETE", "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews", bg, ErrWriteNotConfirmed},
+		{"", "PATCH", "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews/x", bg, ErrWriteNotConfirmed},
+		{"", "POST", "/api/v1/namespaces/a/pods?dryRun=All&dryRun=x", bg, ErrWriteNotConfirmed},
+		{"", "OPTIONS", "/api/v1/namespaces/a/pods", bg, ErrWriteNotConfirmed},
+		{"", "POST", "/version", bg, ErrWriteNotConfirmed},
+		{"", "DELETE", "/api/v1/namespaces/a/pods/p", confirmed, nil},
+		{"", "GET", "/api/v1/namespaces/a/pods/p/exec?command=id", confirmed, ErrSubresourceDenied},
+		{"", "POST", "/api/v1/namespaces/a/pods/p/attach", confirmed, ErrSubresourceDenied},
+		{"", "POST", "/api/v1/namespaces/a/pods/p/portforward", confirmed, ErrSubresourceDenied},
+		{"", "GET", "/api/v1/namespaces/a/pods/p/proxy/", confirmed, ErrSubresourceDenied},
+		{"", "GET", "/api/v1/nodes/n1/proxy/logs", bg, ErrSubresourceDenied},
+		{"/k8s", "GET", "/k8s/api/v1/nodes/n1/proxy/stats/summary", bg, ErrSubresourceDenied},
+		{"", "GET", "/api/v1/namespaces/a/services/s/proxy/", bg, ErrSubresourceDenied},
+		{"", "GET", "/api/v1/proxy/namespaces/a/pods/p", bg, ErrSubresourceDenied},
+		{"", "POST", "/api/v1/namespaces/a/serviceaccounts/sa/token", confirmed, ErrSubresourceDenied},
+		{"", "GET", "/api/v1/namespaces/a/pods/p/log", bg, nil},
+		// 路径不在目标前缀之下：读写都拒绝。
+		{"/k8s", "GET", "/api/v1/namespaces/a/pods", bg, ErrUnparsablePath},
+		{"/k8s", "GET", "/k8sx/api/v1/namespaces/a/pods", bg, ErrUnparsablePath},
 	}
 	for _, c := range cases {
 		next := &okRT{}
-		g := &writeGate{next: next, stats: &GateStats{}}
+		g := &writeGate{next: next, stats: &GateStats{}, prefix: c.prefix}
 		req := httptest.NewRequestWithContext(c.ctx, c.method, "http://h"+c.url, nil)
 		_, err := g.RoundTrip(req)
 		if !errors.Is(err, c.want) && !(c.want == nil && err == nil) {
-			t.Errorf("%s %s: err=%v want %v", c.method, c.url, err, c.want)
+			t.Errorf("%s %s (prefix %q): err=%v want %v", c.method, c.url, c.prefix, err, c.want)
 		}
 		if (c.want == nil) != (next.n == 1) {
 			t.Errorf("%s %s: forwarded=%d", c.method, c.url, next.n)
 		}
 	}
+	t.Logf("writeGate 分类用例 %d 个", len(cases))
 }

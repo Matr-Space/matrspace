@@ -116,7 +116,8 @@ func ownHandler(t api.ServerTool, readOnly bool, cfg *config.Config, listOut out
 				return nil, fmt.Errorf("tool %s: bad arguments: %w", name, err)
 			}
 		}
-		ctx = WithCallInfo(ctx, CallInfo{Tool: name})
+		target, _ := args[p.GetTargetParameterName()].(string)
+		ctx = WithCallInfo(ctx, CallInfo{Tool: name, Target: target, Bound: true})
 		if !readOnly {
 			cctx, res := confirmer.Gate(ctx, req, id, name)
 			if res != nil {
@@ -124,7 +125,6 @@ func ownHandler(t api.ServerTool, readOnly bool, cfg *config.Config, listOut out
 			}
 			ctx = cctx
 		}
-		target, _ := args[p.GetTargetParameterName()].(string)
 		k, err := p.GetDerivedKubernetes(ctx, target)
 		if err != nil {
 			return textResult("", err), nil

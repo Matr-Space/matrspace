@@ -17,12 +17,15 @@ limitations under the License.
 package adapter
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -40,6 +43,9 @@ import (
 // ErrNoIdentity 表示上下文里没有已认证的 mcp 通道身份。上游 Manager.Derived 在没有令牌时回落到
 // kubeconfig 自身凭据（require_oauth 默认 false），本 Provider 一律拒绝。
 var ErrNoIdentity = errors.New("matr-mcp: no authenticated mcp identity in request context")
+
+// ErrCallMismatch 表示上游要取客户端的目标集群与适配层看到的调用不一致。
+var ErrCallMismatch = errors.New("matr-mcp: target cluster differs from the call the adapter checked")
 
 // Target 是一个可供 MCP 工具选择的目标集群。
 type Target struct {
@@ -62,8 +68,9 @@ type Target struct {
 
 // Stats 是 Provider 的计数，供测试核对。
 type Stats struct {
-	Derived    atomic.Int64
-	NoIdentity atomic.Int64
+	Derived      atomic.Int64
+	NoIdentity   atomic.Int64
+	CallMismatch atomic.Int64
 }
 
 // Provider 实现上游 pkg/kubernetes.Provider。身份只取自 identity.From(ctx)。
@@ -157,6 +164,12 @@ func (p *Provider) GetDerivedKubernetes(ctx context.Context, target string) (*ku
 	tool := ""
 	if ci, ok := callInfoFrom(ctx); ok {
 		tool = ci.Tool
+		// 适配层记下了它确认或放行的那次调用的目标集群；上游据它自己解析到的参数取客户端。两者必须
+		// 一致。这是 Provider 唯一能核对“上游实际执行的调用”的地方：工具名与其余参数它看不到。
+		if want := cmp.Or(ci.Target, p.defaultTarget); ci.Bound && want != target {
+			p.Stats.CallMismatch.Add(1)
+			return nil, fmt.Errorf("%w: adapter saw %q, upstream asked for %q", ErrCallMismatch, want, target)
+		}
 	}
 	var rc *rest.Config
 	if t.Hub != nil {
@@ -196,8 +209,12 @@ func (p *Provider) GetDerivedKubernetes(ctx context.Context, target string) (*ku
 	// 追加的访问控制等包装又在 writeGate 的外层；client-go 的 impersonation 包装在最外层。
 	if !p.UnsafeNoWriteGate {
 		stats := &p.Gate
+		prefix, err := hostPathPrefix(rc.Host)
+		if err != nil {
+			return nil, err
+		}
 		rc.Wrap(func(rt http.RoundTripper) http.RoundTripper {
-			return &writeGate{next: rt, stats: stats}
+			return &writeGate{next: rt, stats: stats, prefix: prefix}
 		})
 	}
 	k, err := kubernetes.NewKubernetes(ctx, p.cfg.Load(), p.clientCmd, rc)
@@ -252,6 +269,18 @@ func extraFor(id *identity.Identity, tool, path string) map[string][]string {
 		extra[ExtraMCPTool] = []string{tool}
 	}
 	return extra
+}
+
+// hostPathPrefix 取 rest.Config.Host 的路径部分（成员路径为 /k8s），writeGate 按它去掉前缀后再解析。
+func hostPathPrefix(host string) (string, error) {
+	if !strings.Contains(host, "://") {
+		host = "https://" + host
+	}
+	u, err := url.Parse(host)
+	if err != nil {
+		return "", fmt.Errorf("parse host %q: %w", host, err)
+	}
+	return strings.TrimSuffix(u.Path, "/"), nil
 }
 
 func first(v []string) string {

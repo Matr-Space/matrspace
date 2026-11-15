@@ -98,6 +98,8 @@ func TestConfirmerDecide(t *testing.T) {
 		{"expired", alice, Call{Tool: "resources_delete", Arguments: args, Protocol: NewProtocol, RequestState: r.RequestState, InputResponses: accept}, DenyBadState},
 		{"declined", alice, Call{Tool: "resources_delete", Arguments: args, Protocol: NewProtocol, RequestState: state, InputResponses: mcp.InputResponseMap{"confirm": &mcp.ElicitResult{Action: "decline"}}}, DenyDeclined},
 		{"no response", alice, Call{Tool: "resources_delete", Arguments: args, Protocol: NewProtocol, RequestState: state}, DenyDeclined},
+		{"duplicate argument key", alice, Call{Tool: "resources_delete", Arguments: json.RawMessage(`{"name":"p","name":"q"}`), Protocol: NewProtocol, Capabilities: elicit}, DenyBadArguments},
+		{"argument names differ only in case", alice, Call{Tool: "resources_delete", Arguments: json.RawMessage(`{"name":"p","Name":"q"}`), Protocol: NewProtocol, Capabilities: elicit}, DenyBadArguments},
 	}
 	for _, d := range deny {
 		cctx, res := c.Decide(ctx, d.id, d.call)

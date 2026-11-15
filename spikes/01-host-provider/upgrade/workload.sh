@@ -195,7 +195,7 @@ EOF
     grep FAIL "${LOGD}/probe-svc-${pod}.log" | tail -n 3 || true
     ;;
   del-scratch)
-    k -n v01-app delete pod scratch --wait=false
+    k -n v01-app delete pod scratch --wait=false --ignore-not-found  # 排空时裸 Pod 可能已被删掉
     k -n v01-app delete pvc scratch --wait=false
     k -n v01-app get pvc,pods
     k get pv

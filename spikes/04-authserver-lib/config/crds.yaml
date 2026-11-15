@@ -1,0 +1,111 @@
+# 验证 4 原型用的 CRD（RFC 0001 §8.2 候选 B、§8.3）。资源名是 RFC 0001 §14 的暂名，只用于原型。
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: oauthauthorizationcodes.iam.matrspace.com
+spec:
+  group: iam.matrspace.com
+  scope: Namespaced
+  names:
+    kind: OAuthAuthorizationCode
+    listKind: OAuthAuthorizationCodeList
+    plural: oauthauthorizationcodes
+    singular: oauthauthorizationcode
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [clientID, requestID, expiresAt, request]
+              properties:
+                clientID: {type: string, maxLength: 253}
+                subject: {type: string, maxLength: 253}
+                requestID: {type: string, maxLength: 128}
+                expiresAt: {type: string, format: date-time}
+                used: {type: boolean}
+                usedAt: {type: string, format: date-time}
+                request: {type: string, maxLength: 32768}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: oauthgrants.iam.matrspace.com
+spec:
+  group: iam.matrspace.com
+  scope: Namespaced
+  names:
+    kind: OAuthGrant
+    listKind: OAuthGrantList
+    plural: oauthgrants
+    singular: oauthgrant
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [clientID, requestID, generations, idleExpiresAt, absoluteExpiresAt, request]
+              properties:
+                clientID: {type: string, maxLength: 253}
+                subject: {type: string, maxLength: 253}
+                requestID: {type: string, maxLength: 128}
+                codeHash: {type: string, maxLength: 64}
+                generation: {type: integer}
+                generations:
+                  type: array
+                  maxItems: 3
+                  items:
+                    type: object
+                    properties:
+                      hash: {type: string, maxLength: 64}
+                      rotatedAt: {type: string, format: date-time}
+                idleExpiresAt: {type: string, format: date-time}
+                absoluteExpiresAt: {type: string, format: date-time}
+                consent:
+                  type: object
+                  properties:
+                    scopes: {type: array, items: {type: string}}
+                    resources: {type: array, items: {type: string}}
+                    grantedAt: {type: string, format: date-time}
+                request: {type: string, maxLength: 32768}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: revocations.iam.matrspace.com
+spec:
+  group: iam.matrspace.com
+  scope: Namespaced
+  names:
+    kind: Revocation
+    listKind: RevocationList
+    plural: revocations
+    singular: revocation
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [type, subject, expiresAt]
+              properties:
+                type: {type: string, enum: [Session, User, Grant, Token]}
+                subject: {type: string, maxLength: 253}
+                expiresAt: {type: string, format: date-time}
+                reason: {type: string, maxLength: 253}

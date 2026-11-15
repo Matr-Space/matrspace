@@ -1,0 +1,29 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .AddonName }}
+  namespace: {{ .AddonInstallNamespace }}
+  labels: {app: {{ .AddonName }}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: {{ .AddonName }}}}
+  template:
+    metadata:
+      labels: {app: {{ .AddonName }}}
+    spec:
+      serviceAccountName: {{ .AddonName }}
+      volumes:
+        - name: hub-config
+          secret: {secretName: {{ .KubeConfigSecret }}}
+      containers:
+        - name: agent
+          image: {{ .Image }}
+          imagePullPolicy: Never
+          args:
+            - --addon-name={{ .AddonName }}
+            - --addon-namespace={{ .AddonInstallNamespace }}
+            - --cluster-name={{ .ClusterName }}
+            - --hub-kubeconfig=/var/run/hub/kubeconfig
+            - --tenant-content=false
+          volumeMounts:
+            - {name: hub-config, mountPath: /var/run/hub}

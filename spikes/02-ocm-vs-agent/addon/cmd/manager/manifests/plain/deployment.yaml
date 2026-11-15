@@ -1,0 +1,22 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .AddonName }}
+  namespace: {{ .AddonInstallNamespace }}
+  labels: {app: {{ .AddonName }}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: {{ .AddonName }}}}
+  template:
+    metadata:
+      labels: {app: {{ .AddonName }}}
+    spec:
+      serviceAccountName: {{ .AddonName }}
+      containers:
+        - name: agent
+          image: {{ .Image }}
+          imagePullPolicy: Never
+          args:
+            - --addon-name={{ .AddonName }}
+            - --addon-namespace={{ .AddonInstallNamespace }}
+            - --cluster-name={{ .ClusterName }}

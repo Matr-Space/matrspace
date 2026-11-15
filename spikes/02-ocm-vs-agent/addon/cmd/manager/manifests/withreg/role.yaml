@@ -1,0 +1,10 @@
+# agent 替身维护自己的 Lease（addon-framework 的 Lease 健康探测读它）。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .AddonName }}
+  namespace: {{ .AddonInstallNamespace }}
+rules:
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "create", "update", "patch"]

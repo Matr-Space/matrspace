@@ -1,0 +1,26 @@
+# 网关替身，L4 形态（对照组）：443 上不终结 TLS，按 SNI 四层转发。
+# RFC 0002 §3.1 第 1 点写明这种形态只能通过“网络”一项，不能用来判定第 1 点；
+# 这里用它确认 OCM 在“只要一个端口、但 TLS 直通到 hub”时能否工作，以及成员持有的凭据由谁接受。
+worker_processes 2;
+pid /tmp/nginx.pid;
+error_log /dev/stderr notice;
+
+events { worker_connections 4096; }
+
+stream {
+  log_format gw4 '$time_iso8601 $remote_addr sni="$ssl_preread_server_name" -> $upstream_addr '
+                 'status=$status sent=$bytes_sent recv=$bytes_received t=$session_time';
+  access_log /dev/stdout gw4;
+
+  map $ssl_preread_server_name $backend {
+    @GRPC_HOST@  @HUB_IP@:@GRPC_NODEPORT@;
+    default      @HUB_IP@:6443;
+  }
+
+  server {
+    listen 443;
+    ssl_preread on;
+    proxy_pass $backend;
+    proxy_timeout 3600s;
+  }
+}

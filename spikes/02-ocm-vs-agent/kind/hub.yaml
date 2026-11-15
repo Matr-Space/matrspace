@@ -1,0 +1,19 @@
+# 验证 2 的 kind 集群 v02-hub。apiserver 只绑服务器的 127.0.0.1:20201（验证 2 的端口段 20200–20299）。
+# 节点接在 docker 网络上：hub 接 v02-hubnet，成员接 v02-memnet（由 KIND_EXPERIMENTAL_DOCKER_NETWORK 指定）。
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+networking:
+  apiServerAddress: 127.0.0.1
+  apiServerPort: 20201
+  podSubnet: 10.21.0.0/16
+  serviceSubnet: 10.121.0.0/16
+nodes:
+  - role: control-plane
+    # 基线用例（网关替身做四层转发）时成员经 v02-gw 访问 hub apiserver，证书要含这个名字与地址。
+    kubeadmConfigPatches:
+      - |
+        kind: ClusterConfiguration
+        apiServer:
+          certSANs:
+            - v02-gw
+            - 172.31.201.250

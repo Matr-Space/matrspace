@@ -1,0 +1,47 @@
+# 网关替身，L7 形态：在成员一侧唯一可达的 443 上终结 TLS，按路径反向代理。
+# 这是 RFC 0002 §3.1 第 1 点要求的形态：其后是终结 TLS 的反向代理，其余端口一律不监听。
+# gRPC 路径（OCM 的 CloudEvents 服务）转给 hub 上 OCM 的 gRPC 服务；其余转给 hub kube-apiserver。
+# 客户端证书只请求、只记录（$ssl_client_s_dn），不转交：终结 TLS 的代理转交不了客户端证书。
+worker_processes 2;
+pid /tmp/nginx.pid;
+error_log /dev/stderr notice;
+
+events { worker_connections 4096; }
+
+http {
+  log_format gw '$time_iso8601 $remote_addr "$request" $status $body_bytes_sent '
+                'rt=$request_time proto=$server_protocol sni="$ssl_server_name" '
+                'client_cert="$ssl_client_s_dn" verify=$ssl_client_verify up=$upstream_addr';
+  access_log /dev/stdout gw;
+
+  map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+
+  upstream hub_kube { server @HUB_IP@:6443; }
+  upstream hub_grpc { server @HUB_IP@:@GRPC_NODEPORT@; }
+
+  server {
+    listen 443 ssl;
+    http2 on;
+    ssl_certificate     /etc/gw/gw.crt;
+    ssl_certificate_key /etc/gw/gw.key;
+    ssl_verify_client   optional_no_ca;
+    client_max_body_size 16m;
+
+@GRPC_LOCATION@
+
+    location / {
+      proxy_pass https://hub_kube;
+      proxy_ssl_trusted_certificate /etc/gw/hub-ca.crt;
+      proxy_ssl_verify on;
+      proxy_ssl_name kubernetes;
+      proxy_ssl_server_name on;
+      proxy_http_version 1.1;
+      proxy_set_header Upgrade $http_upgrade;
+      proxy_set_header Connection $connection_upgrade;
+      proxy_buffering off;
+      proxy_request_buffering off;
+      proxy_read_timeout 3600s;
+      proxy_send_timeout 3600s;
+    }
+  }
+}

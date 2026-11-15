@@ -1,0 +1,12 @@
+# OCM 的 work agent（klusterlet-work-sa）默认只有内置 admin 角色与它自己的几类权限，
+# 应用平台自有 CRD 的实例要另给权限：带 aggregate-to-work 标签的 ClusterRole 会被并进它的聚合角色。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: v02-agent:work-aggregate
+  labels:
+    open-cluster-management.io/aggregate-to-work: "true"
+rules:
+  - apiGroups: ["spike.v02.local"]
+    resources: ["tenantcontents"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]

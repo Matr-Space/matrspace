@@ -84,9 +84,13 @@ func ExtSetup(ctx context.Context, cs kubernetes.Interface, n, listN int) error 
 	if err := c.do(tb); err != nil {
 		return err
 	}
-	shards, err := groupShards(c, fmt.Sprintf("v05-ext-groups-l%d", listN), listN)
-	if err != nil {
-		return err
+	// listN <= 0：组不限名（与 RFC 0001 §16 的组限名结论对应的配置）。
+	var shards []string
+	if listN > 0 {
+		var err error
+		if shards, err = groupShards(c, fmt.Sprintf("v05-ext-groups-l%d", listN), listN); err != nil {
+			return err
+		}
 	}
 	ids := ExtIdentities(n)
 	names := []string{}
@@ -152,6 +156,9 @@ func ExtMain(ctx context.Context, fs *flag.FlagSet, args []string) error {
 	users := fs.Int("users", 500, "")
 	callbackShare := fs.Float64("callback-share", 0.5, "回调请求占比；0 为基线（只有共用身份）")
 	out := fs.String("out", "extscale-result.json", "")
+	reset := fs.Bool("reset", true, "开始前清空 agent 的延迟样本")
+	openGroups := fs.Bool("open-groups", false, "-setup 时组不限名（-list 仍用来生成用户的组名）")
+	seed := fs.Int64("seed", 3, "")
 	_ = fs.Parse(args)
 	if *setup || *dropExt {
 		rc, err := common.LoadConfig(*kc)
@@ -161,6 +168,9 @@ func ExtMain(ctx context.Context, fs *flag.FlagSet, args []string) error {
 		cs := common.Clientset(rc)
 		if *dropExt {
 			return ExtCleanExtensions(ctx, cs)
+		}
+		if *openGroups {
+			return ExtSetup(ctx, cs, *nExt, 0)
 		}
 		return ExtSetup(ctx, cs, *nExt, *listN)
 	}
@@ -180,14 +190,16 @@ func ExtMain(ctx context.Context, fs *flag.FlagSet, args []string) error {
 		ForceAttemptHTTP2: true, MaxIdleConnsPerHost: 64}
 	client := &http.Client{Transport: tr, Timeout: 30 * time.Second}
 	base := "https://" + *agentAddr
-	// 先清空 agent 的样本。
-	if resp, err := client.Get(base + "/debug/stats?reset=1"); err == nil {
-		_, _ = io.Copy(io.Discard, resp.Body)
-		resp.Body.Close()
-	} else {
-		return err
+	// 先清空 agent 的样本（-reset=false 时保留，用于多轮交错累计）。
+	if *reset {
+		if resp, err := client.Get(base + "/debug/stats?reset=1"); err == nil {
+			_, _ = io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+		} else {
+			return err
+		}
 	}
-	r := rand.New(rand.NewSource(3))
+	r := rand.New(rand.NewSource(*seed))
 	groupSets := make([][]string, *users)
 	for u := range groupSets {
 		g := []string{member}

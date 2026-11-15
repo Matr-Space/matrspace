@@ -4,7 +4,8 @@
 source "$(dirname "$0")/env.sh"
 R="$OUT/results"; rm -rf "$R"; mkdir -p "$R"
 cd "$OUT"
-for f in *.txt latency.json extscale-*.json probe-*.json; do [ -f "$f" ] && cp "$f" "$R/"; done
+grep -v "^+" extlat-open.log > extlat-open.txt 2>/dev/null || true
+for f in *.txt latency-*.json latency-*.log extlat-*.json extlat.log extscale-*.json extscale.log probe-*.json; do [ -f "$f" ] && cp "$f" "$R/"; done
 python3 - "$R" <<'PY'
 import json, sys, glob, os
 r = sys.argv[1]

@@ -4,12 +4,12 @@
 #   候选 A：20 个扩展各一对回调身份（共 42 个身份），50 QPS，回调与直接各半。
 #   用户 64 个组（组清单 1,000 项）；测量点：从 agent 收到请求到成员 apiserver 返回（agent 自己记录）。
 #   令牌维护：候选 A 的 agent 持续运行 DUR_TOKENS（默认 20 分钟），按 TokenRequest 计数折算每小时次数。
-#   t-extscale.sh <时长，默认 5m>
+#   [EXT_CLUSTER=v05-m1] t-extscale.sh <时长，默认 5m>
 source "$(dirname "$0")/env.sh"
 source "$RUN/cluster-ids.env"
 DUR="${1:-5m}"
 DUR_TOKENS="${DUR_TOKENS:-20}"
-K="$KUBE/v05-scale.kubeconfig"
+K="$KUBE/${EXT_CLUSTER:-v05-scale}.kubeconfig"   # 集群可用 EXT_CLUSTER 指定
 "$BIN" extscale -kubeconfig "$K" -setup -extensions 20 -list 1000
 # agent 的 kubeconfig：ext-agent 只能为这 42 个身份取令牌。
 server=$(kubectl --kubeconfig "$K" config view --raw -o jsonpath='{.clusters[0].cluster.server}')

@@ -339,7 +339,14 @@ func (a *Agent) serveK8s(w http.ResponseWriter, r *http.Request) {
 	ph.UseLocationHost = true
 	ph.FlushInterval = -1
 	ph.ServeHTTP(w, r)
-	a.rec.Add(key, time.Since(start))
+	d := time.Since(start)
+	a.rec.Add(key, d)
+	// 汇总标签：回调请求与直接请求各一组（RFC 0003 §8.7 的比较用）。
+	if c.Ext != "" {
+		a.rec.Add("all:callback", d)
+	} else {
+		a.rec.Add("all:direct", d)
+	}
 }
 
 type responder struct{}

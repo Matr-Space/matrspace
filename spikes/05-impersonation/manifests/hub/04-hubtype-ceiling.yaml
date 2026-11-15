@@ -28,6 +28,14 @@ rules:
   - apiGroups: [""]
     resources: ["namespaces", "nodes"]
     verbs: ["impersonate-on:user-info:get", "impersonate-on:user-info:list", "impersonate-on:user-info:watch"]
+  # 自查类接口（kubectl auth whoami、auth can-i、auth can-i --list）：集群级的 create，只返回用户自己的信息。
+  # 上限收窄之后不显式授予就不可用（本项实测：第一次跑 Hub 类型集群的工作流时这三步被拒）。
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["selfsubjectreviews"]
+    verbs: ["impersonate-on:user-info:create"]
+  - apiGroups: ["authorization.k8s.io"]
+    resources: ["selfsubjectaccessreviews", "selfsubjectrulesreviews"]
+    verbs: ["impersonate-on:user-info:create"]
   - nonResourceURLs: ["/api", "/api/*", "/apis", "/apis/*", "/openapi", "/openapi/*", "/version", "/version/"]
     verbs: ["impersonate-on:user-info:get"]
 ---

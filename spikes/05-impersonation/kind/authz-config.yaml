@@ -20,6 +20,6 @@ authorizers:
       cacheUnauthorizedRequests: false
       connectionInfo:
         type: KubeConfigFile
-        kubeConfigFile: /etc/kubernetes/v05/authz-webhook.kubeconfig
+        kubeConfigFile: /etc/kubernetes/v05/authz-webhook-kubeconfig.yaml
       matchConditions:
         - expression: "request.user.startsWith('matr:user:diff-') || request.user.startsWith('system:serviceaccount:matr-diff:')"

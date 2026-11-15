@@ -271,6 +271,35 @@ type metricSnap struct {
 	authzChecks float64
 	durSum      float64
 	durCount    float64
+	// buckets：impersonation 过滤器耗时直方图（apiserver_impersonation_attempts_duration_seconds），le → 累计次数。
+	buckets map[float64]float64
+}
+
+func (m *metricSnap) addBuckets(after, before metricSnap) {
+	if m.buckets == nil {
+		m.buckets = map[float64]float64{}
+	}
+	for le, v := range after.buckets {
+		m.buckets[le] += v - before.buckets[le]
+	}
+}
+
+// filterP99 由直方图的增量估计过滤器耗时的 P99：取累计次数达到 99% 的最小上界（毫秒）。
+func (m metricSnap) filterP99() float64 {
+	if m.durCount == 0 {
+		return 0
+	}
+	les := make([]float64, 0, len(m.buckets))
+	for le := range m.buckets {
+		les = append(les, le)
+	}
+	sort.Float64s(les)
+	for _, le := range les {
+		if m.buckets[le] >= 0.99*m.durCount {
+			return le * 1000
+		}
+	}
+	return -1
 }
 
 func scrape(ctx context.Context, up *common.Upstream, adminTok string, cs kubernetes.Interface) (metricSnap, error) {
@@ -292,6 +321,21 @@ func scrape(ctx context.Context, up *common.Upstream, adminTok string, cs kubern
 			m.durSum += v
 		case strings.HasPrefix(f[0], "apiserver_impersonation_attempts_duration_seconds_count"):
 			m.durCount += v
+		case strings.HasPrefix(f[0], "apiserver_impersonation_attempts_duration_seconds_bucket"):
+			i := strings.Index(f[0], `le="`)
+			if i < 0 {
+				continue
+			}
+			leS := f[0][i+4:]
+			leS = leS[:strings.IndexByte(leS, '"')]
+			le, err := strconv.ParseFloat(leS, 64) // "+Inf" 也能解析
+			if err != nil {
+				continue
+			}
+			if m.buckets == nil {
+				m.buckets = map[float64]float64{}
+			}
+			m.buckets[le] += v
 		}
 	}
 	return m, nil
@@ -307,6 +351,7 @@ type Row struct {
 	P99VsOpen     float64      `json:"p99IncrementVsOpenMs,omitempty"`
 	ChecksPerReq  float64      `json:"impersonationChecksPerRequest"`
 	FilterMeanMs  float64      `json:"impersonationFilterMeanMs"`
+	FilterP99Ms   float64      `json:"impersonationFilterP99UpperBoundMs"`
 	AssertionSize int          `json:"assertionBytes"`
 	Errors        int          `json:"errors"`
 }
@@ -435,6 +480,7 @@ func Main(ctx context.Context, fs *flag.FlagSet, args []string) error {
 			s.authzChecks += after.authzChecks - before.authzChecks
 			s.durSum += after.durSum - before.durSum
 			s.durCount += after.durCount - before.durCount
+			s.addBuckets(after, before)
 			checks[ce] = s
 		}
 	}
@@ -458,6 +504,7 @@ func Main(ctx context.Context, fs *flag.FlagSet, args []string) error {
 			if m := checks[ce]; m.durCount > 0 {
 				row.ChecksPerReq = m.authzChecks / m.durCount
 				row.FilterMeanMs = m.durSum / m.durCount * 1000
+				row.FilterP99Ms = m.filterP99()
 			}
 			row.AssertionSize = assertionSize(key, g)
 			rows = append(rows, row)
@@ -472,10 +519,10 @@ func Main(ctx context.Context, fs *flag.FlagSet, args []string) error {
 		}
 		return rows[i].Config < rows[j].Config
 	})
-	fmt.Printf("%-6s %-8s %-10s %6s %8s %8s %8s %10s %10s %8s %8s %6s\n", "groups", "scenario", "config", "n", "p50", "p90", "p99", "Δp99/dir", "Δp99/open", "checks", "filter", "jwtB")
+	fmt.Printf("%-6s %-8s %-10s %6s %8s %8s %8s %10s %10s %8s %8s %8s %6s\n", "groups", "scenario", "config", "n", "p50", "p90", "p99", "Δp99/dir", "Δp99/open", "checks", "filter", "fP99≤", "jwtB")
 	for _, rw := range rows {
-		fmt.Printf("%-6d %-8s %-10s %6d %8.2f %8.2f %8.2f %10.2f %10.2f %8.1f %8.2f %6d\n", rw.Groups, rw.Scenario, rw.Config, rw.Stats.Count, rw.Stats.P50, rw.Stats.P90, rw.Stats.P99,
-			rw.P99Increment, rw.P99VsOpen, rw.ChecksPerReq, rw.FilterMeanMs, rw.AssertionSize)
+		fmt.Printf("%-6d %-8s %-10s %6d %8.2f %8.2f %8.2f %10.2f %10.2f %8.1f %8.2f %8.0f %6d\n", rw.Groups, rw.Scenario, rw.Config, rw.Stats.Count, rw.Stats.P50, rw.Stats.P90, rw.Stats.P99,
+			rw.P99Increment, rw.P99VsOpen, rw.ChecksPerReq, rw.FilterMeanMs, rw.FilterP99Ms, rw.AssertionSize)
 	}
 	b, _ := json.MarshalIndent(rows, "", " ")
 	return os.WriteFile(*out, b, 0o644)

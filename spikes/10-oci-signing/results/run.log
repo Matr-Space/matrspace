@@ -1,0 +1,244 @@
+== setup
+keys:
+leaf-anyeku.key
+leaf-anyeku.pub
+leaf-codesign.key
+leaf-codesign.pub
+leaf-dnsonly.key
+leaf-dnsonly.pub
+leaf-expired.key
+leaf-expired.pub
+leaf-noeku.key
+leaf-noeku.pub
+leaf-other.key
+leaf-other.pub
+leaf-rogue.key
+leaf-rogue.pub
+leaf-serverauth.key
+leaf-serverauth.pub
+pub1.key
+pub1.pub
+pub2.key
+pub2.pub
+signing-config-offline.json
+
+pki:
+chain.pem
+intermediate.pem
+leaf-anyeku.key
+leaf-anyeku.pem
+leaf-codesign.key
+leaf-codesign.pem
+leaf-dnsonly.key
+leaf-dnsonly.pem
+leaf-expired.key
+leaf-expired.pem
+leaf-noeku.key
+leaf-noeku.pem
+leaf-other.key
+leaf-other.pem
+leaf-rogue.key
+leaf-rogue.pem
+leaf-serverauth.key
+leaf-serverauth.pem
+rogue-root.pem
+root.pem
+
+trust:
+ca-noint.yaml
+ca-sanre.yaml
+ca-subject.yaml
+ca-wrongid.yaml
+ca.yaml
+key-pub1-expired.yaml
+key-pub1-window.yaml
+key-pub1.yaml
+key-pub2-pub1.yaml
+key-pub2.yaml
+== publish
+== direct zot (127.0.0.1:21000)
+== direct zot21 (127.0.0.1:21001)
+== direct dist (127.0.0.1:21003)
+== direct reg2 (127.0.0.1:21004)
+== direct harbor (172.17.0.1:21080)
+== offsign
+offline cosign sign rc=0
+verify offline-signed rc=0
+== mirror zot-zot2
+compare zot-zot2 allOK=True
+== mirror zot-zot21
+compare zot-zot21 allOK=True
+== mirror zot-dist
+compare zot-dist allOK=True
+== mirror zot-reg2
+compare zot-reg2 allOK=True
+== mirror zot-harbor
+compare zot-harbor allOK=True
+== mirror zot-layout
+compare zot-layout allOK=True
+== mirror dist-zot21
+compare dist-zot21 allOK=True
+== mirror layout-reg2
+compare layout-reg2 allOK=True
+== mirror harbor-dist
+compare harbor-dist allOK=True
+== sync: start zot sync instances
+v10-zotsync 127.0.0.1:21002 (v2.1.23)
+v10-zotsync21 127.0.0.1:21005 (v2.1.21)
+sync tags present after 16s (all=1)
+compare sync-zot-zotsync allOK=True
+compare sync-dist-zotsync allOK=True
+compare sync-zot-zotsync21 allOK=True
+compare sync-dist-zotsync21 allOK=True
+== harbor replication
+harbor pull-zot: Succeed
+harbor push-dist: Succeed
+harbor push-zot21: Succeed
+compare harbor-pull allOK=False
+compare harbor-push-dist allOK=False
+compare harbor-push-zot21 allOK=True
+== eku
+ocisign leaf=codesign trust=ca mode=plain verified=True err=
+ocisign leaf=codesign trust=ca mode=eku verified=True err=
+ocisign leaf=codesign trust=ca mode=sigstoreid verified=True err=
+ocisign leaf=codesign trust=ca-sanre mode=plain verified=True err=
+ocisign leaf=codesign trust=ca-subject mode=plain verified=True err=
+ocisign leaf=codesign trust=ca-noint mode=plain verified=False err=failed to verify leaf certificate: leaf certificate verification failed
+ocisign leaf=codesign trust=ca mode=allowchain verified=True err=
+ocisign leaf=codesign trust=ca-noint mode=allowchain verified=False err=failed to verify leaf certificate: leaf certificate verification failed
+ocisign leaf=serverauth trust=ca mode=plain verified=False err=failed to verify leaf certificate: leaf certificate verification failed
+ocisign leaf=serverauth trust=ca mode=eku verified=False err=failed to verify leaf certificate: leaf certificate verification failed
+ocisign leaf=serverauth trust=ca mode=sigstoreid verified=False err=failed to verify leaf certificate: leaf certificate verification failed
+ocisign leaf=serverauth trust=ca-sanre mode=plain verified=False err=failed to verify leaf certificate: leaf certificate verification failed
+ocisign leaf=serverauth trust=ca-subject mode=plain verified=False err=failed to verify leaf certificate: leaf certificate verification failed
+ocisign leaf=serverauth trust=ca-noint mode=plain verified=False err=failed to verify leaf certificate: leaf certificate verification failed
+ocisign leaf=serverauth trust=ca mode=allowchain verified=False err=failed to verify leaf certificate: leaf certificate verification failed
+ocisign leaf=serverauth trust=ca-noint mode=allowchain verified=False err=failed to verify leaf certificate: leaf certificate verification failed
+ocisign leaf=noeku trust=ca mode=plain verified=True err=
+ocisign leaf=noeku trust=ca mode=eku verified=False err=controller EKU check: leaf certificate lacks codeSigning (none)
+ocisign leaf=noeku trust=ca mode=sigstoreid verified=True err=
+ocisign leaf=noeku trust=ca-sanre mode=plain verified=True err=
+ocisign leaf=noeku trust=ca-subject mode=plain verified=False err=controller identity check: identity mismatch: subject="CN=acme noeku,O=Acme Spike" sans=[release@acme.example]
+ocisign leaf=noeku trust=ca-noint mode=plain verified=False err=failed to verify leaf certificate: leaf certificate verification failed
+ocisign leaf=noeku trust=ca mode=allowchain verified=True err=
+ocisign leaf=noeku trust=ca-noint mode=allowchain verified=False err=failed to verify leaf certificate: leaf certificate verification failed
+ocisign leaf=anyeku trust=ca mode=plain verified=True err=
+ocisign leaf=anyeku trust=ca mode=eku verified=False err=controller EKU check: leaf certificate lacks codeSigning (any)
+ocisign leaf=anyeku trust=ca mode=sigstoreid verified=True err=
+ocisign leaf=anyeku trust=ca-sanre mode=plain verified=True err=
+ocisign leaf=anyeku trust=ca-subject mode=plain verified=False err=controller identity check: identity mismatch: subject="CN=acme anyeku,O=Acme Spike" sans=[release@acme.example]
+ocisign leaf=anyeku trust=ca-noint mode=plain verified=False err=failed to verify leaf certificate: leaf certificate verification failed
+ocisign leaf=anyeku trust=ca mode=allowchain verified=True err=
+ocisign leaf=anyeku trust=ca-noint mode=allowchain verified=False err=failed to verify leaf certificate: leaf certificate verification failed
+ocisign leaf=other trust=ca mode=plain verified=False err=controller identity check: identity mismatch: subject="CN=acme other,O=Acme Spike" sans=[intern@acme.example]
+ocisign leaf=other trust=ca mode=eku verified=False err=controller identity check: identity mismatch: subject="CN=acme other,O=Acme Spike" sans=[intern@acme.example]
+ocisign leaf=other trust=ca mode=sigstoreid verified=False err=failed to verify certificate identity: no matching CertificateIdentity found, last error: expected SAN value "release@acme.example", got "intern@acme.example"
+ocisign leaf=other trust=ca-sanre mode=plain verified=True err=
+ocisign leaf=other trust=ca-subject mode=plain verified=False err=controller identity check: identity mismatch: subject="CN=acme other,O=Acme Spike" sans=[intern@acme.example]
+ocisign leaf=other trust=ca-noint mode=plain verified=False err=failed to verify leaf certificate: leaf certificate verification failed
+ocisign leaf=other trust=ca mode=allowchain verified=False err=controller identity check: identity mismatch: subject="CN=acme other,O=Acme Spike" sans=[intern@acme.example]
+ocisign leaf=other trust=ca-noint mode=allowchain verified=False err=failed to verify leaf certificate: leaf certificate verification failed
+ocisign leaf=expired trust=ca mode=plain verified=False err=failed to verify leaf certificate: leaf certificate verification failed
+ocisign leaf=expired trust=ca mode=eku verified=False err=failed to verify leaf certificate: leaf certificate verification failed
+ocisign leaf=expired trust=ca mode=sigstoreid verified=False err=failed to verify leaf certificate: leaf certificate verification failed
+ocisign leaf=expired trust=ca-sanre mode=plain verified=False err=failed to verify leaf certificate: leaf certificate verification failed
+ocisign leaf=expired trust=ca-subject mode=plain verified=False err=failed to verify leaf certificate: leaf certificate verification failed
+ocisign leaf=expired trust=ca-noint mode=plain verified=False err=failed to verify leaf certificate: leaf certificate verification failed
+ocisign leaf=expired trust=ca mode=allowchain verified=False err=failed to verify leaf certificate: leaf certificate verification failed
+ocisign leaf=expired trust=ca-noint mode=allowchain verified=False err=failed to verify leaf certificate: leaf certificate verification failed
+ocisign leaf=dnsonly trust=ca mode=plain verified=False err=failed to summarize certificate: no Subject Alternative Name found
+ocisign leaf=dnsonly trust=ca mode=eku verified=False err=failed to summarize certificate: no Subject Alternative Name found
+ocisign leaf=dnsonly trust=ca mode=sigstoreid verified=False err=failed to summarize certificate: no Subject Alternative Name found
+ocisign leaf=dnsonly trust=ca-sanre mode=plain verified=False err=failed to summarize certificate: no Subject Alternative Name found
+ocisign leaf=dnsonly trust=ca-subject mode=plain verified=False err=failed to summarize certificate: no Subject Alternative Name found
+ocisign leaf=dnsonly trust=ca-noint mode=plain verified=False err=failed to summarize certificate: no Subject Alternative Name found
+ocisign leaf=dnsonly trust=ca mode=allowchain verified=False err=failed to summarize certificate: no Subject Alternative Name found
+ocisign leaf=dnsonly trust=ca-noint mode=allowchain verified=False err=failed to summarize certificate: no Subject Alternative Name found
+ocisign leaf=rogue trust=ca mode=plain verified=False err=failed to verify leaf certificate: leaf certificate verification failed
+ocisign leaf=rogue trust=ca mode=eku verified=False err=failed to verify leaf certificate: leaf certificate verification failed
+ocisign leaf=rogue trust=ca mode=sigstoreid verified=False err=failed to verify leaf certificate: leaf certificate verification failed
+ocisign leaf=rogue trust=ca-sanre mode=plain verified=False err=failed to verify leaf certificate: leaf certificate verification failed
+ocisign leaf=rogue trust=ca-subject mode=plain verified=False err=failed to verify leaf certificate: leaf certificate verification failed
+ocisign leaf=rogue trust=ca-noint mode=plain verified=False err=failed to verify leaf certificate: leaf certificate verification failed
+ocisign leaf=rogue trust=ca mode=allowchain verified=False err=failed to verify leaf certificate: leaf certificate verification failed
+ocisign leaf=rogue trust=ca-noint mode=allowchain verified=False err=failed to verify leaf certificate: leaf certificate verification failed
+ocisign leaf=chain trust=ca mode=plain verified=False err=parse bundle: verification material cannot be X.509 certificate chain (for bundle v0.3)
+ocisign leaf=chain trust=ca mode=eku verified=False err=parse bundle: verification material cannot be X.509 certificate chain (for bundle v0.3)
+ocisign leaf=chain trust=ca mode=sigstoreid verified=False err=parse bundle: verification material cannot be X.509 certificate chain (for bundle v0.3)
+ocisign leaf=chain trust=ca-sanre mode=plain verified=False err=parse bundle: verification material cannot be X.509 certificate chain (for bundle v0.3)
+ocisign leaf=chain trust=ca-subject mode=plain verified=False err=parse bundle: verification material cannot be X.509 certificate chain (for bundle v0.3)
+ocisign leaf=chain trust=ca-noint mode=plain verified=False err=parse bundle: verification material cannot be X.509 certificate chain (for bundle v0.3)
+ocisign leaf=chain trust=ca mode=allowchain verified=True err=
+ocisign leaf=chain trust=ca-noint mode=allowchain verified=True err=
+== zot trust
+### zot before upload
+ext/widgets:0.6.0 {"data":{"Image":{"Digest":"sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e","MediaType":"application/vnd.oci.image.index.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""}]}}}
+ext/widgets:0.6.1 {"data":{"Image":{"Digest":"sha256:3381f4f231a729958f313a59bdda0e0f6c5fa9011b8b4c391f5437b6b5691632","MediaType":"application/vnd.oci.image.index.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""},{"Tool":"cosign","IsTrusted":false,"Author":""}]}}}
+ext/catalog:index {"data":{"Image":{"Digest":"sha256:4aa96db645995e19cc01af44acfab507397f64dc9f6fc503b73d944ceb4b1106","MediaType":"application/vnd.oci.image.manifest.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""}]}}}
+eku-codesign/widgets:0.6.1 {"data":{"Image":{"Digest":"sha256:3381f4f231a729958f313a59bdda0e0f6c5fa9011b8b4c391f5437b6b5691632","MediaType":"application/vnd.oci.image.index.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""}]}}}
+upload pub1: 200
+upload CA root as key:  400
+### zot after uploading pub1
+ext/widgets:0.6.0 {"data":{"Image":{"Digest":"sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e","MediaType":"application/vnd.oci.image.index.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""}]}}}
+ext/widgets:0.6.1 {"data":{"Image":{"Digest":"sha256:3381f4f231a729958f313a59bdda0e0f6c5fa9011b8b4c391f5437b6b5691632","MediaType":"application/vnd.oci.image.index.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""},{"Tool":"cosign","IsTrusted":false,"Author":""}]}}}
+ext/catalog:index {"data":{"Image":{"Digest":"sha256:4aa96db645995e19cc01af44acfab507397f64dc9f6fc503b73d944ceb4b1106","MediaType":"application/vnd.oci.image.manifest.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""}]}}}
+eku-codesign/widgets:0.6.1 {"data":{"Image":{"Digest":"sha256:3381f4f231a729958f313a59bdda0e0f6c5fa9011b8b4c391f5437b6b5691632","MediaType":"application/vnd.oci.image.index.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""}]}}}
+upload leaf-codesign public key: 200
+### zot after uploading the leaf's public key
+ext/widgets:0.6.1 {"data":{"Image":{"Digest":"sha256:3381f4f231a729958f313a59bdda0e0f6c5fa9011b8b4c391f5437b6b5691632","MediaType":"application/vnd.oci.image.index.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""},{"Tool":"cosign","IsTrusted":false,"Author":""}]}}}
+eku-codesign/widgets:0.6.1 {"data":{"Image":{"Digest":"sha256:3381f4f231a729958f313a59bdda0e0f6c5fa9011b8b4c391f5437b6b5691632","MediaType":"application/vnd.oci.image.index.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""}]}}}
+ImageList {"data":{"ImageList":{"Results":[{"Tag":"0.6.0","Digest":"sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e","MediaType":"application/vnd.oci.image.index.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""}]},{"Tag":"0.6.1","Digest":"sha256:3381f4f231a729958f313a59bdda0e0f6c5fa9011b8b4c391f5437b6b5691632","MediaType":"application/vnd.oci.image.index.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""},{"Tool":"cosign","IsTrusted":false,"Author":""}]}]}}}
+### zot21 before upload
+ext/widgets:0.6.0 {"data":{"Image":{"Digest":"sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e","MediaType":"application/vnd.oci.image.index.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""}]}}}
+ext/widgets:0.6.1 {"data":{"Image":{"Digest":"sha256:3381f4f231a729958f313a59bdda0e0f6c5fa9011b8b4c391f5437b6b5691632","MediaType":"application/vnd.oci.image.index.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""},{"Tool":"cosign","IsTrusted":false,"Author":""}]}}}
+ext/catalog:index {"data":{"Image":{"Digest":"sha256:4aa96db645995e19cc01af44acfab507397f64dc9f6fc503b73d944ceb4b1106","MediaType":"application/vnd.oci.image.manifest.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""}]}}}
+eku-codesign/widgets:0.6.1 {"errors":[{"message":"repo metadata not found for given repo name","path":["Image"],"locations":[{"line":1,"column":2}]}],"data":null}
+upload pub1: 200
+upload CA root as key:  400
+### zot21 after uploading pub1
+ext/widgets:0.6.0 {"data":{"Image":{"Digest":"sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e","MediaType":"application/vnd.oci.image.index.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""}]}}}
+ext/widgets:0.6.1 {"data":{"Image":{"Digest":"sha256:3381f4f231a729958f313a59bdda0e0f6c5fa9011b8b4c391f5437b6b5691632","MediaType":"application/vnd.oci.image.index.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""},{"Tool":"cosign","IsTrusted":false,"Author":""}]}}}
+ext/catalog:index {"data":{"Image":{"Digest":"sha256:4aa96db645995e19cc01af44acfab507397f64dc9f6fc503b73d944ceb4b1106","MediaType":"application/vnd.oci.image.manifest.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""}]}}}
+eku-codesign/widgets:0.6.1 {"errors":[{"message":"repo metadata not found for given repo name","path":["Image"],"locations":[{"line":1,"column":2}]}],"data":null}
+upload leaf-codesign public key: 200
+### zot21 after uploading the leaf's public key
+ext/widgets:0.6.1 {"data":{"Image":{"Digest":"sha256:3381f4f231a729958f313a59bdda0e0f6c5fa9011b8b4c391f5437b6b5691632","MediaType":"application/vnd.oci.image.index.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""},{"Tool":"cosign","IsTrusted":false,"Author":""}]}}}
+eku-codesign/widgets:0.6.1 {"errors":[{"message":"repo metadata not found for given repo name","path":["Image"],"locations":[{"line":1,"column":2}]}],"data":null}
+ImageList {"data":{"ImageList":{"Results":[{"Tag":"0.6.0","Digest":"sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e","MediaType":"application/vnd.oci.image.index.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""}]},{"Tag":"0.6.1","Digest":"sha256:3381f4f231a729958f313a59bdda0e0f6c5fa9011b8b4c391f5437b6b5691632","MediaType":"application/vnd.oci.image.index.v1+json","IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false,"Author":""},{"Tool":"cosign","IsTrusted":false,"Author":""}]}]}}}
+== helm
+version.BuildInfo{Version:"v4.3", GitCommit:"", GitTreeState:"", GoVersion:"go1.26.1", KubeClientVersion:"v1.37"}
+helm src-zot: pull hub by digest rc=0 show hub rc=0 pull agent by digest rc=0 show agent rc=0 pull by tag (index) rc=0 
+helm zot21: pull hub by digest rc=0 show hub rc=0 pull agent by digest rc=0 show agent rc=0 pull by tag (index) rc=0 
+helm dist: pull hub by digest rc=0 show hub rc=0 pull agent by digest rc=0 show agent rc=0 pull by tag (index) rc=0 
+helm reg2: pull hub by digest rc=0 show hub rc=0 pull agent by digest rc=0 show agent rc=0 pull by tag (index) rc=0 
+helm harbor: pull hub by digest rc=0 show hub rc=0 pull agent by digest rc=0 show agent rc=0 pull by tag (index) rc=0 
+helm zotsync: pull hub by digest rc=0 show hub rc=0 pull agent by digest rc=0 show agent rc=0 pull by tag (index) rc=0 
+helm harbor-pull: pull hub by digest rc=0 show hub rc=0 pull agent by digest rc=0 show agent rc=0 pull by tag (index) rc=0 
+offline src-zot: 24 ok, 0 unexpected; egress-tuf rc=1 egress-ghcr rc=1 
+offline mirror-zot2: 24 ok, 0 unexpected; egress-tuf rc=1 egress-ghcr rc=1 
+offline mirror-zot21: 24 ok, 0 unexpected; egress-tuf rc=1 egress-ghcr rc=1 
+offline mirror-dist: 24 ok, 0 unexpected; egress-tuf rc=1 egress-ghcr rc=1 
+offline mirror-reg2: 24 ok, 0 unexpected; egress-tuf rc=1 egress-ghcr rc=1 
+offline mirror-harbor: 24 ok, 0 unexpected; egress-tuf rc=1 egress-ghcr rc=1 
+offline mirror-layout: 24 ok, 0 unexpected; egress-tuf rc=1 egress-ghcr rc=1 
+offline mirror-dist-zot21: 24 ok, 0 unexpected; egress-tuf rc=1 egress-ghcr rc=1 
+offline mirror-layout-reg2: 24 ok, 0 unexpected; egress-tuf rc=1 egress-ghcr rc=1 
+offline mirror-harbor-dist: 24 ok, 0 unexpected; egress-tuf rc=1 egress-ghcr rc=1 
+offline sync-zot-zotsync: 24 ok, 0 unexpected; egress-tuf rc=1 egress-ghcr rc=1 
+offline sync-dist-zotsync: 24 ok, 0 unexpected; egress-tuf rc=1 egress-ghcr rc=1 
+offline sync-zot-zotsync21: 24 ok, 0 unexpected; egress-tuf rc=1 egress-ghcr rc=1 
+offline sync-dist-zotsync21: 24 ok, 0 unexpected; egress-tuf rc=1 egress-ghcr rc=1 
+offline harbor-pull: 8 ok, 16 unexpected; egress-tuf rc=1 egress-ghcr rc=1 
+offline harbor-push-dist: 8 ok, 16 unexpected; egress-tuf rc=1 egress-ghcr rc=1 
+offline harbor-push-zot21: 24 ok, 0 unexpected; egress-tuf rc=1 egress-ghcr rc=1 
+== attest
+cosign attest rc=0
+verify attestation-only (expect fail) rc=0
+== zot trust (after upload)
+signed after upload: zt-key/widgets:0.6.1 {"data":{"Image":{"IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":true}]}}}
+signed after upload: zt-ca/widgets:0.6.1 {"data":{"Image":{"IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":true}]}}}
+signed after upload: zt-ca-other/widgets:0.6.1 {"data":{"Image":{"IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false}]}}}
+before restart: ext/widgets:0.6.0 {"data":{"Image":{"IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":true}]}}}
+after restart: ext/widgets:0.6.0 {"data":{"Image":{"IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":true}]}}}
+after restart: ext/widgets:0.6.1 {"data":{"Image":{"IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":true},{"Tool":"cosign","IsTrusted":true}]}}}
+after restart: zt-ca-other/widgets:0.6.1 {"data":{"Image":{"IsSigned":true,"SignatureInfo":[{"Tool":"cosign","IsTrusted":false}]}}}

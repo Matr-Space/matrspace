@@ -1,0 +1,28 @@
+== followup up
+v10-zot 127.0.0.1:21000
+v10-zot2 127.0.0.1:21006
+v10-zot21 127.0.0.1:21001
+v10-dist 127.0.0.1:21003
+v10-reg2 127.0.0.1:21004
+== zotreval
+== helmrepeat
+helmrepeat zot: pull-tag widgets×13 widgets-agent×7 | pull-hub widgets×5 | pull-agent widgets-agent×5 | show-fresh widgets×8 widgets-agent×2 | show-shared widgets×6 widgets-agent×4 
+helmrepeat zot21: pull-tag widgets×18 widgets-agent×2 | pull-hub widgets×5 | pull-agent widgets-agent×5 | show-fresh widgets×9 widgets-agent×1 | show-shared widgets×8 widgets-agent×2 
+helmrepeat dist: pull-tag widgets×14 widgets-agent×6 | pull-hub widgets×5 | pull-agent widgets-agent×5 | show-fresh widgets×6 widgets-agent×4 | show-shared widgets×3 widgets-agent×7 
+helmrepeat reg2: pull-tag widgets×17 widgets-agent×3 | pull-hub widgets×5 | pull-agent widgets-agent×5 | show-fresh widgets×5 widgets-agent×5 | show-shared widgets×6 widgets-agent×4 
+== egress
+### --network v10-offline
+wget: bad address 'tuf-repo-cdn.sigstore.dev'
+egress-dns rc=1
+wget: can't connect to remote host (223.5.5.5): Network unreachable
+egress-ip rc=1
+routes:
+172.20.0.0/16 dev eth0 scope link  src 172.20.0.7 
+### --network none
+wget: bad address 'tuf-repo-cdn.sigstore.dev'
+egress-dns rc=1
+wget: can't connect to remote host (223.5.5.5): Network unreachable
+egress-ip rc=1
+routes:
+zotreval zot: 28 lines; last: t=981s after-restart ext/widgets:0.6.0=TF ext/widgets:0.6.1=T ext/catalog:index=T ext/catalog:revocations=T
+zotreval zot21: 28 lines; last: t=982s after-restart ext/widgets:0.6.0=TF ext/widgets:0.6.1=T ext/catalog:index=T ext/catalog:revocations=T

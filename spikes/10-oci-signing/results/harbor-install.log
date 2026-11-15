@@ -1,0 +1,84 @@
+prepare base dir is set to $WORK/harbor
+WARNING:root:WARNING: HTTP protocol is insecure. Harbor will deprecate http protocol in the future. Please make sure to upgrade to https
+Generated configuration file: /config/portal/nginx.conf
+Generated configuration file: /config/log/logrotate.conf
+Generated configuration file: /config/log/rsyslog_docker.conf
+Generated configuration file: /config/nginx/nginx.conf
+Generated configuration file: /config/core/env
+Generated configuration file: /config/core/app.conf
+Generated configuration file: /config/registry/config.yml
+Generated configuration file: /config/registryctl/env
+Generated configuration file: /config/registryctl/config.yml
+Generated configuration file: /config/db/env
+Generated configuration file: /config/jobservice/env
+Generated configuration file: /config/jobservice/config.yml
+copy /data/secret/tls/harbor_internal_ca.crt to shared trust ca dir as name harbor_internal_ca.crt ...
+ca file /hostfs/data/secret/tls/harbor_internal_ca.crt is not exist
+copy  to shared trust ca dir as name storage_ca_bundle.crt ...
+copy None to shared trust ca dir as name redis_tls_ca.crt ...
+Generated and saved secret to file: /data/secret/keys/secretkey
+Successfully called func: create_root_cert
+Generated configuration file: /compose_location/docker-compose.yml
+Clean up the input dir
+4:    container_name: v10-harbor-harbor-log
+22:      - 127.0.0.1:21014:10514
+27:    container_name: v10-harbor-registry
+51:        syslog-address: "tcp://localhost:21014"
+55:    container_name: v10-harbor-registryctl
+81:        syslog-address: "tcp://localhost:21014"
+85:    container_name: v10-harbor-harbor-db
+105:        syslog-address: "tcp://localhost:21014"
+110:    container_name: v10-harbor-harbor-core
+145:        syslog-address: "tcp://localhost:21014"
+149:    container_name: v10-harbor-harbor-portal
+169:        syslog-address: "tcp://localhost:21014"
+174:    container_name: v10-harbor-harbor-jobservice
+199:        syslog-address: "tcp://localhost:21014"
+203:    container_name: v10-harbor-redis
+220:        syslog-address: "tcp://localhost:21014"
+224:    container_name: v10-harbor-nginx
+241:      - 172.17.0.1:21080:8080
+250:        syslog-address: "tcp://localhost:21014"
+ Network v10-harbor_harbor Creating 
+ Network v10-harbor_harbor Created 
+ Container v10-harbor-harbor-log Creating 
+ Container v10-harbor-harbor-log Created 
+ Container v10-harbor-registryctl Creating 
+ Container v10-harbor-harbor-db Creating 
+ Container v10-harbor-harbor-portal Creating 
+ Container v10-harbor-redis Creating 
+ Container v10-harbor-registry Creating 
+ Container v10-harbor-redis Created 
+ Container v10-harbor-registry Created 
+ Container v10-harbor-registryctl Created 
+ Container v10-harbor-harbor-db Created 
+ Container v10-harbor-harbor-core Creating 
+ Container v10-harbor-harbor-portal Created 
+ Container v10-harbor-harbor-core Created 
+ Container v10-harbor-nginx Creating 
+ Container v10-harbor-harbor-jobservice Creating 
+ Container v10-harbor-nginx Created 
+ Container v10-harbor-harbor-jobservice Created 
+ Container v10-harbor-harbor-log Starting 
+ Container v10-harbor-harbor-log Started 
+ Container v10-harbor-registryctl Starting 
+ Container v10-harbor-registry Starting 
+ Container v10-harbor-harbor-db Starting 
+ Container v10-harbor-harbor-portal Starting 
+ Container v10-harbor-redis Starting 
+ Container v10-harbor-registryctl Started 
+ Container v10-harbor-registry Started 
+ Container v10-harbor-harbor-db Started 
+ Container v10-harbor-harbor-portal Started 
+ Container v10-harbor-redis Started 
+ Container v10-harbor-harbor-core Starting 
+ Container v10-harbor-harbor-core Started 
+ Container v10-harbor-harbor-jobservice Starting 
+ Container v10-harbor-nginx Starting 
+ Container v10-harbor-harbor-jobservice Started 
+ Container v10-harbor-nginx Started 
+harbor health: healthy
+project direct: 201
+project ext: 201
+project repl: 201
+harbor at 172.17.0.1:21080

@@ -1,0 +1,4 @@
+Signing artifact...
+Pushing signature to: v10-zot:5000/offsign/widgets
+offline cosign sign rc=0
+verify offline-signed rc=0

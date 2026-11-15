@@ -1,0 +1,12 @@
+mirror ext/widgets:0.6.0 -> 127.0.0.1:21001/ext/widgets:0.6.0 sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e
+mirror 127.0.0.1:21001/ext/widgets referrers API: true (HTTP 200)
+mirror   referrer sha256:05d672361c38557446e4f6c63b8af876143b6831a7e316300e2b748c8eb2a524 (application/vnd.dev.sigstore.bundle.v0.3+json) via referrers-api
+mirror ext/widgets:0.6.1 -> 127.0.0.1:21001/ext/widgets:0.6.1 sha256:3381f4f231a729958f313a59bdda0e0f6c5fa9011b8b4c391f5437b6b5691632
+mirror   referrer sha256:43c97f1e3090edda3d89fc02d207f1e75e104706aac9bd9df1e0b2e7a94af3bc (application/vnd.dev.sigstore.bundle.v0.3+json) via referrers-api
+mirror   referrer sha256:7ab3c2c851adace6bf8723913cb9addb1580017115f6994f15eb8dba464e2ebe (application/vnd.dev.sigstore.bundle.v0.3+json) via referrers-api
+mirror ext/catalog:index -> 127.0.0.1:21001/ext/catalog:index sha256:4aa96db645995e19cc01af44acfab507397f64dc9f6fc503b73d944ceb4b1106
+mirror 127.0.0.1:21001/ext/catalog referrers API: true (HTTP 200)
+mirror   referrer sha256:ed0b47f3c140b20727610ee4bae46b3b36253b77d022d943828ea3988a91990d (application/vnd.dev.sigstore.bundle.v0.3+json) via referrers-api
+mirror ext/catalog:revocations -> 127.0.0.1:21001/ext/catalog:revocations sha256:5784343ecb13f046c90ea0c029286a25b5b7f055c44c0ec08c75a15d343c71cf
+mirror   referrer sha256:95b1c006ca14eee3224ce77729e65efd6e74cc64a1b0c084501d8f13ff64f04f (application/vnd.dev.sigstore.bundle.v0.3+json) via referrers-api
+rc=0

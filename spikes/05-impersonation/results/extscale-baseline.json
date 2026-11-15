@@ -1,0 +1,31 @@
+{
+ "agent": {
+  "goroutines": 10,
+  "heapInuseMiB": 5.09375,
+  "identityCount": 2,
+  "latency": {
+   "console": {
+    "count": 7425,
+    "max_ms": 2944.265,
+    "mean_ms": 103.41835555555556,
+    "p50_ms": 45.316,
+    "p90_ms": 232.986,
+    "p99_ms": 957.179
+   },
+   "mcp": {
+    "count": 7575,
+    "max_ms": 2874.239,
+    "mean_ms": 105.30712554455445,
+    "p50_ms": 44.587,
+    "p90_ms": 239.107,
+    "p99_ms": 1068.731
+   }
+  },
+  "rssMiB": 33.1953125,
+  "sampledAtUnixMs": 1794758225957,
+  "sysMiB": 32.00611114501953,
+  "tokenRequests": 2
+ },
+ "failed": 0,
+ "sent": 15000
+}

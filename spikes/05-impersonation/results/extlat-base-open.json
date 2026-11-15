@@ -1,0 +1,35 @@
+{
+  "goroutines": 10,
+  "heapInuseMiB": 4.78125,
+  "identityCount": 2,
+  "latency": {
+    "all:direct": {
+      "count": 15000,
+      "mean_ms": 17.333579733333334,
+      "p50_ms": 10.935,
+      "p90_ms": 32.495,
+      "p99_ms": 96.259,
+      "max_ms": 789.871
+    },
+    "console": {
+      "count": 7474,
+      "mean_ms": 17.299687985014717,
+      "p50_ms": 10.934,
+      "p90_ms": 32.592,
+      "p99_ms": 92.381,
+      "max_ms": 789.871
+    },
+    "mcp": {
+      "count": 7526,
+      "mean_ms": 17.367237177783682,
+      "p50_ms": 10.935,
+      "p90_ms": 32.306,
+      "p99_ms": 102.168,
+      "max_ms": 579.647
+    }
+  },
+  "rssMiB": 31.890625,
+  "sampledAtUnixMs": 1794760574076,
+  "sysMiB": 23.502220153808594,
+  "tokenRequests": 4
+}

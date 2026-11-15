@@ -1,0 +1,16 @@
+## 经网关 /clusters/m1：kubectl logs -f，6 秒
+16:23:58.146 testapp tick 0
+16:23:58.555 testapp tick 1
+16:23:59.556 testapp tick 2
+16:24:00.594 testapp tick 3
+16:24:01.556 testapp tick 4
+16:24:02.566 testapp tick 5
+16:24:03.552 testapp tick 6
+## 经网关 /clusters/hub：kubectl logs -f，6 秒
+16:24:06.834 testapp tick 0
+16:24:07.283 testapp tick 1
+16:24:08.281 testapp tick 2
+16:24:09.287 testapp tick 3
+16:24:10.282 testapp tick 4
+16:24:11.304 testapp tick 5
+16:24:12.306 testapp tick 6

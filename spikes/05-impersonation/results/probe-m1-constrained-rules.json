@@ -1,0 +1,88 @@
+{
+  "runtime": [
+    {
+      "case": "组不在清单里",
+      "class": "value-not-allowed:groups/matr:group:not-listed",
+      "code": 403,
+      "details": {
+        "name": "matr:group:not-listed",
+        "group": "authentication.k8s.io",
+        "kind": "groups"
+      },
+      "message": "groups.authentication.k8s.io \"matr:group:not-listed\" is forbidden: User \"system:serviceaccount:matr-system:matr-impersonator-console\" cannot impersonate:user-info resource \"groups\" in API group \"authentication.k8s.io\" at the cluster scope"
+    },
+    {
+      "case": "console 身份写 channel=mcp",
+      "class": "value-not-allowed:userextras/mcp",
+      "code": 403,
+      "details": {
+        "name": "mcp",
+        "group": "authentication.k8s.io",
+        "kind": "userextras"
+      },
+      "message": "userextras.authentication.k8s.io \"mcp\" is forbidden: User \"system:serviceaccount:matr-system:matr-impersonator-console\" cannot impersonate:user-info resource \"userextras/matrspace.com/channel\" in API group \"authentication.k8s.io\" at the cluster scope"
+    },
+    {
+      "case": "mcp 身份读 secrets（上限之外）",
+      "class": "legacy-impersonate-denied:/users",
+      "code": 403,
+      "details": {
+        "name": "matr:user:a",
+        "kind": "users"
+      },
+      "message": "users \"matr:user:a\" is forbidden: User \"system:serviceaccount:matr-system:matr-impersonator-mcp\" cannot impersonate resource \"users\" in API group \"\" at the cluster scope"
+    },
+    {
+      "case": "模拟 system:masters 组",
+      "class": "value-not-allowed:groups/system:masters",
+      "code": 403,
+      "details": {
+        "name": "system:masters",
+        "group": "authentication.k8s.io",
+        "kind": "groups"
+      },
+      "message": "groups.authentication.k8s.io \"system:masters\" is forbidden: User \"system:serviceaccount:matr-system:matr-impersonator-console\" cannot impersonate:user-info resource \"groups\" in API group \"authentication.k8s.io\" at the cluster scope: impersonating the system:masters group is not allowed"
+    },
+    {
+      "case": "合法请求（对照）",
+      "class": "forbidden-other",
+      "code": 403,
+      "details": {
+        "kind": "configmaps"
+      },
+      "message": "configmaps is forbidden: User \"matr:user:a\" cannot list resource \"configmaps\" in API group \"\" in the namespace \"default\""
+    }
+  ],
+  "step1": {
+    "allowed": true,
+    "impersonate-on:user-info:create selfsubjectreviews": true,
+    "impersonate:user-info users": true,
+    "legacy impersonate users": false
+  },
+  "step2": {
+    "class": "not-forbidden",
+    "code": 201,
+    "echoMatches": true,
+    "message": "",
+    "userInfo": {
+      "username": "matr:user:probe",
+      "uid": "probe-uid",
+      "groups": [
+        "matr:authenticated",
+        "system:authenticated"
+      ],
+      "extra": {
+        "matrspace.com/channel": [
+          "console"
+        ],
+        "matrspace.com/credential": [
+          "session"
+        ],
+        "matrspace.com/path": [
+          "member"
+        ]
+      }
+    }
+  },
+  "verdict": "受限 impersonation 可用，走主路径"
+}

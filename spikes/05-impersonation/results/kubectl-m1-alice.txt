@@ -1,0 +1,107 @@
+PASS 发现：api-versions
+    | admissionregistration.k8s.io/v1
+    | apiextensions.k8s.io/v1
+    | apiregistration.k8s.io/v1
+    | apps/v1
+    | authentication.k8s.io/v1
+    | authorization.k8s.io/v1
+    | autoscaling/v1
+    | autoscaling/v2
+PASS 发现：api-resources
+    | bindings
+    | configmaps
+    | endpoints
+    | events
+    | limitranges
+    | persistentvolumeclaims
+    | pods
+    | podtemplates
+PASS 发现：version
+    | {
+    |   "clientVersion": {
+    |     "major": "1",
+    |     "minor": "37",
+    |     "gitVersion": "v1.37.2",
+    |     "gitCommit": "c50e5395f1ae2d4a2c05f28fdcc38c0916cc1a32",
+    |     "gitTreeState": "clean",
+    |     "buildDate": "2026-10-27T12:04:48Z",
+PASS 发现：explain（OpenAPI v3）
+    | GROUP:      apps
+    | KIND:       Deployment
+    | VERSION:    v1
+    | 
+    | FIELD: replicas <integer>
+    | 
+    | 
+    | DESCRIPTION:
+PASS apply（客户端）
+    | deployment.apps/testapp unchanged
+    | service/testapp unchanged
+    | configmap/testapp-config unchanged
+PASS apply --server-side
+    | deployment.apps/testapp serverside-applied
+    | service/testapp serverside-applied
+    | configmap/testapp-config serverside-applied
+PASS diff（服务端 dry-run）
+    | 
+PASS rollout status（watch）
+    | deployment "testapp" successfully rolled out
+PASS get pods
+    | NAME                      READY   STATUS    RESTARTS   AGE   IP          NODE                   NOMINATED NODE   READINESS GATES
+    | testapp-d5874cbc5-8496f   1/1     Running   0          31s   10.51.0.7   v05-m1-control-plane   <none>           <none>
+PASS get -w（watch 5 秒）
+    | 
+PASS logs
+    | 
+PASS logs -f（流式 4 秒）
+    | testapp tick 34
+    | testapp tick 35
+    | testapp tick 36
+    | testapp tick 37
+    | testapp tick 38
+PASS exec
+    | 
+PASS exec -i（stdin）
+    | 
+PASS port-forward
+    | testapp ok
+PASS auth whoami
+    | ATTRIBUTE                         VALUE
+    | Username                          matr:user:alice
+    | UID                               uid-alice
+    | Groups                            [matr:authenticated matr:workspace:shop:member matr:project:shop:storefront:developer system:authenticated]
+    | Extra: matrspace.com/channel      [console]
+    | Extra: matrspace.com/credential   [session]
+    | Extra: matrspace.com/path         [member]
+PASS auth can-i
+    | 
+PASS auth can-i --list
+    | Resources                                       Non-Resource URLs   Resource Names   Verbs
+    | leases.coordination.k8s.io                      []                  []               [create delete deletecollection get list patch update watch]
+    | configmaps                                      []                  []               [create delete deletecollection patch update get list watch]
+    | events                                          []                  []               [create delete deletecollection patch update get list watch]
+    | persistentvolumeclaims                          []                  []               [create delete deletecollection patch update get list watch]
+    | pods                                            []                  []               [create delete deletecollection patch update get list watch]
+    | replicationcontrollers/scale                    []                  []               [create delete deletecollection patch update get list watch]
+    | replicationcontrollers                          []                  []               [create delete deletecollection patch update get list watch]
+PASS get events
+    | LAST SEEN   TYPE     REASON              OBJECT                         MESSAGE
+    | 45s         Normal   Scheduled           pod/testapp-d5874cbc5-8496f    Successfully assigned shop-storefront/testapp-d5874cbc5-8496f to v05-m1-control-plane
+    | 44s         Normal   Pulled              pod/testapp-d5874cbc5-8496f    Container image "v05-testapp:dev" already present on machine and can be accessed by the pod
+    | 43s         Normal   Created             pod/testapp-d5874cbc5-8496f    Container created
+    | 43s         Normal   Started             pod/testapp-d5874cbc5-8496f    Container started
+    | 34m         Normal   Killing             pod/testapp-d5874cbc5-lstfc    Stopping container testapp
+    | 45s         Normal   SuccessfulCreate    replicaset/testapp-d5874cbc5   Created pod: testapp-d5874cbc5-8496f
+    | 45s         Normal   ScalingReplicaSet   deployment/testapp             Scaled up replica set testapp-d5874cbc5 from 0 to 1
+PASS get secrets
+    | NAME         TYPE     DATA   AGE
+    | app-secret   Opaque   1      86m
+PASS scale（子资源）
+    | deployment.apps/testapp scaled
+PASS label / annotate（patch）
+    | configmap/testapp-config labeled
+PASS delete
+    | deployment.apps "testapp" deleted from shop-storefront namespace
+    | service "testapp" deleted from shop-storefront namespace
+    | configmap "testapp-config" deleted from shop-storefront namespace
+合计：23/23 通过（集群 m1，令牌 t-alice-console）

@@ -1,0 +1,90 @@
+PASS 发现：api-versions
+    | admissionregistration.k8s.io/v1
+    | apiextensions.k8s.io/v1
+    | apiregistration.k8s.io/v1
+    | apps/v1
+    | authentication.k8s.io/v1
+    | authorization.k8s.io/v1
+    | autoscaling/v1
+    | autoscaling/v2
+PASS 发现：api-resources
+    | bindings
+    | configmaps
+    | endpoints
+    | events
+    | limitranges
+    | persistentvolumeclaims
+    | pods
+    | podtemplates
+PASS 发现：version
+    | {
+    |   "clientVersion": {
+    |     "major": "1",
+    |     "minor": "37",
+    |     "gitVersion": "v1.37.2",
+    |     "gitCommit": "c50e5395f1ae2d4a2c05f28fdcc38c0916cc1a32",
+    |     "gitTreeState": "clean",
+    |     "buildDate": "2026-10-27T12:04:48Z",
+PASS 发现：explain（OpenAPI v3）
+    | GROUP:      apps
+    | KIND:       Deployment
+    | VERSION:    v1
+    | 
+    | FIELD: replicas <integer>
+    | 
+    | 
+    | DESCRIPTION:
+PASS apply（客户端）
+    | deployment.apps/testapp created
+    | service/testapp created
+    | configmap/testapp-config created
+PASS apply --server-side
+    | deployment.apps/testapp serverside-applied
+    | service/testapp serverside-applied
+    | configmap/testapp-config serverside-applied
+PASS diff（服务端 dry-run）
+    | 
+PASS rollout status（watch）
+    | deployment "testapp" successfully rolled out
+PASS get pods
+    | NAME                      READY   STATUS    RESTARTS   AGE   IP          NODE                    NOMINATED NODE   READINESS GATES
+    | testapp-d5874cbc5-sl2nq   1/1     Running   0          5s    10.50.0.5   v05-hub-control-plane   <none>           <none>
+PASS get -w（watch 5 秒）
+    | 
+PASS logs
+    | 
+FAIL logs -f（流式 4 秒）: testapp tick 8 failed to create fsnotify watcher: too many open files 
+    | testapp tick 8
+    | failed to create fsnotify watcher: too many open files
+PASS exec
+    | 
+PASS exec -i（stdin）
+    | 
+PASS port-forward
+    | testapp ok
+FAIL auth whoami: error: the selfsubjectreviews API is not enabled in the cluster or you do not have permission to call it 
+    | error: the selfsubjectreviews API is not enabled in the cluster or you do not have permission to call it
+FAIL auth can-i: Error from server (Forbidden): selfsubjectaccessreviews.authorization.k8s.io is forbidden: User "system:serviceaccount:matr-system:matr-impersonator-console" cannot impersonate-on:user-info:create resource "selfsubjectaccessreviews" in API group "authorization.k8s.io" at the cluster scope 
+    | Error from server (Forbidden): selfsubjectaccessreviews.authorization.k8s.io is forbidden: User "system:serviceaccount:matr-system:matr-impersonator-console" cannot impersonate-on:user-info:create resource "selfsubjectaccessreviews" in API group "authorization.k8s.io" at the cluster scope
+FAIL auth can-i --list: Error from server (Forbidden): selfsubjectrulesreviews.authorization.k8s.io is forbidden: User "system:serviceaccount:matr-system:matr-impersonator-console" cannot impersonate-on:user-info:create resource "selfsubjectrulesreviews" in API group "authorization.k8s.io" at the cluster scope 
+    | Error from server (Forbidden): selfsubjectrulesreviews.authorization.k8s.io is forbidden: User "system:serviceaccount:matr-system:matr-impersonator-console" cannot impersonate-on:user-info:create resource "selfsubjectrulesreviews" in API group "authorization.k8s.io" at the cluster scope
+PASS get events
+    | LAST SEEN   TYPE     REASON              OBJECT                         MESSAGE
+    | 18s         Normal   Scheduled           pod/testapp-d5874cbc5-sl2nq    Successfully assigned shop-storefront/testapp-d5874cbc5-sl2nq to v05-hub-control-plane
+    | 16s         Normal   Pulled              pod/testapp-d5874cbc5-sl2nq    Container image "v05-testapp:dev" already present on machine and can be accessed by the pod
+    | 16s         Normal   Created             pod/testapp-d5874cbc5-sl2nq    Container created
+    | 15s         Normal   Started             pod/testapp-d5874cbc5-sl2nq    Container started
+    | 18s         Normal   SuccessfulCreate    replicaset/testapp-d5874cbc5   Created pod: testapp-d5874cbc5-sl2nq
+    | 19s         Normal   ScalingReplicaSet   deployment/testapp             Scaled up replica set testapp-d5874cbc5 from 0 to 1
+PASS get secrets
+    | NAME         TYPE     DATA   AGE
+    | app-secret   Opaque   1      51m
+PASS scale（子资源）
+    | deployment.apps/testapp scaled
+PASS label / annotate（patch）
+    | configmap/testapp-config labeled
+PASS delete
+    | deployment.apps "testapp" deleted from shop-storefront namespace
+    | service "testapp" deleted from shop-storefront namespace
+    | configmap "testapp-config" deleted from shop-storefront namespace
+合计：19/23 通过（集群 hub，令牌 t-alice-console）

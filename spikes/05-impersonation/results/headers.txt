@@ -1,0 +1,11 @@
+== 1、2：经网关
+HTTP/2 200 
+audit-id: req-2E05CEA17D371C01CBB2.1
+审计里 auditID=forged-audit-id-0001 的事件数：0
+审计里 auditID=req-2E05CEA17D371C01CBB2.1 的事件：
+  req-2E05CEA17D371C01CBB2.1 /api/v1/namespaces/shop-storefront/configmaps/app-config impersonatedUser= matr:user:alice groups= ['matr:authenticated', 'matr:workspace:shop:member', 'matr:project:shop:storefront:developer', 'system:authenticated']
+== 3：直接访问 agent 的内层端点（扮演网关，持隧道客户端证书）
+case=mismatch-audit-id jti=req-0E36303321ADB2648567.1 status=400 audit-id-response="" body=agent: Audit-ID "forged-req-0E36303321ADB2648567.1" 不等于断言的 jti "req-0E36303321ADB2648567.1"
+case=missing-audit-id jti=req-DC323DEAD8B6E803A98A.1 status=400 audit-id-response="" body=agent: Audit-ID "" 不等于断言的 jti "req-DC323DEAD8B6E803A98A.1"
+case=impersonate-header jti=req-442F4DC492D55D5584F8.1 status=400 audit-id-response="" body=agent: 入站请求带 Impersonate-* 头
+case=ok jti=req-291A75C6B93F4672C6C0.1 status=200 audit-id-response="req-291A75C6B93F4672C6C0.1" body={"kind":"ConfigMap","apiVersion":"v1","metadata":{"name":"app-config","namespace":"shop-storefront","uid":"24e7e7bd-2db6-4649-99f5-3d5467c5be03","resourceVersio

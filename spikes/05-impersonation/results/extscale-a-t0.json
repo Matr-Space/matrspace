@@ -1,0 +1,10 @@
+{
+  "goroutines": 10,
+  "heapInuseMiB": 3.84375,
+  "identityCount": 42,
+  "latency": {},
+  "rssMiB": 29.23828125,
+  "sampledAtUnixMs": 1794758232307,
+  "sysMiB": 18.37329864501953,
+  "tokenRequests": 42
+}

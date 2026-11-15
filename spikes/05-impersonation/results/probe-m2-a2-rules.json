@@ -1,0 +1,67 @@
+{
+  "runtime": [
+    {
+      "case": "组不在清单里",
+      "class": "legacy-impersonate-denied:/users",
+      "code": 403,
+      "details": {
+        "name": "matr:user:a",
+        "kind": "users"
+      },
+      "message": "users \"matr:user:a\" is forbidden: User \"system:serviceaccount:matr-system:matr-impersonator-console\" cannot impersonate resource \"users\" in API group \"\" at the cluster scope"
+    },
+    {
+      "case": "console 身份写 channel=mcp",
+      "class": "legacy-impersonate-denied:/users",
+      "code": 403,
+      "details": {
+        "name": "matr:user:a",
+        "kind": "users"
+      },
+      "message": "users \"matr:user:a\" is forbidden: User \"system:serviceaccount:matr-system:matr-impersonator-console\" cannot impersonate resource \"users\" in API group \"\" at the cluster scope"
+    },
+    {
+      "case": "mcp 身份读 secrets（上限之外）",
+      "class": "legacy-impersonate-denied:/users",
+      "code": 403,
+      "details": {
+        "name": "matr:user:a",
+        "kind": "users"
+      },
+      "message": "users \"matr:user:a\" is forbidden: User \"system:serviceaccount:matr-system:matr-impersonator-mcp\" cannot impersonate resource \"users\" in API group \"\" at the cluster scope"
+    },
+    {
+      "case": "模拟 system:masters 组",
+      "class": "legacy-impersonate-denied:/users",
+      "code": 403,
+      "details": {
+        "name": "matr:user:a",
+        "kind": "users"
+      },
+      "message": "users \"matr:user:a\" is forbidden: User \"system:serviceaccount:matr-system:matr-impersonator-console\" cannot impersonate resource \"users\" in API group \"\" at the cluster scope"
+    },
+    {
+      "case": "合法请求（对照）",
+      "class": "legacy-impersonate-denied:/users",
+      "code": 403,
+      "details": {
+        "name": "matr:user:a",
+        "kind": "users"
+      },
+      "message": "users \"matr:user:a\" is forbidden: User \"system:serviceaccount:matr-system:matr-impersonator-console\" cannot impersonate resource \"users\" in API group \"\" at the cluster scope"
+    }
+  ],
+  "step1": {
+    "allowed": false,
+    "impersonate-on:user-info:create selfsubjectreviews": false,
+    "impersonate:user-info users": false,
+    "legacy impersonate users": false
+  },
+  "step2": {
+    "class": "legacy-impersonate-denied:/users",
+    "code": 403,
+    "echoMatches": false,
+    "message": "users \"matr:user:probe\" is forbidden: User \"system:serviceaccount:matr-system:matr-impersonator-console\" cannot impersonate resource \"users\" in API group \"\" at the cluster scope"
+  },
+  "verdict": "规则没有下发或被改动：报配置错误，不作为进入回退档的依据"
+}

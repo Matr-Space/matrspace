@@ -1,0 +1,5 @@
+/* 宿主样式入口：Tailwind v4 全量（含 preflight）加设计系统的主题。插件不引用这个文件。 */
+@import 'tailwindcss';
+@import '@matrspace/ui/theme.css';
+
+@source './';

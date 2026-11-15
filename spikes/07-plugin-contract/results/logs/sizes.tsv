@@ -1,0 +1,16 @@
+name	variant	css_files	css_bytes	css_gzip_bytes
+p1-list	default	2	2396	1118
+p1-form	default	1	552	342
+p1-cards	default	2	1062	639
+p2-a	tw-4.3.5	1	7737	1775
+p2-b	tw-4.3.5	1	4706	1291
+p2-a	tw-4.3.4	1	7737	1775
+p2-b	tw-4.3.4	1	4706	1291
+p2-a	tw-4.3.0	1	7748	1772
+p2-b	tw-4.3.0	1	4727	1285
+p2-a	tw-4.2.4	1	7748	1772
+p1-list	fallback	3	188653	28169
+p1-list	noshared	3	188653	28169
+p1-list	getpublicpath	2	2396	1118
+p1-list	defaultcss	2	2252	1096
+p1-form	defaultcss	1	516	332

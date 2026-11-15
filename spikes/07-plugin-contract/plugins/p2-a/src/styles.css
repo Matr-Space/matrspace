@@ -1,0 +1,8 @@
+/*
+ * 第二条样式路：插件自带 Tailwind v4 产物，不含全局重置（不导入 preflight）。
+ * layer 顺序与宿主相同；主题只把设计令牌映射成 Tailwind 的变量（@matrspace/ui/tailwind-preset.css）。
+ */
+@layer theme, base, components, utilities;
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities);
+@import '@matrspace/ui/tailwind-preset.css';

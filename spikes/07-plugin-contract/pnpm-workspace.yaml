@@ -1,0 +1,48 @@
+# 验证 7 的原型 workspace。与 console/ 分开：不改脚手架，sdk 与 ui 从脚手架复制后在这里扩充。
+#
+# - packages/*：sdk、ui（复制自 console/packages，按验证需要补了组件与路由原语）、plugin-build（插件构建预设）、
+#   perses-embed（宿主内部依赖：把 Perses 看板组件封装成一个内部包，自带 Perses 要求的 react-query v4 与 MUI）。
+# - host：宿主（Module Federation 宿主 + TanStack Router + 运行时插件加载器 + CSP 实验页）。
+# - plugins/*：参照插件。p1-* 走第一条样式路（宿主组件 + CSS Modules），p2-* 走第二条（插件自带 Tailwind 产物）。
+# - toolchains/*：第二条路用的 Tailwind 工具链，每个目录钉一个版本，供插件按版本构建。
+
+packages:
+  - packages/*
+  - host
+  - plugins/*
+  - toolchains/*
+
+catalog:
+  # 与 console/pnpm-workspace.yaml 相同
+  react: 19.3.1
+  react-dom: 19.3.1
+  '@tanstack/react-router': 1.170.46
+  '@tanstack/react-query': 5.107.1
+  radix-ui: 1.8.1
+  '@rsbuild/core': 2.3.2
+  '@rsbuild/plugin-react': 2.1.1
+  '@module-federation/rsbuild-plugin': 2.9.3
+  tailwindcss: 4.3.5
+  '@tailwindcss/postcss': 4.3.5
+  typescript: 6.0.3
+  '@types/react': 19.3.0
+  '@types/react-dom': 19.3.0
+  '@types/node': 24.19.2
+  '@playwright/test': 1.65.1
+  # 本项新增
+  '@module-federation/enhanced': 2.9.3
+  '@rjsf/core': 6.11.1
+  '@rjsf/utils': 6.11.1
+  '@rjsf/validator-ajv8': 6.11.1
+  '@cfworker/json-schema': 4.1.6
+  monaco-editor: 0.57.0
+  monaco-yaml: 5.5.1
+  '@xterm/xterm': 6.0.0
+  '@tanstack/react-table': 9.3.1
+  '@fontsource/inter': 5.3.0
+  pixelmatch: 8.0.0
+  pngjs: 7.0.0
+
+allowBuilds: {}
+
+minimumReleaseAge: 1440

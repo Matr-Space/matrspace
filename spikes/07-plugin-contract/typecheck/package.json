@@ -1,0 +1,21 @@
+{
+  "name": "spike-07-typecheck",
+  "version": "0.0.0",
+  "private": true,
+  "description": "类型分发的验证（RFC 0003 §9.3、§17 验证 7 第 1 点）：参照插件只依赖 npm 包（tarball）自带的 .d.ts 做类型检查",
+  "type": "module",
+  "packageManager": "pnpm@11.17.0",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.strict-lib.json"
+  },
+  "devDependencies": {
+    "@matrspace/plugin-build": "file:./tarballs/matrspace-plugin-build-0.0.0.tgz",
+    "@matrspace/sdk": "file:./tarballs/matrspace-sdk-0.0.0.tgz",
+    "@matrspace/ui": "file:./tarballs/matrspace-ui-0.0.0.tgz",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "6.0.3"
+  }
+}

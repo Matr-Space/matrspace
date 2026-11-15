@@ -1,0 +1,10 @@
+node_modules/
+dist/
+out/
+.rsbuild/
+test-results/
+playwright-report/
+*.tsbuildinfo
+@mf-types/
+plugins/*/src/generated/
+.matr-build.json

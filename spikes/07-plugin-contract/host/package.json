@@ -1,0 +1,38 @@
+{
+  "name": "spike-host",
+  "version": "0.0.0",
+  "private": true,
+  "description": "验证 7 的宿主：Module Federation 2.x 宿主、TanStack Router、运行时插件加载器、CSP 实验页",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json && rsbuild build",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@cfworker/json-schema": "catalog:",
+    "@matrspace/sdk": "workspace:*",
+    "@matrspace/ui": "workspace:*",
+    "@module-federation/enhanced": "catalog:",
+    "@rjsf/core": "catalog:",
+    "@rjsf/utils": "catalog:",
+    "@rjsf/validator-ajv8": "catalog:",
+    "@tanstack/react-query": "catalog:",
+    "@tanstack/react-router": "catalog:",
+    "@xterm/xterm": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "spike-perses-embed": "workspace:*"
+  },
+  "devDependencies": {
+    "@matrspace/plugin-build": "workspace:*",
+    "@module-federation/rsbuild-plugin": "catalog:",
+    "@rsbuild/core": "catalog:",
+    "@rsbuild/plugin-react": "catalog:",
+    "@tailwindcss/postcss": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "tailwindcss": "catalog:",
+    "typescript": "catalog:"
+  }
+}

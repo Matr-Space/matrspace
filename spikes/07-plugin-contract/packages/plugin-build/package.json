@@ -1,0 +1,25 @@
+{
+  "name": "@matrspace/plugin-build",
+  "version": "0.0.0",
+  "private": true,
+  "description": "验证 7 原型的插件构建预设（RFC 0003 §9.3 的 @matrspace/plugin-build）：Rsbuild + Module Federation 2.x、共享清单、plugin.json 生成、产物核对",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./client": "./src/client.d.ts"
+  },
+  "bin": {
+    "matr-plugin-postbuild": "./src/postbuild.mjs",
+    "matr-plugin-check": "./src/check.mjs"
+  },
+  "dependencies": {
+    "@module-federation/rsbuild-plugin": "catalog:",
+    "@rsbuild/core": "catalog:",
+    "@rsbuild/plugin-react": "catalog:",
+    "postcss": "8.5.33"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
+}

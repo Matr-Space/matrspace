@@ -1,0 +1,26 @@
+{
+  "name": "spike-07-plugin-contract",
+  "version": "0.0.0",
+  "private": true,
+  "description": "总体设计 11.1 第 7 项（前端插件契约）的原型：独立的 pnpm workspace，不并入 console/",
+  "license": "Apache-2.0",
+  "type": "module",
+  "packageManager": "pnpm@11.17.0",
+  "engines": {
+    "node": ">=24.14.0"
+  },
+  "scripts": {
+    "build": "bash scripts/build-all.sh",
+    "typecheck:dist": "bash scripts/typecheck-dist.sh all",
+    "gateway": "node gateway/server.mjs",
+    "e2e": "playwright test -c e2e/playwright.config.ts",
+    "results": "bash scripts/collect-results.sh"
+  },
+  "devDependencies": {
+    "@playwright/test": "catalog:",
+    "@types/node": "catalog:",
+    "pixelmatch": "catalog:",
+    "pngjs": "catalog:",
+    "typescript": "catalog:"
+  }
+}

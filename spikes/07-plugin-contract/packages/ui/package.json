@@ -1,0 +1,60 @@
+{
+  "name": "@matrspace/ui",
+  "version": "0.0.0",
+  "private": true,
+  "description": "验证 7 原型用的设计系统：复制自 console/packages/ui，补了布局原语、表格、页签、表单控件、SchemaForm（RJSF）与 YamlEditor（Monaco）",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": [
+    "**/*.css"
+  ],
+  "exports": {
+    ".": "./src/index.ts",
+    "./tokens.css": "./src/styles/tokens.css",
+    "./theme.css": "./src/styles/theme.css",
+    "./package.json": "./package.json",
+    "./tailwind-preset.css": "./src/styles/tailwind-preset.css"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./tokens.css": "./src/styles/tokens.css",
+      "./theme.css": "./src/styles/theme.css",
+      "./package.json": "./package.json",
+      "./tailwind-preset.css": "./src/styles/tailwind-preset.css"
+    }
+  },
+  "files": [
+    "dist",
+    "src/styles"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "radix-ui": "catalog:",
+    "@rjsf/core": "catalog:",
+    "@rjsf/utils": "catalog:",
+    "@cfworker/json-schema": "catalog:",
+    "@tanstack/react-table": "catalog:",
+    "monaco-editor": "catalog:",
+    "monaco-yaml": "catalog:"
+  },
+  "peerDependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "tailwindcss": "catalog:",
+    "typescript": "catalog:"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "p1-form",
+  "pluginAPI": ">=0.0.0 <0.1.0",
+  "contributions": [
+    { "type": "nav", "id": "p1-form.nav", "scope": "platform", "title": "p1-form.nav.title", "path": "/widget-wizard", "order": 310 },
+    { "type": "route", "id": "p1-form.route", "scope": "platform", "path": "/widget-wizard/*", "component": "./WizardPage" }
+  ],
+  "messages": {
+    "zh-CN": { "p1-form.nav.title": "创建部件" },
+    "en": { "p1-form.nav.title": "New widget" }
+  }
+}

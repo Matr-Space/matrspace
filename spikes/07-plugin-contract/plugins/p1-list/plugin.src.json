@@ -1,0 +1,13 @@
+{
+  "name": "p1-list",
+  "pluginAPI": ">=0.0.0 <0.1.0",
+  "contributions": [
+    { "type": "nav", "id": "p1-list.nav", "scope": "platform", "title": "p1-list.nav.title", "path": "/widgets", "order": 300 },
+    { "type": "route", "id": "p1-list.route", "scope": "platform", "path": "/widgets/*", "component": "./WidgetsPage" },
+    { "type": "resourceTab", "id": "p1-list.tab", "target": { "group": "demo.example.io", "kind": "Gadget" }, "title": "p1-list.tab.title", "component": "./GadgetTab" }
+  ],
+  "messages": {
+    "zh-CN": { "p1-list.nav.title": "部件", "p1-list.tab.title": "部件关联" },
+    "en": { "p1-list.nav.title": "Widgets", "p1-list.tab.title": "Widgets" }
+  }
+}

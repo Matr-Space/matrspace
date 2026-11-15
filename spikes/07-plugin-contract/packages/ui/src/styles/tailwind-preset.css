@@ -1,0 +1,35 @@
+/*
+ * 第二条样式路（RFC 0003 §9.7）给插件用的 Tailwind 预设：只把设计令牌映射成 Tailwind 的主题变量。
+ * 与 theme.css 的区别：不带 @source（插件不扫描 ui 的源码）、不带 base 层（不含任何全局样式）、
+ * 不导入 tokens.css（令牌由宿主定义，插件只引用变量）。
+ */
+
+@theme inline {
+  --font-sans: var(--matr-font-sans);
+  --font-mono: var(--matr-font-mono);
+
+  --color-bg: var(--matr-color-bg);
+  --color-surface: var(--matr-color-surface);
+  --color-fg: var(--matr-color-fg);
+  --color-fg-muted: var(--matr-color-fg-muted);
+  --color-border: var(--matr-color-border);
+  --color-primary: var(--matr-color-primary);
+  --color-primary-hover: var(--matr-color-primary-hover);
+  --color-primary-fg: var(--matr-color-primary-fg);
+  --color-danger: var(--matr-color-danger);
+  --color-danger-fg: var(--matr-color-danger-fg);
+  --color-success: var(--matr-color-success);
+  --color-warning: var(--matr-color-warning);
+  --color-focus-ring: var(--matr-color-focus-ring);
+
+  --radius-sm: var(--matr-radius-sm);
+  --radius-md: var(--matr-radius-md);
+  --radius-lg: var(--matr-radius-lg);
+
+  --text-sm: var(--matr-font-size-sm);
+  --text-md: var(--matr-font-size-md);
+  --text-lg: var(--matr-font-size-lg);
+  --text-xl: var(--matr-font-size-xl);
+
+  --shadow-sm: var(--matr-shadow-sm);
+}

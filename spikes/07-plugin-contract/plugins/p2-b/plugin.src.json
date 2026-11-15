@@ -1,0 +1,9 @@
+{
+  "name": "p2-b",
+  "pluginAPI": ">=0.0.0 <0.1.0",
+  "contributions": [
+    { "type": "nav", "id": "p2-b.nav", "scope": "platform", "title": "p2-b.nav.title", "path": "/p2b", "order": 410 },
+    { "type": "route", "id": "p2-b.route", "scope": "platform", "path": "/p2b/*", "component": "./Page" }
+  ],
+  "messages": { "zh-CN": { "p2-b.nav.title": "插件 B（Tailwind）" }, "en": { "p2-b.nav.title": "Plugin B (Tailwind)" } }
+}

@@ -1,0 +1,10 @@
+{
+  "name": "spike-tw-4.3.0",
+  "version": "0.0.0",
+  "private": true,
+  "description": "第二条样式路用的 Tailwind 工具链，钉在 4.3.0",
+  "dependencies": {
+    "tailwindcss": "4.3.0",
+    "@tailwindcss/postcss": "4.3.0"
+  }
+}

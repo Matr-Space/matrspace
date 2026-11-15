@@ -1,0 +1,4 @@
+# 独立于原型 workspace：只装 tarball 与公共源上的包，不引用 workspace 里的源码。
+packages: []
+allowBuilds: {}
+minimumReleaseAge: 1440

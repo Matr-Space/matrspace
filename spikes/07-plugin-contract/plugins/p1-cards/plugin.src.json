@@ -1,0 +1,13 @@
+{
+  "name": "p1-cards",
+  "pluginAPI": ">=0.0.0 <0.1.0",
+  "contributions": [
+    { "type": "nav", "id": "p1-cards.nav", "scope": "platform", "title": "p1-cards.nav.title", "path": "/fleet", "order": 320 },
+    { "type": "route", "id": "p1-cards.route", "scope": "platform", "path": "/fleet/*", "component": "./FleetPage" },
+    { "type": "overviewCard", "id": "p1-cards.health", "scope": "platform", "size": "medium", "component": "./HealthCard" }
+  ],
+  "messages": {
+    "zh-CN": { "p1-cards.nav.title": "机群" },
+    "en": { "p1-cards.nav.title": "Fleet" }
+  }
+}

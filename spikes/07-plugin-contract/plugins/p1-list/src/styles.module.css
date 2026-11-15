@@ -1,0 +1,61 @@
+/*
+ * 第一条样式路：CSS Modules 写局部样式，只引用设计令牌（--matr-*），不写全局选择器。
+ * 文件名与类名（styles.module.css 里的 .card）在三个参照插件里故意相同，用来核对类名不撞。
+ */
+
+@font-face {
+  font-family: 'p1-list-inter';
+  src: url('../node_modules/@fontsource/inter/files/inter-latin-600-normal.woff2') format('woff2');
+  font-weight: 600;
+  font-display: block;
+}
+
+.card {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: var(--matr-space-3);
+}
+
+.metric {
+  display: flex;
+  flex-direction: column;
+  gap: var(--matr-space-1);
+  padding: var(--matr-space-3) var(--matr-space-4);
+  border: 1px solid var(--matr-color-border);
+  border-radius: var(--matr-radius-md);
+  background: var(--matr-color-surface);
+}
+
+.metricValue {
+  font-family: 'p1-list-inter', var(--matr-font-sans);
+  font-weight: 600;
+  font-size: var(--matr-font-size-xl);
+  color: var(--matr-color-fg);
+}
+
+.dot {
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-right: var(--matr-space-2);
+  border-radius: 9999px;
+  background: var(--matr-color-fg-muted);
+}
+
+.dot[data-status='Ready'] {
+  background: var(--matr-color-success);
+}
+
+.dot[data-status='Progressing'] {
+  background: var(--matr-color-warning);
+}
+
+.dot[data-status='Failed'] {
+  background: var(--matr-color-danger);
+}
+
+.image {
+  font-family: var(--matr-font-mono);
+  font-size: var(--matr-font-size-sm);
+  color: var(--matr-color-fg-muted);
+}

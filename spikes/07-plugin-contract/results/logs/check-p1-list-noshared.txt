@@ -1,0 +1,7 @@
+PASS  api       pluginAPI >=0.0.0 <0.1.0 vs host 0.0.0
+PASS  exposes   2 exposed
+PASS  files     23 files ok
+PASS  shared    declared without copy: -
+FAIL  signature react in static/js/async/lib-react.400061f9f4.js; react/jsx-runtime in static/js/async/lib-react.400061f9f4.js; @matrspace/ui in static/js/async/__federation_expose_WidgetsPage.4ee83d89bd.js
+PASS  tailwind  plugin ships no Tailwind output
+REJECT

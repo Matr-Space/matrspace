@@ -1,0 +1,22 @@
+{
+  "name": "spike-plugin-p2-a",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json && rsbuild build && matr-plugin-postbuild",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@fontsource/inter": "catalog:",
+    "@matrspace/plugin-build": "workspace:*",
+    "@matrspace/sdk": "workspace:*",
+    "@matrspace/ui": "workspace:*",
+    "@rsbuild/core": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "typescript": "catalog:"
+  }
+}

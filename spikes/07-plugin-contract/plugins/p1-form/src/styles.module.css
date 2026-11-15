@@ -1,0 +1,28 @@
+/* 第一条样式路：与 p1-list 同名的文件与同名的类（.card），核对 CSS Modules 的类名不撞。只引用设计令牌。 */
+.card {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: var(--matr-space-6);
+}
+
+@media (max-width: 767px) {
+  .card {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.aside {
+  padding: var(--matr-space-4);
+  border-left: 3px solid var(--matr-color-primary);
+  background: var(--matr-color-bg);
+  border-radius: var(--matr-radius-sm);
+  color: var(--matr-color-fg-muted);
+  font-size: var(--matr-font-size-sm);
+}
+
+.summary {
+  font-family: var(--matr-font-mono);
+  font-size: var(--matr-font-size-sm);
+  white-space: pre-wrap;
+  margin: 0;
+}

@@ -1,0 +1,32 @@
+/* 第一条样式路：同名文件、同名类（.card）。概览卡片网格。 */
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--matr-space-2);
+}
+
+.meter {
+  height: 0.5rem;
+  border-radius: 9999px;
+  background: var(--matr-color-border);
+  overflow: hidden;
+}
+
+.meterFill {
+  height: 100%;
+  background: var(--matr-color-success);
+}
+
+.meterFill[data-level='warn'] {
+  background: var(--matr-color-warning);
+}
+
+.meterFill[data-level='bad'] {
+  background: var(--matr-color-danger);
+}
+
+.big {
+  font-size: var(--matr-font-size-xl);
+  font-weight: 600;
+  color: var(--matr-color-fg);
+}

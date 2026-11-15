@@ -26,7 +26,9 @@ root="$(cd "${here}/../.." && pwd)"
 export GOPROXY="${GOPROXY:-https://goproxy.cn,direct}" GOPRIVATE=matrspace.com GONOSUMDB=matrspace.com \
   GONOPROXY=matrspace.com GOFLAGS=-mod=mod GOWORK=off
 tmp="$(mktemp -d)"
-trap 'rm -rf "${tmp}"' EXIT
+# 在根 module 里运行 go list -m all 会往根 go.sum 补 /go.mod 的校验和；脚手架的文件不改，结束时还原。
+cp "${root}/go.mod" "${root}/go.sum" "${tmp}/"
+trap 'cp "${tmp}/go.mod" "${tmp}/go.sum" "${root}/"; rm -rf "${tmp}"' EXIT
 
 up="$(cd "${here}" && go list -m -f '{{.Dir}}' github.com/containers/kubernetes-mcp-server)"
 

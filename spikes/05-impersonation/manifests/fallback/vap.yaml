@@ -1,0 +1,25 @@
+# 回退档的第二层（RFC 0001 §9.4）：按通道拒绝 mcp 写。第一层是 agent 代理对 mcp 只放行读动词与清单内资源。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: v05-fallback-mcp-deny-write}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["*"]
+        apiVersions: ["*"]
+        resources: ["*/*"]
+        operations: ["CREATE", "UPDATE", "DELETE", "CONNECT"]
+  validations:
+    - expression: >-
+        !has(request.userInfo.extra) ||
+        !('matrspace.com/channel' in request.userInfo.extra) ||
+        !('mcp' in request.userInfo.extra['matrspace.com/channel'])
+      message: "v05: 回退档不提供 mcp 写"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: v05-fallback-mcp-deny-write}
+spec:
+  policyName: v05-fallback-mcp-deny-write
+  validationActions: [Deny]

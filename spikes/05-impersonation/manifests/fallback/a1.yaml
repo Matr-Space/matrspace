@@ -1,0 +1,63 @@
+# 回退档 (a1)（RFC 0001 §9.4）：与 (a2) 相同，只是 users 不写 resourceNames（可模拟任意用户名），
+# 不用占位名、不带 matrspace.com/user。用 kubectl replace 覆盖 a2.yaml 里的同名 ClusterRole。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: "matr:impersonator:console:legacy"}
+rules:
+  - apiGroups: [""]
+    resources: ["users"]
+    verbs: ["impersonate"]
+  - apiGroups: [""]
+    resources: ["groups"]
+    verbs: ["impersonate"]
+    resourceNames: ["matr:authenticated", "matr:platform:admin", "matr:workspace:shop:member", "matr:project:shop:storefront:developer"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["uids"]
+    verbs: ["impersonate"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/channel"]
+    verbs: ["impersonate"]
+    resourceNames: ["console"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/credential"]
+    verbs: ["impersonate"]
+    resourceNames: ["session", "oidc", "pat", "serviceaccount"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/scope"]
+    verbs: ["impersonate"]
+    resourceNames: ["read", "write", "admin"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/path"]
+    verbs: ["impersonate"]
+    resourceNames: ["member"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: "matr:impersonator:mcp:legacy"}
+rules:
+  - apiGroups: [""]
+    resources: ["users"]
+    verbs: ["impersonate"]
+  - apiGroups: [""]
+    resources: ["groups"]
+    verbs: ["impersonate"]
+    resourceNames: ["matr:authenticated", "matr:platform:admin", "matr:workspace:shop:member", "matr:project:shop:storefront:developer"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["uids", "userextras/matrspace.com/mcp-client", "userextras/matrspace.com/mcp-tool"]
+    verbs: ["impersonate"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/channel"]
+    verbs: ["impersonate"]
+    resourceNames: ["mcp"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/credential"]
+    verbs: ["impersonate"]
+    resourceNames: ["oidc", "serviceaccount", "delegated"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/scope"]
+    verbs: ["impersonate"]
+    resourceNames: ["read", "write"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/path"]
+    verbs: ["impersonate"]
+    resourceNames: ["member"]

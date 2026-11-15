@@ -1,0 +1,92 @@
+# 主路径的“模拟时可做什么”（RFC 0001 §9.2）：动词逐个列出为 impersonate-on:user-info:<动词>，不写通配。
+# 发现类的非资源请求（/api、/apis、/openapi、/version）另用 nonResourceURLs 授予 impersonate-on:user-info:get。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: "matr:impersonator:console:ceiling"}
+rules:
+  - apiGroups: ["*"]
+    resources: ["*"]
+    verbs:
+      - "impersonate-on:user-info:get"
+      - "impersonate-on:user-info:list"
+      - "impersonate-on:user-info:watch"
+      - "impersonate-on:user-info:create"
+      - "impersonate-on:user-info:update"
+      - "impersonate-on:user-info:patch"
+      - "impersonate-on:user-info:delete"
+      - "impersonate-on:user-info:deletecollection"
+  - nonResourceURLs: ["/api", "/api/*", "/apis", "/apis/*", "/openapi", "/openapi/*", "/version", "/version/"]
+    verbs: ["impersonate-on:user-info:get"]
+---
+# mcp 的读允许清单（MCPAccessPolicy 内核默认策略的子集，§12.1）：没有 secrets、exec、attach、portforward、serviceaccounts/token。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: "matr:impersonator:mcp:ceiling"}
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "pods/log", "services", "configmaps", "events", "namespaces", "nodes", "persistentvolumeclaims"]
+    verbs: ["impersonate-on:user-info:get", "impersonate-on:user-info:list", "impersonate-on:user-info:watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets", "statefulsets", "daemonsets"]
+    verbs: ["impersonate-on:user-info:get", "impersonate-on:user-info:list", "impersonate-on:user-info:watch"]
+  - nonResourceURLs: ["/api", "/api/*", "/apis", "/apis/*", "/openapi", "/openapi/*", "/version", "/version/"]
+    verbs: ["impersonate-on:user-info:get"]
+---
+# 本集群打开了 mcp 写（spec.write.enabled），写清单只有 configmaps（用于按客户端收窄的准入用例）。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: "matr:impersonator:mcp:ceiling-write"}
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["impersonate-on:user-info:create", "impersonate-on:user-info:update", "impersonate-on:user-info:patch", "impersonate-on:user-info:delete"]
+---
+# 扩展 demo 申明的成员集群回调范围（RFC 0003 §8.7 的写法示例）；mcp 一个与 mcp 读清单取交集，只剩读。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: "matr:impersonator:ext:demo:console:ceiling"}
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "pods/log", "events"]
+    verbs: ["impersonate-on:user-info:get", "impersonate-on:user-info:list", "impersonate-on:user-info:watch"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["impersonate-on:user-info:get", "impersonate-on:user-info:list", "impersonate-on:user-info:watch", "impersonate-on:user-info:create", "impersonate-on:user-info:update", "impersonate-on:user-info:patch", "impersonate-on:user-info:delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: "matr:impersonator:ext:demo:mcp:ceiling"}
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "pods/log", "events", "configmaps"]
+    verbs: ["impersonate-on:user-info:get", "impersonate-on:user-info:list", "impersonate-on:user-info:watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: "matr:impersonator:console:ceiling"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "matr:impersonator:console:ceiling"}
+subjects: [{kind: ServiceAccount, name: matr-impersonator-console, namespace: matr-system}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: "matr:impersonator:mcp:ceiling"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "matr:impersonator:mcp:ceiling"}
+subjects: [{kind: ServiceAccount, name: matr-impersonator-mcp, namespace: matr-system}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: "matr:impersonator:mcp:ceiling-write"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "matr:impersonator:mcp:ceiling-write"}
+subjects: [{kind: ServiceAccount, name: matr-impersonator-mcp, namespace: matr-system}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: "matr:impersonator:ext:demo:console:ceiling"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "matr:impersonator:ext:demo:console:ceiling"}
+subjects: [{kind: ServiceAccount, name: matr-impersonator-ext-demo-console, namespace: matr-system}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: "matr:impersonator:ext:demo:mcp:ceiling"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "matr:impersonator:ext:demo:mcp:ceiling"}
+subjects: [{kind: ServiceAccount, name: matr-impersonator-ext-demo-mcp, namespace: matr-system}]

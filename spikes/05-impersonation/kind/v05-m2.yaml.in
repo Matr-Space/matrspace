@@ -1,0 +1,44 @@
+# 验证 5 的 kind 集群 v05-m2。由 scripts/up.sh 把 @V05_DIR@ 换成服务器上的工作目录后创建。
+# 节点镜像取 kind v0.33.0 自带的 Kubernetes v1.37.0（按 digest 钉住）。
+# 审计：Metadata 级，写到宿主机 @V05_DIR@/audit/v05-m2/audit.log。
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+networking:
+  podSubnet: 10.52.0.0/16
+  serviceSubnet: 10.152.0.0/16
+nodes:
+  - role: control-plane
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    extraMounts:
+      - hostPath: @V05_DIR@/src/kind
+        containerPath: /etc/kubernetes/v05
+        readOnly: true
+      - hostPath: @V05_DIR@/audit/v05-m2
+        containerPath: /var/log/kubernetes/audit
+    kubeadmConfigPatches:
+      - |
+        apiVersion: kubeadm.k8s.io/v1beta4
+        kind: ClusterConfiguration
+        apiServer:
+          extraArgs:
+            - name: audit-log-path
+              value: /var/log/kubernetes/audit/audit.log
+            - name: audit-policy-file
+              value: /etc/kubernetes/v05/audit-policy.yaml
+            - name: audit-log-maxsize
+              value: "2000"
+            - name: audit-log-maxbackup
+              value: "3"
+            - name: feature-gates
+              value: ConstrainedImpersonation=false
+          extraVolumes:
+            - name: v05
+              hostPath: /etc/kubernetes/v05
+              mountPath: /etc/kubernetes/v05
+              readOnly: true
+              pathType: Directory
+            - name: v05-audit
+              hostPath: /var/log/kubernetes/audit
+              mountPath: /var/log/kubernetes/audit
+              readOnly: false
+              pathType: DirectoryOrCreate

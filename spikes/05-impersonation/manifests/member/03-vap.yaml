@@ -1,0 +1,58 @@
+# 成员集群的准入策略：用来确认附加信息能到达准入（request.userInfo.extra）。
+# 1. 只读范围拒写（RFC 0001 §6.3、§12.2）：scope=read 的写请求拒绝。
+# 2. 按客户端收窄（§12.1）：mcp 通道、客户端在名单里的写请求拒绝。名单原型里直接写在 CEL 里，正式实现走参数对象。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: v05-scope-read-deny-write}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["*"]
+        apiVersions: ["*"]
+        resources: ["*"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+  validations:
+    - expression: >-
+        !has(request.userInfo.extra) ||
+        !('matrspace.com/scope' in request.userInfo.extra) ||
+        !('read' in request.userInfo.extra['matrspace.com/scope'])
+      message: "v05: matrspace.com/scope=read 的凭据不能写"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: v05-scope-read-deny-write}
+spec:
+  policyName: v05-scope-read-deny-write
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: v05-mcp-client-deny-write}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["*"]
+        apiVersions: ["*"]
+        resources: ["*"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+  matchConditions:
+    - name: mcp-channel
+      expression: >-
+        has(request.userInfo.extra) && 'matrspace.com/channel' in request.userInfo.extra &&
+        'mcp' in request.userInfo.extra['matrspace.com/channel']
+  validations:
+    - expression: >-
+        !('matrspace.com/mcp-client' in request.userInfo.extra) ||
+        !request.userInfo.extra['matrspace.com/mcp-client'].exists(c, c in ['client-blocked'])
+      messageExpression: >-
+        'v05: mcp 客户端 ' + request.userInfo.extra['matrspace.com/mcp-client'][0] + ' 在本集群不得写（工具 ' +
+        ('matrspace.com/mcp-tool' in request.userInfo.extra ? request.userInfo.extra['matrspace.com/mcp-tool'][0] : '-') + '）'
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: v05-mcp-client-deny-write}
+spec:
+  policyName: v05-mcp-client-deny-write
+  validationActions: [Deny]

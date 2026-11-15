@@ -1,0 +1,83 @@
+# hub 落在回退档时的 (h1)（RFC 0001 §9.4）：与 (a2) 同形。hub 侧两个 impersonator 用旧 impersonate；
+# groups 限名为 hub 上编译出的平台组；users 只列占位名 matr:proxy，真实用户进附加信息 matrspace.com/user
+# （取值不能按值限定）；通道、path、reauth 等照样按值限定。旧 impersonation 没有“模拟时可做什么”，
+# 所以 mcp 对 hub 只读要靠别处：原型由网关拒绝 mcp 的写（-hub-mode a2 时）+ 准入策略（h1-vap.yaml）。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: "matr:hub-impersonator:console:legacy"}
+rules:
+  - apiGroups: [""]
+    resources: ["users"]
+    verbs: ["impersonate"]
+    resourceNames: ["matr:proxy"]
+  - apiGroups: [""]
+    resources: ["groups"]
+    verbs: ["impersonate"]
+    resourceNames: ["matr:authenticated", "matr:platform:admin", "matr:workspace:shop:member", "matr:project:shop:storefront:developer"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["uids", "userextras/matrspace.com/user", "userextras/matrspace.com/approval"]
+    verbs: ["impersonate"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/channel"]
+    verbs: ["impersonate"]
+    resourceNames: ["console"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/credential"]
+    verbs: ["impersonate"]
+    resourceNames: ["session", "oidc", "pat", "serviceaccount"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/scope"]
+    verbs: ["impersonate"]
+    resourceNames: ["read", "write", "admin"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/path"]
+    verbs: ["impersonate"]
+    resourceNames: ["hub"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/reauth"]
+    verbs: ["impersonate"]
+    resourceNames: ["true"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: "matr:hub-impersonator:mcp:legacy"}
+rules:
+  - apiGroups: [""]
+    resources: ["users"]
+    verbs: ["impersonate"]
+    resourceNames: ["matr:proxy"]
+  - apiGroups: [""]
+    resources: ["groups"]
+    verbs: ["impersonate"]
+    resourceNames: ["matr:authenticated", "matr:platform:admin", "matr:workspace:shop:member", "matr:project:shop:storefront:developer"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["uids", "userextras/matrspace.com/user", "userextras/matrspace.com/mcp-client", "userextras/matrspace.com/mcp-tool"]
+    verbs: ["impersonate"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/channel"]
+    verbs: ["impersonate"]
+    resourceNames: ["mcp"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/credential"]
+    verbs: ["impersonate"]
+    resourceNames: ["oidc", "serviceaccount", "delegated"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/scope"]
+    verbs: ["impersonate"]
+    resourceNames: ["read", "write"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/path"]
+    verbs: ["impersonate"]
+    resourceNames: ["hub"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: "matr:hub-impersonator:console:legacy"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "matr:hub-impersonator:console:legacy"}
+subjects: [{kind: ServiceAccount, name: matr-hub-impersonator-console, namespace: matr-platform}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: "matr:hub-impersonator:mcp:legacy"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "matr:hub-impersonator:mcp:legacy"}
+subjects: [{kind: ServiceAccount, name: matr-hub-impersonator-mcp, namespace: matr-platform}]

@@ -1,0 +1,71 @@
+# hub 注册为 Hub 类型的 Cluster 之后，hub 的 matr-system 里成员角色那一对 impersonator 的“模拟时可做什么”
+# （RFC 0001 §9.2 表后、§9.5；RFC 0002 §13.3 候选一）：写只经 RoleBinding 授予在环境命名空间里；
+# 集群级只授予非敏感资源的读；从不授予在 kube-*、matr-* 里。
+# “可模拟谁”沿用 member/01-identity.yaml（path 只能取 member）。
+#
+# 为了看清 §9.5 的三层，环境命名空间里的规则故意写成 apiGroups/resources 通配（用户本人 RBAC 是上限）：
+# 平台对象若落在环境命名空间里，RBAC 挡不住，写由准入策略挡，读只能由 agent 挡。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: "matr:impersonator:hubtype:console:env"}
+rules:
+  - apiGroups: ["*"]
+    resources: ["*"]
+    verbs:
+      - "impersonate-on:user-info:get"
+      - "impersonate-on:user-info:list"
+      - "impersonate-on:user-info:watch"
+      - "impersonate-on:user-info:create"
+      - "impersonate-on:user-info:update"
+      - "impersonate-on:user-info:patch"
+      - "impersonate-on:user-info:delete"
+      - "impersonate-on:user-info:deletecollection"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: "matr:impersonator:hubtype:read"}
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces", "nodes"]
+    verbs: ["impersonate-on:user-info:get", "impersonate-on:user-info:list", "impersonate-on:user-info:watch"]
+  - nonResourceURLs: ["/api", "/api/*", "/apis", "/apis/*", "/openapi", "/openapi/*", "/version", "/version/"]
+    verbs: ["impersonate-on:user-info:get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: "matr:impersonator:hubtype:mcp:env"}
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "pods/log", "services", "configmaps", "events"]
+    verbs: ["impersonate-on:user-info:get", "impersonate-on:user-info:list", "impersonate-on:user-info:watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: "matr:impersonator:hubtype:console:env", namespace: shop-storefront}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "matr:impersonator:hubtype:console:env"}
+subjects: [{kind: ServiceAccount, name: matr-impersonator-console, namespace: matr-system}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: "matr:impersonator:hubtype:mcp:env", namespace: shop-storefront}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "matr:impersonator:hubtype:mcp:env"}
+subjects: [{kind: ServiceAccount, name: matr-impersonator-mcp, namespace: matr-system}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: "matr:impersonator:hubtype:read"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "matr:impersonator:hubtype:read"}
+subjects:
+  - {kind: ServiceAccount, name: matr-impersonator-console, namespace: matr-system}
+  - {kind: ServiceAccount, name: matr-impersonator-mcp, namespace: matr-system}
+---
+# 落在环境命名空间里的一个平台对象（只为测试 §9.5 的三层）。
+apiVersion: tenant.matrspace.com/v1alpha1
+kind: Widget
+metadata: {name: w-in-env, namespace: shop-storefront}
+spec: {size: 1, owner: "matr:user:alice"}
+---
+apiVersion: v1
+kind: Secret
+metadata: {name: hub-sensitive, namespace: kube-system}
+stringData: {k: not-a-real-secret}

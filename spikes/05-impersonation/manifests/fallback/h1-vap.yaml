@@ -1,0 +1,79 @@
+# (h1) 下比较用户身份的准入策略改读附加信息里的真实用户（RFC 0001 §9.4 (h1) 的第三项代价）：
+# 1. 批准人不得是申请人：比较 matrspace.com/user，而不是被模拟的用户名（那里是占位名）；
+# 2. 删除高危对象要求 reauth=true（与主路径相同）；
+# 3. mcp 通道对 hub 只读（旧 impersonation 没有“模拟时可做什么”，改由准入按通道拒写；读方向没有 apiserver 强制的上限）。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: v05-h1-distinct-approver}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["iam.matrspace.com"]
+        apiVersions: ["*"]
+        resources: ["approvalrequests/status"]
+        operations: ["UPDATE"]
+  validations:
+    - expression: >-
+        !has(object.status) || !has(object.status.phase) || object.status.phase != 'Approved' ||
+        (has(request.userInfo.extra) && 'matrspace.com/user' in request.userInfo.extra &&
+         size(request.userInfo.extra['matrspace.com/user']) == 1 &&
+         object.spec.requester != request.userInfo.extra['matrspace.com/user'][0])
+      messageExpression: "'v05(h1): 申请人 ' + object.spec.requester + ' 不能批准自己的审批对象（或缺真实用户）'"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: v05-h1-distinct-approver}
+spec:
+  policyName: v05-h1-distinct-approver
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: v05-h1-reauth-high-risk-delete}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["tenant.matrspace.com"]
+        apiVersions: ["*"]
+        resources: ["widgets"]
+        operations: ["DELETE"]
+  validations:
+    - expression: >-
+        !(has(oldObject.metadata.labels) && 'risk' in oldObject.metadata.labels && oldObject.metadata.labels['risk'] == 'high') ||
+        (has(request.userInfo.extra) && 'matrspace.com/reauth' in request.userInfo.extra &&
+         'true' in request.userInfo.extra['matrspace.com/reauth'])
+      message: "v05(h1): 删除高危对象要求本次操作的重新认证（reauth=true）"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: v05-h1-reauth-high-risk-delete}
+spec:
+  policyName: v05-h1-reauth-high-risk-delete
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: v05-h1-mcp-readonly}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["tenant.matrspace.com", "iam.matrspace.com"]
+        apiVersions: ["*"]
+        resources: ["*/*"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+  validations:
+    - expression: >-
+        !has(request.userInfo.extra) ||
+        !('matrspace.com/channel' in request.userInfo.extra) ||
+        !('mcp' in request.userInfo.extra['matrspace.com/channel'])
+      message: "v05(h1): hub 在回退档时 mcp 对 hub 只读，审批对象也不能经 mcp 创建"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: v05-h1-mcp-readonly}
+spec:
+  policyName: v05-h1-mcp-readonly
+  validationActions: [Deny]

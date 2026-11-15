@@ -1,0 +1,77 @@
+# hub 的准入策略，用附加信息判定：
+# 1. RFC 0001 §9.5：对白名单内的平台 API 组，path=member 的写请求一律拒绝；
+# 2. §6.10：删除带 risk=high 标签的 widget，要求附加信息 reauth=true；
+# 3. §13：批准人不得是申请人（主路径下比较被模拟的用户名）。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: v05-hub-member-path-deny-platform-write}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["tenant.matrspace.com", "iam.matrspace.com"]
+        apiVersions: ["*"]
+        resources: ["*/*"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+  validations:
+    - expression: >-
+        !has(request.userInfo.extra) ||
+        !('matrspace.com/path' in request.userInfo.extra) ||
+        !('member' in request.userInfo.extra['matrspace.com/path'])
+      message: "v05: 成员路径（path=member）不得写平台 API 组，改用 /apis"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: v05-hub-member-path-deny-platform-write}
+spec:
+  policyName: v05-hub-member-path-deny-platform-write
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: v05-hub-reauth-high-risk-delete}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["tenant.matrspace.com"]
+        apiVersions: ["*"]
+        resources: ["widgets"]
+        operations: ["DELETE"]
+  validations:
+    - expression: >-
+        !(has(oldObject.metadata.labels) && 'risk' in oldObject.metadata.labels && oldObject.metadata.labels['risk'] == 'high') ||
+        (has(request.userInfo.extra) && 'matrspace.com/reauth' in request.userInfo.extra &&
+         'true' in request.userInfo.extra['matrspace.com/reauth'])
+      message: "v05: 删除高危对象要求本次操作的重新认证（reauth=true）"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: v05-hub-reauth-high-risk-delete}
+spec:
+  policyName: v05-hub-reauth-high-risk-delete
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: v05-hub-distinct-approver}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["iam.matrspace.com"]
+        apiVersions: ["*"]
+        resources: ["approvalrequests/status"]
+        operations: ["UPDATE"]
+  validations:
+    - expression: >-
+        !has(object.status) || !has(object.status.phase) || object.status.phase != 'Approved' ||
+        object.spec.requester != request.userInfo.username
+      messageExpression: "'v05: 申请人 ' + object.spec.requester + ' 不能批准自己的审批对象'"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: v05-hub-distinct-approver}
+spec:
+  policyName: v05-hub-distinct-approver
+  validationActions: [Deny]

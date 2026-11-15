@@ -1,0 +1,37 @@
+# kubectl 工作流用例的目标：由测试用户经网关 apply（不是管理员预先建好）。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: testapp
+  namespace: shop-storefront
+  labels: {app: testapp}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: testapp}
+  template:
+    metadata:
+      labels: {app: testapp}
+    spec:
+      containers:
+        - name: testapp
+          image: v05-testapp:dev
+          imagePullPolicy: Never
+          args: ["testapp", "serve"]
+          ports: [{containerPort: 8080}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: testapp
+  namespace: shop-storefront
+spec:
+  selector: {app: testapp}
+  ports: [{port: 80, targetPort: 8080}]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: testapp-config
+  namespace: shop-storefront
+data: {mode: demo}

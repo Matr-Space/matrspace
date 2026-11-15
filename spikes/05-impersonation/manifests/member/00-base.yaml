@@ -1,0 +1,86 @@
+# 成员集群的公共部分（v05-m1、v05-m2，以及 hub 上成员角色的那一组）：
+# matr-system 里的 agent 与各 impersonator 身份（RFC 0001 §9.1、RFC 0002 §7.1），
+# 以及代表“编译出的租户 RBAC”的测试绑定（只绑定到组，不绑定到用户，总体设计 4.3）。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: matr-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: matr-agent, namespace: matr-system}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: matr-impersonator-console, namespace: matr-system}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: matr-impersonator-mcp, namespace: matr-system}
+---
+# RFC 0003 §8.7 候选 A：扩展 demo 的一对回调身份。
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: matr-impersonator-ext-demo-console, namespace: matr-system}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: matr-impersonator-ext-demo-mcp, namespace: matr-system}
+---
+# agent 只能为这些身份取令牌（resourceNames 逐个列出）。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: matr-agent-token, namespace: matr-system}
+rules:
+  - apiGroups: [""]
+    resources: ["serviceaccounts/token"]
+    verbs: ["create"]
+    resourceNames:
+      - matr-impersonator-console
+      - matr-impersonator-mcp
+      - matr-impersonator-ext-demo-console
+      - matr-impersonator-ext-demo-mcp
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: matr-agent-token, namespace: matr-system}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: matr-agent-token}
+subjects:
+  - {kind: ServiceAccount, name: matr-agent, namespace: matr-system}
+---
+# 租户：项目 shop/storefront 的环境命名空间。开发者组得到内置的 edit（含 Secret、exec、端口转发、日志）。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: shop-storefront
+  labels: {matrspace.com/managed: "true"}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: shop-other
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: "matr:project:shop:storefront:developer", namespace: shop-storefront}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: edit}
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "matr:project:shop:storefront:developer"}
+---
+# 平台管理员组在成员集群上编译成 cluster-admin（hub 类型的集群不这样编译，见 hub/04）。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: "matr:platform:admin"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cluster-admin}
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "matr:platform:admin"}
+---
+apiVersion: v1
+kind: Secret
+metadata: {name: app-secret, namespace: shop-storefront}
+stringData: {password: not-a-real-secret}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: app-config, namespace: shop-storefront}
+data: {greeting: hello}

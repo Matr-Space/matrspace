@@ -1,0 +1,25 @@
+# v05-scale 的结构化授权配置：Node、RBAC 之后接差分测试的按选择器授权 webhook。
+# webhook 只匹配差分测试建的主体（matchConditions），其余请求不经过它；webhook 不可用时不表态（NoOpinion）。
+apiVersion: apiserver.config.k8s.io/v1
+kind: AuthorizationConfiguration
+authorizers:
+  - type: Node
+    name: node
+  - type: RBAC
+    name: rbac
+  - type: Webhook
+    name: v05-selector
+    webhook:
+      timeout: 3s
+      subjectAccessReviewVersion: v1
+      matchConditionSubjectAccessReviewVersion: v1
+      failurePolicy: NoOpinion
+      authorizedTTL: 1s
+      unauthorizedTTL: 1s
+      cacheAuthorizedRequests: false
+      cacheUnauthorizedRequests: false
+      connectionInfo:
+        type: KubeConfigFile
+        kubeConfigFile: /etc/kubernetes/v05/authz-webhook.kubeconfig
+      matchConditions:
+        - expression: "request.user.startsWith('matr:user:diff-') || request.user.startsWith('system:serviceaccount:matr-diff:')"

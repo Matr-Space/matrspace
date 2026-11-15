@@ -1,0 +1,15 @@
+# 验证 5 的审计策略：全部请求记 Metadata 级（含 user、impersonatedUser、auditID、注解），
+# 不记请求体与响应体；不记 RequestReceived 阶段，减少体积。
+apiVersion: audit.k8s.io/v1
+kind: Policy
+omitStages:
+  - RequestReceived
+rules:
+  # 节点与控制面组件的高频读不记，日志里只剩验证关心的请求。
+  - level: None
+    users: ["system:kube-proxy", "system:kube-scheduler", "system:kube-controller-manager", "system:apiserver"]
+  - level: None
+    userGroups: ["system:nodes"]
+  - level: None
+    nonResourceURLs: ["/healthz*", "/livez*", "/readyz*", "/metrics"]
+  - level: Metadata

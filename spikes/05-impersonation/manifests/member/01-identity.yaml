@@ -1,0 +1,174 @@
+# 主路径（受限 impersonation）的“可模拟谁”（RFC 0001 §9.2 表、附录 B.2）。只用 impersonate:user-info，
+# 不出现旧的 impersonate。附加信息键带域名前缀，写成 userextras/<键>，resourceNames 是允许的值。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: "matr:impersonator:console:identity"}
+rules:
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["users", "uids"]          # (u1) 用户名不限名
+    verbs: ["impersonate:user-info"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/channel"]
+    verbs: ["impersonate:user-info"]
+    resourceNames: ["console"]            # 通道钉死
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/credential"]
+    verbs: ["impersonate:user-info"]
+    resourceNames: ["session", "oidc", "pat", "serviceaccount"]   # 候选 A：共用身份不含 extension
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/scope"]
+    verbs: ["impersonate:user-info"]
+    resourceNames: ["read", "write", "admin"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/path"]
+    verbs: ["impersonate:user-info"]
+    resourceNames: ["member"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/approval"]
+    verbs: ["impersonate:user-info"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: "matr:impersonator:mcp:identity"}
+rules:
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["users", "uids"]
+    verbs: ["impersonate:user-info"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/channel"]
+    verbs: ["impersonate:user-info"]
+    resourceNames: ["mcp"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/credential"]
+    verbs: ["impersonate:user-info"]
+    resourceNames: ["oidc", "serviceaccount", "delegated"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/scope"]
+    verbs: ["impersonate:user-info"]
+    resourceNames: ["read", "write"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/path"]
+    verbs: ["impersonate:user-info"]
+    resourceNames: ["member"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/mcp-client", "userextras/matrspace.com/mcp-tool"]
+    verbs: ["impersonate:user-info"]       # 不限值
+---
+# RFC 0003 §8.7 候选 A：扩展 demo 的回调身份。credential 只能是 extension，extension 钉成单一值 demo。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: "matr:impersonator:ext:demo:console:identity"}
+rules:
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["users", "uids"]
+    verbs: ["impersonate:user-info"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/channel"]
+    verbs: ["impersonate:user-info"]
+    resourceNames: ["console"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/credential"]
+    verbs: ["impersonate:user-info"]
+    resourceNames: ["extension"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/extension"]
+    verbs: ["impersonate:user-info"]
+    resourceNames: ["demo"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/path"]
+    verbs: ["impersonate:user-info"]
+    resourceNames: ["member"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: "matr:impersonator:ext:demo:mcp:identity"}
+rules:
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["users", "uids"]
+    verbs: ["impersonate:user-info"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/channel"]
+    verbs: ["impersonate:user-info"]
+    resourceNames: ["mcp"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/credential"]
+    verbs: ["impersonate:user-info"]
+    resourceNames: ["extension"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/extension"]
+    verbs: ["impersonate:user-info"]
+    resourceNames: ["demo"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/scope"]
+    verbs: ["impersonate:user-info"]
+    resourceNames: ["read", "write"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/path"]
+    verbs: ["impersonate:user-info"]
+    resourceNames: ["member"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/mcp-client", "userextras/matrspace.com/mcp-tool"]
+    verbs: ["impersonate:user-info"]
+---
+# 组清单（按企业空间分片；随角色与项目变，不随用户变）。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: "matr:impersonator:groups:platform"}
+rules:
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["groups"]
+    verbs: ["impersonate:user-info"]
+    resourceNames: ["matr:authenticated", "matr:platform:admin"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: "matr:impersonator:groups:shop"}
+rules:
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["groups"]
+    verbs: ["impersonate:user-info"]
+    resourceNames: ["matr:workspace:shop:member", "matr:project:shop:storefront:developer"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: "matr:impersonator:console:identity"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "matr:impersonator:console:identity"}
+subjects: [{kind: ServiceAccount, name: matr-impersonator-console, namespace: matr-system}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: "matr:impersonator:mcp:identity"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "matr:impersonator:mcp:identity"}
+subjects: [{kind: ServiceAccount, name: matr-impersonator-mcp, namespace: matr-system}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: "matr:impersonator:ext:demo:console:identity"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "matr:impersonator:ext:demo:console:identity"}
+subjects: [{kind: ServiceAccount, name: matr-impersonator-ext-demo-console, namespace: matr-system}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: "matr:impersonator:ext:demo:mcp:identity"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "matr:impersonator:ext:demo:mcp:identity"}
+subjects: [{kind: ServiceAccount, name: matr-impersonator-ext-demo-mcp, namespace: matr-system}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: "matr:impersonator:groups:platform"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "matr:impersonator:groups:platform"}
+subjects:
+  - {kind: ServiceAccount, name: matr-impersonator-console, namespace: matr-system}
+  - {kind: ServiceAccount, name: matr-impersonator-mcp, namespace: matr-system}
+  - {kind: ServiceAccount, name: matr-impersonator-ext-demo-console, namespace: matr-system}
+  - {kind: ServiceAccount, name: matr-impersonator-ext-demo-mcp, namespace: matr-system}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: "matr:impersonator:groups:shop"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "matr:impersonator:groups:shop"}
+subjects:
+  - {kind: ServiceAccount, name: matr-impersonator-console, namespace: matr-system}
+  - {kind: ServiceAccount, name: matr-impersonator-mcp, namespace: matr-system}
+  - {kind: ServiceAccount, name: matr-impersonator-ext-demo-console, namespace: matr-system}
+  - {kind: ServiceAccount, name: matr-impersonator-ext-demo-mcp, namespace: matr-system}

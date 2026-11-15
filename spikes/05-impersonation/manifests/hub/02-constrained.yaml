@@ -1,0 +1,132 @@
+# hub 侧两个 impersonator 的主路径规则（RFC 0001 §9.2：hub 侧 path 只能取 hub；console 可带 reauth=true）。
+# “模拟时可做什么”只在 /apis 白名单内的平台 API 组上（§4.1），另加发现类非资源请求。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: "matr:hub-impersonator:console:identity"}
+rules:
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["users", "uids"]
+    verbs: ["impersonate:user-info"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/channel"]
+    verbs: ["impersonate:user-info"]
+    resourceNames: ["console"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/credential"]
+    verbs: ["impersonate:user-info"]
+    resourceNames: ["session", "oidc", "pat", "serviceaccount"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/scope"]
+    verbs: ["impersonate:user-info"]
+    resourceNames: ["read", "write", "admin"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/path"]
+    verbs: ["impersonate:user-info"]
+    resourceNames: ["hub"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/reauth"]
+    verbs: ["impersonate:user-info"]
+    resourceNames: ["true"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/approval"]
+    verbs: ["impersonate:user-info"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: "matr:hub-impersonator:mcp:identity"}
+rules:
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["users", "uids"]
+    verbs: ["impersonate:user-info"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/channel"]
+    verbs: ["impersonate:user-info"]
+    resourceNames: ["mcp"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/credential"]
+    verbs: ["impersonate:user-info"]
+    resourceNames: ["oidc", "serviceaccount", "delegated"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/scope"]
+    verbs: ["impersonate:user-info"]
+    resourceNames: ["read", "write"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/path"]
+    verbs: ["impersonate:user-info"]
+    resourceNames: ["hub"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/mcp-client", "userextras/matrspace.com/mcp-tool"]
+    verbs: ["impersonate:user-info"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: "matr:hub-impersonator:groups"}
+rules:
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["groups"]
+    verbs: ["impersonate:user-info"]
+    resourceNames: ["matr:authenticated", "matr:platform:admin", "matr:workspace:shop:member", "matr:project:shop:storefront:developer"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: "matr:hub-impersonator:console:ceiling"}
+rules:
+  - apiGroups: ["tenant.matrspace.com", "iam.matrspace.com"]
+    resources: ["*"]
+    verbs:
+      - "impersonate-on:user-info:get"
+      - "impersonate-on:user-info:list"
+      - "impersonate-on:user-info:watch"
+      - "impersonate-on:user-info:create"
+      - "impersonate-on:user-info:update"
+      - "impersonate-on:user-info:patch"
+      - "impersonate-on:user-info:delete"
+      - "impersonate-on:user-info:deletecollection"
+  - nonResourceURLs: ["/api", "/api/*", "/apis", "/apis/*", "/openapi", "/openapi/*", "/version", "/version/"]
+    verbs: ["impersonate-on:user-info:get"]
+---
+# hub 上 mcp：平台资源只读，审批对象只可创建（§12.3）。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: "matr:hub-impersonator:mcp:ceiling"}
+rules:
+  - apiGroups: ["tenant.matrspace.com"]
+    resources: ["widgets"]
+    verbs: ["impersonate-on:user-info:get", "impersonate-on:user-info:list", "impersonate-on:user-info:watch"]
+  - apiGroups: ["iam.matrspace.com"]
+    resources: ["approvalrequests"]
+    verbs: ["impersonate-on:user-info:get", "impersonate-on:user-info:list", "impersonate-on:user-info:watch", "impersonate-on:user-info:create"]
+  - nonResourceURLs: ["/api", "/api/*", "/apis", "/apis/*", "/openapi", "/openapi/*", "/version", "/version/"]
+    verbs: ["impersonate-on:user-info:get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: "matr:hub-impersonator:console"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "matr:hub-impersonator:console:identity"}
+subjects: [{kind: ServiceAccount, name: matr-hub-impersonator-console, namespace: matr-platform}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: "matr:hub-impersonator:mcp"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "matr:hub-impersonator:mcp:identity"}
+subjects: [{kind: ServiceAccount, name: matr-hub-impersonator-mcp, namespace: matr-platform}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: "matr:hub-impersonator:groups"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "matr:hub-impersonator:groups"}
+subjects:
+  - {kind: ServiceAccount, name: matr-hub-impersonator-console, namespace: matr-platform}
+  - {kind: ServiceAccount, name: matr-hub-impersonator-mcp, namespace: matr-platform}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: "matr:hub-impersonator:console:ceiling"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "matr:hub-impersonator:console:ceiling"}
+subjects: [{kind: ServiceAccount, name: matr-hub-impersonator-console, namespace: matr-platform}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: "matr:hub-impersonator:mcp:ceiling"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "matr:hub-impersonator:mcp:ceiling"}
+subjects: [{kind: ServiceAccount, name: matr-hub-impersonator-mcp, namespace: matr-platform}]

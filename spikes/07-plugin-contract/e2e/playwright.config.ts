@@ -13,7 +13,8 @@ export default defineConfig({
   reporter: [['list'], ['json', { outputFile: '../out/logs/e2e-results.json' }]],
   use: {
     baseURL: `http://127.0.0.1:${port}`,
-    channel: process.env.SPIKE_BROWSER_CHANNEL ?? 'chrome',
+    // 默认用本机的 Google Chrome；SPIKE_BROWSER_CHANNEL 设为空串时用 Playwright 自带的 Chromium（须先自行安装）。
+    channel: process.env.SPIKE_BROWSER_CHANNEL === undefined ? 'chrome' : process.env.SPIKE_BROWSER_CHANNEL || undefined,
     headless: true,
     trace: 'off',
   },

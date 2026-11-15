@@ -1,0 +1,13 @@
+### --network v10-offline
+wget: bad address 'tuf-repo-cdn.sigstore.dev'
+egress-dns rc=1
+wget: can't connect to remote host (223.5.5.5): Network unreachable
+egress-ip rc=1
+routes:
+172.20.0.0/16 dev eth0 scope link  src 172.20.0.7 
+### --network none
+wget: bad address 'tuf-repo-cdn.sigstore.dev'
+egress-dns rc=1
+wget: can't connect to remote host (223.5.5.5): Network unreachable
+egress-ip rc=1
+routes:

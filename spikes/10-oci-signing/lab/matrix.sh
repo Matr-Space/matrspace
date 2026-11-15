@@ -332,6 +332,8 @@ zottrust() {
 }
 
 # ⑥ 续：公钥上传之后再推送的签名怎样判定；重启 zot 之后旧签名是否重新判定（zottrust 之后跑）
+# 注意：“before restart”一行取决于 zottrust 之后 zot 有没有重启过（重启时 zot 会全量重判）。
+# 要按时间观察旧签名何时重新判定，用 followup.sh zotreval。
 zottrust2() {
   log "zot trust (after upload)"
   local reg=${REG[zot]} f="$OUT/zottrust2.txt" q

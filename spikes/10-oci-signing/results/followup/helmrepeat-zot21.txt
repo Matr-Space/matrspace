@@ -1,0 +1,100 @@
+# zot21 127.0.0.1:21001 index=sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e hub-chart=sha256:99415a9ec8669dfb50756a4623a8f28b71165f3a18ac03cde7d419c19153bb17 agent-chart=sha256:f37cf0083f3c4ce100ba44a148c5e71221bf82da5725f1df307667cb33b2d2f3 helm=v4.3
+pull-tag 1 rc=0 name=widgets
+pull-tag 2 rc=0 name=widgets
+pull-tag 3 rc=0 name=widgets
+pull-tag 4 rc=0 name=widgets
+pull-tag 5 rc=0 name=widgets
+pull-tag 6 rc=0 name=widgets-agent
+pull-tag 7 rc=0 name=widgets-agent
+pull-tag 8 rc=0 name=widgets
+pull-tag 9 rc=0 name=widgets
+pull-tag 10 rc=0 name=widgets
+pull-tag 11 rc=0 name=widgets
+pull-tag 12 rc=0 name=widgets
+pull-tag 13 rc=0 name=widgets
+pull-tag 14 rc=0 name=widgets
+pull-tag 15 rc=0 name=widgets
+pull-tag 16 rc=0 name=widgets
+pull-tag 17 rc=0 name=widgets
+pull-tag 18 rc=0 name=widgets
+pull-tag 19 rc=0 name=widgets
+pull-tag 20 rc=0 name=widgets
+pull-hub 1 rc=0 name=widgets
+pull-hub 2 rc=0 name=widgets
+pull-hub 3 rc=0 name=widgets
+pull-hub 4 rc=0 name=widgets
+pull-hub 5 rc=0 name=widgets
+pull-agent 1 rc=0 name=widgets-agent
+pull-agent 2 rc=0 name=widgets-agent
+pull-agent 3 rc=0 name=widgets-agent
+pull-agent 4 rc=0 name=widgets-agent
+pull-agent 5 rc=0 name=widgets-agent
+Pulled: 127.0.0.1:21001/ext/widgets:0.6.0
+Digest: sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e
+show-fresh 1 name=widgets
+Pulled: 127.0.0.1:21001/ext/widgets:0.6.0
+Digest: sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e
+show-fresh 2 name=widgets-agent
+Pulled: 127.0.0.1:21001/ext/widgets:0.6.0
+Digest: sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e
+show-fresh 3 name=widgets
+Pulled: 127.0.0.1:21001/ext/widgets:0.6.0
+Digest: sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e
+show-fresh 4 name=widgets
+Pulled: 127.0.0.1:21001/ext/widgets:0.6.0
+Digest: sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e
+show-fresh 5 name=widgets
+Pulled: 127.0.0.1:21001/ext/widgets:0.6.0
+Digest: sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e
+show-fresh 6 name=widgets
+Pulled: 127.0.0.1:21001/ext/widgets:0.6.0
+Digest: sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e
+show-fresh 7 name=widgets
+Pulled: 127.0.0.1:21001/ext/widgets:0.6.0
+Digest: sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e
+show-fresh 8 name=widgets
+Pulled: 127.0.0.1:21001/ext/widgets:0.6.0
+Digest: sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e
+show-fresh 9 name=widgets
+Pulled: 127.0.0.1:21001/ext/widgets:0.6.0
+Digest: sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e
+show-fresh 10 name=widgets
+Pulled: 127.0.0.1:21001/ext/widgets:0.6.0
+Digest: sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e
+show-shared 1 name=widgets
+Pulled: 127.0.0.1:21001/ext/widgets:0.6.0
+Digest: sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e
+show-shared 2 name=widgets
+Pulled: 127.0.0.1:21001/ext/widgets:0.6.0
+Digest: sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e
+show-shared 3 name=widgets-agent
+Pulled: 127.0.0.1:21001/ext/widgets:0.6.0
+Digest: sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e
+show-shared 4 name=widgets
+Pulled: 127.0.0.1:21001/ext/widgets:0.6.0
+Digest: sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e
+show-shared 5 name=widgets
+Pulled: 127.0.0.1:21001/ext/widgets:0.6.0
+Digest: sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e
+show-shared 6 name=widgets
+Pulled: 127.0.0.1:21001/ext/widgets:0.6.0
+Digest: sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e
+show-shared 7 name=widgets
+Pulled: 127.0.0.1:21001/ext/widgets:0.6.0
+Digest: sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e
+show-shared 8 name=widgets-agent
+Pulled: 127.0.0.1:21001/ext/widgets:0.6.0
+Digest: sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e
+show-shared 9 name=widgets
+Pulled: 127.0.0.1:21001/ext/widgets:0.6.0
+Digest: sha256:dd09de52aca474e66f3bbe067da1bd65cb1c25eb2575627ac0680f82bb08942e
+show-shared 10 name=widgets
+$WORK/out/followup/helmrepeat/zot21/shared/content:
+2b
+e6
+
+$WORK/out/followup/helmrepeat/zot21/shared/content/2b:
+2b713130f0bc71f66a7fed857989aacde478de3cd00145a2545c9187b755253b.chart
+
+$WORK/out/followup/helmrepeat/zot21/shared/content/e6:
+e6a00abb74e65c7d36e4752dba9c74759c868a8eb2d4d83b920f9d278f72e606.chart

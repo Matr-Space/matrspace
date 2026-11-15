@@ -1,0 +1,28 @@
+# zot21 (ghcr.io/project-zot/zot-linux-amd64:v2.1.21); 每行：距上传 pub1 的秒数、事件、各镜像上签名的可信串（T 可信，F 不可信）
+t=0s all-signed-with-pub1,before-upload ext/widgets:0.6.0=F ext/widgets:0.6.1=F ext/catalog:index=F ext/catalog:revocations=F
+t=0s upload pub1: 200
+t=30s after-upload ext/widgets:0.6.0=F ext/widgets:0.6.1=F ext/catalog:index=F ext/catalog:revocations=F
+t=62s pushed a new pub2 signature (pub2 not uploaded) for ext/widgets:0.6.0
+t=72s after-new-signature ext/widgets:0.6.0=TF ext/widgets:0.6.1=F ext/catalog:index=F ext/catalog:revocations=F
+t=132s poll ext/widgets:0.6.0=TF ext/widgets:0.6.1=F ext/catalog:index=F ext/catalog:revocations=F
+t=192s poll ext/widgets:0.6.0=TF ext/widgets:0.6.1=F ext/catalog:index=F ext/catalog:revocations=F
+t=253s poll ext/widgets:0.6.0=TF ext/widgets:0.6.1=F ext/catalog:index=F ext/catalog:revocations=F
+t=313s poll ext/widgets:0.6.0=TF ext/widgets:0.6.1=F ext/catalog:index=F ext/catalog:revocations=F
+t=373s poll ext/widgets:0.6.0=TF ext/widgets:0.6.1=F ext/catalog:index=F ext/catalog:revocations=F
+t=434s poll ext/widgets:0.6.0=TF ext/widgets:0.6.1=F ext/catalog:index=F ext/catalog:revocations=F
+t=494s poll ext/widgets:0.6.0=TF ext/widgets:0.6.1=F ext/catalog:index=F ext/catalog:revocations=F
+t=555s poll ext/widgets:0.6.0=TF ext/widgets:0.6.1=F ext/catalog:index=F ext/catalog:revocations=F
+t=615s poll ext/widgets:0.6.0=TF ext/widgets:0.6.1=F ext/catalog:index=F ext/catalog:revocations=F
+t=676s poll ext/widgets:0.6.0=TF ext/widgets:0.6.1=F ext/catalog:index=F ext/catalog:revocations=F
+t=736s poll ext/widgets:0.6.0=TF ext/widgets:0.6.1=F ext/catalog:index=F ext/catalog:revocations=F
+t=796s poll ext/widgets:0.6.0=TF ext/widgets:0.6.1=F ext/catalog:index=F ext/catalog:revocations=F
+t=857s poll ext/widgets:0.6.0=TF ext/widgets:0.6.1=F ext/catalog:index=F ext/catalog:revocations=F
+t=917s poll ext/widgets:0.6.0=TF ext/widgets:0.6.1=F ext/catalog:index=F ext/catalog:revocations=F
+t=921s restarted v10-zot21, /v2/ answers
+t=921s after-restart ext/widgets:0.6.0=TF ext/widgets:0.6.1=T ext/catalog:index=T ext/catalog:revocations=T
+t=931s after-restart ext/widgets:0.6.0=TF ext/widgets:0.6.1=T ext/catalog:index=T ext/catalog:revocations=T
+t=941s after-restart ext/widgets:0.6.0=TF ext/widgets:0.6.1=T ext/catalog:index=T ext/catalog:revocations=T
+t=951s after-restart ext/widgets:0.6.0=TF ext/widgets:0.6.1=T ext/catalog:index=T ext/catalog:revocations=T
+t=962s after-restart ext/widgets:0.6.0=TF ext/widgets:0.6.1=T ext/catalog:index=T ext/catalog:revocations=T
+t=972s after-restart ext/widgets:0.6.0=TF ext/widgets:0.6.1=T ext/catalog:index=T ext/catalog:revocations=T
+t=982s after-restart ext/widgets:0.6.0=TF ext/widgets:0.6.1=T ext/catalog:index=T ext/catalog:revocations=T

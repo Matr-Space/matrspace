@@ -61,7 +61,19 @@ GROUP = {
 }
 
 
+# 这几类先在整条栈上找：(b1) 的转发与 konnectivity-client 用的是标准库的 ReverseProxy、Transport 与 gRPC，
+# 只按叶端的帧会被算进原型网关。转发的 Transport 自己起的读协程栈上没有它们的帧，仍会落进 http-client
+# （与内层连接池混在一起），报告里注明。
+ANYWHERE = [
+    ("spikes/03-tunnel/anptunnel.", "anptunnel"),
+    ("konnectivity-client", "konnectivity"),
+]
+
+
 def classify(frames):
+    for sub, cat in ANYWHERE:
+        if any(sub in f for f in frames):
+            return cat
     for f in frames:
         for sub, cat in RULES:
             if sub in f:

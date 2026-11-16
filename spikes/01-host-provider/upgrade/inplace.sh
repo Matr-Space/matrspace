@@ -3,6 +3,7 @@
 # 主机 agent 的那一步（KubeadmUpgrade）在原型里由本脚本经 SSH 执行；控制器一侧的步骤只经 Cluster API 公开的字段。
 # 用法：inplace.sh <运行标记> <目标版本> [--etcd <imageTag>]
 #   --etcd：同时把 KubeadmControlPlane 与集群 kubeadm-config 里的 etcd imageTag 改为新值（钉住 etcd 时用）
+#   环境变量 ALIGN=1：另把每台控制面 KubeadmConfig 里按版本写入的特性门控对齐到新版本（改过的 A，见下文第 5 步）
 # 控制面有多台时按清单顺序：第一台 kubeadm upgrade apply，其余 kubeadm upgrade node（RFC 0004 §17.4 的 hub 流程）。
 set -o errexit -o nounset -o pipefail
 . "$(dirname "$0")/../run/lib.sh"
@@ -30,7 +31,7 @@ snapshot_state() {
     kubectl -n "${NS}" get machines -o custom-columns=NAME:.metadata.name,UID:.metadata.uid,VERSION:.spec.version,PHASE:.status.phase,NODE:.status.nodeRef.name,UPTODATE:'.status.conditions[?(@.type=="UpToDate")].status',READY:'.status.conditions[?(@.type=="Ready")].status'
     kubectl -n "${NS}" get kcp "${C}-cp" -o jsonpath='{"KCP version="}{.spec.version}{" replicas="}{.status.replicas}{" upToDate="}{.status.upToDateReplicas}{" available="}{.status.availableReplicas}{" generation="}{.metadata.generation}{" observed="}{.status.observedGeneration}{"\n"}'
     kubectl -n "${NS}" get kcp "${C}-cp" -o jsonpath='{range .status.conditions[*]}{"  "}{.type}{"="}{.status}{" "}{.reason}{" "}{.message}{"\n"}{end}'
-    kubectl -n "${NS}" get kubeadmconfigs -o custom-columns=NAME:.metadata.name,UID:.metadata.uid,ETCD:.spec.clusterConfiguration.etcd.local.imageTag
+    kubectl -n "${NS}" get kubeadmconfigs -o custom-columns=NAME:.metadata.name,UID:.metadata.uid,ETCD:.spec.clusterConfiguration.etcd.local.imageTag,FEATUREGATES:.spec.clusterConfiguration.featureGates
     k get nodes -o custom-columns=NAME:.metadata.name,UID:.metadata.uid,KUBELET:.status.nodeInfo.kubeletVersion,READY:'.status.conditions[?(@.type=="Ready")].status'
     k -n kube-system get ds kube-proxy -o jsonpath='{"kube-proxy image="}{.spec.template.spec.containers[0].image}{" generation="}{.metadata.generation}{"\n"}'
     k -n kube-system get deploy coredns -o jsonpath='{"coredns image="}{.spec.template.spec.containers[0].image}{" generation="}{.metadata.generation}{"\n"}'
@@ -100,6 +101,20 @@ for m in $(kubectl -n "${NS}" get machines -l cluster.x-k8s.io/control-plane -o 
     # controlplane/kubeadm/pkg/filters.go 的 matchesKubeadmConfig），所以每台的 KubeadmConfig 也要改成同一个值
     kc="$(kubectl -n "${NS}" get "${m}" -o jsonpath='{.spec.bootstrap.configRef.name}')"
     kubectl -n "${NS}" patch kubeadmconfig "${kc}" --type merge -p "{\"spec\":{\"clusterConfiguration\":{\"etcd\":{\"local\":{\"imageTag\":\"${ETCD}\"}}}}}"
+  fi
+  if [ "${ALIGN:-0}" = 1 ]; then
+    # 改过的 A（报告 11.5）：另把 KubeadmControlPlane 按版本写入的特性门控对齐到新版本的样子。
+    # v1.14.4 在 1.36 以下的版本里给每台控制面的 KubeadmConfig 写 ControlPlaneKubeletLocalMode: true，1.36 起不写；
+    # 这里只照这一处差异手工对齐，不是通用的“期望 KubeadmConfig”计算。
+    kc="$(kubectl -n "${NS}" get "${m}" -o jsonpath='{.spec.bootstrap.configRef.name}')"
+    minor="$(echo "${V}" | cut -d. -f2)"
+    if [ "${minor}" -ge 36 ] && [ -n "$(kubectl -n "${NS}" get kubeadmconfig "${kc}" -o jsonpath='{.spec.clusterConfiguration.featureGates.ControlPlaneKubeletLocalMode}')" ]; then
+      kubectl -n "${NS}" patch kubeadmconfig "${kc}" --type json -p '[{"op":"remove","path":"/spec/clusterConfiguration/featureGates/ControlPlaneKubeletLocalMode"}]'
+      if [ "$(kubectl -n "${NS}" get kubeadmconfig "${kc}" -o jsonpath='{.spec.clusterConfiguration.featureGates}')" = "{}" ]; then
+        kubectl -n "${NS}" patch kubeadmconfig "${kc}" --type json -p '[{"op":"remove","path":"/spec/clusterConfiguration/featureGates"}]'
+      fi
+      log "${kc}：已去掉 ControlPlaneKubeletLocalMode 特性门控"
+    fi
   fi
 done
 

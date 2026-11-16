@@ -6,6 +6,7 @@
 # 子命令：
 #   apply                       渲染并创建对象（环境变量 K8S_VERSION、ETCD_TAG、CP_REPLICAS、MD_REPLICAS）
 #   wait-init                   等首台控制面、kubeconfig，装 Calico，等全部 Machine 与节点就绪
+#                               （NFT=1：kube-proxy 改为 nftables 模式，Calico 用 nftables 数据面，RFC 0004 §10）
 #   wait-stable                 等 Machine 全部 Running、节点 Ready、KubeadmControlPlane 与 MachineDeployment 都已是最新
 #   upgrade-cp <版本> [etcd]    改 KubeadmControlPlane 的版本（etcd：新的 imageTag；"-" 表示删掉 imageTag；不给则不动）
 #   etcd-only <etcd>            只改 etcd 的 imageTag（RFC 0004 §8.2 候选 B 的插入滚动）
@@ -86,8 +87,25 @@ case "${CMD}" in
     wait_for 1800 "首台控制面 Machine Running" bash -c "kubectl -n ${NS} get machines -l cluster.x-k8s.io/control-plane -o jsonpath='{.items[*].status.phase}' | grep -qw Running"
     wait_for 600 "工作负载集群 kubeconfig" kubectl -n "${NS}" get secret "${C}-kubeconfig"
     wkc "${NS}" "${C}" >/dev/null
-    k apply --server-side -f "${V01}/calico/calico.yaml" >/dev/null
-    log "已装 Calico ${CALICO_VERSION}"
+    # 首台控制面刚 Running 时 VIP 可能还在切换（kube-vip 从 super-admin.conf 换回 admin.conf 时重启），先等端点可达
+    # （us2b 第一次运行时 Calico 清单因 “no route to host” 没有装上，复核后补上这一步）
+    wait_for 300 "控制面端点可达" k get --raw /readyz
+    if [ "${NFT:-0}" = 1 ]; then
+      # RFC 0004 §10 的数据面：kube-proxy 用 nftables 模式，Calico 用 nftables 数据面。
+      # CABPK 的 KubeadmConfigSpec 没有 KubeProxyConfiguration，只能改 kubeadm init 写下的 ConfigMap；
+      # 重入加入的节点读同一个 ConfigMap，KubeadmControlPlane 升级时只改 kube-proxy 的镜像，不改它。
+      k -n kube-system get cm kube-proxy -o json |
+        python3 -I -c 'import json,re,sys; d=json.load(sys.stdin); c=d["data"]["config.conf"]; n,k=re.subn(r"(?m)^mode: .*$", "mode: nftables", c); assert k==1, "mode 行不唯一"; d["data"]["config.conf"]=n; print(json.dumps(d))' |
+        k replace -f - >/dev/null
+      k -n kube-system rollout restart ds kube-proxy >/dev/null
+      k apply --server-side -f "${V01}/calico/calico.yaml" >/dev/null
+      # FelixConfiguration 的 nftablesMode 默认 Auto（按 kube-proxy 的模式自动选），这里显式打开
+      k -n kube-system set env ds/calico-node FELIX_NFTABLESMODE=Enabled >/dev/null
+      log "kube-proxy 改为 nftables 模式；已装 Calico ${CALICO_VERSION}（FELIX_NFTABLESMODE=Enabled）"
+    else
+      k apply --server-side -f "${V01}/calico/calico.yaml" >/dev/null
+      log "已装 Calico ${CALICO_VERSION}"
+    fi
     wait_for 3600 "全部 Machine 就绪、最新" bash -c "$(declare -f stable); NS=${NS} C=${C} WK=${WK}; stable"
     log "从 apply 起用时 $(($(date +%s) - $(cat "${LOGD}/apply.ts")))s"
     machines_line

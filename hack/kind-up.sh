@@ -24,7 +24,8 @@
 #   KIND_NODE_IMAGE             节点镜像，默认用 kind 版本自带的
 #   KIND_EXPERIMENTAL_PROVIDER  kind 的容器运行时，默认 docker
 #   MATR_KUBECONFIG_DIR         kubeconfig 的目录，默认 hack/.kube
-#   MATR_KIND_WAIT              等待控制面就绪的时长，默认 180s
+#   MATR_KIND_WAIT              等待控制面就绪、再等 kube-proxy 与 CoreDNS 就绪的时长，默认 180s
+#   MATR_KIND_SKIP_INOTIFY_CHECK  设为 1 时跳过 Linux 宿主机的 inotify 上限检查（hack/lib/kind.sh）
 #
 # make dev 在此基础上生成开发 PKI、构建镜像、kind load 到各集群、装 CRD 与两个 chart（根 Makefile）。
 
@@ -61,6 +62,23 @@ create_cluster() {
     fi
   fi
   chmod 600 "${kubeconfig}"
+}
+
+# wait_system_pods <角色>：等该集群 kube-system 里的 kube-proxy 与 CoreDNS 就绪。
+# kind create cluster --wait 只等控制面节点 Ready。kube-proxy 反复重启时节点照样 Ready，但集群内的 Service
+# 不通（例如宿主机的 inotify 上限不够），要到 make deploy-dev 才以别的形式失败；这里提前报出来。
+wait_system_pods() {
+  local role="$1" name kubeconfig workload
+  name="$(matr::kind::cluster_name "${role}")"
+  kubeconfig="$(matr::kind::kubeconfig "${role}")"
+  matr::log "等待 ${name} 的 kube-proxy 与 CoreDNS 就绪"
+  for workload in daemonset/kube-proxy deployment/coredns; do
+    if ! "${KUBECTL}" --kubeconfig "${kubeconfig}" -n kube-system rollout status "${workload}" \
+      --timeout="${MATR_KIND_WAIT}" >/dev/null; then
+      matr::err "${name} 的 ${workload} 在 ${MATR_KIND_WAIT} 内没有就绪。排查：${KUBECTL} --kubeconfig ${kubeconfig} -n kube-system get pods"
+      exit 1
+    fi
+  done
 }
 
 # ensure_namespaces <角色>：建好该集群预期的命名空间（已存在时跳过）。
@@ -108,12 +126,16 @@ main() {
   matr::kind::require_runtime
   matr::kind::require_kind
   matr::kind::require_kubectl
+  matr::kind::check_inotify
 
   (umask 077 && mkdir -p "${MATR_KUBECONFIG_DIR}")
 
   local role
   for role in ${MATR_KIND_ROLES}; do
     create_cluster "${role}"
+  done
+  for role in ${MATR_KIND_ROLES}; do
+    wait_system_pods "${role}"
   done
   for role in ${MATR_KIND_ROLES}; do
     ensure_namespaces "${role}"

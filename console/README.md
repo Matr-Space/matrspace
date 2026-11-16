@@ -4,7 +4,7 @@
 
 - 形态：pnpm workspace，含 shell（控制台外壳）、sdk（扩展前端 SDK）、ui（自建设计系统）与内置模块。
 - 内部包互相引用一律写 `"workspace:*"`，内部包都设 `"private": true`，避免向 npm 源查询本项目的包名。
-- 常用命令在仓库根目录执行：`make console-install`、`make console-build`、`make console-test`、`make console-lint`、`make console-typecheck`（都调用 `pnpm -C console ...`），CI 调用 `make ci-console`。
+- 常用命令在仓库根目录执行：`make console-install`、`make console-build`、`make console-test`、`make console-lint`、`make console-typecheck`（都先进入 `console/` 再运行 `pnpm ...`），CI 调用 `make ci-console`。
 - 控制台的页面与静态资源都在 `/console/` 之下（Rsbuild 的 `server.base`、外壳路由的 `basepath`、SDK 的 `gatewayPaths.console`，与网关 `internal/gateway/console` 的 `Prefix` 一致）：这个前缀不与网关的任何其他路径（`/apis`、`/clusters`、`/query`、`/ext`、`/plugins` 等）重合，页面深链接不会落进成员集群的 API（RFC 0001 §4.1）。
 
 设计依据：
@@ -32,7 +32,7 @@ console/
 
 ## 命令
 
-在 `console/` 下（或在仓库根目录用 `pnpm -C console ...`）：
+在 `console/` 下运行。pnpm 由 corepack 提供时不要在仓库根目录用 `pnpm -C console ...`：corepack 按当前目录的 `package.json` 选 pnpm 版本，根目录没有 `package.json`，会落到 corepack 的全局默认版本（未设置时为最新版），与 `packageManager` 钉住的版本不符而报 `ERR_PNPM_BAD_PM_VERSION`。
 
 | 命令 | 作用 |
 |---|---|

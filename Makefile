@@ -263,31 +263,35 @@ run-controller-manager: ## 在本机运行 matr-controller-manager，连 kind �
 
 ##@ 控制台（pnpm workspace）
 
+# 先 cd 进 console/ 再运行 pnpm，不用 pnpm -C：pnpm 由 corepack 提供时，corepack 按当前目录查找
+# package.json 的 packageManager 来决定 pnpm 版本。在仓库根目录（没有 package.json）运行 pnpm -C console，
+# corepack 会改用它的全局默认版本（未设置时是最新版），与 console/package.json 钉住的 11.17.0 不符，
+# pnpm 报 ERR_PNPM_BAD_PM_VERSION。PNPM 若给相对路径，按 console/ 解析。
 .PHONY: console-install
-console-install: ## 安装控制台依赖（pnpm -C console install）
-	$(PNPM) -C "$(CONSOLE_DIR)" install
+console-install: ## 安装控制台依赖（在 console/ 下运行 pnpm install）
+	cd "$(CONSOLE_DIR)" && $(PNPM) install
 
 .PHONY: console-build
-console-build: ## 构建控制台（pnpm -C console run build）
-	$(PNPM) -C "$(CONSOLE_DIR)" run build
+console-build: ## 构建控制台（在 console/ 下运行 pnpm run build）
+	cd "$(CONSOLE_DIR)" && $(PNPM) run build
 
 .PHONY: console-test
-console-test: ## 运行控制台测试（pnpm -C console run test）
-	$(PNPM) -C "$(CONSOLE_DIR)" run test
+console-test: ## 运行控制台测试（在 console/ 下运行 pnpm run test）
+	cd "$(CONSOLE_DIR)" && $(PNPM) run test
 
 .PHONY: console-lint
-console-lint: ## 检查控制台代码（pnpm -C console run lint）
-	$(PNPM) -C "$(CONSOLE_DIR)" run lint
+console-lint: ## 检查控制台代码（在 console/ 下运行 pnpm run lint）
+	cd "$(CONSOLE_DIR)" && $(PNPM) run lint
 
 .PHONY: console-typecheck
-console-typecheck: ## 控制台类型检查（pnpm -C console run typecheck）
-	$(PNPM) -C "$(CONSOLE_DIR)" run typecheck
+console-typecheck: ## 控制台类型检查（在 console/ 下运行 pnpm run typecheck）
+	cd "$(CONSOLE_DIR)" && $(PNPM) run typecheck
 
 # 控制台与网关同源（RFC 0001 §6.2、总体设计 4.8）：dev server 把 API 路径代理到 MATR_DEV_HUB，
 # 并信任开发 CA（NODE_EXTRA_CA_CERTS，hack/.pki/ca.crt）。
 .PHONY: console-dev
 console-dev: ## 运行控制台 dev server，API 代理到 MATR_DEV_HUB（默认 kind 的 hub，https://127.0.0.1:30443）
-	MATR_DEV_HUB="$(MATR_DEV_HUB)" NODE_EXTRA_CA_CERTS="$(DEV_PKI_DIR)/ca.crt" $(PNPM) -C "$(CONSOLE_DIR)" run dev
+	cd "$(CONSOLE_DIR)" && MATR_DEV_HUB="$(MATR_DEV_HUB)" NODE_EXTRA_CA_CERTS="$(DEV_PKI_DIR)/ca.crt" $(PNPM) run dev
 
 ##@ 本地开发环境（kind：hub 加两个成员集群，总体设计 10.2）
 
@@ -304,10 +308,26 @@ dev-pki: ## 生成开发 CA 与网关证书到 hack/.pki/（hack/devpki；已有
 	$(GO) run ./hack/devpki --out "$(DEV_PKI_DIR)" --ip "$(HUB_NODE_IP)" \
 		--dns "matr-apiserver.$(KERNEL_NAMESPACE).svc,matr-apiserver.$(KERNEL_NAMESPACE).svc.cluster.local"
 
+# 基础镜像只在 hack/images/Dockerfile 里钉一处（gcr.io/distroless/...:nonroot@sha256:...）。访问不了 gcr.io 时
+# 设 BASE_IMAGE_MIRROR 为镜像站上与 gcr.io 对应的前缀（例如 BASE_IMAGE_MIRROR=gcr.m.daocloud.io）：只替换
+# 仓库地址，tag 与 digest 原样保留，docker 按 digest 校验拉到的内容，核对不上就失败。
+BASE_IMAGE_MIRROR ?=
+DEV_DOCKERFILE := $(ROOT_DIR)/hack/images/Dockerfile
+
 .PHONY: images
-images: build-linux ## 构建开发镜像 localhost:5001/<二进制>:<VERSION>（hack/images/Dockerfile；先 make console-build）
+images: build-linux ## 构建开发镜像 localhost:5001/<二进制>:<VERSION>（hack/images/Dockerfile；先 make console-build；BASE_IMAGE_MIRROR 可换基础镜像的仓库地址）
 	@[ -f "$(CONSOLE_DIST_DIR)/index.html" ] || { echo "找不到 $(CONSOLE_DIST_DIR)/index.html：先运行 make console-build"; exit 1; }
-	@set -e; for b in $(KERNEL_IMAGES) $(AGENT_IMAGES); do \
+	@set -e; base_arg=""; \
+	if [ -n "$(BASE_IMAGE_MIRROR)" ]; then \
+		base="$$(sed -n 's/^ARG BASE_IMAGE=//p' "$(DEV_DOCKERFILE)")"; \
+		case "$$base" in \
+			gcr.io/*@sha256:*) ;; \
+			*) echo "$(DEV_DOCKERFILE) 的 BASE_IMAGE 不是 gcr.io/...@sha256:... 的形式，不能换成 $(BASE_IMAGE_MIRROR)"; exit 1 ;; \
+		esac; \
+		base="$(BASE_IMAGE_MIRROR)/$${base#gcr.io/}"; base_arg="--build-arg BASE_IMAGE=$$base"; \
+		echo "基础镜像经 $(BASE_IMAGE_MIRROR) 拉取（digest 不变）：$$base"; \
+	fi; \
+	for b in $(KERNEL_IMAGES) $(AGENT_IMAGES); do \
 		ctx="$(IMAGE_STAGE_DIR)/$$b"; rm -rf "$$ctx"; mkdir -p "$$ctx/rootfs/usr/local/bin"; \
 		cp "$(LINUX_BIN_DIR)/$$b" "$$ctx/rootfs/usr/local/bin/$$b"; \
 		ln -s "$$b" "$$ctx/rootfs/usr/local/bin/entrypoint"; \
@@ -316,7 +336,7 @@ images: build-linux ## 构建开发镜像 localhost:5001/<二进制>:<VERSION>�
 			cp -R "$(CONSOLE_DIST_DIR)/." "$$ctx/rootfs/usr/share/matrspace/console/"; \
 		fi; \
 		echo "$(DOCKER) build -t $(DEV_IMAGE_REGISTRY)/$$b:$(VERSION)"; \
-		$(DOCKER) build --platform "linux/$(LINUX_GOARCH)" -f "$(ROOT_DIR)/hack/images/Dockerfile" \
+		$(DOCKER) build --platform "linux/$(LINUX_GOARCH)" -f "$(DEV_DOCKERFILE)" $$base_arg \
 			-t "$(DEV_IMAGE_REGISTRY)/$$b:$(VERSION)" "$$ctx"; \
 	done
 
@@ -435,7 +455,7 @@ verify-fmt: ## 检查 Go 代码已 gofmt（只检查，不改写；改写用 mak
 
 .PHONY: verify-scripts
 verify-scripts: ## 检查 hack/ 下 shell 脚本的语法（bash -n）
-	@set -e; for f in hack/*.sh hack/lib/*.sh; do echo "bash -n $$f"; bash -n "$$f"; done
+	@set -e; for f in hack/*.sh hack/lib/*.sh hack/lab/*.sh; do echo "bash -n $$f"; bash -n "$$f"; done
 
 .PHONY: verify-identity-headers
 verify-identity-headers: ## 检查身份类请求头的字面量只出现在允许的包里（RFC 0001 §5.1 第 3 点）

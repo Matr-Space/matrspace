@@ -92,7 +92,7 @@ controller-gen、setup-envtest、kind、kustomize 不需要预先安装：`make 
 | `make build-linux` | 交叉编译 linux 二进制到 `bin/linux_<架构>/`（供 `make images`） |
 | `make test-e2e` | 对 `make kind-up` 拉起的三个 kind 集群运行冒烟测试（`go test -tags e2e ./test/e2e/...`） |
 | `make tidy` | 先 `make verify-imports`，再对 api module 与根 module 执行 `go mod tidy` |
-| `make console-install` / `console-build` / `console-test` / `console-lint` / `console-typecheck` | 控制台的安装、构建、测试、检查（`pnpm -C console ...`） |
+| `make console-install` / `console-build` / `console-test` / `console-lint` / `console-typecheck` | 控制台的安装、构建、测试、检查（先进入 `console/` 再运行 `pnpm ...`，corepack 才会按 `console/package.json` 的 `packageManager` 选 pnpm 版本） |
 | `make console-dev` | 控制台 dev server（页面在 `/console/`），网关路径代理到 `MATR_DEV_HUB`（默认 kind 的 hub），信任开发 CA |
 | `make kind-up` / `make kind-down` | 用 kind 拉起或删除本地开发集群（`hack/kind-up.sh`、`hack/kind-down.sh`） |
 | `make dev` | 一条命令拉起本地开发环境（总体设计 10.2）：`kind-up`、`dev-pki`、`console-build`、`images`、`kind-load`、`install-crds`、`deploy-dev`。前后端热更新见 Makefile 的 TODO；不进容器的快速回路用 `run-apiserver`、`run-controller-manager` 加 `console-dev` |

@@ -91,6 +91,34 @@ matr::kind::require_runtime() {
   fi
 }
 
+# matr::kind::check_inotify：Linux 宿主机上检查 inotify 实例数的上限，不够时打印调整方法并退出。
+# kind 节点是与宿主机共用内核的容器，节点里的 systemd、kubelet、kube-proxy 等占用的 inotify 实例都记在
+# 宿主机同一个用户（root）的 fs.inotify.max_user_instances 上。Ubuntu 等发行版默认 128，拉起第三个集群时
+# kube-proxy 报 “fsnotify watcher init: too many open files” 并反复重启，而节点照样 Ready，集群内的
+# Service 不通（kind 文档 known-issues 的 “Pod errors due to too many open files”）。阈值取该文档的建议值。
+# macOS 上节点跑在 Docker Desktop、colima 等的 Linux 虚拟机里，宿主机没有 /proc，直接跳过。
+# 设 MATR_KIND_SKIP_INOTIFY_CHECK=1 可跳过（例如容器运行时在另一台 Linux 机器或虚拟机里）。
+matr::kind::check_inotify() {
+  local f=/proc/sys/fs/inotify instances watches
+  if [ "${MATR_KIND_SKIP_INOTIFY_CHECK:-0}" = "1" ] || [ "$(uname -s)" != "Linux" ] \
+    || [ ! -r "${f}/max_user_instances" ]; then
+    return 0
+  fi
+  instances="$(cat "${f}/max_user_instances")"
+  watches="$(cat "${f}/max_user_watches")"
+  if [ "${instances}" -lt 512 ]; then
+    matr::err "fs.inotify.max_user_instances=${instances}，低于 512：三个 kind 集群会耗尽 inotify 实例，kube-proxy 起不来。"
+    echo "  请先调大（需要 root；kind 文档建议的取值）：" >&2
+    echo "    sudo sysctl -w fs.inotify.max_user_instances=512 fs.inotify.max_user_watches=524288" >&2
+    echo "  要重启后仍生效，把这两行写进 /etc/sysctl.d/ 下的一个 .conf 文件。" >&2
+    echo "  确认运行时不在本机内核上时，可设 MATR_KIND_SKIP_INOTIFY_CHECK=1 跳过本检查。" >&2
+    exit 1
+  fi
+  if [ "${watches}" -lt 524288 ]; then
+    matr::log "提示：fs.inotify.max_user_watches=${watches}，低于 kind 文档建议的 524288；集群多或负载重时可能出现 too many open files"
+  fi
+}
+
 # matr::kind::require_kind：检查 bin/kind（或 KIND 指定的路径）可执行。
 matr::kind::require_kind() {
   if [ ! -x "${KIND}" ]; then

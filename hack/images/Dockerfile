@@ -24,7 +24,8 @@
 #
 # 基础镜像按 digest 钉死（总体设计 4.10：制品按 digest 校验）：distroless static 的 nonroot 变体，
 # uid/gid 65532，与 charts/ 的 securityContext 一致。digest 是 2026-11-15 查到的多架构索引；
-# 升级时改这里，并在 hack/README.md 记下日期。
+# 升级时改这里，并在 hack/README.md 记下日期。访问不了 gcr.io 时用 make images BASE_IMAGE_MIRROR=<前缀>，
+# Makefile 从这一行读出引用、只换仓库地址后以 --build-arg 传入，所以这一行保持 gcr.io/...@sha256:... 的形式。
 #
 # TODO(总体设计 10.2、4.10)：发布用的多架构镜像、SBOM 与签名另走发布流水线，沿用同一组构建参数
 # （-trimpath、SOURCE_DATE_EPOCH）。

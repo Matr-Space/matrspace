@@ -7,13 +7,14 @@
 | 文件 | 用途 |
 |---|---|
 | `boilerplate.go.txt` | 许可头（Apache-2.0 短头）的样板。Go 源文件以它开头、后接一个空行；`make generate` 经 controller-gen 的 `headerFile` 把它写进生成文件；`make lint` 的 goheader 检查它。其余类型的文件用同一段正文，套各自的注释形式（见 `verify-boilerplate.sh`） |
-| `kind-up.sh`、`kind-down.sh` | 拉起与删除本地开发用的三个 kind 集群 `matr-hub`、`matr-member-1`、`matr-member-2`（总体设计 10.2），由 `make kind-up`、`make kind-down` 调用。Makefile 以环境变量 `KIND`（`bin/kind`）与 `KUBECTL` 传入命令路径。kind 配置在 `test/e2e/kind/`，kubeconfig 写到 `hack/.kube/<集群名>.kubeconfig`（已在 `.gitignore`），不改 `~/.kube/config`。容器运行时不可用时打印提示后退出。可以重复执行 |
-| `lib/kind.sh` | 上面两个脚本共用的定义：集群清单、预建的命名空间、运行时与命令检查 |
+| `kind-up.sh`、`kind-down.sh` | 拉起与删除本地开发用的三个 kind 集群 `matr-hub`、`matr-member-1`、`matr-member-2`（总体设计 10.2），由 `make kind-up`、`make kind-down` 调用。Makefile 以环境变量 `KIND`（`bin/kind`）与 `KUBECTL` 传入命令路径。kind 配置在 `test/e2e/kind/`，kubeconfig 写到 `hack/.kube/<集群名>.kubeconfig`（已在 `.gitignore`），不改 `~/.kube/config`。容器运行时不可用时打印提示后退出。建完集群后等 kube-system 的 kube-proxy 与 CoreDNS 就绪（`kind create cluster --wait` 只等节点 Ready），没就绪时报错退出。可以重复执行 |
+| `lib/kind.sh` | 上面两个脚本共用的定义：集群清单、预建的命名空间、运行时与命令检查。Linux 宿主机上另检查 `fs.inotify.max_user_instances` 不低于 512（Ubuntu 默认 128，第三个集群的 kube-proxy 会因 too many open files 反复重启），不够时打印 `sysctl` 调整方法并退出；`MATR_KIND_SKIP_INOTIFY_CHECK=1` 跳过。macOS 上不检查 |
 | `verify-boilerplate.sh` | `make verify-boilerplate`（`make ci-go` 的一步）调用。按文件类型检查许可头：`.go`（`/* */`，许可头之前只允许构建约束与空行）；`.sh`、`Makefile`、`Dockerfile`、`.golangci.yml`、`.github/workflows/*.yaml`（`#`，允许 shebang）；控制台的 TS、JS、CSS（`/* */`）与 HTML（`<!-- -->`，允许 `<!doctype html>`）；Helm 模板（`{{- /* */ -}}`，不进渲染结果）。年份不限。另检查两个 chart 与 `console/packages/{sdk,ui}` 里的 `LICENSE` 与根目录逐字相同。不依赖 Go 工具链 |
 | `verify-charts.sh` | `make verify-charts` 调用。对 `charts/` 下每个 chart：断言默认取值渲染失败（镜像仓库地址与网关证书必须显式给出）；用 `ci/*.yaml` 的各组取值（至少有 `ci/minimal-values.yaml`）执行 `helm lint --strict` 与 `helm template`（输出到临时目录，设 `MATR_CHART_OUT_DIR` 可保留）；检查没有 `crds/` 目录、渲染结果里没有 CRD（总体设计 4.6） |
 | `verify-identity-headers.sh` | `make verify-identity-headers` 调用。身份类请求头（`Impersonate-User/Group/Uid/Extra-*`、`X-Remote-*`）的字符串字面量只能出现在 `internal/gateway/filters`、`internal/gateway/hubproxy`、`internal/agent/impersonation` 里（RFC 0001 §5.1 第 3 点）；标识符一侧由 `.golangci.yml` 的 forbidigo 检查 |
 | `devpki/` | `make dev-pki` 运行的小 Go 程序（只用 `crypto/x509`）：生成开发 CA 与网关证书到 `hack/.pki/`（已在 `.gitignore`），已有 CA 时复用；SAN 含 `127.0.0.1`、`::1`、`localhost`、hub 节点在 kind 网络里的地址与 `matr-apiserver.matr-platform.svc`。开发环境同样走 TLS |
-| `images/Dockerfile` | `make images` 用的开发镜像：只 `COPY` 宿主机上交叉编译好的二进制（与 `matr-apiserver` 的控制台构建产物），容器里不编译、不跑 `go mod download`。基础镜像是按 digest 钉死的 distroless static nonroot（uid 65532，与 chart 的 securityContext 一致），digest 于 2026-11-15 查得 |
+| `lab/` | 验证服务器上的 libvirt 虚拟机实验室（总体设计 7.2 的一级系统、10.2 的装机矩阵 e2e、11.1 第 1 项）：`lab.sh` 在本机拼命令，经 ssh 把 `remote.sh` 交给服务器执行；下载并核对 Ubuntu 24.04、Rocky 9、Debian 13 的云镜像，建 NAT 与隔离两个网络，用后备文件方式建虚拟机、打快照、经服务器跳板登录。服务器的地址与用户名从环境变量 `MATR_LAB_SSH`、`MATR_LAB_KEY` 读取，不写进仓库。用法见 [lab/README.md](lab/README.md) |
+| `images/Dockerfile` | `make images` 用的开发镜像：只 `COPY` 宿主机上交叉编译好的二进制（与 `matr-apiserver` 的控制台构建产物），容器里不编译、不跑 `go mod download`。基础镜像是按 digest 钉死的 distroless static nonroot（uid 65532，与 chart 的 securityContext 一致），digest 于 2026-11-15 查得。访问不了 gcr.io 时用 `make images BASE_IMAGE_MIRROR=<镜像站上对应 gcr.io 的前缀>`（例如 `gcr.m.daocloud.io`）：只换仓库地址，tag 与 digest 不变，docker 按 digest 校验 |
 
 脚本兼容 macOS 自带的 bash 3.2：不用关联数组与 `mapfile`，`set -u` 下不展开空数组。
 

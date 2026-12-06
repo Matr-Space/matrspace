@@ -17,9 +17,9 @@
 # 本机只拼命令：每个子命令都把 hack/lab/remote.sh 经 ssh 传到服务器上，以 root 执行（sudo -n bash -s）；
 # ssh 与 check 再用取回的地址与主机密钥经服务器跳板登录虚拟机。用法见 hack/lab/README.md。
 #
-# 服务器的地址与用户名不写进仓库，从环境变量读取：
+# 服务器的地址、用户名与私钥的文件名不写进仓库，从环境变量读取：
 #   MATR_LAB_SSH           服务器，形如 user@host（必填）
-#   MATR_LAB_KEY           登录服务器与虚拟机用的私钥，默认 ~/.ssh/matrspace-lab_ed25519
+#   MATR_LAB_KEY           登录服务器与虚拟机用的私钥的路径（必填，没有默认值；没设时报错退出）
 #   MATR_LAB_PUBKEY        授权给虚拟机用户 matr 的公钥，默认 ${MATR_LAB_KEY}.pub
 #   MATR_LAB_MAX_RUNNING   同时运行的实验室虚拟机上限，默认 4（资源预算）
 #   MATR_LAB_PKG_MIRROR    matr-lab 网络上的虚拟机用的软件源：cn（默认，国内镜像站）或 official（保持官方源）
@@ -63,8 +63,8 @@ usage() {
   check <名>...             逐项检查：主机名、内核、cgroup v2、免密码 sudo、禁止密码登录、外网连通性
 
 系统：ubuntu2404、rocky9、debian13
-环境变量：MATR_LAB_SSH（必填）、MATR_LAB_KEY、MATR_LAB_PUBKEY、MATR_LAB_MAX_RUNNING、
-          MATR_LAB_PKG_MIRROR、MATR_LAB_IMAGE_MIRROR（见 hack/lab/README.md）
+环境变量：MATR_LAB_SSH（必填）、MATR_LAB_KEY（必填，私钥路径）、MATR_LAB_PUBKEY、
+          MATR_LAB_MAX_RUNNING、MATR_LAB_PKG_MIRROR、MATR_LAB_IMAGE_MIRROR（见 hack/lab/README.md）
 EOF
 }
 
@@ -95,7 +95,8 @@ init_conn() {
   [ -n "${MATR_LAB_SSH:-}" ] || die "请设置 MATR_LAB_SSH=<用户>@<服务器>（见 hack/lab/README.md）"
   printf '%s' "${MATR_LAB_SSH}" | grep -Eq '^[A-Za-z0-9._-]+@[A-Za-z0-9.:_-]+$' \
     || die "MATR_LAB_SSH 应形如 user@host：${MATR_LAB_SSH}"
-  KEY="$(expand_home "${MATR_LAB_KEY:-${HOME}/.ssh/matrspace-lab_ed25519}")"
+  [ -n "${MATR_LAB_KEY:-}" ] || die "请设置 MATR_LAB_KEY=<私钥路径>（没有默认值，见 hack/lab/README.md）"
+  KEY="$(expand_home "${MATR_LAB_KEY}")"
   PUBKEY="$(expand_home "${MATR_LAB_PUBKEY:-${KEY}.pub}")"
   [ -r "${KEY}" ] || die "读不到私钥 ${KEY}（MATR_LAB_KEY）"
   SSH_OPTS=(-i "${KEY}" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=10

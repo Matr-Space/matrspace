@@ -59,3 +59,6 @@ kubeconfig
 *.swp
 *.swo
 *~
+
+# Claude Code 的本地配置与会话数据，不要提交
+.claude/

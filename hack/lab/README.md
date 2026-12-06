@@ -16,7 +16,7 @@ kind 多集群环境（`make kind-up`）也跑在这台服务器上，与虚拟�
 | `remote.sh` | 服务器端的实现：镜像下载与校验、网络、cloud-init 种子盘、virt-install、快照。三种系统的版本与校验和钉在它的 `os_def` 里 |
 | `vm-check.sh` | `lab.sh check` 经 ssh 传进虚拟机执行的检查 |
 
-仓库里不写服务器的地址与用户名，一律从环境变量读取。
+仓库里不写服务器的地址、用户名与私钥的文件名，一律从环境变量读取。
 
 ## 前置条件
 
@@ -29,7 +29,7 @@ kind 多集群环境（`make kind-up`）也跑在这台服务器上，与虚拟�
 | 变量 | 默认 | 说明 |
 |---|---|---|
 | `MATR_LAB_SSH` | 无，必填 | 服务器，形如 `user@host` |
-| `MATR_LAB_KEY` | `~/.ssh/matrspace-lab_ed25519` | 登录服务器与虚拟机用的私钥 |
+| `MATR_LAB_KEY` | 无，必填 | 私钥路径：登录服务器与虚拟机用的私钥。没设时脚本报错退出 |
 | `MATR_LAB_PUBKEY` | `${MATR_LAB_KEY}.pub` | 授权给虚拟机用户 `matr` 的公钥 |
 | `MATR_LAB_MAX_RUNNING` | `4` | 同时运行的实验室虚拟机上限，`create`、`start` 超出时拒绝 |
 | `MATR_LAB_PKG_MIRROR` | `cn` | `matr-lab` 网络上的虚拟机的软件源：`cn` 用国内镜像站（Ubuntu、Debian 用清华，Rocky 用阿里云），`official` 保持镜像自带的官方源 |
@@ -37,7 +37,7 @@ kind 多集群环境（`make kind-up`）也跑在这台服务器上，与虚拟�
 
 ```sh
 export MATR_LAB_SSH=<用户>@<服务器>
-export MATR_LAB_KEY=~/.ssh/matrspace-lab_ed25519
+export MATR_LAB_KEY=<私钥路径>
 ```
 
 ## 命令
@@ -136,9 +136,9 @@ hack/lab/lab.sh ssh ubuntu2404-1 sudo uname -a    # 执行一条命令
 
 ```sh
 hack/lab/lab.sh known-hosts ubuntu2404-1 > /tmp/lab-ubuntu2404-1.known_hosts
-ssh -i ~/.ssh/matrspace-lab_ed25519 -o IdentitiesOnly=yes \
+ssh -i "$MATR_LAB_KEY" -o IdentitiesOnly=yes \
   -o UserKnownHostsFile=/tmp/lab-ubuntu2404-1.known_hosts -o StrictHostKeyChecking=yes \
-  -o ProxyCommand="ssh -i ~/.ssh/matrspace-lab_ed25519 -o IdentitiesOnly=yes -W %h:%p $MATR_LAB_SSH" \
+  -o ProxyCommand="ssh -i $MATR_LAB_KEY -o IdentitiesOnly=yes -W %h:%p $MATR_LAB_SSH" \
   matr@$(hack/lab/lab.sh ip ubuntu2404-1)
 ```
 

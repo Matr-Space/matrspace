@@ -2,7 +2,7 @@
 
 MatrSpace 是一个微内核、声明式、可完全自托管的 Kubernetes 全生命周期平台：从集群的创建、纳管、升级、治理，到其上的租户、应用、可观测与 AI 工作负载，全部通过同一套 Kubernetes 风格 API 管理。控制台、kubectl、GitOps 与 AI Agent 是平权的客户端。全部自有代码以 Apache-2.0 开源。
 
-> **状态：开工脚手架（M0）。** 总体设计 v0.2（修订 1）已评审；四份 RFC 是初稿，尚未评审。仓库里目前只有目录骨架、构建系统与接口占位，没有业务逻辑。设计仍待 RFC 评审或限时验证的地方，代码里以 `TODO(RFC 000N §x)` 标出依据。
+> **状态：开工脚手架（M0）。** 总体设计 v0.2（修订 5）已评审；四份 RFC 是初稿，尚未评审。仓库里目前只有目录骨架、构建系统与接口占位，没有业务逻辑。设计仍待 RFC 评审或限时验证的地方，代码里以 `TODO(RFC 000N §x)` 标出依据。
 
 ## 文档
 
@@ -54,7 +54,7 @@ MatrSpace/
 
 | 工具 | 版本 | 用途 |
 |---|---|---|
-| Go | 1.26.x | 构建与测试 |
+| Go | 1.26.x（升到 go1.27.4 随仓库与 CI 的改动另做，决定 C-3） | 构建与测试 |
 | GNU Make | 3.81 及以上（macOS 自带的 3.81 即可） | 构建入口 |
 | golangci-lint | 2.x，用本机已安装的 | `make lint` |
 | Node.js、pnpm | Node 24、pnpm 11 | 控制台 |
@@ -65,7 +65,7 @@ controller-gen、setup-envtest、kind、kustomize 不需要预先安装：`make 
 
 ## Go module 与网络
 
-- 根 module 是 `matrspace.com/matrspace`，API 类型是独立 module `matrspace.com/matrspace/api`（目录 `api/`）。这两个路径眼下不能从网络解析，商标检索完成前也不对外发布（总体设计第 6 节约定、13.2 第 2 项）。根 `go.mod` 用 `replace matrspace.com/matrspace/api => ./api` 引用本地的 api module；`go.work` 供编辑器与 gopls 使用。
+- 根 module 是 `matrspace.com/matrspace`，API 类型是独立 module `matrspace.com/matrspace/api`（目录 `api/`）。这两个路径眼下不能从网络解析，商标检索完成前也不对外发布（总体设计第 6 节约定、13.2 第 2 项）。正式商标检索（决定 G-4）完成前，仓库保持私有（决定 G-5，见[决定记录](docs/validations/decisions-2026-11-15.md)）。根 `go.mod` 用 `replace matrspace.com/matrspace/api => ./api` 引用本地的 api module；`go.work` 供编辑器与 gopls 使用。
 - 为了不让 module 路径被拿去做代理或校验和查询，Makefile 统一 export 以下变量。在命令行直接运行 go 命令时也要带上：
 
   ```sh

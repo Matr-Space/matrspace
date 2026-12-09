@@ -21,7 +21,7 @@ import (
 	"strings"
 )
 
-// 以下取值出自 RFC 0004 初稿，名称待评审。
+// 以下取值出自 RFC 0004（扩展名与命名空间见 §17.7，providerID 前缀见 §4.2），已定。
 const (
 	// ExtensionName 是集群生命周期系统扩展的名字；本 provider 是它的组件之一（RFC 0004 §17.7）。
 	ExtensionName = "cluster-lifecycle"

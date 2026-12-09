@@ -22,8 +22,8 @@ import (
 
 // HubEpochSpec 是 HubEpoch 的期望状态。
 type HubEpochSpec struct {
-	// TODO(RFC 0002 §12.1)：字段待评审。候选：sequence（整数，首次安装为 1，只增不减）、
-	// id（随机值，每次恢复重新生成）；对象名只能是 current 的约束。
+	// TODO(RFC 0002 §12.1)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：sequence（整数，首
+	// 次安装为 1，只增不减）、id（随机值，每次恢复重新生成）；对象名只能是 current 的约束。
 }
 
 // HubEpochStatus 是 HubEpoch 的观测状态，由控制器写。
@@ -38,7 +38,7 @@ type HubEpochStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0002 §12.1)：其余状态字段待评审。
+	// TODO(RFC 0002 §12.1)：其余状态字段随实现写定，以 RFC 定稿文本为准。
 	// 打印列：单例记录，没有控制器写条件，所以不设 Ready 列；sequence 与 id 定下后补列
 	// （RFC 0002 §12.1）。
 }
@@ -50,7 +50,7 @@ type HubEpochStatus struct {
 //
 // 依据：总体设计 4.6；RFC 0002 §12.1、§15、附录 B.8；RFC 0001 §7.4。
 //
-// 名称、字段与短名（hep）待 RFC 评审。
+// 名称已按 RFC 定稿；字段与短名（hep）随实现写定，以 RFC 定稿文本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

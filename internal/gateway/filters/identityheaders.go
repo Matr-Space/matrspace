@@ -22,8 +22,8 @@ limitations under the License.
 // client-go 的 impersonation 传输层或 apimachinery 的可升级代理处理器，由 .golangci.yml 的 forbidigo
 // 与 hack/verify-identity-headers.sh 作为 CI 门禁拦下（RFC 0001 §5.1 第 3 点）。
 //
-// 设计依据：总体设计 4.1 五条硬约束的第 1 条；RFC 0001 §4.2（过滤器链）、§5.1（一律丢弃外部传入的
-// Impersonate-* 头）。
+// 设计依据：总体设计 4.1 五条硬约束的第 1 条；RFC 0001 §4.2（过滤器链）、§5.1（带 Impersonate-* 的
+// 请求以 400 拒绝，其余身份类头丢弃）。
 package filters
 
 import (
@@ -39,8 +39,6 @@ import (
 // 取 k8s.io/api/authentication/v1 的常量，Audit-ID 取 k8s.io/apiserver 审计的常量；X-Remote-* 是
 // kube-apiserver 请求头认证的默认头名，没有现成的常量。名字不一定是 net/http 的规范形式（Audit-ID
 // 的规范形式是 Audit-Id），检查时一律先做 http.CanonicalHeaderKey。
-//
-// TODO(RFC 0001 §5.1 第 1 点、§6.10)：重新认证凭据头的名字随 §6.10 定，定下后加进来。
 var InboundIdentityHeaders = []string{
 	authenticationv1.ImpersonateUserHeader,
 	authenticationv1.ImpersonateGroupHeader,
@@ -49,6 +47,7 @@ var InboundIdentityHeaders = []string{
 	"X-Remote-Group",
 	assertion.Header,            // 平台内部用的断言头（RFC 0002 §9.5）
 	auditinternal.HeaderAuditID, // 只用网关自己生成的值（RFC 0001 §3.3、§4.2 第 1 步）
+	"Matr-Reauth",               // 重新认证凭据头（RFC 0001 §6.10，决定 H-7）：第 2 步把值移进请求上下文供第 10 步核对，不转发
 }
 
 // InboundIdentityHeaderPrefixes 是入口过滤器要检查的请求头前缀（RFC 0001 §5.1 第 1 点）。
@@ -59,8 +58,9 @@ var InboundIdentityHeaderPrefixes = []string{
 
 // IdentityHeaderGuard 是过滤器链第 2 步（RFC 0001 §4.2），在认证之前运行。
 //
-// TODO(RFC 0001 §5.1 第 2 点)：带 Impersonate-* 的请求是直接拒绝（400）还是静默丢弃，待评审
-// （总体设计第 14 节第 2 项）；评审通过前按总体设计 4.1 的现行条文静默丢弃。其余几种头一律静默丢弃。
+// 带 Impersonate-*（含 Impersonate-Extra-*）的请求以 400 拒绝，不转发、不采信（RFC 0001 §5.1 第 2 点，
+// 决定 H-3）；重新认证凭据头先把值移进请求上下文再删除（RFC 0001 §5.1 第 1 点、§6.10）；其余几种头
+// 静默丢弃。
 // TODO(RFC 0001 §5.1 第 1 点)：表驱动覆盖大小写变体、HTTP/1.1 与 HTTP/2、同名头重复、经 Connection
 // 声明为逐跳头、走私类畸形请求。
 type IdentityHeaderGuard interface {

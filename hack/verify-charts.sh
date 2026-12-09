@@ -48,7 +48,7 @@ else
 fi
 
 # namespace_for <chart 名>：渲染时用的命名空间。agent 只装在 matr-system（RFC 0002 §7.1）；
-# 内核的命名空间设计未定，按本地开发的约定用 matr-platform（charts/matrspace/README.md）。
+# 内核装在平台命名空间 matr-platform（RFC 0001 §14，决定 H-5）。
 namespace_for() {
   case "$1" in
     matr-agent) echo "matr-system" ;;

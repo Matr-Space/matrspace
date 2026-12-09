@@ -20,8 +20,7 @@ limitations under the License.
 // 设计依据：总体设计 3.2（“分发编排”）、4.4“拉取”；RFC 0002 §6.2（Bundle）、§6.3
 // （BundleDeployment）、§6.6（选择器求值）、§6.7（分批发布与回滚）。
 //
-// TODO(RFC 0002 §3)：本组按“自研薄 agent”的工作假设写；总体设计 11.1 第 2 项的结论若是 OCM，
-// 按 RFC 0002 §3.3 重写。
+// 按自研薄 agent 写：验证 2 的结论是维持自研，不以 OCM 为内核（RFC 0002 §3、§6.2）。
 package delivery
 
 import (
@@ -56,8 +55,8 @@ func (r *BundleReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
-	// TODO(RFC 0002 §6.6)：选择器只对平台管理员在 hub 上设置的标签求值，待 RFC 评审。
-	// TODO(RFC 0002 §6.3、§6.7)：为目标集群生成 BundleDeployment，按分批策略推进与回滚，待 RFC 评审。
+	// TODO(RFC 0002 §6.6)：选择器只对平台管理员在 hub 上设置的标签求值，按 RFC 定稿文本实现。
+	// TODO(RFC 0002 §6.3、§6.7)：为目标集群生成 BundleDeployment，按分批策略推进与回滚，按 RFC 定稿文本实现。
 	log.V(1).Info("reconcile skeleton, nothing to do", "generation", obj.Generation)
 	return ctrl.Result{}, nil
 }

@@ -22,8 +22,8 @@ import (
 
 // HostActionSpec 是 HostAction 的期望状态。
 type HostActionSpec struct {
-	// TODO(RFC 0004 §4.3)：字段待评审。候选：hostRef（名字与 UID）、
-	// action（ReleaseReservation、ConfirmReclaim、ConfirmRetire、ReleaseClaim）、
+	// TODO(RFC 0004 §4.3)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：hostRef（名字与
+	// UID）、action（ReleaseReservation、ConfirmReclaim、ConfirmRetire、ReleaseClaim）、
 	// observedGeneration（发起者看到的 Host 代数）、epoch（sequence, id）。
 }
 
@@ -39,7 +39,8 @@ type HostActionStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0004 §4.3)：其余状态字段待评审。候选：Executed 或 Rejected 及原因、执行时间。
+	// TODO(RFC 0004 §4.3)：其余状态字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：Executed 或
+	// Rejected 及原因、执行时间。
 }
 
 // HostAction 是人对一台主机的一次动作：解除预留、确认回收、确认报废，
@@ -50,7 +51,8 @@ type HostActionStatus struct {
 //
 // 依据：总体设计 4.5；RFC 0004 §4.1、§4.3、§17.5、§21、附录 B.7。
 //
-// 名称、字段与短名（hact）待 RFC 评审。
+// 名称已按 RFC 定稿（RFC 0004 §24 第 2 条，决定 H-2）；字段与短名（hact）随实现写定，以 RFC 定稿文
+// 本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

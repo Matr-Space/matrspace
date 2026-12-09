@@ -22,8 +22,8 @@ import (
 
 // EtcdRestoreSpec 是 EtcdRestore 的期望状态。
 type EtcdRestoreSpec struct {
-	// TODO(RFC 0004 §13.3)：字段待评审（§13.3 待原型）。候选：快照、wrappedKeys、
-	// approval（带纪元）。
+	// TODO(RFC 0004 §13.3)：字段随实现写定，以 RFC 定稿文本为准（§13.3 待原型）。脚手架时的候选：快
+	// 照、wrappedKeys、approval（带纪元）。
 }
 
 // EtcdRestoreStatus 是 EtcdRestore 的观测状态，由控制器写。
@@ -38,7 +38,7 @@ type EtcdRestoreStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0004 §13.3)：其余状态字段待评审。
+	// TODO(RFC 0004 §13.3)：其余状态字段随实现写定，以 RFC 定稿文本为准。
 }
 
 // EtcdRestore 是一个自建集群 etcd 恢复与回滚的发起。写入要求重新认证，mcp
@@ -49,7 +49,7 @@ type EtcdRestoreStatus struct {
 //
 // 依据：总体设计 4.5、第 6 节；RFC 0004 §12.6、§13.3、§21。
 //
-// 名称、字段与短名（ers）待 RFC 评审。
+// 名称已按 RFC 定稿；字段与短名（ers）随实现写定，以 RFC 定稿文本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

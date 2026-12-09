@@ -26,8 +26,7 @@ limitations under the License.
 // （断连期间过期后的恢复）、§4.7（中间 CA 的更换）、§5.1（职责表）、§5.3（hub 上的专用身份）、
 // §11.2–§11.4（主机入网、证书与取数范围）、§12.1（恢复围栏）。
 //
-// TODO(RFC 0002 §3)：自研薄 agent 还是以 OCM 为内核，待总体设计 11.1 第 2 项验证；结论为 OCM
-// 时注册流程按 RFC 0002 §3.3 重写。
+// 注册流程按自研薄 agent 写：验证 2 的结论是维持自研，不以 OCM 为内核（RFC 0002 §3、§6.2）。
 package registration
 
 import (
@@ -62,7 +61,7 @@ func (r *EnrollmentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
-	// TODO(RFC 0002 §4.2 第 7 步)：以常数时间比较入网凭据的哈希、原子地标记消费、失败计数，待 RFC 评审。
+	// TODO(RFC 0002 §4.2 第 7 步)：以常数时间比较入网凭据的哈希、原子地标记消费、失败计数，按 RFC 定稿文本实现。
 	// TODO(RFC 0002 §4.2 第 8 步)：Manual 时等平台管理员在 spec.decision 上批准；Automatic 时先经连接 (1)
 	// 核对 kube-system 的 UID 与上报的档位，再自动批准。
 	// TODO(RFC 0002 §4.2 第 9 步、§4.3)：按签发模板签发（只取 CSR 的公钥），写身份 Secret 里的签发记录。

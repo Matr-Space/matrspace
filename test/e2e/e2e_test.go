@@ -58,8 +58,8 @@ type cluster struct {
 
 // clusters 与 hack/lib/kind.sh 里的集群清单与预建命名空间保持一致。
 //
-// hub 上的 matr-platform 是 RFC 0001 §14 的平台命名空间，本地开发暂把内核也装在这里（内核的落点待定，见
-// charts/matrspace/README.md）；成员集群上的 matr-system 是 agent 与它全部身份所在的命名空间（RFC 0002 §7.1）。
+// hub 上的 matr-platform 是 RFC 0001 §14 的平台命名空间，内核也装在这里（决定 H-5）；成员集群上的
+// matr-system 是 agent 与它全部身份所在的命名空间（RFC 0002 §7.1）。
 var clusters = []cluster{
 	{name: "matr-hub", namespaces: []string{"kube-system", "matr-platform"}},
 	{name: "matr-member-1", namespaces: []string{"kube-system", "matr-system"}},

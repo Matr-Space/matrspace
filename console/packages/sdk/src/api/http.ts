@@ -24,13 +24,13 @@ import type { Status } from './types';
 
 /**
  * CSRF 令牌所在的请求头（双重提交，RFC 0001 §6.2）。
- * TODO(RFC 0001 §6.2)：头名与双重提交所用 cookie 的名字待评审，随过滤器链第 7 步实现。
+ * 头名与 cookie 名按 RFC 0001 §6.2（决定 H-7）；网关一侧随过滤器链第 7 步实现。
  */
 export const CSRF_HEADER_NAME = 'X-CSRF-Token';
 
 /**
  * 双重提交所用 cookie 的名字：网关种下、脚本可读（不是 HttpOnly 的会话 cookie）。
- * TODO(RFC 0001 §6.2)：名字待评审。
+ * 名字按 RFC 0001 §6.2（决定 H-7）。
  */
 export const CSRF_COOKIE_NAME = '__Host-matr-csrf';
 

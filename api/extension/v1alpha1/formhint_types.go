@@ -22,8 +22,8 @@ import (
 
 // FormHintSpec 是 FormHint 的期望状态。
 type FormHintSpec struct {
-	// TODO(RFC 0003 §10.2)：字段待评审。候选：target（组、版本、kind）、priority、steps[]、
-	// hidden[]。不写默认值与校验规则。
+	// TODO(RFC 0003 §10.2)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：target（组、版本、
+	// kind）、priority、steps[]、hidden[]。不写默认值与校验规则。
 }
 
 // FormHintStatus 是 FormHint 的观测状态，由控制器写。
@@ -38,7 +38,7 @@ type FormHintStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0003 §10.2)：其余状态字段待评审。
+	// TODO(RFC 0003 §10.2)：其余状态字段随实现写定，以 RFC 定稿文本为准。
 }
 
 // FormHint 是表单的界面提示：表单三层（schema 骨架、界面提示、YAML 兜底）里的第二层，
@@ -46,9 +46,9 @@ type FormHintStatus struct {
 //
 // 范围：集群级（RFC 0003 §10.1、§15）。
 //
-// 依据：总体设计 4.7、4.8、第 6 节“名称未定的资源”；RFC 0003 §10.1、§10.2、§15。
+// 依据：总体设计 4.7、4.8、第 6 节；RFC 0003 §10.1、§10.2、§15。
 //
-// 名称、字段与短名（fh）待 RFC 评审。
+// 名称已按 RFC 定稿（RFC 0003 §15，决定 H-7）；字段与短名（fh）随实现写定，以 RFC 定稿文本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

@@ -24,8 +24,9 @@ limitations under the License.
 // 设计依据：总体设计 4.2、4.4；RFC 0001 §3.1（主体与名字）、§3.2（通道与凭据类别）、§6.6（集群
 // 断言）、附录 B.1；RFC 0002 §4.1（集群 ID）、§9.5（断言的送达与 agent 端点）。
 //
-// TODO(RFC 0001 §6.6；RFC 0002 §9.5)：声明集、rth 的编码与请求目标的取法都按 RFC 0001 初稿写，
-// 待评审；JWT 的头与签名算法随授权服务器的选型定（总体设计 11.1 第 4 项），本包不引入 JOSE 库。
+// TODO(RFC 0001 §6.6；RFC 0002 §9.5)：声明集、rth 的编码与请求目标的取法按 RFC 0001 §6.6 写；JWT 的
+// 头与签名算法随授权服务器的实现写定（验证 4 已选 authelia.com/provider/oauth2，决定 C-1），本包不
+// 引入 JOSE 库。
 package assertion
 
 import (
@@ -99,7 +100,8 @@ const (
 
 // Claims 是集群断言的声明集（RFC 0001 §6.6 的声明表，示例见附录 B.1）。
 //
-// TODO(RFC 0001 §6.6、§10.4)：groups 按目标集群裁剪与体积上限、mcp 对象的字段、scope 的取值，待评审。
+// TODO(RFC 0001 §6.6、§10.4)：groups 按目标集群裁剪与体积上限、mcp 对象的字段、scope 的取值，按 RFC
+// 定稿文本实现。
 type Claims struct {
 	// Version 是格式主版本，等于 Version。
 	Version int `json:"ver"`
@@ -142,7 +144,7 @@ type Claims struct {
 
 // MCPClaims 是 mcp 通道的 MCP 客户端与工具标识。
 //
-// TODO(RFC 0001 §6.6、§12)：字段名与取值待评审。
+// TODO(RFC 0001 §6.6、§12)：字段名与取值随实现写定，以 RFC 定稿文本为准。
 type MCPClaims struct {
 	Client string `json:"client,omitempty"`
 	Tool   string `json:"tool,omitempty"`
@@ -222,8 +224,8 @@ type Signed struct {
 // AssertionIssuer 调用，后者只接受 *identity.Identity、受众只取自 ResolvedCluster（硬约束 3），
 // 再构造 Claims；网关的其他代码不直接调用 Issuer。
 //
-// TODO(RFC 0001 §7；总体设计 11.1 第 4 项)：签名用 assertion 用途的密钥（RFC 0001 §7.1），实现随授权
-// 服务器的选型定。
+// TODO(RFC 0001 §7)：签名用 assertion 用途的密钥（RFC 0001 §7.1），随授权服务器实现（验证 4 已选
+// authelia.com/provider/oauth2，决定 C-1）。
 type Issuer interface {
 	Issue(ctx context.Context, claims Claims) (Signed, error)
 }
@@ -232,8 +234,9 @@ type Issuer interface {
 // audience、有效期（按 hub 时钟的估计值）、rth 等于 binding.Hash()、通道与凭据类别的取值与前缀、
 // jti 去重。逐项都过才返回声明；不依赖 hub 的正确性。
 //
-// TODO(RFC 0001 §6.6、§7.4；RFC 0002 §6.1)：公钥集经 /agent/v1/jwks 刷新；实现待 RFC 评审。
-// TODO(RFC 0002 §9.5)：Audit-ID 是否须等于 jti，随总体设计 11.1 第 5 项的结论。
+// TODO(RFC 0001 §6.6、§7.4；RFC 0002 §6.1)：公钥集经 /agent/v1/jwks 刷新；按 RFC 定稿文本实现。
+// TODO(RFC 0001 §3.3；RFC 0002 §9.5)：核对 Audit-ID 等于 jti，缺失或不相等即拒绝（已验证 5，请求 ID
+// 取候选 A）。
 type Verifier interface {
 	Verify(ctx context.Context, token string, audience ClusterID, binding RequestBinding) (*Claims, error)
 }

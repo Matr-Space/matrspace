@@ -22,8 +22,8 @@ import (
 
 // APIRouteSpec 是 APIRoute 的期望状态。
 type APIRouteSpec struct {
-	// TODO(RFC 0003 §8.1)：字段待评审。候选：路由表（路径、方法、后端、对应的权限点、scope）、
-	// suspended。
+	// TODO(RFC 0003 §8.1)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：路由表（路径、方
+	// 法、后端、对应的权限点、scope）、suspended。
 }
 
 // APIRouteStatus 是 APIRoute 的观测状态，由控制器写。
@@ -38,7 +38,7 @@ type APIRouteStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0003 §8.1)：其余状态字段待评审。
+	// TODO(RFC 0003 §8.1)：其余状态字段随实现写定，以 RFC 定稿文本为准。
 }
 
 // APIRoute 是一个扩展的全部 /ext 路由：每个扩展一个对象，对象名等于扩展名，
@@ -48,7 +48,7 @@ type APIRouteStatus struct {
 //
 // 依据：总体设计 4.7、第 6 节；RFC 0003 §8.1、§8.5、§15。
 //
-// 名称、字段与短名（apirt）待 RFC 评审。
+// 名称已按 RFC 定稿；字段与短名（apirt）随实现写定，以 RFC 定稿文本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

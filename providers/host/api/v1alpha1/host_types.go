@@ -22,10 +22,10 @@ import (
 
 // HostSpec 是 Host 的期望状态。
 type HostSpec struct {
-	// TODO(RFC 0004 §4.3)：字段待评审。候选：管理员写的 hostname、pool、roles.controlPlane、
-	// network、storage、nodeAttributes、bootstrap、preflight、disposition、
-	// certificatesNotBefore；只有 provider 控制器写的 hostID、identity、claim、reservation、
-	// reclaim、lastCluster。
+	// TODO(RFC 0004 §4.3)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：管理员写的
+	// hostname、pool、roles.controlPlane、network、storage、nodeAttributes、bootstrap、preflight、
+	// disposition、certificatesNotBefore；只有 provider 控制器写的 hostID、identity、claim、
+	// reservation、reclaim、lastCluster。
 }
 
 // HostStatus 是 Host 的观测状态，由控制器写。
@@ -40,10 +40,10 @@ type HostStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0004 §4.3)：其余状态字段待评审。候选：phase（Enrolling、Available、
-	// Provisioning、Provisioned、Releasing、Reserved、PendingReclaim、PendingDecision、
-	// Reclaiming、Retired）、硬件与系统事实、预检结果、主机 agent 版本、证书到期时间、
-	// 时钟偏差；条件 AgentConnected、IdentityVerified、PreflightPassed、ReuseAllowed、
+	// TODO(RFC 0004 §4.3)：其余状态字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：phase
+	// （Enrolling、Available、Provisioning、Provisioned、Releasing、Reserved、PendingReclaim、
+	// PendingDecision、Reclaiming、Retired）、硬件与系统事实、预检结果、主机 agent 版本、证书到期时
+	// 间、时钟偏差；条件 AgentConnected、IdentityVerified、PreflightPassed、ReuseAllowed、
 	// ClockInSync。
 }
 
@@ -55,7 +55,8 @@ type HostStatus struct {
 //
 // 依据：总体设计 4.5、第 6 节；RFC 0004 §4.1、§4.3、§5.2、§5.3、§21、附录 B.1。
 //
-// 名称、字段与短名（hst）待 RFC 评审。
+// 名称已按 RFC 定稿（RFC 0004 §24 第 2 条，决定 H-2）；字段与短名（hst）随实现写定，以 RFC 定稿文本
+// 为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

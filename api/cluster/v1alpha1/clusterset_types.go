@@ -22,7 +22,8 @@ import (
 
 // ClusterSetSpec 是 ClusterSet 的期望状态。
 type ClusterSetSpec struct {
-	// TODO(RFC 0002 §6.6、§15)：字段待评审。候选：成员（按名字列出或标签选择器）。
+	// TODO(RFC 0002 §6.6、§15)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：成员（按名字列
+	// 出或标签选择器）。
 }
 
 // ClusterSetStatus 是 ClusterSet 的观测状态，由控制器写。
@@ -37,19 +38,19 @@ type ClusterSetStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0002 §6.6)：其余状态字段待评审。
+	// TODO(RFC 0002 §6.6)：其余状态字段随实现写定，以 RFC 定稿文本为准。
 }
 
 // ClusterSet 是平台自己的集群分组（不是 SIG-Multicluster 的 ClusterSet）：
 // 成员按名字列出或按标签选择，只由平台管理员写；Bundle、Installation
 // 的目标与企业空间的集群授权都可以引用它。
 //
-// 范围：集群级（RFC 未写明范围；按平台管理员管理的平台级分组取集群级，待 RFC 0002
-// 评审确认）。
+// 范围：集群级（RFC 未写明范围；脚手架时按平台管理员管理的平台级分组取集群级，随实现写定，以 RFC 定
+// 稿文本为准）。
 //
 // 依据：总体设计 4.4、第 6 节；RFC 0002 §4.1、§6.6、§15。
 //
-// 名称、字段与短名（pcls）待 RFC 评审。
+// 名称已按 RFC 定稿；字段与短名（pcls）随实现写定，以 RFC 定稿文本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

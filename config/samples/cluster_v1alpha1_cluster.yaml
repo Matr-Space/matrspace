@@ -1,6 +1,6 @@
 # Cluster：平台 Cluster（集群级），所有成员集群的清单与事实来源；每个 Cluster 有一个专属命名空间 matr-cluster-<名>，名字至多 50 个字符（RFC 0002 §8）。总体设计 4.4。
-# 名称与字段待 RFC 评审；脚手架阶段 spec 只留空骨架。
-# TODO(RFC 0002 §8.1)：集群 ID、类型、impersonation 档位确认字段 spec.impersonation.mode、权限档位 spec.agent.privilegeProfile 等字段。
+# 名称已按 RFC 定稿，字段随实现写定、以 RFC 定稿文本为准；脚手架阶段 spec 只留空骨架。
+# TODO(RFC 0002 §8.1)：集群 ID、类型、权限档位 spec.agent.privilegeProfile 等字段（成员集群没有 impersonation 档位的确认步骤，决定 D-1）。
 apiVersion: cluster.matrspace.com/v1alpha1
 kind: Cluster
 metadata:

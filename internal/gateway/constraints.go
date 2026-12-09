@@ -16,8 +16,8 @@ limitations under the License.
 
 package gateway
 
-// 本文件给出五条硬约束（总体设计 4.1；RFC 0001 §5）各自的接口或函数签名。实现待 RFC 0001
-// 评审；回归测试的占位在 constraints_test.go，目前全部 Skip。五条同样适用于 MCP 路径：MCP 的
+// 本文件给出五条硬约束（总体设计 4.1；RFC 0001 §5）各自的接口或函数签名。实现按 RFC 0001 定稿文本
+// 补上；回归测试的占位在 constraints_test.go，目前全部 Skip。五条同样适用于 MCP 路径：MCP 的
 // 工具执行最终落到与控制台相同的 hub 代理与集群代理处理器上，不另写一套转发代码（RFC 0001 §5）。
 
 import (
@@ -31,7 +31,7 @@ import (
 )
 
 // ---------------------------------------------------------------------------------------------
-// 硬约束 1：一律丢弃外部传入的 Impersonate-* 头（RFC 0001 §5.1）。
+// 硬约束 1：带 Impersonate-* 的请求以 400 拒绝，不转发、不采信（RFC 0001 §5.1 第 2 点，决定 H-3）。
 //
 // 入站身份类请求头的清单与 IdentityHeaderGuard 在 internal/gateway/filters：身份类请求头只能在那里、
 // hub 代理包与 agent 的 impersonation 包里出现，由 golangci-lint 的 forbidigo 与
@@ -46,8 +46,9 @@ import (
 // HubImpersonator 为 /apis 构造到 hub kube-apiserver 的出站传输层：按通道选 console 或 mcp 的
 // impersonator 身份，模拟已认证的主体（总体设计 3.4 第 5 步；RFC 0001 §9.1、§9.2）。
 //
-// TODO(RFC 0001 §9.1、§9.2)：hub 侧两个 impersonator 的令牌来源与受限 impersonation 的规则，
-// 待评审；附加信息按 RFC 0001 §3.3 的键构造。
+// TODO(RFC 0001 §9.1、§9.2)：hub 侧两个 impersonator 的令牌来源与受限 impersonation 的规则，按
+// RFC 0001 定稿文本实现。被模拟的用户名同成员集群取 (u2)：users 只列占位名，真实用户放进附加信息
+// matrspace.com/user 与 Impersonate-Uid（决定 H-7）；附加信息按 RFC 0001 §3.3 的键构造。
 type HubImpersonator interface {
 	Transport(id *identity.Identity) (http.RoundTripper, error)
 }
@@ -66,8 +67,8 @@ type ResolvedCluster struct {
 
 // ClusterResolver 把 /clusters/{name} 里的集群名解析成（名字, 不可变 ID）。
 //
-// TODO(RFC 0001 §5.3)：从平台 Cluster 的缓存解析；路径混淆（编码斜杠、..、重复段、大小写变体）
-// 在第 3 步的归一化里处理，待评审。
+// TODO(RFC 0001 §5.3)：从平台 Cluster 的缓存解析；路径混淆（编码斜杠、..、重复段、大小写变体）在
+// 第 3 步的归一化里处理，按 RFC 定稿文本实现。
 type ClusterResolver interface {
 	Resolve(ctx context.Context, name string) (ResolvedCluster, error)
 }
@@ -105,12 +106,13 @@ type ProxySubresourcePolicy interface {
 }
 
 // UntrustedResponseFilter 包装响应字节来自 hub 之外的路径（/clusters/*、/ext/*；按 RFC 0001 §5.5
-// 第 2 点的建议另含 /query/* 与跨集群搜索），由网关覆盖写入 X-Content-Type-Options: nosniff 与
+// 第 2 点另含 /query/* 与跨集群搜索，决定 H-3），由网关覆盖写入 X-Content-Type-Options: nosniff 与
 // Content-Security-Policy: sandbox; default-src 'none'。
 //
-// TODO(RFC 0001 §5.5 第 2、3 点)：Content-Type 白名单之外的响应按附件下发；/query 的响应由网关按
-// 自己的 schema 重新序列化。适用范围是否含 /query 待评审。
-// TODO(RFC 0001 §5.5 第 4 点)：删除 Set-Cookie、限制重定向，待评审（总体设计第 14 节第 2 项）。
+// TODO(RFC 0001 §5.5 第 2、3 点)：Content-Type 白名单之外的响应按附件下发；/query 的响应由网关按自
+// 己的 schema 重新序列化（决定 H-3）。
+// TODO(RFC 0001 §5.5 第 4 点)：删除代理响应里的 Set-Cookie；重定向只允许指向同一类路径之内
+// （决定 H-3，总体设计 4.1 硬约束第 5 条）。
 // TODO(RFC 0001 §5.5 第 5 点；总体设计 4.8)：cookie 鉴权的 WebSocket / SSE 升级校验 Origin。
 type UntrustedResponseFilter interface {
 	Wrap(next http.Handler) http.Handler

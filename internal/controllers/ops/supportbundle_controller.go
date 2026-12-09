@@ -57,7 +57,7 @@ func (r *SupportBundleReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	}
 
 	// TODO(RFC 0002 §14)：按选中的集群在各集群命名空间 matr-cluster-<名> 里展开 CollectionTask，
-	// agent 经连接 (2) 领取、采集后上传（不经隧道）；汇总各任务的状态，待 RFC 评审。
+	// agent 经连接 (2) 领取、采集后上传（不经隧道）；汇总各任务的状态，按 RFC 定稿文本实现。
 	// TODO(RFC 0002 §14)：hub 一侧的采集；到期后删除产物与任务。产物是文件，不落 CRD（总体设计 10.3）。
 	log.V(1).Info("reconcile skeleton, nothing to do", "generation", obj.Generation)
 	return ctrl.Result{}, nil

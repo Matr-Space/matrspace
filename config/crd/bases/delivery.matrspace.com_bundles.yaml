@@ -36,7 +36,7 @@ spec:
           依据：总体设计 3.2、4.4、第 6 节；RFC 0002 §6.2、§6.6、§6.7、§15、附录 B.3；RFC 0003
           §5.4。
 
-          名称、字段与短名（bdl）待 RFC 评审。
+          名称已按 RFC 定稿；字段与短名（bdl）随实现写定，以 RFC 定稿文本为准。
         properties:
           apiVersion:
             description: |-

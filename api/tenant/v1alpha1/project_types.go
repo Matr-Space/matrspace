@@ -22,8 +22,8 @@ import (
 
 // ProjectSpec 是 Project 的期望状态。
 type ProjectSpec struct {
-	// TODO(RFC 0001 §10.5)：字段待评审。候选：环境列表（集群、命名空间、是否导入）。
-	// 引用的集群与命名空间按总体设计 4.3 的六条约束在准入层校验。
+	// TODO(RFC 0001 §10.5)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：环境列表（集群、命
+	// 名空间、是否导入）。引用的集群与命名空间按总体设计 4.3 的六条约束在准入层校验。
 }
 
 // ProjectStatus 是 Project 的观测状态，由控制器写。
@@ -38,9 +38,9 @@ type ProjectStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0001 §14)：其余状态字段待评审。候选：hub 命名空间名、每个环境认领时的集群 UID；
-	// 条件 NamespacesClaimed（原因 Conflict）、EnvironmentsConfirmed（原因
-	// ClusterUIDChanged）。
+	// TODO(RFC 0001 §14)：其余状态字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：hub 命名空间
+	// 名、每个环境认领时的集群 UID；条件 NamespacesClaimed（原因 Conflict）、EnvironmentsConfirmed
+	// （原因 ClusterUIDChanged）。
 }
 
 // Project 是项目：hub 上的逻辑对象，映射到 1..N 个（集群, 命名空间），即“环境”。
@@ -51,7 +51,7 @@ type ProjectStatus struct {
 //
 // 依据：总体设计 4.3、第 6 节；RFC 0001 §10.1、§10.2、§10.5、§14。
 //
-// 名称、字段与短名（proj）待 RFC 评审。
+// 名称已按 RFC 定稿；字段与短名（proj）随实现写定，以 RFC 定稿文本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

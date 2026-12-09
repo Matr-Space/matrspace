@@ -112,7 +112,7 @@ E2E_TAGS := e2e
 KUBECONFIG_DIR := $(ROOT_DIR)/hack/.kube
 HUB_KUBECONFIG := $(KUBECONFIG_DIR)/matr-hub.kubeconfig
 MEMBER_CLUSTERS := matr-member-1 matr-member-2
-# 内核在 hub 上的命名空间设计未定，本地开发暂用 matr-platform（charts/matrspace/README.md）。
+# 内核在 hub 上装在平台命名空间 matr-platform（RFC 0001 §14，决定 H-5）。
 KERNEL_NAMESPACE := matr-platform
 AGENT_NAMESPACE := matr-system
 # 开发用的镜像名前缀，只用于 kind：镜像经 kind load 预载，节点上不会去拉（chart 的 ci/kind-*-values.yaml）。

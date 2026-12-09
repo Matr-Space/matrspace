@@ -19,5 +19,5 @@ limitations under the License.
 //
 // 设计依据：总体设计 3.2（交付形态）、4.5、第 6 节；RFC 0004 第 4 节（资源模型）。
 //
-// TODO(RFC 0004 §3)：复用 k0smotron RemoteMachine 还是自研 provider，待总体设计 11.1 第 1 项验证。
+// 按验证 1 的结论自研，只沿用主机池与认领模型，不复用 k0smotron RemoteMachine（RFC 0004 §3）。
 package host

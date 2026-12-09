@@ -22,9 +22,9 @@ import (
 
 // HostMachineSpec 是 HostMachine 的期望状态。
 type HostMachineSpec struct {
-	// TODO(RFC 0004 §4.2、§4.5)：字段待评审。候选：模板内容（池名与标签选择器）、
-	// providerID（matr-host://<主机 ID>，Cluster API 契约必选）、hostRef。接入 Cluster API
-	// 时按 v1beta2 契约补齐。
+	// TODO(RFC 0004 §4.2、§4.5)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：模板内容（池
+	// 名与标签选择器）、providerID（matr-host://<主机 ID>，Cluster API 契约必选）、hostRef。接入
+	// Cluster API 时按 v1beta2 契约补齐。
 }
 
 // HostMachineStatus 是 HostMachine 的观测状态，由控制器写。
@@ -39,9 +39,9 @@ type HostMachineStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0004 §4.2、§4.5)：其余状态字段待评审。候选：
-	// initialization.provisioned（契约必选）、addresses；条件 HostClaimed、
-	// BootstrapSucceeded、EndpointReachable。
+	// TODO(RFC 0004 §4.2、§4.5)：其余状态字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：
+	// initialization.provisioned（契约必选）、addresses；条件 HostClaimed、BootstrapSucceeded、
+	// EndpointReachable。
 }
 
 // HostMachine 是本 provider 的 InfraMachine：一台 Machine 对应的主机。它由 Cluster API
@@ -51,7 +51,8 @@ type HostMachineStatus struct {
 //
 // 依据：总体设计 4.5；RFC 0004 §4.1、§4.2、§4.4、§4.5、§21。
 //
-// 名称、字段与短名（hm）待 RFC 评审。
+// 名称已按 RFC 定稿（RFC 0004 §24 第 2 条，决定 H-2）；字段与短名（hm）随实现写定，以 RFC 定稿文本
+// 为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

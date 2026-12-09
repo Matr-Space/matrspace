@@ -22,9 +22,9 @@ import (
 
 // DashboardSpec 是 Dashboard 的期望状态。
 type DashboardSpec struct {
-	// TODO(RFC 0003 §10.4)：字段待评审。候选：scope（platform、cluster、workspace、project）、
-	// title、description、placement[]、format、formatVersion、perses（Perses 看板规格，
-	// datasources 必须为空）。
+	// TODO(RFC 0003 §10.4)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：scope（platform、
+	// cluster、workspace、project）、title、description、placement[]、format、formatVersion、perses
+	// （Perses 看板规格，datasources 必须为空）。
 }
 
 // DashboardStatus 是 Dashboard 的观测状态，由控制器写。
@@ -39,7 +39,7 @@ type DashboardStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0003 §10.4)：其余状态字段待评审。
+	// TODO(RFC 0003 §10.4)：其余状态字段随实现写定，以 RFC 定稿文本为准。
 }
 
 // Dashboard 是看板定义：平台外壳加 Perses 内层（RFC 0003 §10.4 的方案 B）。
@@ -48,9 +48,9 @@ type DashboardStatus struct {
 // 范围：集群级（RFC 0003 §10.1、§15）。租户自己创建的看板是否用带命名空间的同名 kind，
 // 在可观测扩展设计里定。
 //
-// 依据：总体设计 4.1、4.7、第 6 节“名称未定的资源”；RFC 0003 §10.1、§10.4、§15。
+// 依据：总体设计 4.1、4.7、第 6 节；RFC 0003 §10.1、§10.4、§15。
 //
-// 名称、字段与短名（dash）待 RFC 评审。
+// 名称已按 RFC 定稿（RFC 0003 §15，决定 H-7）；字段与短名（dash）随实现写定，以 RFC 定稿文本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

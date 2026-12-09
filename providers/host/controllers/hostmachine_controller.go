@@ -48,7 +48,7 @@ func (r *HostMachineReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
-	// TODO(RFC 0004 §4.4)：按 HostPool 的认领规则认领主机，写 providerID 与 hostRef，待 RFC 0004 评审。
+	// TODO(RFC 0004 §4.4)：按 HostPool 的认领规则认领主机，写 providerID 与 hostRef，按 RFC 0004 定稿文本实现。
 	// TODO(RFC 0004 §5.1、§5.6、§5.7)：按认领授予引导数据 Secret 的读权限，经 HostTask 下发引导操作。
 	// TODO(RFC 0004 §11)：删除时的同机重置重入与白名单清理（HostMachine 的终结器）。
 	log.V(1).Info("reconcile skeleton, nothing to do", "generation", obj.Generation)

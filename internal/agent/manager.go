@@ -64,8 +64,8 @@ type Dependencies struct {
 	Modules []Module
 	// Connector 是隧道的 agent 一侧：Manager 把 agent 端点交给它。为 nil 时不建隧道。
 	//
-	// TODO(RFC 0002 §9.2)：拨向 hub 的实现待总体设计 11.1 第 3 项验证；单集群模式用
-	// internal/tunnel/local（RFC 0002 §13.1）。
+	// TODO(RFC 0002 §9.2 (a)、§9.3)：拨向 hub 的实现按决定 B-1 取 (a)，随实现补上（移进来之前先按决定 C-3
+	// 把 Go 升到 1.27.3 以上）；单集群模式用 internal/tunnel/local（RFC 0002 §13.1）。
 	Connector tunnel.Connector
 	// RESTConfig 是访问本集群 apiserver 的配置：impersonation 代理转发、查询缓存、应用器都要用它。
 	//
@@ -183,7 +183,7 @@ func loadHubCA(path string) (*x509.CertPool, error) {
 //
 // TODO(RFC 0002 §6.8)：agent 单实例，用成员集群内的 Lease 选主，只有持有者续期、应用与建立隧道。
 // TODO(RFC 0002 §4.2、§4.4)：入网（CSR）、证书续期与断连期间过期后的恢复。
-// TODO(RFC 0002 §9.2)：隧道客户端，待总体设计 11.1 第 3 项验证。
+// TODO(RFC 0002 §9.2 (a)、§9.3)：隧道客户端，按决定 B-1 取 (a)；移进来之前先按决定 C-3 把 Go 升到 1.27.3 以上。
 // TODO(RFC 0002 §6.10)：心跳 Lease 与 ClusterReport 的状态上报。
 // TODO(RFC 0002 §14)：支持包的采集与上传（走连接 (2)，不经隧道）。
 type Manager struct {

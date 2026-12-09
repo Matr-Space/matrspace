@@ -1,5 +1,5 @@
 # ClusterSet：一组集群（集群级），只由平台管理员写。总体设计第 6 节。
-# 名称与字段待 RFC 评审；脚手架阶段 spec 只留空骨架。
+# 名称已按 RFC 定稿，字段随实现写定、以 RFC 定稿文本为准；脚手架阶段 spec 只留空骨架。
 # TODO(RFC 0002 §6.6)：成员按名字列出或按标签选择。
 apiVersion: cluster.matrspace.com/v1alpha1
 kind: ClusterSet

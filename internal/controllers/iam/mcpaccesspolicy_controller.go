@@ -51,7 +51,7 @@ func (r *MCPAccessPolicyReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 
 	// TODO(RFC 0001 §12.1)：把策略与 Installation 已批准的 mcpRead 合并、按不变量校验，编译成平铺的
 	// matr:impersonator:mcp:ceiling 规则与按客户端的准入参数；成员集群经 system.impersonation 与
-	// system.guards 下发，hub 上直接写，待 RFC 评审。
+	// system.guards 下发，hub 上直接写，按 RFC 定稿文本实现。
 	// TODO(RFC 0001 §12.1、§14；RFC 0002 §8.2)：逐集群的结果写各平台 Cluster 的 MCPPolicyApplied 条件，
 	// 本对象的 status 只留匹配与未下发的集群数和 Ready 条件。
 	log.V(1).Info("reconcile skeleton, nothing to do", "generation", obj.Generation)

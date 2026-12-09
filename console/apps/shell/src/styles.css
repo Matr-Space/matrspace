@@ -16,7 +16,7 @@ limitations under the License.
 
 /*
  * 宿主的样式入口。Tailwind 只在宿主里编译一次：设计系统的组件类名经 @matrspace/ui/theme.css
- * 里的 @source 一并生成，插件不带 Tailwind 产物（RFC 0003 §9.7 第一条路，工作假设）。
+ * 里的 @source 一并生成，插件不带 Tailwind 产物（RFC 0003 §9.7 第一条路，已验证 7）。
  * 关掉自动探测，只扫描明确列出的源码目录，不扫描构建产物与依赖。
  */
 @import 'tailwindcss' source(none);

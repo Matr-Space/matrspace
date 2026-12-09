@@ -19,7 +19,7 @@ limitations under the License.
  *
  * - 把设计令牌映射成 Tailwind 的主题变量，组件内部的工具类（bg-surface、text-fg 等）由此取值。
  * - @source 让宿主的 Tailwind 扫描本包的组件源码，组件用到的工具类随宿主样式一起生成。
- * - 插件不引用这个文件，也不写 Tailwind 工具类（RFC 0003 §9.7 第一条路，工作假设）。
+ * - 插件不引用这个文件，也不写 Tailwind 工具类（RFC 0003 §9.7 第一条路，已验证 7）。
  */
 
 @import './tokens.css';

@@ -17,6 +17,10 @@ limitations under the License.
 matr-controller-manager：IAM、租户与 RBAC 编译、集群注册、扩展生命周期、分发编排、CRD 生命周期（总体设计 3.2）。
 命令行参数是与二进制约定的接口：--health-probe-bind-address、--metrics-bind-address、--leader-elect。
 指标端点是 HTTPS，经 TokenReview 认证、SubjectAccessReview 授权（controller-runtime 的 metrics filters）。
+TODO(实现，RFC 0001 §9.3、RFC 0002 §8.1 表后与 §13.3，决定 H-7)：随集群控制器实现，把 hub 自身平台 Cluster 的
+spec.impersonation.mode 初值（Constrained 或 HubLegacyScoped）传给本组件，见 values.yaml 里 controllerManager 上方的说明。
+HubLegacyScoped 只对 spec.type: Hub 有效，只是允许（集群控制器连续判定受限 impersonation 不可用才切到 (h1)），
+由集群控制器在首次创建 Hub Cluster 时写入。
 */ -}}
 {{- $values := .Values.controllerManager -}}
 apiVersion: apps/v1

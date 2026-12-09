@@ -22,8 +22,9 @@ import (
 
 // ToolSetSpec 是 ToolSet 的期望状态。
 type ToolSetSpec struct {
-	// TODO(RFC 0003 §11.1、§11.2)：字段待评审。候选：工具列表（名字、描述、读写属性、
-	// 执行体）。启用与发现的机制待验证 11（RFC 0003 §11.3）。
+	// TODO(RFC 0003 §11.1、§11.2)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：工具列表
+	// （名字、描述、读写属性、执行体）。启用与发现的机制按 RFC 0003 §11.3 取 B：目录搜索加按名调用
+	// （已验证 11，决定 E-3）。
 }
 
 // ToolSetStatus 是 ToolSet 的观测状态，由控制器写。
@@ -38,7 +39,7 @@ type ToolSetStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0003 §11)：其余状态字段待评审。
+	// TODO(RFC 0003 §11)：其余状态字段随实现写定，以 RFC 定稿文本为准。
 }
 
 // ToolSet 是扩展贡献给 MCP 端点的一组工具的声明。执行体不得绕开内核的护栏：读写
@@ -50,7 +51,7 @@ type ToolSetStatus struct {
 // 依据：总体设计 4.7、4.9 A“扩展工具的执行约束”、第 6 节；RFC 0003 §11、§15；RFC 0001
 // §6.4。
 //
-// 名称、字段与短名（tset）待 RFC 评审。
+// 名称已按 RFC 定稿；字段与短名（tset）随实现写定，以 RFC 定稿文本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

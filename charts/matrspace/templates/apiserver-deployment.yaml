@@ -18,6 +18,8 @@ matr-apiserver：网关（总体设计 3.2）。业务端口 HTTPS，健康检�
 命令行参数是与二进制约定的接口：--bind-address、--health-probe-bind-address、--tls-cert-file、--tls-private-key-file、
 --insecure-serve-plaintext、--external-url。没有证书时二进制拒绝启动，除非显式 --insecure-serve-plaintext（internal/gateway）。
 参数一律经 quote 输出：取值里的换行不能多注入一条参数。
+TODO(实现，RFC 0001 §6.10、RFC 0004 §17.2，决定 H-2)：随网关实现加认证源主机名的参数与取值（见 values.yaml 里
+apiserver.externalURL 上方的说明）：与入口地址一样必填，为空时渲染失败；它是与入口不同的另一个域名或 IP，与入口共用一张入口证书。
 */ -}}
 {{- $values := .Values.apiserver -}}
 {{- $tlsSecret := include "matrspace.apiserver.tlsSecretName" . -}}

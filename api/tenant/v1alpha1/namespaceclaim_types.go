@@ -22,8 +22,9 @@ import (
 
 // NamespaceClaimSpec 是 NamespaceClaim 的期望状态。
 type NamespaceClaimSpec struct {
-	// TODO(RFC 0001 §10.5)：字段待评审。候选：cluster（名字、clusterID、平台 Cluster 的
-	// metadata.uid）、namespace、project（企业空间与名字）、imported；spec 不可变。
+	// TODO(RFC 0001 §10.5)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：cluster（名字、
+	// clusterID、平台 Cluster 的 metadata.uid）、namespace、project（企业空间与名字）、imported；
+	// spec 不可变。
 }
 
 // NamespaceClaimStatus 是 NamespaceClaim 的观测状态，由控制器写。
@@ -38,7 +39,7 @@ type NamespaceClaimStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0001 §10.5)：其余状态字段待评审。
+	// TODO(RFC 0001 §10.5)：其余状态字段随实现写定，以 RFC 定稿文本为准。
 	// 打印列：记录类对象，没有控制器写条件，所以不设 Ready 列；认领方字段定下后补列
 	// （RFC 0001 §10.5）。
 }
@@ -51,7 +52,8 @@ type NamespaceClaimStatus struct {
 //
 // 依据：总体设计 4.3“命名空间归属与引用校验”；RFC 0001 §10.5、§14；RFC 0002 §6.5。
 //
-// 名称、字段与短名（nsc）待 RFC 评审。
+// 名称已按 RFC 定稿（RFC 0001 §10.5、§14，决定 H-2）；字段与短名（nsc）随实现写定，以 RFC 定稿文本
+// 为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

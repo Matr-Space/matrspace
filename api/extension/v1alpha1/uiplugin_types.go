@@ -22,9 +22,9 @@ import (
 
 // UIPluginSpec 是 UIPlugin 的期望状态。
 type UIPluginSpec struct {
-	// TODO(RFC 0003 §9.5)：字段待评审。候选（都由扩展控制器写）：extensionVersion、uiDigest、
-	// layerDigest、i18nDigest、pluginJSONDigest、pluginAPI、trustLevel（1.0 只有 Trusted，
-	// §6.1）、enabled、suspended。
+	// TODO(RFC 0003 §9.5)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选（都由扩展控制器
+	// 写）：extensionVersion、uiDigest、layerDigest、i18nDigest、pluginJSONDigest、pluginAPI、
+	// trustLevel（1.0 只有 Trusted，§6.1）、enabled、suspended。
 }
 
 // UIPluginStatus 是 UIPlugin 的观测状态，由控制器写。
@@ -39,18 +39,19 @@ type UIPluginStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0003 §9.5)：其余状态字段待评审。候选：条件 Ready、Compatible。网关只读。
+	// TODO(RFC 0003 §9.5)：其余状态字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：条件
+	// Ready、Compatible。网关只读。
 }
 
 // UIPlugin 登记一个扩展的前端插件：ui 与 i18n 所在层的 digest。网关只提供 UIPlugin 登记、
 // 且没有被暂停的 digest 对应的层；签名者或版本被撤销时置 suspended。
 //
-// 范围：集群级（工作假设：RFC 0003 未写明范围，按其余扩展生命周期对象取集群级，
-// 待评审确认）。
+// 范围：集群级（RFC 0003 未写明范围；脚手架时按其余扩展生命周期对象取集群级，随实现写定，以 RFC 定
+// 稿文本为准）。
 //
 // 依据：总体设计 4.7、4.8、第 6 节；RFC 0003 §4.7、§6.1、§9.5、§15。
 //
-// 名称、字段与短名（uip）待 RFC 评审。
+// 名称已按 RFC 定稿；字段与短名（uip）随实现写定，以 RFC 定稿文本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

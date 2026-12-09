@@ -16,8 +16,9 @@ limitations under the License.
 
 package authserver
 
-// 本包在脚手架阶段只有接口：授权服务器用哪个库待总体设计 11.1 第 4 项验证（RFC 0001 §16 验证 4），
-// 在那之前不引入任何 OIDC / OAuth 或 JOSE 库，接口里只出现标准库与平台自己的类型。
+// 本包在脚手架阶段只有接口：授权服务器的库已按验证 4 选定 authelia.com/provider/oauth2
+// （RFC 0001 §16 验证 4，决定 C-1），随实现引入；在那之前不引入任何 OIDC / OAuth 或 JOSE 库，接口里
+// 只出现标准库与平台自己的类型。
 
 import (
 	"context"
@@ -50,8 +51,9 @@ var Endpoints = []string{
 // Server 是内嵌授权服务器（总体设计 4.2）：OIDC / OAuth 2.1、浏览器会话（BFF）、令牌与集群断言的
 // 签发。网关把 Endpoints 交给 Handler 处理，并把 Authenticators 挂到过滤器链第 7 步。
 //
-// TODO(RFC 0001 §16 验证 4)：在 authelia.com/provider/oauth2 与 zitadel/oidc 之间做原型验证后选定
-// （总体设计 11.1 第 4 项）；明确排除独立的 ory/fosite 与 Zitadel 服务端。
+// TODO(RFC 0001 §8、§16 验证 4)：按验证 4 的结论用 authelia.com/provider/oauth2 实现（决定 C-1）：
+// 授权码取候选 B，刷新令牌与同意记录取候选 A（RFC 0001 §8.2，决定 C-2）。明确排除独立的 ory/fosite
+// 与 Zitadel 服务端。
 type Server interface {
 	// Handler 处理 Endpoints 里的路径。
 	Handler() http.Handler
@@ -68,7 +70,8 @@ type Server interface {
 // SessionManager 管理浏览器会话（RFC 0001 §6.2）：浏览器只持有 HttpOnly 会话 cookie，不接触任何
 // OIDC 令牌（总体设计 3.4 第 1 步）。
 //
-// TODO(RFC 0001 §6.2、§8)：会话的状态落点与上游令牌是否在服务端保存，待评审。
+// TODO(RFC 0001 §6.2、§8)：按 §8.1 的状态去处表实现：浏览器会话就是 cookie 本身，服务端无状态；上游
+// IdP 的令牌默认不保存，只在 IdentityProvider 打开“保存上游刷新令牌”时保存（§8.4）。
 type SessionManager interface {
 	identity.Authenticator
 	// Revoke 撤销一个会话，例如登出或管理员强制下线。
@@ -83,7 +86,7 @@ type SessionManager interface {
 // 由它构造 assertion.Claims 后交给 assertion.Issuer 签名，网关的其他代码不直接调用后者。
 // 硬约束 3：受众是不可变集群 ID，取自过滤器链第 3 步解析出的 ResolvedCluster，不从 URL 取。
 //
-// TODO(RFC 0001 §6.6、§10.4)：按目标集群裁剪的组与体积上限，待评审。
+// TODO(RFC 0001 §6.6、§10.4)：按目标集群裁剪的组与体积上限，按 RFC 定稿文本实现。
 type AssertionIssuer interface {
 	IssueClusterAssertion(ctx context.Context, subject *identity.Identity, audience assertion.ClusterID, binding assertion.RequestBinding) (assertion.Signed, error)
 }
@@ -100,15 +103,16 @@ const (
 	KeyUseExt       KeyUse = "ext"
 	KeyUseHandle    KeyUse = "handle"
 	KeyUseReauth    KeyUse = "reauth"
-	// KeyUseAuthState 仅当 RFC 0001 §8.2 取候选 A 时存在。
+	// KeyUseAuthState 只用于认证加密自包含的刷新令牌：授权记录按决定 C-2 取候选 A，所以这一用途存在
+	// （RFC 0001 §7.1、§8.2）。
 	KeyUseAuthState KeyUse = "authstate"
 )
 
 // SigningKeys 是非对称签名密钥的密钥环（RFC 0001 §7.2）：每种用途一个，存放在 matr-keys 命名空间，
 // 由网关进程内选主的密钥管理器维护。签名做成接口，日后可以接外部密钥管理或硬件模块。
 //
-// TODO(RFC 0001 §7.2、§7.4)：密钥环的存放、待用期与轮换，待评审。对称用途（session、handle、
-// reauth、authstate）另有接口，随授权服务器的选型定。
+// TODO(RFC 0001 §7.2、§7.4)：密钥环的存放、待用期与轮换，按 RFC 定稿文本实现。对称用途（session、
+// handle、reauth、authstate）另有接口，随授权服务器的实现补上。
 type SigningKeys interface {
 	// Signer 返回该用途当前在用的签名器与密钥标识。
 	Signer(use KeyUse) (signer crypto.Signer, keyID string, err error)
@@ -119,7 +123,8 @@ type SigningKeys interface {
 // RevocationChecker 查询撤销列表（RFC 0001 §8.3）。认证所依赖的缓存落后时，验证器返回错误，
 // 过滤器链以 503 拒绝。
 //
-// TODO(RFC 0001 §8.3)：撤销列表的 TTL、数量上限与 hub 从旧快照恢复后的回退（RFC 0002 §12.4），待评审。
+// TODO(RFC 0001 §8.3)：撤销列表的 TTL、数量上限与 hub 从旧快照恢复后的回退（RFC 0002 §12.4），按
+// RFC 定稿文本实现。
 type RevocationChecker interface {
 	IsRevoked(ctx context.Context, subjectUID, tokenID string) (bool, error)
 }
@@ -140,8 +145,9 @@ const (
 // 重放、一次性凭据已使用，以及禁用用户时写 User 类条目，都经它。控制器只回收已到期的条目
 // （internal/controllers/iam），不新建。
 //
-// TODO(RFC 0001 §8.3)：条目名、到达 10,000 条上限时合并为 User 条目与自动轮换密钥的兜底、按主体与
-// 客户端的限流，待评审。一次性标记以凭据标识的哈希为对象名直接创建，不经缓存（§6.10、§8.2 候选 A）。
+// TODO(RFC 0001 §8.3)：条目名、到达 10,000 条上限时合并为 User 条目与自动轮换密钥的兜底、按主体与客
+// 户端的限流，按 RFC 定稿文本实现。一次性标记以凭据标识的哈希为对象名直接创建，不经缓存（§6.10、
+// §8.2 候选 A）。
 type RevocationWriter interface {
 	// Revoke 写一条撤销。subject 是对应的标识（会话 ID、用户 UID、授权记录标识或令牌 jti），
 	// notBefore 只对 RevokeUser 有意义，expiresAt 取被撤销对象的自然到期时间。
@@ -166,8 +172,9 @@ type UpstreamIdentity struct {
 // IdentitySync 把上游身份同步成平台用户（RFC 0001 §8.4）。spec.identities 决定组展开，也就决定权限，
 // 所以只有网关自己的身份能写它（hub 准入策略），这一步在授权服务器里做，不在控制器里。
 //
-// TODO(RFC 0001 §8.4)：按（身份源, 签发方, 上游主体）找或建 User（名字取三项的哈希 u-<16 位十六进制>，
-// 不按邮箱或登录名自动关联），把组快照写进 spec.identities，记下认证时间，待评审。
+// TODO(RFC 0001 §8.4)：按（身份源, 签发方, 上游主体）找或建 User（名字取三项的哈希
+// u-<16 位十六进制>，不按邮箱或登录名自动关联），把组快照写进 spec.identities，记下认证时间，按 RFC
+// 定稿文本实现。
 // TODO(RFC 0001 §8.4)：LDAP 用 IdentityProvider 上的绑定账号定期重查（初值每小时），连续失败超过
 // 24 小时丢弃来自 LDAP 的组；目录里查不到时禁用，并经 RevocationWriter 写 User 类条目。
 // TODO(RFC 0001 §8.4)：“保存上游刷新令牌”打开时，刷新令牌存成 matr-identity 里的 Secret，

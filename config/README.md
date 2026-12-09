@@ -17,6 +17,6 @@ bin/kustomize build config/samples | kubectl apply -f -
 
 `config/samples` 里 `infrastructure_*` 的两个示例要先装第二步的 CRD。
 
-带命名空间的示例（`Project`、`BundleDeployment`、`UpgradePlan`）写了按设计约定的命名空间（`matr-ws-<企业空间>`、`matr-cluster-<集群名>`、`matr-capi-<集群名>`），要先建好这些命名空间；平时它们由控制器创建。示例里的资源名、范围与命名空间以总体设计第 6 节与四份 RFC 的资源名表为准，都还待 RFC 评审。
+带命名空间的示例（`Project`、`BundleDeployment`、`UpgradePlan`）写了按设计约定的命名空间（`matr-ws-<企业空间>`、`matr-cluster-<集群名>`、`matr-capi-<集群名>`），要先建好这些命名空间；平时它们由控制器创建。示例里的资源名、范围与命名空间以总体设计第 6 节与四份 RFC 定稿的资源名表为准；字段随实现写定，以 RFC 定稿文本为准。
 
 设计依据：总体设计第 6 节（领域模型与约定：spec/status、conditions、`v1alpha1`）、4.6（CRD 生命周期与存储版本迁移）、10.1；RFC 0001 §14、RFC 0002 §15、RFC 0003 §15、RFC 0004 §21。总体设计 10.1 的仓库结构没有列出本目录，它是 controller-gen 与 kustomize 的惯例落点。

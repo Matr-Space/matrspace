@@ -75,7 +75,7 @@ func (Noop) Name() string { return Name }
 
 // Start 实现 Module。
 //
-// TODO(RFC 0002 §10.1)：为清单内的 23 种资源常驻 informer 缓存并做投影，待 RFC 评审。
+// TODO(RFC 0002 §10.1)：为清单内的 23 种资源常驻 informer 缓存并做投影，按 RFC 定稿文本实现。
 func (Noop) Start(ctx context.Context) error {
 	<-ctx.Done()
 	return nil
@@ -83,8 +83,8 @@ func (Noop) Start(ctx context.Context) error {
 
 // Handler 实现 Module。
 //
-// TODO(RFC 0002 §10.3、§10.5、§10.6)：查询协议、访问检查（AccessChecker）与每次查询的审计，
-// 待 RFC 评审。
+// TODO(RFC 0002 §10.3、§10.5、§10.6)：查询协议、访问检查（AccessChecker）与每次查询的审计，按 RFC
+// 定稿文本实现。
 func (Noop) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "not implemented: query pushdown (RFC 0002 §10)", http.StatusNotImplemented)

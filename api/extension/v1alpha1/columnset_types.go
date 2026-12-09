@@ -22,9 +22,9 @@ import (
 
 // ColumnSetSpec 是 ColumnSet 的期望状态。
 type ColumnSetSpec struct {
-	// TODO(RFC 0003 §10.3)：字段待评审。候选：target（组、版本、资源）、priority、
-	// columns[]（id、title、jsonPath、type、format、priority、sortable、filterable、render）。
-	// 列在哪一侧求值随 RFC 0002 §10.4 定。
+	// TODO(RFC 0003 §10.3)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：target（组、版本、
+	// 资源）、priority、columns[]（id、title、jsonPath、type、format、priority、sortable、
+	// filterable、render）。列在哪一侧求值随 RFC 0002 §10.4 定。
 }
 
 // ColumnSetStatus 是 ColumnSet 的观测状态，由控制器写。
@@ -39,17 +39,16 @@ type ColumnSetStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0003 §10.3)：其余状态字段待评审。
+	// TODO(RFC 0003 §10.3)：其余状态字段随实现写定，以 RFC 定稿文本为准。
 }
 
 // ColumnSet 是列表的列定义：平台自有、带版本的声明式资源。
 //
 // 范围：集群级（RFC 0003 §10.1、§15）。
 //
-// 依据：总体设计 4.7、4.8、第 6 节“名称未定的资源”；RFC 0003 §10.1、§10.3、§15；RFC 0002
-// §10.4。
+// 依据：总体设计 4.7、4.8、第 6 节；RFC 0003 §10.1、§10.3、§15；RFC 0002 §10.4。
 //
-// 名称、字段与短名（cols）待 RFC 评审。
+// 名称已按 RFC 定稿（RFC 0003 §15，决定 H-7）；字段与短名（cols）随实现写定，以 RFC 定稿文本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

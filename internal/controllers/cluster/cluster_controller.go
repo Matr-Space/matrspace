@@ -24,8 +24,7 @@ limitations under the License.
 // §4.2 第 1 步、§5.4（agent 在 hub 上的权限）、§8.2（状态）、§8.3（与 Cluster API Cluster 的关系与
 // 删除语义）、§8.4（ClusterProfile 投影）、§13.3（hub 注册为 Cluster）。
 //
-// TODO(RFC 0002 §3)：自研薄 agent 还是以 OCM 为内核，待总体设计 11.1 第 2 项验证；结论为 OCM
-// 时注册流程按 RFC 0002 §3.3 重写。
+// 注册流程按自研薄 agent 写：验证 2 的结论是维持自研，不以 OCM 为内核（RFC 0002 §3、§6.2）。
 package cluster
 
 import (
@@ -61,10 +60,10 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	}
 
 	// TODO(RFC 0002 §4.1、§4.2 第 1 步)：分配不可变集群 ID，建立集群命名空间 matr-cluster-<名> 及其中
-	// 的对象，待 RFC 评审。Enrollment 的双向确认归注册控制器（internal/controllers/registration）。
-	// TODO(RFC 0002 §8.2)：从 ClusterReport 与网关的隧道状态汇总条件，待 RFC 评审。
+	// 的对象，按 RFC 定稿文本实现。Enrollment 的双向确认归注册控制器（internal/controllers/registration）。
+	// TODO(RFC 0002 §8.2)：从 ClusterReport 与网关的隧道状态汇总条件，按 RFC 定稿文本实现。
 	// TODO(RFC 0002 §8.4)：投影成 ClusterProfile（multicluster.x-k8s.io v1alpha2），脚手架不引入上游类型。
-	// TODO(RFC 0002 §8.3；RFC 0004 §4.6)：删除先后与连带清理，待两份 RFC 评审。
+	// TODO(RFC 0002 §8.3；RFC 0004 §4.6)：删除先后与连带清理，按两份 RFC 的定稿文本实现。
 	log.V(1).Info("reconcile skeleton, nothing to do", "generation", obj.Generation)
 	return ctrl.Result{}, nil
 }

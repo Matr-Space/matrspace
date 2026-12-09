@@ -18,7 +18,8 @@ limitations under the License.
 //
 // 归属：内核。依据：总体设计 4.2、4.3、第 6 节；RFC 0001（API、身份与授权模型）§14。
 //
-// 本组的资源如下，名称与字段都待 RFC 评审；各类型的注释写明用途、范围与依据：
+// 本组的资源如下，名称已按 RFC 定稿，字段随实现写定、以 RFC 定稿文本为准；各类型的注释写明用途、
+// 范围与依据：
 //
 //   - User（集群级）
 //   - Group（集群级）
@@ -38,9 +39,10 @@ limitations under the License.
 //   - MCPAccessPolicy（集群级）
 //   - PlatformServiceAccount（带命名空间）
 //
-// TODO(RFC 0001 §8.2)：授权记录（暂名 OAuthGrant）与授权码（暂名 OAuthAuthorizationCode）
-// 只在验证 4 的结论为候选 B 时才落 CRD（RFC 0001 §14），脚手架不建；结论出来后在本组补上，
-// 放在 matr-identity 命名空间。
+// TODO(RFC 0001 §8.1、§8.2、§14)：授权服务器的三种状态资源随授权服务器的实现在本组补上，都带命名空间、
+// 放在 matr-identity：授权记录 OAuthGrant（刷新令牌族的状态加同意记录，候选 A，决定 C-2）、授权码
+// OAuthAuthorizationCode（候选 B，已验证 4）、PKCE 重用记录 OAuthPKCEChallenge（决定 C-4）。名字已定
+// （决定 H-7）。
 //
 // +kubebuilder:object:generate=true
 // +groupName=iam.matrspace.com

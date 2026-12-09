@@ -22,10 +22,10 @@ import (
 
 // UserSpec 是 User 的期望状态。
 type UserSpec struct {
-	// TODO(RFC 0001 §3.1、§8.4)：字段待评审。候选：登录名、邮箱、显示名；
-	// spec.identities[]（身份源、签发方、上游主体标识、组快照、同步时间，只有网关能写）；
-	// 本地用户的登录时间；禁用标记。这些放在 spec 而不是 status，因为备份恢复会丢弃
-	// status（总体设计 4.6）。
+	// TODO(RFC 0001 §3.1、§8.4)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：登录名、邮
+	// 箱、显示名；spec.identities[]（身份源、签发方、上游主体标识、组快照、同步时间，只有网关能
+	// 写）；本地用户的登录时间；禁用标记。这些放在 spec 而不是 status，因为备份恢复会丢弃 status
+	// （总体设计 4.6）。
 }
 
 // UserStatus 是 User 的观测状态，由控制器写。
@@ -40,7 +40,7 @@ type UserStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0001 §14)：其余状态字段待评审。
+	// TODO(RFC 0001 §14)：其余状态字段随实现写定，以 RFC 定稿文本为准。
 }
 
 // User 是平台用户：本地用户，或经上游身份源（LDAP、上游 OIDC）登录时即时创建的用户。
@@ -51,7 +51,7 @@ type UserStatus struct {
 //
 // 依据：总体设计 4.2、4.3、第 6 节；RFC 0001 §3.1、§8.4、§10.2、§14。
 //
-// 名称、字段与短名（usr）待 RFC 评审。
+// 名称已按 RFC 定稿；字段与短名（usr）随实现写定，以 RFC 定稿文本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

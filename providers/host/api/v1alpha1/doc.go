@@ -20,7 +20,8 @@ limitations under the License.
 // 归属：集群生命周期系统扩展（总体设计 3.2、第 6 节）。依据：总体设计 4.5、第 6 节；
 // RFC 0004（已有主机 provider 与集群生命周期）§4、§21。
 //
-// 本组的资源如下，名称与字段都待 RFC 评审；各类型的注释写明用途、范围与依据：
+// 本组的资源如下，名称已按 RFC 定稿（RFC 0004 §24 第 2 条，决定 H-2），字段随实现写定、以 RFC 定稿
+// 文本为准；各类型的注释写明用途、范围与依据：
 //
 //   - Host（集群级）
 //   - HostPool（集群级）
@@ -36,8 +37,7 @@ limitations under the License.
 // 全部 CRD 带 Cluster API 的契约标签 cluster.x-k8s.io/v1beta2: v1alpha1（RFC 0004 §4.1、
 // 附录 A 第 1 条）。这些 CRD 由集群生命周期系统扩展安装，不随内核安装。
 //
-// TODO(RFC 0004 §3)：复用 k0smotron RemoteMachine 还是自研 provider，待总体设计 11.1 第 1
-// 项验证；结论为复用时，本包按复用的方案改写或删减。
+// 按验证 1 的结论自研 provider，只沿用主机池与认领模型，不复用 k0smotron RemoteMachine（RFC 0004 §3）。
 //
 // TODO(RFC 0004 §4.2)：Cluster API v1beta2 契约要求的字段（providerID、
 // controlPlaneEndpoint、status.initialization 等）在接入 Cluster API 时补，脚手架不引用

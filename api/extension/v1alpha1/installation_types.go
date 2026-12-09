@@ -22,10 +22,10 @@ import (
 
 // InstallationSpec 是 Installation 的期望状态。
 type InstallationSpec struct {
-	// TODO(RFC 0003 §5.3)：字段待评审。候选：版本与升级策略（upgradePolicy.minAge）、
-	// 目标集群选择器、approvedPermissions、toolsets[].approvedDigest、clusterOverrides、
-	// valuesFrom、secretsFrom、includeHubCluster（RFC 0002 §6.6）、crdAdoption、adopt、
-	// ui.enabled。
+	// TODO(RFC 0003 §5.3)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：版本与升级策略
+	// （upgradePolicy.minAge）、目标集群选择器、approvedPermissions、toolsets[].approvedDigest、
+	// clusterOverrides、valuesFrom、secretsFrom、includeHubCluster（RFC 0002 §6.6）、crdAdoption、
+	// adopt、ui.enabled。
 }
 
 // InstallationStatus 是 Installation 的观测状态，由控制器写。
@@ -40,8 +40,8 @@ type InstallationStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0003 §5.3、§5.14)：其余状态字段待评审。候选：阶段（从条件派生）、
-	// 成员集群侧的汇总（clusters）、等待批准时的完整权限申明；条件 Paused 等。
+	// TODO(RFC 0003 §5.3、§5.14)：其余状态字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：阶段
+	// （从条件派生）、成员集群侧的汇总（clusters）、等待批准时的完整权限申明；条件 Paused 等。
 }
 
 // Installation 是扩展的安装对象，系统扩展与普通扩展共用。对象名等于扩展名，所以一个 hub
@@ -53,7 +53,7 @@ type InstallationStatus struct {
 // 依据：总体设计 3.2“交付形态”、4.7、第 6 节；RFC 0003 §3.8、§5.3、§5.5–§5.14、§15；
 // RFC 0002 §6.6。
 //
-// 名称、字段与短名（inst）待 RFC 评审。
+// 名称已按 RFC 定稿；字段与短名（inst）随实现写定，以 RFC 定稿文本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

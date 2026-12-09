@@ -23,7 +23,7 @@ make kind-down        # 删除三个集群与 kubeconfig
 | `MATR_E2E_KUBECONFIG_DIR` | `hack/.kube` | 三个集群的 kubeconfig 所在目录，文件名为 `<集群名>.kubeconfig` |
 | `KUBECTL` | PATH 里的 `kubectl` | 测试用 kubectl 访问集群，脚手架阶段不引入 client-go |
 
-预期的命名空间：hub 上的 `matr-platform`（RFC 0001 §14 的平台命名空间；内核在 hub 上的命名空间待定，本地开发暂装在这里），成员集群上的 `matr-system`（agent 所在，RFC 0002 §7.1），以及各集群的 `kube-system`。前两个由 `hack/kind-up.sh` 创建。
+预期的命名空间：hub 上的 `matr-platform`（RFC 0001 §14 的平台命名空间，内核也装在这里，决定 H-5），成员集群上的 `matr-system`（agent 所在，RFC 0002 §7.1），以及各集群的 `kube-system`。前两个由 `hack/kind-up.sh` 创建。
 
 ## 待补
 

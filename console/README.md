@@ -11,7 +11,7 @@
 
 - 总体设计 3.2（组件清单与交付形态）、4.8（控制台）、4.7（扩展框架的前端部分）、10.1、10.2（Playwright）。
 - RFC 0003 第 9 节（前端插件 API）、第 10 节（声明式资源）。
-- 样式约定、类型分发、CSP 下的表单库与编辑器待总体设计 11.1 第 7 项验证（RFC 0003 第 9.3、9.6、9.7 节）。
+- 样式约定取第一条路，宿主内部的路由库是 TanStack Router（已验证 7，RFC 0003 第 9.6、9.7 节）；类型分发的做法已定，待原生 Windows 上的补测（决定 E-5，RFC 0003 第 9.3 节）。CSP 不放宽，在 `script-src 'self'` 下不可用的表单库或编辑器即更换（总体设计 4.8；RFC 0003 第 17 节验证 7）。
 
 ## 目录
 
@@ -47,10 +47,10 @@ console/
 
 - **版本**：依赖版本集中写在 `pnpm-workspace.yaml` 的 `catalog`，各包写 `"catalog:"`。TypeScript 用 6.0.3：7.0 不再提供 JS 编译器 API，typescript-eslint 8.72 要求 `<6.1.0`。
 - **包的入口**：sdk 与 ui 在 workspace 内直接以源码（`src/index.ts`）为入口，不必先构建；`publishConfig.exports` 指向 `dist/`，发布时类型随包分发（RFC 0003 §9.3）。
-- **共享模块**：外壳以单例共享 `react`、`react-dom`（含前缀 `react-dom/`）、`react/jsx-runtime`、`@tanstack/react-router`、`@matrspace/sdk`、`@matrspace/ui`（`apps/shell/rsbuild.config.ts`），共享协商取 `shareStrategy: 'loaded-first'`：宿主已加载的单例优先，插件只在首次用到时才加载（RFC 0003 §9.2、§9.5）。RFC 0003 §9.2 建议路由库不进共享清单，待评审后调整。
+- **共享模块**：外壳以单例共享 `react`、`react-dom`（含前缀 `react-dom/`）、`react/jsx-runtime`、`@matrspace/sdk`、`@matrspace/ui`（`apps/shell/rsbuild.config.ts`），共享协商取 `shareStrategy: 'loaded-first'`：宿主已加载的单例优先，插件只在首次用到时才加载（RFC 0003 §9.2、§9.5）。路由库不进共享清单，插件只用 SDK 的路由原语（RFC 0003 §9.2、§9.6，决定 H-5）。
 - **API 客户端**：外壳默认用经网关的 HTTP 客户端；模拟客户端只在测试与构建时设了 `PUBLIC_MATR_MOCK_API=true` 时使用。SDK 只导出 Kubernetes 的通用类型与核心类型（Pod）的最小子集；平台资源的类型由 CRD 的 OpenAPI 生成后再进入 SDK（总体设计 4.1“契约”；RFC 0003 §9.3）。
 - **同源开发**：`make console-dev` 把 `/apis`、`/clusters`、`/query`、`/ext`、`/oauth`、`/.well-known`、`/login`、`/logout`、`/plugins`、`/mcp`、`/registration`、`/ops` 代理到 `MATR_DEV_HUB`（默认 kind 的 hub，`https://127.0.0.1:30443`），开 WebSocket，并把 `Origin` 改写成开发 hub 的源；开发环境也走 TLS。
-- **样式**：Tailwind 只在宿主编译一次，ui 组件的类名经 `@matrspace/ui/theme.css` 的 `@source` 一并生成；插件只用 ui 导出的组件、布局原语与设计令牌（RFC 0003 §9.7 第一条路，工作假设）。
+- **样式**：Tailwind 只在宿主编译一次，ui 组件的类名经 `@matrspace/ui/theme.css` 的 `@source` 一并生成；插件只用 ui 导出的组件、布局原语与设计令牌（RFC 0003 §9.7 第一条路，已验证 7）。
 - **底座与路由不外泄**：ESLint 禁止 ui 以外的包导入 Radix，禁止 sdk 导入路由库。
 - **CSP**：构建产物不含内联脚本（生产环境由网关下发 `script-src 'self'`，总体设计 4.8）。
 - **许可头**：每个源文件（TS、JS、CSS、HTML）带 Apache-2.0 许可头，文本同 `hack/boilerplate.go.txt`，由 `make verify-boilerplate` 检查。`packages/sdk` 与 `packages/ui` 计划发布到 npm（RFC 0003 §9.3），各带一份与根目录相同的 `LICENSE`。

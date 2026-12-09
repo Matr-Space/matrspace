@@ -22,8 +22,8 @@ import (
 
 // RecoverySpec 是 Recovery 的期望状态。
 type RecoverySpec struct {
-	// TODO(RFC 0002 §12.6)：字段待评审。候选：epoch、快照时间、clusters[]、hostPools[]、
-	// extensions、completed；每一项都带它所针对的纪元。
+	// TODO(RFC 0002 §12.6)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：epoch、快照时间、
+	// clusters[]、hostPools[]、extensions、completed；每一项都带它所针对的纪元。
 }
 
 // RecoveryStatus 是 Recovery 的观测状态，由控制器写。
@@ -38,7 +38,7 @@ type RecoveryStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0002 §12.6)：其余状态字段待评审。
+	// TODO(RFC 0002 §12.6)：其余状态字段随实现写定，以 RFC 定稿文本为准。
 }
 
 // Recovery 记一次 hub 恢复：它的纪元、快照时间、逐集群与逐主机池的放行、扩展子系统的放行。
@@ -49,7 +49,7 @@ type RecoveryStatus struct {
 // 依据：总体设计 4.6；RFC 0002 §12.1、§12.6、§15、附录 B.8；RFC 0003 §5.13；RFC 0004
 // §17.5。
 //
-// 名称、字段与短名（rcv）待 RFC 评审。
+// 名称已按 RFC 定稿；字段与短名（rcv）随实现写定，以 RFC 定稿文本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

@@ -22,8 +22,8 @@ import (
 
 // MemberClusterRoleBindingSpec 是 MemberClusterRoleBinding 的期望状态。
 type MemberClusterRoleBindingSpec struct {
-	// TODO(RFC 0001 §10.1)：字段待评审。候选：roleRef、subjects[]。防提权按 Kubernetes RBAC
-	// 的 bind 语义由准入策略执行，不靠本对象的字段。
+	// TODO(RFC 0001 §10.1)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：roleRef、
+	// subjects[]。防提权按 Kubernetes RBAC 的 bind 语义由准入策略执行，不靠本对象的字段。
 }
 
 // MemberClusterRoleBindingStatus 是 MemberClusterRoleBinding 的观测状态，由控制器写。
@@ -38,7 +38,7 @@ type MemberClusterRoleBindingStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0001 §10.3)：其余状态字段待评审。
+	// TODO(RFC 0001 §10.3)：其余状态字段随实现写定，以 RFC 定稿文本为准。
 }
 
 // MemberClusterRoleBinding 把集群级角色绑定到主体（User、Group、PlatformServiceAccount）。
@@ -47,9 +47,10 @@ type MemberClusterRoleBindingStatus struct {
 //
 // 范围：带命名空间，放在 matr-cluster-<集群>（RFC 0001 §10.1）。
 //
-// 依据：总体设计第 6 节“名称未定的资源”、4.3、第 6 节；RFC 0001 §10.1、§10.2、§10.3、§14。
+// 依据：总体设计第 6 节、4.3；RFC 0001 §10.1、§10.2、§10.3、§14。
 //
-// 名称、字段与短名（mcrb）待 RFC 评审。
+// 名称已按 RFC 定稿（RFC 0001 §10.1、§14，决定 H-2）；字段与短名（mcrb）随实现写定，以 RFC 定稿文本
+// 为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

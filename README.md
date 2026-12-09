@@ -2,7 +2,7 @@
 
 MatrSpace 是一个微内核、声明式、可完全自托管的 Kubernetes 全生命周期平台：从集群的创建、纳管、升级、治理，到其上的租户、应用、可观测与 AI 工作负载，全部通过同一套 Kubernetes 风格 API 管理。控制台、kubectl、GitOps 与 AI Agent 是平权的客户端。全部自有代码以 Apache-2.0 开源。
 
-> **状态：开工脚手架（M0）。** 总体设计 v0.2（修订 6）已评审；四份 RFC 是初稿，尚未评审。仓库里目前只有目录骨架、构建系统与接口占位，没有业务逻辑。设计仍待 RFC 评审或限时验证的地方，代码里以 `TODO(RFC 000N §x)` 标出依据。
+> **状态：开工脚手架（M0）。** 总体设计 v0.2（修订 7）已评审；四份 RFC 已于 2026-12-06 定稿（负责人授权编排者代评审）。仓库里目前只有目录骨架、构建系统与接口占位，没有业务逻辑。待实现的地方，代码里以 `TODO(RFC 000N §x)` 标出依据。
 
 ## 文档
 
@@ -15,6 +15,9 @@ MatrSpace 是一个微内核、声明式、可完全自托管的 Kubernetes 全�
 | [RFC 0002](docs/rfcs/0002-agent-tunnel-delivery.md) | agent、隧道与下发 |
 | [RFC 0003](docs/rfcs/0003-extension-contract.md) | 扩展契约 |
 | [RFC 0004](docs/rfcs/0004-host-provider-cluster-lifecycle.md) | 已有主机 provider 与集群生命周期 |
+| [RFC 索引](docs/rfcs/README.md) | 四份 RFC 的状态与跨 RFC 的裁定 |
+| [验证索引](docs/validations/README.md) | 限时验证与补测的报告、决定记录 |
+| [RFC 定稿评审记录](docs/validations/review-2026-12-06.md) | 四份 RFC 的定稿评审（2026-12-06，负责人授权编排者代评审）与定稿后的跟进项 |
 
 术语（hub、成员集群、网关、agent、通道等）以总体设计文首的“术语”表为准。
 

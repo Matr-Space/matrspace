@@ -47,7 +47,8 @@ const Name = "crd-lifecycle"
 
 // FieldManager 是安装内核 CRD 时 server-side apply 的字段管理者。
 //
-// TODO(总体设计 4.6)：名字待评审；扩展的 CRD 用 matr-extension（RFC 0004 §17.2 第 7 步）。
+// TODO(总体设计 4.6)：名字随实现写定，以 RFC 定稿文本为准（脚手架时取 matr-controller-manager）；扩展的
+// CRD 用 matr-extension（RFC 0004 §17.2 第 7 步）。
 const FieldManager = "matr-controller-manager"
 
 // Installer 以 server-side apply 安装与升级内核 CRD。

@@ -18,7 +18,7 @@ limitations under the License.
  * 手写的最小 API 类型：只有 Kubernetes 的通用类型与切片要用的核心类型（Pod）的最小子集。
  *
  * 平台资源（cluster.matrspace.com 等）的类型不在这里：按 RFC 0003 §9.1，SDK 的导出属于版本化的插件 API；
- * 按总体设计 4.1“契约”，OpenAPI 是唯一事实来源。平台资源的字段还待 RFC 评审（Go 一侧多数 Spec 是空的），
+ * 按总体设计 4.1“契约”，OpenAPI 是唯一事实来源。平台资源的字段随实现写定（Go 一侧多数 Spec 是空的），
  * 先在 SDK 里定下字段就成了第二个事实来源。
  *
  * TODO(总体设计 4.1“契约”；RFC 0003 §9.3)：平台资源的类型由 CRD 的 OpenAPI 生成后再进入 SDK；核心类型同样

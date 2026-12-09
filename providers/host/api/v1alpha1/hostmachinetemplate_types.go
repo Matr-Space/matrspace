@@ -47,7 +47,7 @@ type HostMachineTemplateStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0004 §4.2)：其余状态字段待评审。
+	// TODO(RFC 0004 §4.2)：其余状态字段随实现写定，以 RFC 定稿文本为准。
 }
 
 // HostMachineTemplate 是本 provider 的 InfraMachineTemplate：节点池的主机选择条件，
@@ -57,7 +57,8 @@ type HostMachineTemplateStatus struct {
 //
 // 依据：总体设计 4.5；RFC 0004 §4.1、§4.2、§4.5、§21。
 //
-// 名称、字段与短名（hmt）待 RFC 评审。
+// 名称已按 RFC 定稿（RFC 0004 §24 第 2 条，决定 H-2）；字段与短名（hmt）随实现写定，以 RFC 定稿文本
+// 为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

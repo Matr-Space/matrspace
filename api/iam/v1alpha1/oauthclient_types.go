@@ -22,11 +22,11 @@ import (
 
 // OAuthClientSpec 是 OAuthClient 的期望状态。
 type OAuthClientSpec struct {
-	// TODO(RFC 0001 §14)：字段待评审。候选：spec.allowedScopes（mcp:read、mcp:write、read、
-	// write、admin，候选 A 下另有 mcp:toolset:<扩展名>.<工具集名>；允许 client credentials
-	// 的客户端不得有 mcp:write）；允许的资源；是否第一方；
-	// spec.tokenExchange（开关与绑定的扩展）；绑定的平台服务账号；spec.usage（Interactive、
-	// Controller，RFC 0002 §9.6）。
+	// TODO(RFC 0001 §14)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：spec.allowedScopes
+	// （mcp:read、mcp:write、read、write、admin，候选 A（验证 11 未采用）下另有
+	// mcp:toolset:<扩展名>.<工具集名>；允许 client credentials 的客户端不得有 mcp:write）；允许的资
+	// 源；是否第一方；spec.tokenExchange（开关与绑定的扩展）；绑定的平台服务账号；spec.usage
+	// （Interactive、Controller，RFC 0002 §9.6）。
 }
 
 // OAuthClientStatus 是 OAuthClient 的观测状态，由控制器写。
@@ -41,20 +41,20 @@ type OAuthClientStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0001 §14)：其余状态字段待评审。
+	// TODO(RFC 0001 §14)：其余状态字段随实现写定，以 RFC 定稿文本为准。
 }
 
 // OAuthClient 是在内嵌授权服务器登记的 OAuth 客户端：预注册的 MCP 客户端、matrctl
 // 等第一方客户端、平台服务账号的机密客户端，以及扩展控制器为申明了 identity.oauthClient
 // 的扩展创建的 ext-<扩展名>。
 //
-// 范围：集群级（工作假设：RFC 未写明范围；扩展的客户端名 ext-<扩展名> 在一个 hub 内唯一，
-// RFC 0003 §3.3）。
+// 范围：集群级（RFC 未写明范围，脚手架时取集群级，随实现写定，以 RFC 定稿文本为准；扩展的客户端名
+// ext-<扩展名> 在一个 hub 内唯一，RFC 0003 §3.3）。
 //
 // 依据：总体设计 4.2、4.9 A、第 6 节；RFC 0001 §6.3、§6.4、§6.5、§12.2、§14；RFC 0002
 // §9.6；RFC 0003 §3.3。
 //
-// 名称、字段与短名（oac）待 RFC 评审。
+// 名称已按 RFC 定稿；字段与短名（oac）随实现写定，以 RFC 定稿文本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

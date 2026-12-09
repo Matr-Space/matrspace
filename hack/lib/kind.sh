@@ -58,9 +58,8 @@ matr::kind::kubeconfig() {
 }
 
 # matr::kind::namespaces <角色>：拉起集群后预先建好的命名空间，与 test/e2e/e2e_test.go 一致。
-# - hub：平台命名空间 matr-platform（RFC 0001 §14）。内核在 hub 上的命名空间设计未定，本地开发暂装在这里。
+# - hub：平台命名空间 matr-platform，内核也装在这里（RFC 0001 §14，决定 H-5）。
 # - 成员集群：matr-system，agent 与它的全部身份所在的命名空间（RFC 0002 §7.1）。
-# TODO(RFC 0001 §14)：内核的命名空间定下后同步这里、e2e 与 charts/matrspace/README.md。
 matr::kind::namespaces() {
   case "$1" in
     hub) echo "matr-platform" ;;

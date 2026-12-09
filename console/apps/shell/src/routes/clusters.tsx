@@ -27,7 +27,7 @@ function agentStatus(cluster: Cluster): Condition['status'] {
 
 /**
  * 集群列表占位页：经网关的 /apis/cluster.matrspace.com/v1alpha1/clusters 读平台 Cluster。
- * 平台 Cluster 的字段还待 RFC 0002 §8.1、§8.2 评审，所以只显示名字与 AgentConnected 条件。
+ * 平台 Cluster 的字段（RFC 0002 §8.1、§8.2）还没有实现，所以只显示名字与 AgentConnected 条件。
  * TODO(总体设计 4.8 通用资源浏览器；RFC 0003 §10.3)：列表改用设计系统的表格组件，
  * 列由 ColumnSet 定义，分页、排序与过滤走 /query；接入 OpenAPI 生成的客户端后去掉占位提示。
  */

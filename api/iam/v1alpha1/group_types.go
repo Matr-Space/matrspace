@@ -22,7 +22,7 @@ import (
 
 // GroupSpec 是 Group 的期望状态。
 type GroupSpec struct {
-	// TODO(RFC 0001 §8.4、§14)：字段待评审。候选：成员；
+	// TODO(RFC 0001 §8.4、§14)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：成员；
 	// spec.externalGroups[]（身份源与上游组名，改动在 RFC 0001 §6.10 的重新认证清单内）。
 }
 
@@ -38,7 +38,7 @@ type GroupStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0001 §14)：其余状态字段待评审。
+	// TODO(RFC 0001 §14)：其余状态字段随实现写定，以 RFC 定稿文本为准。
 }
 
 // Group 是平台用户组，可作角色绑定的主体。上游组只经平台用户组上显式的映射进入平台，
@@ -48,7 +48,7 @@ type GroupStatus struct {
 //
 // 依据：总体设计 4.3、第 6 节；RFC 0001 §8.4、§10.1、§14。
 //
-// 名称、字段与短名（grp）待 RFC 评审。
+// 名称已按 RFC 定稿；字段与短名（grp）随实现写定，以 RFC 定稿文本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

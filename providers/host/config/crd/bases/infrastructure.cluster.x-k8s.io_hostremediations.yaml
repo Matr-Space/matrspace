@@ -36,7 +36,8 @@ spec:
 
           依据：总体设计 4.5“节点故障处置”；RFC 0004 §4.1、§14.1、§14.2、§21、附录 B.5。
 
-          名称、字段与短名（hrem）待 RFC 评审。
+          名称已按 RFC 定稿（RFC 0004 §24 第 2 条，决定 H-2）；字段与短名（hrem）随实现写定，以 RFC 定稿文
+          本为准。
         properties:
           apiVersion:
             description: |-

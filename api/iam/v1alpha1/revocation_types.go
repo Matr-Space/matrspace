@@ -22,8 +22,9 @@ import (
 
 // RevocationSpec 是 Revocation 的期望状态。
 type RevocationSpec struct {
-	// TODO(RFC 0001 §8.3)：字段待评审。候选：spec.type（Session、User、Grant、Token）、
-	// spec.subject（只存标识，不存令牌）、spec.notBefore（仅 User 类型）、spec.expiresAt。
+	// TODO(RFC 0001 §8.3)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：spec.type
+	// （Session、User、Grant、Token）、spec.subject（只存标识，不存令牌）、spec.notBefore（仅 User
+	// 类型）、spec.expiresAt。
 }
 
 // RevocationStatus 是 Revocation 的观测状态，由控制器写。
@@ -38,7 +39,7 @@ type RevocationStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0001 §8.3)：其余状态字段待评审。
+	// TODO(RFC 0001 §8.3)：其余状态字段随实现写定，以 RFC 定稿文本为准。
 	// 打印列：记录类对象，没有控制器写条件，所以不设 Ready 列；spec.type 与 spec.expiresAt 定下后
 	// 加 Type、Expires 列（RFC 0001 §8.3）。
 }
@@ -49,9 +50,10 @@ type RevocationStatus struct {
 //
 // 范围：带命名空间，放在 matr-identity（RFC 0001 §8.1、§8.3）。
 //
-// 依据：总体设计 4.2、4.6、第 6 节“名称未定的资源”；RFC 0001 §8.1、§8.3、§14。
+// 依据：总体设计 4.2、4.6、第 6 节；RFC 0001 §8.1、§8.3、§14。
 //
-// 名称、字段与短名（rvk）待 RFC 评审。
+// 名称已按 RFC 定稿（RFC 0001 §8.3、§14，决定 H-2）；字段与短名（rvk）随实现写定，以 RFC 定稿文本为
+// 准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

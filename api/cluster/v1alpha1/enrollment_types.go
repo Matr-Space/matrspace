@@ -22,9 +22,10 @@ import (
 
 // EnrollmentSpec 是 Enrollment 的期望状态。
 type EnrollmentSpec struct {
-	// TODO(RFC 0002 §4.2)：字段待评审。候选：type、subject（kind 为 Agent 或 Host，及集群 ID
-	// 或主机 ID）、requestID、tokenID、tokenSecretHash、publicKey、csr、reported（自报信息，
-	// 只用于核对与展示）、decision（Pending、Approved、Denied）、expiresAt（RecoveryWindow）。
+	// TODO(RFC 0002 §4.2)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：type、subject（kind
+	// 为 Agent 或 Host，及集群 ID 或主机 ID）、requestID、tokenID、tokenSecretHash、publicKey、
+	// csr、reported（自报信息，只用于核对与展示）、decision（Pending、Approved、Denied）、expiresAt
+	// （RecoveryWindow）。
 }
 
 // EnrollmentStatus 是 Enrollment 的观测状态，由控制器写。
@@ -39,8 +40,8 @@ type EnrollmentStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0002 §4.2、§4.4)：其余状态字段待评审。候选：phase、used、第一次在 mTLS
-	// 中见到新证书的时刻。
+	// TODO(RFC 0002 §4.2、§4.4)：其余状态字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：
+	// phase、used、第一次在 mTLS 中见到新证书的时刻。
 }
 
 // Enrollment 是入网、续期、恢复、恢复窗口与接管的请求与批准，类型为 Initial、Renewal、
@@ -52,7 +53,7 @@ type EnrollmentStatus struct {
 //
 // 依据：总体设计 4.4、4.5；RFC 0002 §4.2、§4.4、§4.6、§11.2、§12.5、§15、附录 B.2。
 //
-// 名称、字段与短名（enr）待 RFC 评审。
+// 名称已按 RFC 定稿；字段与短名（enr）随实现写定，以 RFC 定稿文本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

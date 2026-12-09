@@ -54,8 +54,8 @@ func (r *WorkspaceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	}
 
 	// TODO(RFC 0001 §10.3)：把企业空间内的角色绑定编译成成员集群上的 RBAC（只绑定平台组，
-	// 组名按 §10.2），产物经租户类 BundleDeployment 下发（RFC 0002 §6.5），待 RFC 评审。
-	// TODO(RFC 0001 §10.5、§10.6)：命名空间归属校验与配额切分，待 RFC 评审。
+	// 组名按 §10.2），产物经租户类 BundleDeployment 下发（RFC 0002 §6.5），按 RFC 定稿文本实现。
+	// TODO(RFC 0001 §10.5、§10.6)：命名空间归属校验与配额切分，按 RFC 定稿文本实现。
 	log.V(1).Info("reconcile skeleton, nothing to do", "generation", obj.Generation)
 	return ctrl.Result{}, nil
 }

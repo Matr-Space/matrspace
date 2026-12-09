@@ -18,7 +18,7 @@ limitations under the License.
 // 共用同一份，免得两侧各算各的。只用于测试。
 //
 // 第一条是 RFC 0001 §6.6 正文里的例子；RFC 只给了输入，没有给摘要值，摘要值按 §6.6 的编码算出。
-// TODO(RFC 0001 §6.6)：编码评审定稿后核对这些摘要值。
+// TODO(RFC 0001 §6.6)：编码以 RFC 0001 §6.6 定稿文本为准；实现签发与校验时核对这些摘要值。
 package assertiontest
 
 import "matrspace.com/matrspace/internal/assertion"

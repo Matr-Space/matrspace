@@ -22,8 +22,8 @@ import (
 
 // WorkspaceRoleBindingSpec 是 WorkspaceRoleBinding 的期望状态。
 type WorkspaceRoleBindingSpec struct {
-	// TODO(RFC 0001 §10.1)：字段待评审。候选：roleRef、subjects[]。防提权按 Kubernetes RBAC
-	// 的 bind 语义由准入策略执行，不靠本对象的字段。
+	// TODO(RFC 0001 §10.1)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：roleRef、
+	// subjects[]。防提权按 Kubernetes RBAC 的 bind 语义由准入策略执行，不靠本对象的字段。
 }
 
 // WorkspaceRoleBindingStatus 是 WorkspaceRoleBinding 的观测状态，由控制器写。
@@ -38,7 +38,7 @@ type WorkspaceRoleBindingStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0001 §10.3)：其余状态字段待评审。
+	// TODO(RFC 0001 §10.3)：其余状态字段随实现写定，以 RFC 定稿文本为准。
 }
 
 // WorkspaceRoleBinding 把企业空间级角色绑定到主体（User、Group、PlatformServiceAccount）。
@@ -49,7 +49,7 @@ type WorkspaceRoleBindingStatus struct {
 //
 // 依据：总体设计 4.3、4.3、第 6 节；RFC 0001 §10.1、§10.2、§10.3、§14。
 //
-// 名称、字段与短名（wsrb）待 RFC 评审。
+// 名称已按 RFC 定稿；字段与短名（wsrb）随实现写定，以 RFC 定稿文本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

@@ -22,9 +22,9 @@ import (
 
 // WorkspaceSpec 是 Workspace 的期望状态。
 type WorkspaceSpec struct {
-	// TODO(RFC 0001 §10；RFC 0002 §6.6)：字段待评审。候选：显示名；
-	// 被授权可用的集群（标签选择器、ClusterSet、按名字列出，与 Bundle 的 targets
-	// 共用一套求值规则）。
+	// TODO(RFC 0001 §10；RFC 0002 §6.6)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：显示
+	// 名；被授权可用的集群（标签选择器、ClusterSet、按名字列出，与 Bundle 的 targets 共用一套求值规
+	// 则）。
 }
 
 // WorkspaceStatus 是 Workspace 的观测状态，由控制器写。
@@ -39,7 +39,7 @@ type WorkspaceStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0001 §14)：其余状态字段待评审。
+	// TODO(RFC 0001 §14)：其余状态字段随实现写定，以 RFC 定稿文本为准。
 }
 
 // Workspace 是企业空间：租户边界，含成员、配额与被授权可用的集群。每个企业空间在 hub
@@ -51,7 +51,7 @@ type WorkspaceStatus struct {
 //
 // 依据：总体设计 4.3、第 6 节；RFC 0001 §10.1、§10.2、§14；RFC 0002 §6.5、§6.6。
 //
-// 名称、字段与短名（ws）待 RFC 评审。
+// 名称已按 RFC 定稿；字段与短名（ws）随实现写定，以 RFC 定稿文本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

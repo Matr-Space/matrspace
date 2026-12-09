@@ -22,9 +22,9 @@ import (
 
 // BundleDeploymentSpec 是 BundleDeployment 的期望状态。
 type BundleDeploymentSpec struct {
-	// TODO(RFC 0002 §6.3)：字段待评审。候选：class、epoch、bundleRef、source.oci 或
-	// source.generated、helm、secretRefs[]、ownerRef、adopts、applyOptions、compatibility、
-	// dependsOn[]、priority、install。
+	// TODO(RFC 0002 §6.3)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：class、epoch、
+	// bundleRef、source.oci 或 source.generated、helm、secretRefs[]、ownerRef、adopts、
+	// applyOptions、compatibility、dependsOn[]、priority、install。
 }
 
 // BundleDeploymentStatus 是 BundleDeployment 的观测状态，由控制器写。
@@ -39,10 +39,10 @@ type BundleDeploymentStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0002 §6.3)：其余状态字段待评审。候选：appliedEpoch、appliedGeneration、
-	// appliedRevision、appliedDigest、phase、summary、failures[]、namespaces、helmRevision、
-	// installedVersion、lastAppliedTime；条件 Applied、Ready、Drifted、Verified、Held、
-	// Conflict、Adopted、OutsideUpgradeWindow。status 总大小不超过 16 KiB。
+	// TODO(RFC 0002 §6.3)：其余状态字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：
+	// appliedEpoch、appliedGeneration、appliedRevision、appliedDigest、phase、summary、failures[]、
+	// namespaces、helmRevision、installedVersion、lastAppliedTime；条件 Applied、Ready、Drifted、
+	// Verified、Held、Conflict、Adopted、OutsideUpgradeWindow。status 总大小不超过 16 KiB。
 }
 
 // BundleDeployment 是 agent 唯一要读的期望状态：每个（来源, 集群）一个，分 System、
@@ -52,7 +52,7 @@ type BundleDeploymentStatus struct {
 //
 // 依据：总体设计 4.4；RFC 0002 §6.3、§6.4、§6.5、§6.8、§6.9、§15、附录 B.4。
 //
-// 名称、字段与短名（bdld）待 RFC 评审。
+// 名称已按 RFC 定稿；字段与短名（bdld）随实现写定，以 RFC 定稿文本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

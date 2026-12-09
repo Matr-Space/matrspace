@@ -1,5 +1,5 @@
 # GlobalRole：平台级角色（集群级），由 GlobalRoleBinding 绑定。总体设计 4.3、第 6 节。
-# 名称与字段待 RFC 评审；脚手架阶段 spec 只留空骨架。
+# 名称已按 RFC 定稿，字段随实现写定、以 RFC 定稿文本为准；脚手架阶段 spec 只留空骨架。
 # TODO(RFC 0001 §10.1)：角色的规则如何由 RoleTemplate 组成、编译到成员集群的分类。
 apiVersion: iam.matrspace.com/v1alpha1
 kind: GlobalRole

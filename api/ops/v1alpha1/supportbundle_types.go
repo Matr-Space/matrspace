@@ -22,9 +22,9 @@ import (
 
 // SupportBundleSpec 是 SupportBundle 的期望状态。
 type SupportBundleSpec struct {
-	// TODO(RFC 0002 §14)：字段待评审。候选：targets（hub、集群选择器或名字、自建集群的主机）、
-	// since、redaction（默认 standard）、requester（准入策略要求它等于创建者）、
-	// retention（默认 7 天）。
+	// TODO(RFC 0002 §14)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：targets（hub、集群选
+	// 择器或名字、自建集群的主机）、since、redaction（默认 standard）、requester（准入策略要求它等
+	// 于创建者）、retention（默认 7 天）。
 }
 
 // SupportBundleStatus 是 SupportBundle 的观测状态，由控制器写。
@@ -39,7 +39,8 @@ type SupportBundleStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0002 §14)：其余状态字段待评审。候选：逐目标的进度与产物的引用。
+	// TODO(RFC 0002 §14)：其余状态字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：逐目标的进度
+	// 与产物的引用。
 }
 
 // SupportBundle 是一次支持包采集：按目标展开为各集群的 CollectionTask 与主机的
@@ -49,7 +50,7 @@ type SupportBundleStatus struct {
 //
 // 依据：总体设计 10.3、第 6 节；RFC 0002 §14。
 //
-// 名称、字段与短名（sb）待 RFC 评审。
+// 名称已按 RFC 定稿；字段与短名（sb）随实现写定，以 RFC 定稿文本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

@@ -22,9 +22,9 @@ import (
 
 // RoleTemplateSpec 是 RoleTemplate 的期望状态。
 type RoleTemplateSpec struct {
-	// TODO(RFC 0001 §10.1；RFC 0003 §7.6)：字段待评审。候选：hub 规则、成员集群规则、
-	// 聚合到哪些角色；扩展携带时的限制（例如成员集群规则只能引用本扩展列出的资源，RFC 0003
-	// §16）。
+	// TODO(RFC 0001 §10.1；RFC 0003 §7.6)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：hub
+	// 规则、成员集群规则、聚合到哪些角色；扩展携带时的限制（例如成员集群规则只能引用本扩展列出的资
+	// 源，RFC 0003 §16）。
 }
 
 // RoleTemplateStatus 是 RoleTemplate 的观测状态，由控制器写。
@@ -39,7 +39,7 @@ type RoleTemplateStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0001 §10.3)：其余状态字段待评审。
+	// TODO(RFC 0001 §10.3)：其余状态字段随实现写定，以 RFC 定稿文本为准。
 }
 
 // RoleTemplate 是角色内容的组成单元：四级角色的内容都由 RoleTemplate 聚合而成。
@@ -51,7 +51,7 @@ type RoleTemplateStatus struct {
 // 依据：总体设计 4.3“授权”、4.7、4.9 A、第 6 节；RFC 0001 §10.1、§10.3；RFC 0003 §5.4、
 // §7.6、§10.1。
 //
-// 名称、字段与短名（rtpl）待 RFC 评审。
+// 名称已按 RFC 定稿；字段与短名（rtpl）随实现写定，以 RFC 定稿文本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

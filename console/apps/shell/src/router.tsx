@@ -29,10 +29,10 @@ import { NotFoundPage } from './routes/not-found';
  * 列表 /console/clusters 与将来的集群详情页不会落进成员集群的 API /clusters/{name}/...（RFC 0001 §4.1、
  * RFC 0003 §9.6 判定标准第 1 项）。路由表里的路径与导航登记项的 path 都相对于这个前缀。
  *
- * 宿主内部用 TanStack Router 是工作假设，路由库不进插件 API；插件只用 SDK 的路由原语
- * （RFC 0003 §9.6）。
- * TODO(RFC 0003 §9.6、§17 验证 7)：插件的 route 登记项在运行时挂到宿主的通配路由下，
- * 按深链接、前进后退、懒加载、停用后移除四项判定标准验证后再定是否保留 TanStack Router。
+ * 宿主内部用 TanStack Router（RFC 0003 §9.6，已验证 7），路由库不进插件 API；插件只用 SDK 的路由原语
+ * （RFC 0003 §9.2、§9.6，决定 H-5）。
+ * TODO(RFC 0003 §9.6)：插件的 route 登记项在运行时挂到宿主的通配路由下，满足深链接、前进后退、懒加载、
+ * 停用后移除四项判定标准。
  */
 
 const rootRoute = createRootRoute({

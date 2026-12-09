@@ -22,8 +22,9 @@ import (
 
 // ExtensionSpec 是 Extension 的期望状态。
 type ExtensionSpec struct {
-	// TODO(RFC 0003 §5.2)：字段待评审。候选（控制器写）：来源 Catalog、扩展名、显示名、
-	// 发布者；ledger[]（每个见过的版本的 digest 与首次见到的时间，至多 2,000 条）。
+	// TODO(RFC 0003 §5.2)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选（控制器写）：来源
+	// Catalog、扩展名、显示名、发布者；ledger[]（每个见过的版本的 digest 与首次见到的时间，至多
+	// 2,000 条）。
 }
 
 // ExtensionStatus 是 Extension 的观测状态，由控制器写。
@@ -38,7 +39,8 @@ type ExtensionStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0003 §5.2)：其余状态字段待评审。候选：最新版本、已装版本；条件 DigestChanged。
+	// TODO(RFC 0003 §5.2)：其余状态字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：最新版本、
+	// 已装版本；条件 DigestChanged。
 }
 
 // Extension 是 Catalog 里的一个扩展，由控制器从 Catalog 生成，用户与 mcp 通道都不能写。
@@ -48,7 +50,7 @@ type ExtensionStatus struct {
 //
 // 依据：总体设计 4.7、第 6 节；RFC 0003 §3.8、§5.2、§15。
 //
-// 名称、字段与短名（extn）待 RFC 评审。
+// 名称已按 RFC 定稿；字段与短名（extn）随实现写定，以 RFC 定稿文本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

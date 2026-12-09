@@ -22,9 +22,9 @@ import (
 
 // ClusterReportSpec 是 ClusterReport 的期望状态。
 type ClusterReportSpec struct {
-	// TODO(RFC 0002 §6.9、§6.10)：字段待评审。候选：从 Recovery.spec.clusters[]
-	// 镜像来的本集群放行（纪元与方式）；orphanDecisions[]（以对象 UID 与 hub 纪元为键）；
-	// 漂移修正开关的 hub 侧默认值。
+	// TODO(RFC 0002 §6.9、§6.10)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：从
+	// Recovery.spec.clusters[] 镜像来的本集群放行（纪元与方式）；orphanDecisions[]（以对象 UID 与
+	// hub 纪元为键）；漂移修正开关的 hub 侧默认值。
 }
 
 // ClusterReportStatus 是 ClusterReport 的观测状态，由控制器写。
@@ -39,9 +39,9 @@ type ClusterReportStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0002 §6.10)：其余状态字段待评审。候选：集群画像、agent（版本、契约版本、档位、
-	// 证书、公钥集与信任包版本）、能力（受限 impersonation 的探测结果）、时钟、缓存、
-	// 下发（暂停、代数倒退、孤儿）、About API 冲突。
+	// TODO(RFC 0002 §6.10)：其余状态字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：集群画像、
+	// agent（版本、契约版本、档位、证书、公钥集与信任包版本）、能力（受限 impersonation 的探测结
+	// 果）、时钟、缓存、下发（暂停、代数倒退、孤儿）、About API 冲突。
 }
 
 // ClusterReport 是 agent 的状态上报：status 由 agent 写，spec 由集群控制器写（放行镜像、
@@ -53,7 +53,7 @@ type ClusterReportStatus struct {
 //
 // 依据：总体设计 4.4；RFC 0002 §5.4、§6.9、§6.10、§12.6、§15；RFC 0001 §7.4、§9.3、§14。
 //
-// 名称、字段与短名（pclr）待 RFC 评审。
+// 名称已按 RFC 定稿；字段与短名（pclr）随实现写定，以 RFC 定稿文本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

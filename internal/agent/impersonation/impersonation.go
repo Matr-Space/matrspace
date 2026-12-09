@@ -51,7 +51,7 @@ type Subject struct {
 // SubjectFromClaims 由 assertion.Verifier 校验通过的声明构造要模拟的主体。
 //
 // TODO(RFC 0001 §6.6 第 6 步、§10.4)：组与本地已应用的组清单求交集、附加信息只放通道、MCP 客户端、
-// 工具标识等低基数的键（RFC 0001 §3.3），待评审。
+// 工具标识等低基数的键（RFC 0001 §3.3），按 RFC 定稿文本实现。
 type SubjectFromClaims func(c *assertion.Claims) (*Subject, error)
 
 // Module 是 impersonation 代理模块。
@@ -84,8 +84,9 @@ func (Noop) Start(ctx context.Context) error {
 //
 // TODO(RFC 0001 §6.6)：取 assertion.Header，按 r.RequestURI 经 assertion.Target 得请求目标、读完请求体
 // 算摘要，交 assertion.Verifier 校验（受众是本集群 ID），通过后删除该头。
-// TODO(RFC 0001 §5.1、§9)：拒绝外来的 Impersonate-*；按白名单从空白构造出站请求头；按通道选
-// console 或 mcp 的 ServiceAccount 令牌 impersonate；受限 impersonation 与回退档待 11.1 第 5 项验证。
+// TODO(RFC 0001 §5.1、§9)：拒绝外来的 Impersonate-*；按白名单从空白构造出站请求头；按通道选 console
+// 或 mcp 的 ServiceAccount 令牌 impersonate；受限 impersonation 已验证 5；成员集群的回退档取 (b)，
+// 不接受 (a1)、(a2)（RFC 0001 §9.4，决定 D-1）。
 func (Noop) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "not implemented: impersonation proxy (RFC 0001 §9, RFC 0002 §9.5)", http.StatusNotImplemented)

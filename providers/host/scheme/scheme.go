@@ -24,7 +24,8 @@ limitations under the License.
 // provider 属于集群生命周期系统扩展，不注册内核的其余组（iam、tenant、delivery、extension），也不
 // 依赖内核的 internal/scheme（总体设计 3.2；RFC 0004 §17.7）。
 //
-// TODO(RFC 0004 §17.7、§23)：例外清单的完整内容按 RFC 0003 §7.8 第 6 点试跑后写定，届时按清单增减组。
+// TODO(RFC 0004 §17.7、§23)：例外清单按 §17.7 已知的 7 项定稿，完整清单按 RFC 0004 §23 原型与评估第 6 行的
+// 时点补齐（阶段一试跑，阶段二接管之前写定，决定 H-4），届时按清单增减组。
 package scheme
 
 import (

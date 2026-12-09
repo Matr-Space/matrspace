@@ -22,8 +22,9 @@ import (
 
 // IdentityProviderSpec 是 IdentityProvider 的期望状态。
 type IdentityProviderSpec struct {
-	// TODO(RFC 0001 §8.4)：字段待评审。候选：类型与连接参数；LDAP 的绑定账号与重查周期；上游
-	// OIDC 的“保存上游刷新令牌”开关；客户端密钥的 Secret 引用（Secret 在 matr-identity）。
+	// TODO(RFC 0001 §8.4)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：类型与连接参数；
+	// LDAP 的绑定账号与重查周期；上游 OIDC 的“保存上游刷新令牌”开关；客户端密钥的 Secret 引用
+	// （Secret 在 matr-identity）。
 }
 
 // IdentityProviderStatus 是 IdentityProvider 的观测状态，由控制器写。
@@ -38,18 +39,18 @@ type IdentityProviderStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0001 §8.4)：其余状态字段待评审。
+	// TODO(RFC 0001 §8.4)：其余状态字段随实现写定，以 RFC 定稿文本为准。
 }
 
 // IdentityProvider 是本地用户之外的身份来源配置：LDAP、上游 OIDC；Dex
 // 只作联邦上游的可选连接器。钉钉、企业微信、飞书的身份连接器排在 1.0 之后。
 //
-// 范围：集群级（平台级配置，由平台管理员管理；RFC 未写明范围，按平台级取集群级，待
-// RFC 0001 评审确认）。
+// 范围：集群级（平台级配置，由平台管理员管理；RFC 未写明范围，脚手架时按平台级取集群级，随实现写
+// 定，以 RFC 定稿文本为准）。
 //
 // 依据：总体设计 4.2“身份来源”、第 6 节；RFC 0001 §6.10、§8.4、§12.3。
 //
-// 名称、字段与短名（idp）待 RFC 评审。
+// 名称已按 RFC 定稿；字段与短名（idp）随实现写定，以 RFC 定稿文本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

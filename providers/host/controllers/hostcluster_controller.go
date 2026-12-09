@@ -49,8 +49,8 @@ func (r *HostClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	}
 
 	// TODO(RFC 0004 §4.2)：按 Cluster API v1beta2 的 InfraCluster 契约写 controlPlaneEndpoint 与
-	// status.initialization.provisioned；脚手架不引入 sigs.k8s.io/cluster-api（总体设计 11.1 第 1 项待验证）。
-	// TODO(RFC 0004 §9、§10)：控制面端点与高可用、默认 CNI 的安装（经连接 (1)），待 RFC 0004 评审。
+	// status.initialization.provisioned；脚手架不引入 sigs.k8s.io/cluster-api，接入 Cluster API 时再引入。
+	// TODO(RFC 0004 §9、§10)：控制面端点与高可用、默认 CNI 的安装（经连接 (1)），按 RFC 定稿文本实现。
 	log.V(1).Info("reconcile skeleton, nothing to do", "generation", obj.Generation)
 	return ctrl.Result{}, nil
 }

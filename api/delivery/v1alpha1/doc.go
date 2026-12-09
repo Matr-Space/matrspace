@@ -19,13 +19,13 @@ limitations under the License.
 //
 // 归属：内核。依据：总体设计 3.2、4.4、第 6 节；RFC 0002 §6、§15。
 //
-// 本组的资源如下，名称与字段都待 RFC 评审；各类型的注释写明用途、范围与依据：
+// 本组的资源如下，名称已按 RFC 定稿，字段随实现写定、以 RFC 定稿文本为准；各类型的注释写明用途、
+// 范围与依据：
 //
 //   - Bundle（集群级）
 //   - BundleDeployment（带命名空间）
 //
-// TODO(RFC 0002 §3)：本组按“自研薄 agent”的工作假设写；总体设计 11.1 第 2 项的结论若是以
-// OCM 为内核，本组在 RFC 0002 里重写（总体设计第 6 节“约定”）。
+// 本组按自研薄 agent 写：验证 2 的结论是维持自研，不以 OCM 为内核（RFC 0002 §3、§6.2）。
 //
 // +kubebuilder:object:generate=true
 // +groupName=delivery.matrspace.com

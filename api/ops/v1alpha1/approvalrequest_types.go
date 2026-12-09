@@ -22,10 +22,10 @@ import (
 
 // ApprovalRequestSpec 是 ApprovalRequest 的期望状态。
 type ApprovalRequestSpec struct {
-	// TODO(RFC 0001 §13)：字段待评审。候选：申请人、目标、operations[]（至多 16 条，
-	// 请求体合计至多 64 KiB，同一对象至多一条）、计划摘要、
-	// 说明（服务端生成的摘要与申请方的理由）、requireDistinctApprover、到期时间。spec
-	// 创建后不可变，用 x-kubernetes-validations（self == oldSelf）强制。
+	// TODO(RFC 0001 §13)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：申请人、目标、
+	// operations[]（至多 16 条，请求体合计至多 64 KiB，同一对象至多一条）、计划摘要、说明（服务端生
+	// 成的摘要与申请方的理由）、requireDistinctApprover、到期时间。spec 创建后不可变，用
+	// x-kubernetes-validations（self == oldSelf）强制。
 }
 
 // ApprovalRequestStatus 是 ApprovalRequest 的观测状态，由控制器写。
@@ -40,9 +40,9 @@ type ApprovalRequestStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0001 §13)：其余状态字段待评审。候选：phase（状态机见 §13）、approvals[]、
-	// execution。RFC 0001 §14 写明 ApprovalRequest 不用条件、用阶段；脚手架按统一骨架保留
-	// Conditions，评审后定去留。
+	// TODO(RFC 0001 §13)：其余状态字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：phase（状态
+	// 机见 §13）、approvals[]、execution。RFC 0001 §14 写明 ApprovalRequest 不用条件、用阶段；脚手
+	// 架按统一骨架保留 Conditions，实现时按 RFC 0001 §14 改为只用阶段。
 	// 打印列：ApprovalRequest 用阶段、不用条件（RFC 0001 §13），所以不设 Ready 列；
 	// phase 字段定下后加 Phase 列。
 }
@@ -57,7 +57,7 @@ type ApprovalRequestStatus struct {
 //
 // 依据：总体设计 4.2、4.6、4.9 A、第 6 节；RFC 0001 §12.3、§13、§14。
 //
-// 名称、字段与短名（apr）待 RFC 评审。
+// 名称已按 RFC 定稿；字段与短名（apr）随实现写定，以 RFC 定稿文本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

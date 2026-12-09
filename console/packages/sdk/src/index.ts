@@ -18,14 +18,17 @@ limitations under the License.
  * @matrspace/sdk：插件面向的入口，运行时由宿主作为单例提供（总体设计 4.8；RFC 0003 §9.2、§9.3）。
  * 内置页面与扩展使用同一套 SDK；类型随 npm 包发布，不在运行时拉取。
  *
- * 尚未提供、待设计定稿后补上的部分：
+ * UI 组件、布局原语与设计令牌由 @matrspace/ui 导出，与 SDK 按同一个 主.次 同步发布，SDK 不重导出
+ * （RFC 0003 §9.1、§9.3，决定 H-5；总体设计 4.8 已按此改写）。
+ *
+ * 尚未提供、随实现补上的部分：
  * - TODO(RFC 0003 §9.6)：路由原语 Link、useNavigate、useParams、useSearch。插件不直接导入路由库，
- *   SDK 的原语基于宿主内部的路由库实现；宿主内部用哪个路由库待验证 7。
+ *   SDK 的原语基于宿主内部的路由库实现；宿主内部是 TanStack Router（RFC 0003 §9.6，已验证 7）。
  * - TODO(RFC 0003 §9.2)：共享模块清单 shared-modules.json（模块、版本范围、是否单例、弃用与别名），
  *   供构建预设 @matrspace/plugin-build 生成插件的 Module Federation 配置。
  * - TODO(RFC 0003 §9.3)：认证上下文、通知与确认对话框、访问检查的辅助函数（只决定显示与否）。
- * - TODO(总体设计 4.8、RFC 0003 §9.3)：总体设计 4.8 把 UI 组件列为 SDK 的一部分，RFC 0003 §9.3 把它们
- *   放在单独共享的 @matrspace/ui；暂按 RFC，SDK 不重导出 ui，待评审确认。
+ * - TODO(RFC 0003 §9.3，决定 H-6)：入口加副本标记 matr-module-copy:@matrspace/sdk，并把入口列入
+ *   package.json 的 sideEffects（现为 false），供控制器的产物法核对。
  */
 
 export { PLUGIN_API_VERSION } from './version';

@@ -19,5 +19,9 @@ limitations under the License.
 //
 // 设计依据：总体设计 3.3 连接 (3)、4.4；RFC 0002 第 9 节。
 //
-// TODO(RFC 0002 §9)：隧道实现待总体设计 11.1 第 3 项验证。
+// 实现按决定 B-1 取 (a)：内嵌 remotedialer v0.6.2，只用它的会话层，WebSocket 的升级与拨号、ping/pong 处理
+// 函数、写超时、会话表与 peering 都由包装层做（RFC 0002 §9.2、§9.3，决定 B-2）。
+//
+// TODO(RFC 0002 §9.2 (a)、§9.3)：按上面的做法实现；隧道代码移进来之前先按决定 C-3 把 Go 升到 1.27.3 以上
+// （remotedialer v0.6.2 的要求）。
 package tunnel

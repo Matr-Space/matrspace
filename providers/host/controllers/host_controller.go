@@ -48,7 +48,7 @@ func (r *HostReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
-	// TODO(RFC 0004 §4.3、§5.2)：主机的身份、处置状态（disposition）与控制面资格，待 RFC 0004 评审。
+	// TODO(RFC 0004 §4.3、§5.2)：主机的身份、处置状态（disposition）与控制面资格，按 RFC 0004 定稿文本实现。
 	// TODO(RFC 0004 §5.4；RFC 0002 §11.2)：SSH 引导与脚本入网（SSH 引导组件是单独的 Deployment，RFC 0004 §17.7）。
 	// TODO(RFC 0004 §17.5)：hub 纪元变化后、主机放行之前只下发只读的 Preflight 与 CollectDiagnostics。
 	log.V(1).Info("reconcile skeleton, nothing to do", "generation", obj.Generation)

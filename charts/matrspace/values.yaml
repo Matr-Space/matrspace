@@ -65,14 +65,21 @@ apiserver:
     annotations: {}
   # hub 的对外入口地址（首装时固定，总体设计 4.6），形如 https://hub.example.internal，传给 --external-url：
   # 允许的 Origin 由它推出（RFC 0001 §6.2）。为空时不传。
+  # TODO(实现，RFC 0001 §6.10、RFC 0004 §17.2，决定 H-2)：与入口地址并列补一个取值，给认证源的主机名。
+  # /login、/oauth/authorize、/oauth/reauth 放在这个与控制台不同的源上。用 Helm 安装时它与入口地址一样由安装参数给出，
+  # 必填，首装时固定；安装不提供关掉认证源的选项。
+  # - 它是与入口不同的另一个域名或另一个 IP，不能用入口的地址换一个端口代替：cookie 不按端口隔离。
+  #   入口只用 VIP 的安装，要再给一个 VIP 或域名。
+  # - 认证源与入口共用一张入口证书，证书的主体备用名含这两个主机名（RFC 0002 §4.3）；用户自带证书（tls.secretName）时同样要含。
+  # 网关二进制还没有对应的参数。随网关实现补上这个取值与参数，为空时渲染失败；在此之前本 chart 没有这个取值。
   externalURL: ""
   # 网关的服务端证书。网关是 hub 的唯一入口，承载会话 cookie、API 令牌与 OAuth 授权码，必须走 TLS：
   # - secretName 非空：挂载这个 kubernetes.io/tls Secret（与本 release 同命名空间），传给 --tls-cert-file 与 --tls-private-key-file。
   # - certManager.enabled 为 true：由 cert-manager 签发到 secretName（为空时用 matr-apiserver-tls）。需要集群里已有 cert-manager。
   # - 两者都不设时渲染失败；只有显式设 insecurePlaintext: true 才以明文 HTTP 提供服务（传 --insecure-serve-plaintext），
   #   只用于开发与测试。本地 kind 开发同样走 TLS（hack/devpki，make dev-pki）。
-  # TODO(RFC 0002 §4.3)：入口证书按草案由服务端中间 CA 在 matr-pki-server 里签发、网关按名字读取，评审后改这里的落点；
-  # 有效期与续签参数待总体设计 4.6 证书清单定值。
+  # TODO(实现，RFC 0002 §4.3，决定 H-3)：入口证书已定为由服务端中间 CA 在 matr-pki-server 里签发（Secret matr-ingress-tls，
+  # 1 年，剩余 1/3 时续签），网关按名字读取；随网关实现改这里的落点。
   tls:
     secretName: ""
     insecurePlaintext: false
@@ -82,7 +89,9 @@ apiserver:
         group: cert-manager.io
         kind: ClusterIssuer
         name: ""
-      # 除 Service 的集群内域名之外再加的名字，例如 hub 的对外入口域名（首装时固定，总体设计 4.6）。
+      # 除 Service 的集群内域名之外再加的名字，例如 hub 的对外入口域名与认证源的主机名（都在首装时固定，总体设计 4.6）。
+      # 认证源与入口共用这一张证书，主体备用名含这两个主机名（RFC 0001 §6.10、RFC 0002 §4.3，决定 H-2）；
+      # 入口或认证源用 IP 时写进 ipAddresses。
       dnsNames: []
       ipAddresses: []
   # 追加到容器的命令行参数与环境变量。二进制拒绝未知参数（未知参数会让 Pod 启动即退出）；
@@ -104,6 +113,16 @@ apiserver:
   nodeSelector: {}
   tolerations: []
   affinity: {}
+
+# TODO(实现，RFC 0001 §9.3、RFC 0002 §8.1 表后与 §13.3，决定 H-7)：补一个取值，给 hub 进入 (h1) 的确认的初值，
+# 即 hub 自身的平台 Cluster（spec.type: Hub）上 spec.impersonation.mode 的初值：Constrained（默认）或 HubLegacyScoped。
+# - 只对 Hub 类型有效：CRD 校验只允许 spec.type: Hub 的 Cluster 取 HubLegacyScoped；成员集群上取值只有 Constrained（决定 D-1）。
+# - 只是允许，不是切换：集群控制器要连续判定受限 impersonation 不可用，才切到 (h1)，条件 ImpersonationReady 为
+#   FallbackConfirmed；可用时仍走主路径，为 Constrained。每次切换都写事件并告警。
+# - 由集群控制器（在 matr-controller-manager 里）在首次创建 Hub Cluster 时写入。之后要改，平台管理员用本地 matrctl 与
+#   hub 的管理员 kubeconfig 写 Cluster；经网关写不进 HubLegacyScoped，改回 Constrained 可以经网关（要重新认证，RFC 0001 §6.10）。
+# - 只在 hub 所在集群的受限 impersonation 不可用时才需要给，例如用 Helm 装在低于 1.36 的已有集群上（总体设计 7.1）。
+# 集群控制器还没有实现。随它补上这个取值，以及把它传给 matr-controller-manager 的方式；在此之前本 chart 没有这个取值。
 
 controllerManager:
   # 多副本时靠选主只有一个副本在调谐。

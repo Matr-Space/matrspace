@@ -36,7 +36,7 @@ spec:
 
           依据：总体设计 4.4、4.5；RFC 0002 §4.2、§4.4、§4.6、§11.2、§12.5、§15、附录 B.2。
 
-          名称、字段与短名（enr）待 RFC 评审。
+          名称已按 RFC 定稿；字段与短名（enr）随实现写定，以 RFC 定稿文本为准。
         properties:
           apiVersion:
             description: |-

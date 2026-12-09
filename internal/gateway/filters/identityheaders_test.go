@@ -39,7 +39,8 @@ func TestHeaderNames(t *testing.T) {
 	}
 }
 
-func TestHardConstraint1DropsInboundImpersonationHeaders(t *testing.T) {
-	t.Skip("TODO(RFC 0001 §5.1)：表驱动覆盖大小写变体、HTTP/1.1 与 HTTP/2、同名头重复、经 Connection " +
-		"声明为逐跳头、走私类畸形请求；出站请求头恰好等于白名单，待 IdentityHeaderGuard 实现")
+func TestHardConstraint1RejectsInboundImpersonationHeaders(t *testing.T) {
+	t.Skip("TODO(RFC 0001 §5.1)：带 Impersonate-* 的请求以 400 拒绝、其余身份类头丢弃；表驱动覆盖大小写变体、" +
+		"HTTP/1.1 与 HTTP/2、同名头重复、经 Connection 声明为逐跳头、走私类畸形请求；出站请求头恰好等于白名单，" +
+		"待 IdentityHeaderGuard 实现")
 }

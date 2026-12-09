@@ -25,8 +25,8 @@ export type ButtonSize = 'sm' | 'md';
 /**
  * Button 的属性。
  *
- * 不接受 className 与 style：插件不能改宿主组件的内部样式（RFC 0003 §9.7 第一条路）。
- * TODO(RFC 0003 §9.7、§17 验证 7)：样式约定定下后再确认是否开放受限的定制入口。
+ * 不接受 className 与 style：插件不能改宿主组件的内部样式（RFC 0003 §9.7 第一条路，已验证 7）。
+ * TODO(RFC 0003 §9.7)：是否开放受限的定制入口，随设计系统的实现按 RFC 定稿文本写定。
  */
 export interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'className' | 'style'> {
   /** 视觉变体，默认 secondary。 */

@@ -94,7 +94,8 @@ func (o *Options) BindFlags(fs *flag.FlagSet) {
 //
 // 指标端点是 HTTPS，带认证与授权；证书没有指定时由 controller-runtime 生成自签证书。抓取方要绑定
 // charts/matrspace 里的 matr:metrics-reader ClusterRole。
-// TODO(RFC 0002 §4.3)：指标端点的服务证书改由平台的中间 CA 签发，随证书清单定。
+// TODO(实现，决定 H-8)：指标端点的服务证书不在 RFC 0002 §4.3 的证书清单里，随实现写定；在此之前用
+// controller-runtime 生成的自签证书。
 func NewManager(cfg *rest.Config, opts Options) (ctrl.Manager, error) {
 	s, err := scheme.New()
 	if err != nil {

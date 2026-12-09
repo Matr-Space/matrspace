@@ -18,7 +18,8 @@ import { gatewayPaths, type ExtensionRegistry } from '@matrspace/sdk';
 
 /**
  * 控制台加载一个受信插件需要的信息，取自 UIPlugin（RFC 0003 §9.5 的字段表）。
- * TODO(RFC 0003 §9.5)：从哪个端点拿到已启用、未暂停的 UIPlugin 列表待定。
+ * TODO(实现，RFC 0003 §9.5，决定 H-8)：已启用、未暂停的 UIPlugin 清单从哪个端点取，是网关与外壳之间的
+ * 内核内部约定，随实现写定并写进 API 参考。
  */
 export interface EnabledPlugin {
   /** 扩展名。 */

@@ -16,7 +16,7 @@ limitations under the License.
 {{- /*
 网关的 RBAC 占位：只放 RFC 0001 §9.1 网关权限表里集群范围、只读或只创建审查对象的几行。
 
-TODO(RFC 0001 §9.1)：网关的权限以 RFC 0001 §9.1 的表为准，评审后逐项补齐。下列各项不在这里：
+TODO(RFC 0001 §9.1)：网关的权限以 RFC 0001 §9.1 定稿的表为准，随实现逐项补齐。下列各项不在这里：
 - matr-keys、matr-identity、matr-registration、matr-gateway-certs 里 Secret 与 Lease 的权限：随这些命名空间一起建；
 - serviceaccounts/token 的 create：逐个名字绑定（hub 侧两个 impersonator、各集群命名空间的 matr-agent、
   matr-hosts 里每台主机的身份），由对应的控制器随身份一起建绑定，不按命名空间放开；

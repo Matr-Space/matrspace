@@ -21,8 +21,7 @@ limitations under the License.
 // 设计依据：总体设计 3.2（交付形态“系统扩展”）、4.5；RFC 0004 §4（资源模型）、§5（主机身份与入网）、
 // §11（同机重置重入）、§14（节点故障处置）、§17.7（系统扩展的组成）。
 //
-// TODO(RFC 0004 §3)：复用 k0smotron RemoteMachine 还是自研 provider，待总体设计 11.1 第 1 项验证；
-// 结论为复用时本包按复用的方案改写或删减。
+// 本 provider 按验证 1 的结论自研，不复用 k0smotron RemoteMachine（RFC 0004 §3）。
 package controllers
 
 import (
@@ -88,7 +87,8 @@ func (o *Options) BindFlags(fs *flag.FlagSet) {
 // （providers/host/scheme）。
 //
 // 指标端点是 HTTPS，带认证与授权；证书没有指定时由 controller-runtime 生成自签证书。
-// TODO(RFC 0002 §4.3)：指标端点的服务证书改由平台的中间 CA 签发，随证书清单定。
+// TODO(实现，决定 H-8)：指标端点的服务证书不在 RFC 0002 §4.3 的证书清单里，随实现写定；在此之前用
+// controller-runtime 生成的自签证书。
 func NewManager(cfg *rest.Config, opts Options) (ctrl.Manager, error) {
 	s, err := scheme.New()
 	if err != nil {

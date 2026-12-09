@@ -22,9 +22,10 @@ import (
 
 // MCPAccessPolicySpec 是 MCPAccessPolicy 的期望状态。
 type MCPAccessPolicySpec struct {
-	// TODO(RFC 0001 §12.1)：字段待评审。候选：spec.targets、spec.priority、spec.read.allow、
-	// spec.write.enabled（按集群的写开关，§12.2）、spec.write.allow、spec.clients[]、
-	// spec.approval.requireDistinctApprover。读方向的排除做法待验证 5。
+	// TODO(RFC 0001 §12.1)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：spec.targets、
+	// spec.priority、spec.read.allow、spec.write.enabled（按集群的写开关，§12.2）、
+	// spec.write.allow、spec.clients[]、spec.approval.requireDistinctApprover。读方向的排除取允许清
+	// 单（RFC 0001 §12.1，决定 D-5）。
 }
 
 // MCPAccessPolicyStatus 是 MCPAccessPolicy 的观测状态，由控制器写。
@@ -49,9 +50,10 @@ type MCPAccessPolicyStatus struct {
 //
 // 范围：集群级（RFC 0001 §12.1、§14）。
 //
-// 依据：总体设计 4.9 A、第 6 节“名称未定的资源”；RFC 0001 §12.1、§12.2、§14。
+// 依据：总体设计 4.9 A、第 6 节；RFC 0001 §12.1、§12.2、§14。
 //
-// 名称、字段与短名（mcpap）待 RFC 评审。
+// 名称已按 RFC 定稿（RFC 0001 §12.1、§14，决定 H-2）；字段与短名（mcpap）随实现写定，以 RFC 定稿文
+// 本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

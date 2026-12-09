@@ -48,7 +48,7 @@ func (r *HostRemediationReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
-	// TODO(RFC 0004 §14.1、§14.2)：外部修复的处置流程（重启、重置重入、报废），待 RFC 0004 评审；
+	// TODO(RFC 0004 §14.1、§14.2)：外部修复的处置流程（重启、重置重入、报废），按 RFC 0004 定稿文本实现；
 	// 人工决定带作出时的 hub 纪元，纪元不同即作废（RFC 0004 §17.5 第 3 道防线）。
 	log.V(1).Info("reconcile skeleton, nothing to do", "generation", obj.Generation)
 	return ctrl.Result{}, nil

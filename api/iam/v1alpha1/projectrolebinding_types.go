@@ -22,8 +22,8 @@ import (
 
 // ProjectRoleBindingSpec 是 ProjectRoleBinding 的期望状态。
 type ProjectRoleBindingSpec struct {
-	// TODO(RFC 0001 §10.1)：字段待评审。候选：roleRef、subjects[]。防提权按 Kubernetes RBAC
-	// 的 bind 语义由准入策略执行，不靠本对象的字段。
+	// TODO(RFC 0001 §10.1)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：roleRef、
+	// subjects[]。防提权按 Kubernetes RBAC 的 bind 语义由准入策略执行，不靠本对象的字段。
 }
 
 // ProjectRoleBindingStatus 是 ProjectRoleBinding 的观测状态，由控制器写。
@@ -38,19 +38,20 @@ type ProjectRoleBindingStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0001 §10.3)：其余状态字段待评审。
+	// TODO(RFC 0001 §10.3)：其余状态字段随实现写定，以 RFC 定稿文本为准。
 }
 
-// ProjectRoleBinding 把项目级角色绑定到主体（User、Group、PlatformServiceAccount）。
-// 成员集群里的绑定只指向平台组 matr:project:<企业空间>:<项目>:<角色>，
-// 用户加入或退出角色只改变断言里的组声明。项目命名空间是 RFC 0001 的首选；
-// 不接受新增命名空间时的备选见 RFC 0001 §10.1（留给评审的 §17 第 15 条）。
+// ProjectRoleBinding 把项目级角色绑定到主体（User、Group、PlatformServiceAccount）。成员集群里的绑
+// 定只指向平台组 matr:project:<企业空间>:<项目>:<角色>，用户加入或退出角色只改变断言里的组声明。项
+// 目命名空间已定为每个项目在 hub 上另设的 matr-proj-<项目 UID>，备选（spec.project 加准入）不用
+// （RFC 0001 §10.1、§17 第 15 条，决定 H-2）。
 //
 // 范围：带命名空间，放在 该项目的 hub 命名空间 matr-proj-<项目 UID>（RFC 0001 §10.1）。
 //
-// 依据：总体设计第 6 节“名称未定的资源”、4.3、第 6 节；RFC 0001 §10.1、§10.2、§10.3、§14。
+// 依据：总体设计第 6 节、4.3；RFC 0001 §10.1、§10.2、§10.3、§14。
 //
-// 名称、字段与短名（projrb）待 RFC 评审。
+// 名称已按 RFC 定稿（RFC 0001 §10.1、§14，决定 H-2）；字段与短名（projrb）随实现写定，以 RFC 定稿文
+// 本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

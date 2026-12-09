@@ -1,5 +1,5 @@
 # Host：已有主机 provider 登记的一台主机（集群级，RFC 0004 §4.3）。属于集群生命周期系统扩展，类型在 providers/host/api/v1alpha1。
-# 名称与字段待 RFC 评审；脚手架阶段 spec 只留空骨架。
+# 名称已按 RFC 定稿，字段随实现写定、以 RFC 定稿文本为准；脚手架阶段 spec 只留空骨架。
 # TODO(RFC 0004 §4.3、§5)：主机 ID spec.hostID、所属主机池、控制面资格、认领 spec.claim 等字段。
 apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
 kind: Host

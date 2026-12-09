@@ -22,8 +22,8 @@ import (
 
 // HostRemediationTemplateSpec 是 HostRemediationTemplate 的期望状态。
 type HostRemediationTemplateSpec struct {
-	// TODO(RFC 0004 §14.1)：模板的 metadata 接入 Cluster API 时补；
-	// 不破坏状态的重启的次数与间隔等参数待评审。
+	// TODO(RFC 0004 §14.1)：模板的 metadata 接入 Cluster API 时补；不破坏状态的重启的次数与间隔等参
+	// 数随实现写定，以 RFC 定稿文本为准。
 
 	// Template 是据以创建 HostRemediation 的模板（Cluster API 契约要求的
 	// spec.template.spec）。
@@ -48,7 +48,7 @@ type HostRemediationTemplateStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0004 §14.1)：其余状态字段待评审。
+	// TODO(RFC 0004 §14.1)：其余状态字段随实现写定，以 RFC 定稿文本为准。
 }
 
 // HostRemediationTemplate 是 MachineHealthCheck 外部修复的模板，由平台控制器创建。
@@ -57,7 +57,8 @@ type HostRemediationTemplateStatus struct {
 //
 // 依据：总体设计 4.5；RFC 0004 §4.1、§14.1、§14.2、§21、附录 B.5。
 //
-// 名称、字段与短名（hremt）待 RFC 评审。
+// 名称已按 RFC 定稿（RFC 0004 §24 第 2 条，决定 H-2）；字段与短名（hremt）随实现写定，以 RFC 定稿文
+// 本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

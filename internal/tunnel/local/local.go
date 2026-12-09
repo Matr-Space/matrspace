@@ -18,15 +18,15 @@ limitations under the License.
 // 集群不建隧道，网关的拨号直接接到同一进程里的 agent 端点（RFC 0002 §13.1）。
 //
 // 一个 Tunnel 只对应一个集群 ID。它同时满足网关侧的 tunnel.Dialer、tunnel.SessionRegistry 与 agent
-// 侧的 tunnel.Connector：agent 一侧调用 Serve 把 internal/agent/endpoint 的处理器挂上，网关一侧按
-// 集群 ID 拨号，拿到的连接由进程内的 http.Server 处理。所以在选定远端隧道的实现之前（总体设计
-// 11.1 第 3 项），切片也能在一个进程里端到端地跑网关到 agent 的路径。
+// 侧的 tunnel.Connector：agent 一侧调用 Serve 把 internal/agent/endpoint 的处理器挂上，网关一侧按集
+// 群 ID 拨号，拿到的连接由进程内的 http.Server 处理。所以在远端隧道（RFC 0002 §9.2 (a)，决定 B-1）
+// 实现之前，切片也能在一个进程里端到端地跑网关到 agent 的路径。
 //
-// 它不做 mTLS 与会话身份校验：两端在同一个进程里。内层 TLS（RFC 0002 §9.5）是否在本地实现里也走，
-// 随单集群模式的组装定。
+// 它不做 mTLS、内层 TLS 与会话身份校验：两端在同一个进程里（RFC 0002 §13.1，决定 H-7）。断言照常签
+// 发与校验。内层 TLS 在远端隧道里还承担“网关核对 agent 证书的主体备用名等于目标集群 ID”这一层
+// （RFC 0002 §9.5）；本地实现里由“一个 Tunnel 只对应 hub 这一个集群 ID”加上断言受众的核对替代。
 //
 // TODO(RFC 0002 §13.1)：在 cmd/matr-apiserver 里按部署形态组装（本地 Tunnel 加 agent 端点）。
-// TODO(RFC 0002 §9.5)：本地实现是否也走内层 TLS，待评审。
 package local
 
 import (

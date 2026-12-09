@@ -19,4 +19,7 @@ nodes:
         hostPort: 30443
         listenAddress: 127.0.0.1
         protocol: TCP
-    # TODO(RFC 0001 §9.2；总体设计 11.1 第 5 项)：受限 impersonation 的特性门控与 hub apiserver 的审计配置，待验证后经 kubeadmConfigPatches 加入。
+    # 受限 impersonation 的特性门控 ConstrainedImpersonation 在 1.36 起默认开，v1.37.0 仍可关闭（验证 5）：这里不加门控，
+    # 也不要关掉它。
+    # TODO(RFC 0001 §9.2；验证 5)：hub apiserver 开审计（Metadata 级，审计策略经 extraMounts 挂进节点、经
+    # kubeadmConfigPatches 传给 apiserver），随第一条垂直切片加入；e2e 据此核对审计的 auditID 等于断言的 jti。

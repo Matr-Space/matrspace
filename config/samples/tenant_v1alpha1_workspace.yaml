@@ -1,6 +1,6 @@
 # Workspace：企业空间（集群级）；它的绑定、Project 与 WorkspaceQuota 在命名空间 matr-ws-<企业空间> 里（RFC 0001 §14）。
-# 名称与字段待 RFC 评审；脚手架阶段 spec 只留空骨架。
-# TODO(RFC 0001 §10)：字段待 RFC 评审。
+# 名称已按 RFC 定稿，字段随实现写定、以 RFC 定稿文本为准；脚手架阶段 spec 只留空骨架。
+# TODO(RFC 0001 §10)：字段随实现写定，以 RFC 定稿文本为准。
 apiVersion: tenant.matrspace.com/v1alpha1
 kind: Workspace
 metadata:

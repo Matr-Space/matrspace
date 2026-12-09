@@ -65,7 +65,7 @@ export interface ScopeContextValue {
   /**
    * 当前扩展在当前集群的已装版本；插件据此对旧版本的成员集群侧组件降级展示
    * （总体设计 4.7 规则 2；RFC 0003 §5.6）。内置页面与不涉及集群的作用域下为 undefined。
-   * TODO(RFC 0003 §5.3、RFC 0002 §6.3)：取值来自 Installation 的逐集群状态，接入方式待定。
+   * TODO(RFC 0003 §5.3、RFC 0002 §6.3)：取值来自 Installation 的逐集群状态，接入方式随实现写定。
    */
   installedVersion?: string;
 }

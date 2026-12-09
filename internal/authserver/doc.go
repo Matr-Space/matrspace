@@ -20,5 +20,6 @@ limitations under the License.
 // 设计依据：总体设计 4.2；RFC 0001 第 6 节（凭据）、第 7 节（签名密钥）、
 // 第 8 节（授权服务器的状态落点）。
 //
-// TODO(RFC 0001 §16 验证 4)：内嵌授权服务器用哪个库，待总体设计 11.1 第 4 项验证。
+// 内嵌授权服务器用 authelia.com/provider/oauth2（已验证 4，决定 C-1）；授权码取候选 B，刷新令牌与同
+// 意记录取候选 A（RFC 0001 §8.2，决定 C-2）。
 package authserver

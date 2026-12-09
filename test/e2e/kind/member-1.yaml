@@ -8,5 +8,8 @@ networking:
   serviceSubnet: 10.111.0.0/16
 nodes:
   - role: control-plane
-    # TODO(RFC 0001 §9.2、§9.3；总体设计 11.1 第 5 项)：受限 impersonation 的特性门控与成员集群 apiserver 的审计配置
-    # （集群审计记录 agent 的身份与被模拟的平台用户，总体设计 3.4 第 4 步），待验证后经 kubeadmConfigPatches 加入。
+    # 受限 impersonation 的特性门控 ConstrainedImpersonation 在 1.36 起默认开，v1.37.0 仍可关闭（验证 5）：这里不加门控，
+    # 也不要关掉它；成员集群只走受限 impersonation，回退档取 (b)（决定 D-1）。
+    # TODO(RFC 0001 §9.2、§9.3；验证 5)：成员集群 apiserver 开审计（Metadata 级；集群审计记录 agent 的身份与被模拟的
+    # 平台用户，总体设计 3.4 第 4 步），审计策略经 extraMounts 挂进节点、经 kubeadmConfigPatches 传给 apiserver，
+    # 随第一条垂直切片加入；agent 核对 Audit-ID 等于断言的 jti，缺失或不相等即拒绝（RFC 0002 §9.5）。

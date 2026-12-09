@@ -22,8 +22,8 @@ import (
 
 // EtcdBackupPolicySpec 是 EtcdBackupPolicy 的期望状态。
 type EtcdBackupPolicySpec struct {
-	// TODO(RFC 0004 §13.1、§13.2)：字段待评审。候选：周期、目标（仓库的备份路径）、
-	// 加密与保留。
+	// TODO(RFC 0004 §13.1、§13.2)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：周期、目标
+	// （仓库的备份路径）、加密与保留。
 }
 
 // EtcdBackupPolicyStatus 是 EtcdBackupPolicy 的观测状态，由控制器写。
@@ -38,7 +38,8 @@ type EtcdBackupPolicyStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0004 §13)：其余状态字段待评审。候选：最近一次备份的时间与结果。
+	// TODO(RFC 0004 §13)：其余状态字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：最近一次备份
+	// 的时间与结果。
 }
 
 // EtcdBackupPolicy 是一个自建集群的 etcd 备份策略：备份周期、目标与保留。
@@ -48,7 +49,7 @@ type EtcdBackupPolicyStatus struct {
 //
 // 依据：总体设计 4.5、第 6 节；RFC 0004 §13.1、§13.2、§21。
 //
-// 名称、字段与短名（ebp）待 RFC 评审。
+// 名称已按 RFC 定稿；字段与短名（ebp）随实现写定，以 RFC 定稿文本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

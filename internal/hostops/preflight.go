@@ -55,7 +55,7 @@ type Result struct {
 // Check 是一项预检。检查只读，不修改主机。
 //
 // TODO(RFC 0004 §6.1、§6.2)：检查目录与判定表（按 Hub、控制面、工作节点等档位；Pass、Warn、Fail
-// 的阈值；可授权修复的项），待 RFC 0004 评审。
+// 的阈值；可授权修复的项），按 RFC 0004 定稿文本实现。
 type Check interface {
 	Name() string
 	Run(ctx context.Context) Result

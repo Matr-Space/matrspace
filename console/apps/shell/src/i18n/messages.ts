@@ -18,7 +18,7 @@ import type { MessageCatalog } from '@matrspace/sdk';
 
 /*
  * 外壳的内置文字。键一律以 "shell." 开头，与插件的 "<扩展名>." 前缀分开（RFC 0003 §10.5）。
- * TODO(RFC 0003 §3.8、§10.5)：内置键的前缀要列入保留的扩展名，避免某个扩展取名 shell 后覆盖内置文字。
+ * 前缀 shell 已列为保留的扩展名（RFC 0003 §3.8，决定 H-5），扩展取不到这个名字，覆盖不了内置文字。
  */
 
 const zhCN = {
@@ -37,7 +37,7 @@ const zhCN = {
 
   'shell.clusters.title': '集群',
   'shell.clusters.description': '平台纳管的全部集群。',
-  'shell.clusters.placeholderNotice': '平台 Cluster 的字段待 RFC 评审，这里只显示名称与 agent 连接状态。',
+  'shell.clusters.placeholderNotice': '平台 Cluster 的字段随实现补齐，这里只显示名称与 agent 连接状态。',
   'shell.clusters.loading': '加载中…',
   'shell.clusters.error': '加载失败：{message}',
   'shell.clusters.empty': '暂无集群',
@@ -72,7 +72,7 @@ const en: Record<ShellMessageKey, string> = {
   'shell.clusters.title': 'Clusters',
   'shell.clusters.description': 'All clusters managed by the platform.',
   'shell.clusters.placeholderNotice':
-    'The fields of the platform Cluster are pending RFC review; only the name and agent connection are shown.',
+    'The fields of the platform Cluster are not implemented yet; only the name and agent connection are shown.',
   'shell.clusters.loading': 'Loading…',
   'shell.clusters.error': 'Failed to load: {message}',
   'shell.clusters.empty': 'No clusters',

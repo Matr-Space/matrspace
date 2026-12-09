@@ -20,7 +20,7 @@ limitations under the License.
 // 设计依据：总体设计 3.3 连接 (2)、4.4“拉取”；RFC 0002 §6.1（拉取连接上的内容）、§6.3
 // （BundleDeployment）、§6.8（agent 侧的应用）、§6.9（断连自治与恢复后对账）、§6.10（状态上报）。
 //
-// TODO(RFC 0002 §3)：自研薄 agent 还是以 OCM 为内核，待总体设计 11.1 第 2 项验证。
+// 按验证 2 的结论自研薄 agent，拉取协议是平台自己的（RFC 0002 §3、§6.2）。
 package pull
 
 import (

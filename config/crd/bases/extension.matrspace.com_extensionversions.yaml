@@ -34,7 +34,7 @@ spec:
 
           依据：总体设计 4.7、第 6 节；RFC 0003 §3.8、§5.2、§15。
 
-          名称、字段与短名（extv）待 RFC 评审。
+          名称已按 RFC 定稿；字段与短名（extv）随实现写定，以 RFC 定稿文本为准。
         properties:
           apiVersion:
             description: |-

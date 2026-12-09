@@ -18,7 +18,7 @@ limitations under the License.
  * 前端扩展点的类型（总体设计 4.7 的九类；RFC 0003 §9.4 的 type 与关键字段）。
  *
  * 这里只给类型签名，供内置模块在代码里登记、供宿主据 plugin.json 生成登记项。
- * 名称与字段待 RFC 0003 评审；九类扩展点的属性契约属于版本化的插件 API（RFC 0003 §9.1）。
+ * 名称与字段以 RFC 0003 §9.4 定稿文本为准，随实现补齐；九类扩展点的属性契约属于版本化的插件 API（RFC 0003 §9.1）。
  */
 
 import type { ComponentType } from 'react';
@@ -40,7 +40,8 @@ export interface ResourceTarget {
 /**
  * 访问检查的描述，控制台据此决定是否显示某个登记项。
  * 它只是视图，不是授权；授权在每个请求上由网关与 apiserver 裁决（RFC 0003 §9.4）。
- * TODO(RFC 0003 §9.4、RFC 0001)：描述格式与求值方式待定。
+ * TODO(实现，RFC 0003 §9.4，决定 H-8)：取 SelfSubjectAccessReview 的 resourceAttributes 子集；没写 namespace、
+ * cluster 时取扩展点上下文里的；求值方式随 D 线阶段二的扩展前端运行时写定。
  */
 export interface AccessCheck {
   verb: string;

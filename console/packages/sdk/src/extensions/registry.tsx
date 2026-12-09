@@ -22,7 +22,7 @@ import type { Contribution, ContributionOf, ContributionType } from './types';
  * 扩展点登记表。内置页面与扩展用同一套登记接口（总体设计 4.8）。
  *
  * TODO(RFC 0003 §9.4、§9.6)：插件的登记项由宿主读 plugin.json 生成；showIf 的求值、
- * 路由的运行时注册与停用后移除，随插件加载器与验证 7 的路由判定一起实现。
+ * 路由的运行时注册与停用后移除，随插件加载器一起实现（路由判定标准见 RFC 0003 §9.6）。
  */
 export interface ExtensionRegistry {
   /** 登记一项，返回撤销函数。同一扩展点内 id 重复时抛错。 */

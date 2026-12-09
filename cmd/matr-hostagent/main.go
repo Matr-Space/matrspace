@@ -89,7 +89,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 
 // preflight 运行只读预检。在 Linux 之外的系统上给出不支持的提示，退出码为 0。
 //
-// TODO(RFC 0004 §6.2)：完整的检查目录随判定表评审补上；由 HostTask 驱动的预检结果经
+// TODO(RFC 0004 §6.2)：完整的检查目录按 RFC 0004 定稿的判定表补上；由 HostTask 驱动的预检结果经
 // /host/v1/ 上报（RFC 0002 §11.5）。
 func preflight(ctx context.Context, stdout, stderr io.Writer) int {
 	results := hostops.Preflight{Checks: []hostops.Check{hostops.SystemInfoCheck{}}}.Run(ctx)

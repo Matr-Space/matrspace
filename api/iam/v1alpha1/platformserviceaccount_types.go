@@ -22,7 +22,7 @@ import (
 
 // PlatformServiceAccountSpec 是 PlatformServiceAccount 的期望状态。
 type PlatformServiceAccountSpec struct {
-	// TODO(RFC 0001 §6.3)：字段待评审。候选：显示名、停用标记。
+	// TODO(RFC 0001 §6.3)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：显示名、停用标记。
 }
 
 // PlatformServiceAccountStatus 是 PlatformServiceAccount 的观测状态，由控制器写。
@@ -37,7 +37,7 @@ type PlatformServiceAccountStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0001 §6.3)：其余状态字段待评审。
+	// TODO(RFC 0001 §6.3)：其余状态字段随实现写定，以 RFC 定稿文本为准。
 }
 
 // PlatformServiceAccount 是平台服务账号：没有交互登录、没有会话的平台身份（不是
@@ -48,9 +48,10 @@ type PlatformServiceAccountStatus struct {
 // 范围：带命名空间：放在 matr-ws-<企业空间> 的归该企业空间管理，放在 matr-platform
 // 的归平台管理员（RFC 0001 §6.3）。
 //
-// 依据：总体设计 4.2、4.4、4.9 A、第 6 节“名称未定的资源”；RFC 0001 §3.1、§6.3、§14。
+// 依据：总体设计 4.2、4.4、4.9 A、第 6 节；RFC 0001 §3.1、§6.3、§14。
 //
-// 名称、字段与短名（psa）待 RFC 评审。
+// 名称已按 RFC 定稿（RFC 0001 §6.3、§14，决定 H-2）；字段与短名（psa）随实现写定，以 RFC 定稿文本为
+// 准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

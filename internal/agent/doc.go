@@ -20,5 +20,5 @@ limitations under the License.
 // 设计依据：总体设计 3.2、4.4；RFC 0002 第 6 节（拉取协议）、第 7 节（agent 在成员集群
 // 内的权限）、第 10 节（查询下推）、第 13 节（单集群模式）。
 //
-// TODO(RFC 0002 §3)：自研薄 agent 还是以 OCM 为内核，待总体设计 11.1 第 2 项验证。
+// 按验证 2 的结论自研薄 agent，不以 OCM 为内核（RFC 0002 §3、§6.2）。
 package agent

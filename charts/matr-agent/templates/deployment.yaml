@@ -20,7 +20,8 @@ matr-agent：拉取并应用期望状态、租户同步、本地查询、身份�
 不能多注入一条参数。
 
 进程只挂载 matr-agent 自己的令牌；其余身份的令牌由各模块经 TokenRequest 取得（RFC 0002 §7.1）。
-TODO(RFC 0002 §9)：隧道实现待 11.1 第 3 项验证；选 proxy-agent 方案时成员集群要多一个进程（总体设计 3.2）。
+隧道按决定 B-1 取 (a)：隧道客户端在 agent 进程内，成员集群不多出进程（RFC 0002 §9.2）。
+TODO(RFC 0002 §9.2 (a))：隧道客户端随实现补上；移进来之前先按决定 C-3 把 Go 升到 1.27.3 以上。
 */ -}}
 {{- if and .Values.metrics.service.enabled .Values.metrics.bindHost -}}
 {{- fail "metrics.service.enabled 为 true 时 metrics.bindHost 必须为空（指标只在回环地址上监听时 Service 访问不到）" -}}

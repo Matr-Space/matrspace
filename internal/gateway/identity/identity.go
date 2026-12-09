@@ -126,7 +126,7 @@ func (f AuthenticatorFunc) Authenticate(r *http.Request) (*Result, bool, error) 
 //
 // TODO(RFC 0001 §4.2 第 7 步)：按端点选择验证器；cookie 鉴权的 CSRF 与 Origin 校验；认证所依赖的
 // 缓存落后时返回 503（RFC 0001 §8.3）；拒绝以 system: 开头的用户名与组名（RFC 0001 §3.1）。
-// 这些待 RFC 0001 评审后实现。
+// 这些按 RFC 0001 定稿文本实现。
 // TODO(RFC 0001 §4.3)：认证失败的审计复用 k8s.io/apiserver 的过滤器，经 internal/gateway/filters 适配。
 func WithAuthentication(next http.Handler, auth Authenticator, channel assertion.Channel) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -34,7 +34,7 @@ spec:
 
           依据：总体设计 4.2、4.6、4.9 A、第 6 节；RFC 0001 §12.3、§13、§14。
 
-          名称、字段与短名（apr）待 RFC 评审。
+          名称已按 RFC 定稿；字段与短名（apr）随实现写定，以 RFC 定稿文本为准。
         properties:
           apiVersion:
             description: |-

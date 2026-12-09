@@ -22,9 +22,9 @@ import (
 
 // AccessTokenSpec 是 AccessToken 的期望状态。
 type AccessTokenSpec struct {
-	// TODO(RFC 0001 §6.3、§14)：字段待评审。候选：密文哈希、所有者、权限范围（操作与作用域）、
-	// 到期时间、签发时的 HubEpoch.spec.sequence（RFC 0001 §7.4）；spec 不可变，用
-	// x-kubernetes-validations 强制。
+	// TODO(RFC 0001 §6.3、§14)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：密文哈希、所有
+	// 者、权限范围（操作与作用域）、到期时间、签发时的 HubEpoch.spec.sequence（RFC 0001 §7.4）；
+	// spec 不可变，用 x-kubernetes-validations 强制。
 }
 
 // AccessTokenStatus 是 AccessToken 的观测状态，由控制器写。
@@ -39,7 +39,8 @@ type AccessTokenStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0001 §6.3)：其余状态字段待评审。“最近使用时间”只进审计，不写回对象。
+	// TODO(RFC 0001 §6.3)：其余状态字段随实现写定，以 RFC 定稿文本为准。“最近使用时间”只进审计，不
+	// 写回对象。
 	// 打印列：记录类对象，没有控制器写条件，所以不设 Ready 列；所有者与到期时间定下后补列
 	// （RFC 0001 §6.3）。
 }
@@ -47,12 +48,12 @@ type AccessTokenStatus struct {
 // AccessToken 是个人访问令牌在 hub 上的记录：只存哈希，明文只在签发响应里出现一次。
 // 它经网关的自有端点签发，不能用“创建一个 CR”的方式签发，因为明文不能进 etcd。
 //
-// 范围：带命名空间（RFC 0001 §9.1 网关权限表写“所在命名空间”）；放在哪个命名空间待
-// RFC 0001 评审。
+// 范围：带命名空间（RFC 0001 §9.1 网关权限表写“所在命名空间”）；放在哪个命名空间 RFC 0001 没有写
+// 明，随实现写定，以 RFC 定稿文本为准。
 //
 // 依据：总体设计 4.2“密钥与令牌状态”、第 6 节；RFC 0001 §6.3、§7.4、§9.1、§14。
 //
-// 名称、字段与短名（at）待 RFC 评审。
+// 名称已按 RFC 定稿；字段与短名（at）随实现写定，以 RFC 定稿文本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

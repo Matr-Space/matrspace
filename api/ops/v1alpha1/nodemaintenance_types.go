@@ -22,8 +22,8 @@ import (
 
 // NodeMaintenanceSpec 是 NodeMaintenance 的期望状态。
 type NodeMaintenanceSpec struct {
-	// TODO(RFC 0004 §14.3)：字段待评审。候选：nodeName、action（Drain、DrainAndRestart、
-	// Cordon）、release、drain（排空告警时限）。
+	// TODO(RFC 0004 §14.3)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：nodeName、action
+	// （Drain、DrainAndRestart、Cordon）、release、drain（排空告警时限）。
 }
 
 // NodeMaintenanceStatus 是 NodeMaintenance 的观测状态，由控制器写。
@@ -38,8 +38,8 @@ type NodeMaintenanceStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0004 §14.3)：其余状态字段待评审。候选：阶段、被驱逐与被 PDB 阻塞的 Pod
-	// 列表摘要。
+	// TODO(RFC 0004 §14.3)：其余状态字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：阶段、被驱
+	// 逐与被 PDB 阻塞的 Pod 列表摘要。
 }
 
 // NodeMaintenance 是排空节点的承载对象，只用于自建集群。排空是多步的命令式过程，放不进
@@ -51,7 +51,7 @@ type NodeMaintenanceStatus struct {
 //
 // 依据：总体设计 4.5、4.9 A、第 6 节；RFC 0004 §14.3、§21；RFC 0001 §13。
 //
-// 名称、字段与短名（nmt）待 RFC 评审。
+// 名称已按 RFC 定稿；字段与短名（nmt）随实现写定，以 RFC 定稿文本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

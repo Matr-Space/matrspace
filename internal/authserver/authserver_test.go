@@ -41,5 +41,5 @@ func TestEndpoints(t *testing.T) {
 // TestAssertionIssuerRequiresAuthenticatedIdentity 是硬约束 2 在签发一侧的占位（RFC 0001 §5.2“测试”）。
 func TestAssertionIssuerRequiresAuthenticatedIdentity(t *testing.T) {
 	t.Skip("TODO(RFC 0001 §5.2、§6.6)：没有已认证身份时签发必然失败；断言里的主体恒等于认证得到的主体，" +
-		"待授权服务器选型（总体设计 11.1 第 4 项）后实现")
+		"随授权服务器的实现（authelia.com/provider/oauth2，决定 C-1）补上")
 }

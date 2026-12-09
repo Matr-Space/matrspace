@@ -22,11 +22,11 @@ import (
 
 // CatalogSpec 是 Catalog 的期望状态。
 type CatalogSpec struct {
-	// TODO(RFC 0003 §5.1)：字段待评审。候选：source.registry、source.prefix、source.index 或
-	// source.repositories[]、source.caBundleRef、source.pullSecretRef（Secret 在
-	// matr-platform）、signers[]（§4.3）、syncInterval、suspend、maxIndexAge、
-	// versionRetention。最大代数记在注解 extension.matrspace.com/index-generation，不放在
-	// status。
+	// TODO(RFC 0003 §5.1)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：source.registry、
+	// source.prefix、source.index 或 source.repositories[]、source.caBundleRef、
+	// source.pullSecretRef（Secret 在 matr-platform）、signers[]（§4.3）、syncInterval、suspend、
+	// maxIndexAge、versionRetention。最大代数记在注解 extension.matrspace.com/index-generation，不
+	// 放在 status。
 }
 
 // CatalogStatus 是 Catalog 的观测状态，由控制器写。
@@ -41,8 +41,8 @@ type CatalogStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0003 §5.1)：其余状态字段待评审。候选：最近同步时间、索引的生成时间、
-	// 扩展数与错误；条件 Ready、Synced、IndexVerified、IndexStale。
+	// TODO(RFC 0003 §5.1)：其余状态字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：最近同步时
+	// 间、索引的生成时间、扩展数与错误；条件 Ready、Synced、IndexVerified、IndexStale。
 }
 
 // Catalog 是扩展的来源目录：读一份由目录签名者签名的目录索引，或直接列出仓库，据此生成
@@ -52,7 +52,7 @@ type CatalogStatus struct {
 //
 // 依据：总体设计 4.7、4.10、第 6 节；RFC 0003 §4.3、§5.1、§15、附录 B.3。
 //
-// 名称、字段与短名（ctlg）待 RFC 评审。
+// 名称已按 RFC 定稿；字段与短名（ctlg）随实现写定，以 RFC 定稿文本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

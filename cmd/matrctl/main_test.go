@@ -62,15 +62,27 @@ func TestPlaceholders(t *testing.T) {
 		{"restore"},
 		{"pki", "rotate", "agent"},
 		{"pki", "import"},
+		{"pki", "root", "rotate", "--stage", "prepare"},
 		{"recovery", "fence"},
 		{"recovery", "replay", "--audit", "audit.log"},
 		{"recovery", "lifecycle-report", "prod-1"},
 		{"login", "--fresh"},
+		{"credential"},
 		{"cluster", "join"},
 		{"cluster", "recover"},
+		{"cluster", "recover", "--reset-identity"},
+		{"host", "ssh-credential", "node-1"},
+		{"host", "enroll-command", "--pool", "pool-a", "--hostname", "node-1"},
+		{"etcd", "unwrap", "--restore", "restore-1"},
 		{"ext", "init", "demo"},
 		{"ext", "dev"},
+		{"ext", "build"},
+		{"ext", "permissions", "1.0.0"},
 		{"ext", "publish"},
+		{"ext", "verify"},
+		{"ext", "mirror", "--to", "registry.example.test"},
+		{"ext", "trust", "import", "trustroot.yaml"},
+		{"ext", "purge", "demo"},
 		{"support-bundle"},
 		{"mirror", "--to", "registry.example.test"},
 	} {
@@ -94,13 +106,23 @@ func TestUnknownCommand(t *testing.T) {
 
 // 命令组不带子命令时打印帮助，以 0 退出。
 func TestGroupsPrintHelp(t *testing.T) {
-	for _, g := range []string{"hub", "pki", "recovery", "cluster", "ext"} {
+	for _, args := range [][]string{
+		{"hub"},
+		{"cluster"},
+		{"host"},
+		{"pki"},
+		{"pki", "root"},
+		{"recovery"},
+		{"etcd"},
+		{"ext"},
+		{"ext", "trust"},
+	} {
 		var stdout, stderr bytes.Buffer
-		if code := run([]string{g}, &stdout, &stderr); code != exitOK {
-			t.Errorf("%s 的退出码应为 0，得到 %d（stderr：%s）", g, code, stderr.String())
+		if code := run(args, &stdout, &stderr); code != exitOK {
+			t.Errorf("%v 的退出码应为 0，得到 %d（stderr：%s）", args, code, stderr.String())
 		}
 		if !strings.Contains(stdout.String(), "Available Commands") {
-			t.Errorf("%s 应打印子命令列表，得到 %q", g, stdout.String())
+			t.Errorf("%v 应打印子命令列表，得到 %q", args, stdout.String())
 		}
 	}
 }

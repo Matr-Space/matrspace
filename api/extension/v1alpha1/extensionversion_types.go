@@ -22,9 +22,9 @@ import (
 
 // ExtensionVersionSpec 是 ExtensionVersion 的期望状态。
 type ExtensionVersionSpec struct {
-	// TODO(RFC 0003 §5.2)：字段待评审。候选：顶层 index 的 digest、签名者、首次见到的时间；
-	// 元数据摘要（宿主 API 范围、依赖与冲突、权限申明的规范化摘要与高危项、镜像数、
-	// 外部状态依赖、ToolSet 名单、是否带 ui）。每个对象不超过 16 KiB。
+	// TODO(RFC 0003 §5.2)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：顶层 index 的
+	// digest、签名者、首次见到的时间；元数据摘要（宿主 API 范围、依赖与冲突、权限申明的规范化摘要与
+	// 高危项、镜像数、外部状态依赖、ToolSet 名单、是否带 ui）。每个对象不超过 16 KiB。
 }
 
 // ExtensionVersionStatus 是 ExtensionVersion 的观测状态，由控制器写。
@@ -39,8 +39,8 @@ type ExtensionVersionStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0003 §5.2)：其余状态字段待评审。候选：条件 Verified、Compatible、Available、
-	// Revoked。
+	// TODO(RFC 0003 §5.2)：其余状态字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：条件
+	// Verified、Compatible、Available、Revoked。
 }
 
 // ExtensionVersion 是一个扩展的一个版本，由控制器从 Catalog 生成，只放摘要，
@@ -50,7 +50,7 @@ type ExtensionVersionStatus struct {
 //
 // 依据：总体设计 4.7、第 6 节；RFC 0003 §3.8、§5.2、§15。
 //
-// 名称、字段与短名（extv）待 RFC 评审。
+// 名称已按 RFC 定稿；字段与短名（extv）随实现写定，以 RFC 定稿文本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

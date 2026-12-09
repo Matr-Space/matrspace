@@ -16,7 +16,7 @@ limitations under the License.
 {{- /*
 agent 的指标 Service，默认不建（metrics.service.enabled）。agent 只出站连接 hub，没有业务端口；健康检查端口不经
 Service 暴露。
-TODO(RFC 0002 §7.1)：agent 有 TokenReview 与 SubjectAccessReview 的权限之后，指标改为带认证与授权的 HTTPS。
+TODO(实现，RFC 0002 §7.1，决定 H-5)：chart 的 RBAC 补上 TokenReview 与 SubjectAccessReview 之后，指标改为带认证与授权的 HTTPS。
 */ -}}
 {{- if .Values.metrics.service.enabled -}}
 apiVersion: v1

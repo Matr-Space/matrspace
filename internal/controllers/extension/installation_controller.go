@@ -59,9 +59,9 @@ func (r *InstallationReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
-	// TODO(RFC 0003 §4.4、§5.5)：取包、验签、依赖与兼容校验、按 §5.5 的步骤安装，待 RFC 评审；
+	// TODO(RFC 0003 §4.4、§5.5)：取包、验签、依赖与兼容校验、按 §5.5 的步骤安装，按 RFC 定稿文本实现；
 	// 扩展框架后端在阶段二交付（总体设计 3.2）。
-	// TODO(RFC 0003 §5.14)：状态与转换，待 RFC 评审。
+	// TODO(RFC 0003 §5.14)：状态与转换，按 RFC 定稿文本实现。
 	// TODO(RFC 0003 §12.2；RFC 0004 §17.7)：系统扩展的删除保护按内核版本清单维护。
 	log.V(1).Info("reconcile skeleton, nothing to do", "generation", obj.Generation)
 	return ctrl.Result{}, nil

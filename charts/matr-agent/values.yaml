@@ -33,10 +33,10 @@ ports:
   metrics: 8080
 
 metrics:
-  # 指标的监听主机。默认只在 Pod 的回环地址上监听：RFC 0002 §7.1 没有给 matr-agent 创建 TokenReview 与
-  # SubjectAccessReview 的权限，所以做不了带认证与授权的指标端点，不能让集群里的任意 Pod 读到指标
-  # （里面有 hub 地址、控制器与工作队列的名字）。设为空串时在 Pod 的全部地址上监听（明文、不认证）。
-  # TODO(RFC 0002 §7.1)：RFC 补上这两项权限后改为带认证与授权的 HTTPS，并默认在 Pod 地址上监听。
+  # 指标的监听主机。默认只在 Pod 的回环地址上监听，直到 chart 的 RBAC 补上 RFC 0002 §7.1 给 matr-agent 的
+  # TokenReview 与 SubjectAccessReview 权限（决定 H-5）：在那之前做不了带认证与授权的指标端点，不能让集群里的
+  # 任意 Pod 读到指标（里面有 hub 地址、控制器与工作队列的名字）。设为空串时在 Pod 的全部地址上监听（明文、不认证）。
+  # TODO(实现，RFC 0002 §7.1)：补上这两项权限后改为带认证与授权的 HTTPS，并默认在 Pod 地址上监听。
   bindHost: "127.0.0.1"
   # 指标的 Service，默认不建；打开时 bindHost 必须为空。
   service:
@@ -57,12 +57,13 @@ hub:
 
 enrollment:
   # 存放一次性 join token 的 Secret（与本 release 同命名空间，键为 token）。为空时不挂载。
-  # TODO(RFC 0002 §4.2)：入网流程（先在本地生成密钥对并写身份 Secret、取信任锚、提交 Enrollment）评审后定 Secret 的格式。
+  # TODO(RFC 0002 §4.2)：入网流程（先在本地生成密钥对并写身份 Secret、取信任锚、提交 Enrollment）随实现写定 Secret 的格式，
+  # 以 RFC 定稿文本为准。
   tokenSecretName: ""
 
 # 权限档位（RFC 0002 §7.2）：Full（完整档，默认）或 Restricted（受限档，只对纳管集群提供）。
 # 档位由成员集群管理员在安装时选定，hub 改不了它；改档位要重新执行 Helm。
-# TODO(RFC 0002 §7.2)：受限档随 chart 安装的准入策略、护栏与预先创建的 impersonator ClusterRole 待评审后加入。
+# TODO(RFC 0002 §7.2)：受限档随 chart 安装的准入策略、护栏与预先创建的 impersonator ClusterRole，按 RFC 定稿文本随实现加入。
 privilegeProfile: Full
 
 # 是否创建 agent 进程自己的 Role 与绑定。目前只是占位，见 templates/rbac.yaml 里的 TODO。

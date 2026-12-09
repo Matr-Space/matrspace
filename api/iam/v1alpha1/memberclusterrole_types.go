@@ -22,8 +22,8 @@ import (
 
 // MemberClusterRoleSpec 是 MemberClusterRole 的期望状态。
 type MemberClusterRoleSpec struct {
-	// TODO(RFC 0001 §10.1)：字段待评审。候选：聚合哪些 RoleTemplate；编译成平台组
-	// matr:cluster:<集群>:<角色> 所需的元数据。
+	// TODO(RFC 0001 §10.1)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：聚合哪些
+	// RoleTemplate；编译成平台组 matr:cluster:<集群>:<角色> 所需的元数据。
 }
 
 // MemberClusterRoleStatus 是 MemberClusterRole 的观测状态，由控制器写。
@@ -38,20 +38,20 @@ type MemberClusterRoleStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0001 §10.3)：其余状态字段待评审（例如编译与下发结果）。
+	// TODO(RFC 0001 §10.3)：其余状态字段随实现写定，以 RFC 定稿文本为准（脚手架时的候选：编译与下发
+	// 结果）。
 }
 
-// MemberClusterRole 是集群级角色。不叫 ClusterRole，避免与 Kubernetes 的 ClusterRole
-// 重名（RFC 0001 §10.1）。1.0 内四级角色都是集群级的定义，只由平台管理员管理，
-// 内置角色随版本发布；租户只能创建绑定，不能自定义角色（RFC 0001 §10.1，留给评审的 §17 第
-// 2 条）。
+// MemberClusterRole 是集群级角色。不叫 ClusterRole，避免与 Kubernetes 的 ClusterRole 重名
+// （RFC 0001 §10.1）。1.0 内四级角色都是集群级的定义，只由平台管理员管理，内置角色随版本发布；租户
+// 只能创建绑定，不能自定义角色（RFC 0001 §10.1、§17 第 2 条，决定 H-2）。
 //
 // 范围：集群级（RFC 0001 §10.1、§14）。
 //
-// 依据：总体设计第 6 节“名称未定的资源”、4.3“角色的作用域与组名”、第 6 节；RFC 0001
-// §10.1、§10.2、§10.3、§14。
+// 依据：总体设计第 6 节、4.3“角色的作用域与组名”；RFC 0001 §10.1、§10.2、§10.3、§14。
 //
-// 名称、字段与短名（mcr）待 RFC 评审。
+// 名称已按 RFC 定稿（RFC 0001 §10.1、§14，决定 H-2）；字段与短名（mcr）随实现写定，以 RFC 定稿文本
+// 为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

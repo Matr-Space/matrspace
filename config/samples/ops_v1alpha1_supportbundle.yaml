@@ -1,5 +1,5 @@
 # SupportBundle：支持包：从 hub 与成员集群采集诊断信息，默认脱敏（总体设计 10.3）。集群级（RFC 0002 §14，与 api/ops/v1alpha1 一致）。
-# 名称与字段待 RFC 评审；脚手架阶段 spec 只留空骨架。
+# 名称已按 RFC 定稿，字段随实现写定、以 RFC 定稿文本为准；脚手架阶段 spec 只留空骨架。
 # TODO(RFC 0002 §14)：目标、时间窗、脱敏规则集、申请人、保留期。
 apiVersion: ops.matrspace.com/v1alpha1
 kind: SupportBundle

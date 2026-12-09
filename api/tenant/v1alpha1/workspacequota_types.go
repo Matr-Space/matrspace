@@ -22,8 +22,8 @@ import (
 
 // WorkspaceQuotaSpec 是 WorkspaceQuota 的期望状态。
 type WorkspaceQuotaSpec struct {
-	// TODO(RFC 0001 §10.6、§14)：字段待评审。候选：spec.hard；spec.allocations[]（列表类型为
-	// map，键为 project、cluster、namespace）。
+	// TODO(RFC 0001 §10.6、§14)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：spec.hard；
+	// spec.allocations[]（列表类型为 map，键为 project、cluster、namespace）。
 }
 
 // WorkspaceQuotaStatus 是 WorkspaceQuota 的观测状态，由控制器写。
@@ -38,8 +38,8 @@ type WorkspaceQuotaStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0001 §14)：其余状态字段待评审。候选：用量汇总；条件 AllocationsValid（原因
-	// OverTotal）。
+	// TODO(RFC 0001 §14)：其余状态字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：用量汇总；条
+	// 件 AllocationsValid（原因 OverTotal）。
 }
 
 // WorkspaceQuota 是企业空间的配额总额与切分：hub 把总额切成每个（集群, 命名空间）的
@@ -49,7 +49,7 @@ type WorkspaceQuotaStatus struct {
 //
 // 依据：总体设计 4.3“配额与默认策略”、第 6 节；RFC 0001 §10.6、§14。
 //
-// 名称、字段与短名（wsq）待 RFC 评审。
+// 名称已按 RFC 定稿；字段与短名（wsq）随实现写定，以 RFC 定稿文本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

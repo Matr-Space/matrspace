@@ -22,10 +22,10 @@ import (
 
 // HostTaskSpec 是 HostTask 的期望状态。
 type HostTaskSpec struct {
-	// TODO(RFC 0004 §5.5)：字段待评审。候选：hostID、epoch（sequence, id）、sequence、
-	// operation（类型化的联合体：Preflight、Remediate、StageArtifacts、Bootstrap、
-	// ApplyNodeConfig、Reset、RestartService、RenewCertificates 等）、preconditions、origin、
-	// deadline。
+	// TODO(RFC 0004 §5.5)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：hostID、epoch
+	// （sequence, id）、sequence、operation（类型化的联合体：Preflight、Remediate、StageArtifacts、
+	// Bootstrap、ApplyNodeConfig、Reset、RestartService、RenewCertificates 等）、preconditions、
+	// origin、deadline。
 }
 
 // HostTaskStatus 是 HostTask 的观测状态，由控制器写。
@@ -40,9 +40,9 @@ type HostTaskStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0004 §5.5)：其余状态字段待评审。候选：completed（已完成的任务对象 UID、纪元、
-	// 序号）、当前操作的阶段与步骤、至多 10 条消息、已核对的制品 digest；结果摘要不超过 4
-	// KiB。
+	// TODO(RFC 0004 §5.5)：其余状态字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：completed
+	// （已完成的任务对象 UID、纪元、序号）、当前操作的阶段与步骤、至多 10 条消息、已核对的制品
+	// digest；结果摘要不超过 4 KiB。
 	// 打印列：HostTask 与 Host 同名、每台主机一个（RFC 0004 §5.5）；主机与已完成的纪元、
 	// 序号定下后补列。
 }
@@ -56,7 +56,8 @@ type HostTaskStatus struct {
 // 依据：总体设计 4.5“主机身份与入网”；RFC 0004 §4.1、§5.5、§21、附录 B.4；RFC 0002 §11.1、
 // §11.5。
 //
-// 名称、字段与短名（htask）待 RFC 评审。
+// 名称已按 RFC 定稿（RFC 0004 §24 第 2 条，决定 H-2）；字段与短名（htask）随实现写定，以 RFC 定稿文
+// 本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

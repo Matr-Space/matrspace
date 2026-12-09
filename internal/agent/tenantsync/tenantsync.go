@@ -48,8 +48,10 @@ func (Noop) Name() string { return Name }
 
 // Start 实现 Syncer。
 //
-// TODO(RFC 0002 §6.5)：租户分片的应用（按企业空间共用字段管理者）、先收窄后新增，待 RFC 评审。
-// TODO(RFC 0001 §10.5)：命名空间归属标签 matrspace.com/owner 的维护与引用校验，待 RFC 评审。
+// TODO(RFC 0002 §6.5)：租户分片的应用（按企业空间共用字段管理者）、先收窄后新增，按 RFC 定稿文本实
+// 现。
+// TODO(RFC 0001 §10.5)：命名空间归属标签 matrspace.com/owner 的维护与引用校验，按 RFC 定稿文本实
+// 现。
 func (Noop) Start(ctx context.Context) error {
 	<-ctx.Done()
 	return nil

@@ -87,8 +87,8 @@ export default defineConfig({
       dts: false,
       // 共享模块清单（RFC 0003 §9.2）：只共享必须单例才能正确运行的模块。
       // react-dom 用前缀匹配，否则 react-dom/client 会被插件打包第二份（RFC 0003 附录 A 第 15 条）。
-      // TODO(RFC 0003 §9.2、§9.6)：RFC 建议路由库不进共享清单、由 SDK 导出路由原语；
-      // 这里按脚手架任务暂时共享 @tanstack/react-router，评审定稿后再删。
+      // 路由库不进共享清单（RFC 0003 §9.2、§9.6，决定 H-5）：插件只用 SDK 导出的路由原语，宿主内部的
+      // TanStack Router 由外壳自己打包。
       // TODO(RFC 0003 §9.2)：清单改由 @matrspace/sdk/shared-modules.json 生成，宿主与插件构建预设共用。
       shared: {
         react: singleton('react'),
@@ -96,7 +96,6 @@ export default defineConfig({
         'react/jsx-dev-runtime': singleton('react'),
         'react-dom': singleton('react-dom'),
         'react-dom/': singleton('react-dom'),
-        '@tanstack/react-router': singleton('@tanstack/react-router'),
         '@matrspace/sdk': singleton('@matrspace/sdk'),
         '@matrspace/ui': singleton('@matrspace/ui'),
       },

@@ -59,7 +59,7 @@ helm install matr-agent charts/matr-agent \
 - `matr-agent` 自己的其余权限（取令牌、状态 Secret 与本地开关、About API 的 ClusterProperty），见 `templates/rbac.yaml` 的 TODO。
 - 受限档随 chart 安装的准入策略、护栏与预先创建的两个 impersonator ClusterRole（RFC 0002 §7.2；RFC 0001 §12.1）。
 - 安装时写入 `matr-trust` 的信任根（RFC 0002 §7.3）与入网流程（RFC 0002 §4.2）。
-- 隧道实现待总体设计 11.1 第 3 项验证（RFC 0002 §9）；选 proxy-agent 方案时成员集群多一个进程（总体设计 3.2）。
-- 指标端点改为带认证与授权的 HTTPS，待 RFC 0002 §7.1 给 `matr-agent` 补上 TokenReview 与 SubjectAccessReview 的权限。
+- 隧道客户端：按决定 B-1 取 (a)，内嵌 remotedialer，在 agent 进程内，成员集群不多出进程（RFC 0002 §9.2）；隧道代码移进来之前先按决定 C-3 把 Go 升到 1.27.3 以上。
+- 指标端点改为带认证与授权的 HTTPS：RFC 0002 §7.1 已给 `matr-agent` 补上 TokenReview 与 SubjectAccessReview 的权限（决定 H-5），chart 的 RBAC 随 agent 实现补上。
 
 设计依据：总体设计 3.2、3.3、4.4、7.1；RFC 0002 §4.2、§7.1、§7.2、§9、§13。

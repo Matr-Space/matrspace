@@ -61,8 +61,9 @@ type ObservabilityProxy interface{ http.Handler }
 
 // MCPHandler 处理 /mcp：MCP 端点，通道为 mcp。
 //
-// TODO(总体设计 4.9 A；RFC 0001 §12)：按 MCP 2026-07-28 规范的无状态模型实现（官方 Go SDK，脚手架
-// 阶段不引入）；工具层是否复用 kubernetes-mcp-server 待总体设计 11.1 第 6 项验证。
+// TODO(总体设计 4.9 A；RFC 0001 §12)：按 MCP 2026-07-28 规范的无状态模型实现（官方 Go SDK，脚手架阶
+// 段不引入）；工具层按决定 E-1 取接法 B：只复用 kubernetes-mcp-server 的工具实现与 pkg/kubernetes，
+// MCP 服务端、工具注册、确认与 tools/list 裁剪由网关基于官方 Go SDK 实现（总体设计 4.9 A）。
 type MCPHandler interface{ http.Handler }
 
 // Handlers 是网关各类路径的处理器。为 nil 的一律返回 501。接口类型的字段为 nil 时，转成 http.Handler
@@ -112,8 +113,8 @@ type Route struct {
 // 业务端口上没有 /healthz 与 /readyz：它们不在 RFC 0001 §4.1 的 URL 表里，探针走单独的健康检查
 // 端口（internal/health，8081）。
 //
-// TODO(RFC 0001 §4.1)：只在 hub 集群内可达的内部监听端口（扩展回调、令牌交换）与 peer 端口
-// （副本间转发隧道流量，待总体设计 11.1 第 3 项验证）不在这张表里，各自另起监听。
+// TODO(RFC 0001 §4.1)：只在 hub 集群内可达的内部监听端口（扩展回调、令牌交换）与 peer 端口（副本间
+// 转发隧道流量，包装层自建的 peer 链路，RFC 0002 §9.3，决定 B-2）不在这张表里，各自另起监听。
 var Routes = []Route{
 	{Pattern: "/apis/", Channel: assertion.ChannelConsole, Ref: "RFC 0001 §4.1, §9.2", handler: func(h Handlers) http.Handler { return h.APIs }},
 	{Pattern: clustersPattern, Channel: assertion.ChannelConsole, Ref: "RFC 0001 §5.3, §6.6; RFC 0002 §9", handler: func(h Handlers) http.Handler { return h.Clusters }},

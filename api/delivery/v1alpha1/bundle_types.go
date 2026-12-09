@@ -22,11 +22,11 @@ import (
 
 // BundleSpec 是 Bundle 的期望状态。
 type BundleSpec struct {
-	// TODO(RFC 0002 §6.2、§6.7)：字段待评审。候选：class（Component、Extension）、source.oci
-	// 或 source.inline、helm（releaseName、namespace、values、valuesFrom[]）、secretsFrom[]、
-	// targets、overrides[]、compatibility、applyOptions、rollout、dependsOn[]、priority、
-	// ownerRef、adopts。名字至多 50 个字符，不得以 system.、tenant.、component.、extension.
-	// 开头。
+	// TODO(RFC 0002 §6.2、§6.7)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：class
+	// （Component、Extension）、source.oci 或 source.inline、helm（releaseName、namespace、values、
+	// valuesFrom[]）、secretsFrom[]、targets、overrides[]、compatibility、applyOptions、rollout、
+	// dependsOn[]、priority、ownerRef、adopts。名字至多 50 个字符，不得以 system.、tenant.、
+	// component.、extension. 开头。
 }
 
 // BundleStatus 是 Bundle 的观测状态，由控制器写。
@@ -41,8 +41,8 @@ type BundleStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0002 §6.2)：其余状态字段待评审。候选：rollout（updateRevision、stableRevision、
-	// 当前批次、阶段）、summary；条件 RolloutBlocked 等。
+	// TODO(RFC 0002 §6.2)：其余状态字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：rollout
+	// （updateRevision、stableRevision、当前批次、阶段）、summary；条件 RolloutBlocked 等。
 }
 
 // Bundle 表示“把一个制品按某种策略交付到一组集群”，面向平台管理员与平台控制器，
@@ -54,7 +54,7 @@ type BundleStatus struct {
 // 依据：总体设计 3.2、4.4、第 6 节；RFC 0002 §6.2、§6.6、§6.7、§15、附录 B.3；RFC 0003
 // §5.4。
 //
-// 名称、字段与短名（bdl）待 RFC 评审。
+// 名称已按 RFC 定稿；字段与短名（bdl）随实现写定，以 RFC 定稿文本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

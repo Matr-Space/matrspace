@@ -22,11 +22,12 @@ import (
 
 // ClusterSpec 是 Cluster 的期望状态。
 type ClusterSpec struct {
-	// TODO(RFC 0002 §8.1)：字段待评审。候选：clusterID（写入后不可变）、type（Hub、SelfBuilt、
-	// Managed，创建后不可变）、displayName、capiClusterRef、registry、registration.approval、
-	// agent（privilegeProfile、upgradePolicy、certificateValidity、certificatesNotBefore、
-	// artifactVerification）、impersonation.mode（RFC 0001 §9.3）、
-	// tenancy.allowNewEnvironments、deletionPolicy。
+	// TODO(RFC 0002 §8.1)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：clusterID（写入后不
+	// 可变）、type（Hub、SelfBuilt、Managed，创建后不可变）、displayName、capiClusterRef、
+	// registry、registration.approval、agent（privilegeProfile、upgradePolicy、
+	// certificateValidity、certificatesNotBefore、artifactVerification）、impersonation.mode
+	// （RFC 0001 §9.3；只有 spec.type 为 Hub 时可取 HubLegacyScoped，由 CRD 校验，决定 H-7）、
+	// tenancy.allowNewEnvironments（可选字段，CRD 不设默认值，决定 H-2）、deletionPolicy。
 }
 
 // ClusterStatus 是 Cluster 的观测状态，由控制器写。
@@ -41,12 +42,12 @@ type ClusterStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0002 §8.2；RFC 0001 §14)：其余状态字段待评审。候选：phase（从条件派生，
-	// 只供展示）、agent、profile；条件 Registered、AgentConnected、TunnelReachable、
-	// CertificateExpiring、ImpersonationReady、RoleBindingBudget、GroupListBudget、
-	// MCPPolicyApplied 等。
-	// 打印列：RFC 0002 §8.2 没有 Ready 条件，所以不设 Ready 列；评审后按 §8.2 的条件
-	// （如 AgentConnected、TunnelReachable）与只供展示的 phase 补列。
+	// TODO(RFC 0002 §8.2；RFC 0001 §14)：其余状态字段随实现写定，以 RFC 定稿文本为准。脚手架时的候
+	// 选：phase（从条件派生，只供展示）、agent、profile；条件 Registered、AgentConnected、
+	// TunnelReachable、CertificateExpiring、ImpersonationReady、RoleBindingBudget、
+	// GroupListBudget、MCPPolicyApplied 等。
+	// 打印列：RFC 0002 §8.2 没有 Ready 条件，所以不设 Ready 列；实现时按 §8.2 的条件（如
+	// AgentConnected、TunnelReachable）与只供展示的 phase 补列。
 }
 
 // Cluster 是平台 Cluster：所有成员集群（纳管、自建与 hub 自己）的清单与事实来源。它不是
@@ -63,7 +64,7 @@ type ClusterStatus struct {
 // 依据：总体设计文首“术语”、4.3、4.4“集群清单”、第 6 节；RFC 0002 §4.1、§8.1、§8.2、§8.3；
 // RFC 0001 §9.3、§14。
 //
-// 名称、字段与短名（pcl）待 RFC 评审。
+// 名称已按 RFC 定稿；字段与短名（pcl）随实现写定，以 RFC 定稿文本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

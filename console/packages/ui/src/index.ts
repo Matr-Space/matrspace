@@ -22,6 +22,8 @@ limitations under the License.
  *   版本的主.次与 @matrspace/sdk 同步（RFC 0003 §9.1）。
  *
  * TODO(总体设计 4.8)：表格（TanStack Table）、表单、对话框、通知等组件随通用资源浏览器补齐。
+ * TODO(RFC 0003 §9.3，决定 H-6)：入口加副本标记 matr-module-copy:@matrspace/ui，并把入口列入
+ * package.json 的 sideEffects（现只列 CSS）。
  */
 
 export { Button, type ButtonProps, type ButtonSize, type ButtonVariant } from './components/button';

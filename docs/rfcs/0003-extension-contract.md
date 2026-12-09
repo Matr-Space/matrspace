@@ -2,17 +2,17 @@
 
 | | |
 |---|---|
-| 状态 | 初稿，第一轮评审意见与四份 RFC 跨文档核对的裁定已并入（处理记录见附录 C）；之后仲裁者对四份 RFC 之间剩下的分歧所作的 11 条裁定也已并入（处理记录见附录 E），待团队评审。2026-11-15 按总体设计 11.1 九项限时验证的结论回填（规则见 §17）；2026-11-16 按 2026-11-15 的决定写入（见 §17“决定（2026-11-15）”）；2026-12-02 写入补测结论与 2026-11-18 的决定（见 §17“补测结果与决定（2026-11-18）”）；2026-12-06 写入决定 T-3（[决定记录](../validations/decisions-2026-12-06.md)，见 §17“决定（2026-12-06）”） |
+| 状态 | 定稿（2026-12-06，负责人授权编排者代评审，决定 H-11；[评审记录](../validations/review-2026-12-06.md)）。定稿前的处理：初稿，第一轮评审意见与四份 RFC 跨文档核对的裁定已并入（处理记录见附录 C）；之后仲裁者对四份 RFC 之间剩下的分歧所作的 11 条裁定也已并入（处理记录见附录 E），待团队评审。2026-11-15 按总体设计 11.1 九项限时验证的结论回填（规则见 §17）；2026-11-16 按 2026-11-15 的决定写入（见 §17“决定（2026-11-15）”）；2026-12-02 写入补测结论与 2026-11-18 的决定（见 §17“补测结果与决定（2026-11-18）”）；2026-12-06 写入决定 T-3（[决定记录](../validations/decisions-2026-12-06.md)，见 §17“决定（2026-12-06）”）。按决定 H-12（依据负责人 2026-12-07 的答复）补记了：§8.7 判定标准第 2 条的补记（参考环境的形态与到期处理），§9.3 决定 E-5 一段与 §17 待定第 2 条（补测用 CI 的 Windows 托管机器），§9.8 弃用周期（18 个月）；见[评审记录](../validations/review-2026-12-06.md) |
 | 日期 | 2026-11-14 |
-| 对应 | [总体设计 v0.2 修订 1](../design/00-overall-design.md) 第 14 节第 2 项的第三份 RFC |
-| 负责 | A 线（包格式、签名、生命周期、后端权限、APIRoute）。建议 §9、§10 由 D 线会签，§11 由 E 线会签，§4 与 §17 的验证 10 由 F 线会签，§5.12、§7.5、§8.7、§12.3 由 B 线会签 |
+| 对应 | [总体设计 v0.2 修订 7](../design/00-overall-design.md) 第 14 节第 2 项的第三份 RFC |
+| 负责 | A 线（包格式、签名、生命周期、后端权限、APIRoute）。会签：§9、§10 由 D 线，§11 由 E 线，§4 与 §17 的验证 10 由 F 线，§5.12、§7.5、§8.7、§12.3 由 B 线。2026-12-06 按负责人授权由编排者代各线签署，不是各线本人会签（决定 H-10；[评审记录](../validations/review-2026-12-06.md)） |
 | 作为输入的验证 | 总体设计 11.1 的第 7、10 项；另有几处取决于第 5、11 项，第 4 项的报告也点名了 §8.3。**这五项都已于 2026-11-15 做完**，报告在 `docs/validations/`（04、05、07、10、11 号，逐项链接见 §17）。相关章节按结论改写，标“已验证 N”；没有定论的标“验证 N 后待定”，工作假设暂不变 |
-| 事实依据 | [调研 04](../design/research/04-extension-frontend.md)、[调研 06](../design/research/06-ai-ops-mcp.md)、[调研 11](../design/research/11-gaps-and-conflicts.md)、[调研 12](../design/research/12-round-2.md)；[RFC 0001](0001-api-identity-authz.md)、[RFC 0002](0002-agent-tunnel-delivery.md)、[RFC 0004](0004-host-provider-cluster-lifecycle.md) 初稿；本文新核对的上游事实列在附录 A（2026-11-14 核对，会过时） |
+| 事实依据 | [调研 04](../design/research/04-extension-frontend.md)、[调研 06](../design/research/06-ai-ops-mcp.md)、[调研 11](../design/research/11-gaps-and-conflicts.md)、[调研 12](../design/research/12-round-2.md)；[RFC 0001](0001-api-identity-authz.md)、[RFC 0002](0002-agent-tunnel-delivery.md)、[RFC 0004](0004-host-provider-cluster-lifecycle.md) 的现行文本；本文新核对的上游事实列在附录 A（2026-11-14 核对，会过时） |
 
 **怎样读这份文档**
 
-- 引用总体设计的章节写“总体设计 4.7”；引用其他 RFC 写“RFC 0001 §8.3”“RFC 0002 §7.3”；引用本文写“§5.3”。总体设计 11.1 的限时验证简写为“验证 7”“验证 10”等。文中的 RFC 3161、RFC 8785 等是 IETF 文档，不是本项目的 RFC。
-- 另外三份 RFC 是 RFC 0001（API、身份与授权模型）、RFC 0002（agent、隧道与下发）、RFC 0004（已有主机 provider 与集群生命周期），都是初稿，尚未评审。本文把它们的做法当作前提时注明“按 RFC 0001 初稿”等；本文要求它们改动或确认的地方，汇总在 §19 末尾的第二张表。与它们的分工见 §1。
+- 引用总体设计的章节写“总体设计 4.7”；引用其他 RFC 写“RFC 0001 §8.3”“RFC 0002 §7.3”；引用本文写“§5.3”。总体设计 11.1 的限时验证简写为“验证 7”“验证 10”等。文中的 RFC 3161、RFC 8785 等是 IETF 文档，不是本项目的 RFC。2026-12-06 的评审决定简写为“决定 H-n”（[评审记录](../validations/review-2026-12-06.md)）。
+- 另外三份 RFC 是 RFC 0001（API、身份与授权模型）、RFC 0002（agent、隧道与下发）、RFC 0004（已有主机 provider 与集群生命周期），与本文同于 2026-12-06 定稿（决定 H-11）。本文把它们的做法当作前提时注明出处，如“按 RFC 0001 §6.5”，以它们的现行文本为准；本文要求它们改动或确认的地方，汇总在 §19 末尾的第二张表。与它们的分工见 §1。
 - 术语沿用总体设计文首的术语表与 RFC 0001 的命名（`matr:` 前缀、`console` 与 `mcp` 两个通道、凭据类别、附加信息键），不另定义。网关只指 `matr-apiserver`；不带限定的 agent 只指 `matr-agent`。
 - 每个小节标题后的标记说明把握程度，前三种的含义与 RFC 0001 相同：
 
@@ -23,14 +23,15 @@
 | 【待验证 N】 | 结论取决于验证 N。本文写出候选、事先定下的判定标准与工作假设；验证结束后两周内按结论改写（总体设计 11.5） |
 | 【已验证 N】 | 验证 N 已按事先定下的标准给出结论，本节已按结论改写；原候选与判定标准保留在本节与 §17，供追溯 |
 | 【验证 N 后待定】 | 验证 N 已做，但这一处没有定论（无法判定，或交评审、由某工作线决定）；工作假设暂不变，见 §17“验证后待定的事” |
-| 【已定（决定 X-n）】 | 验证后留给人定的事，负责人已按决定单决定（[决定记录](../validations/decisions-2026-11-15.md)），本节已按决定改写；原候选、判定标准与验证结果保留。决定 T-n 见 [2026-12-06 的决定记录](../validations/decisions-2026-12-06.md)（负责人授权编排者按推荐定稿） |
+| 【已定（决定 X-n）】 | 验证后留给人定的事，负责人已按决定单决定（[决定记录](../validations/decisions-2026-11-15.md)），本节已按决定改写；原候选、判定标准与验证结果保留。决定 T-n 见 [2026-12-06 的决定记录](../validations/decisions-2026-12-06.md)（负责人授权编排者按推荐定稿）。决定 H-n 见 2026-12-06 的[评审记录](../validations/review-2026-12-06.md)（负责人授权编排者代评审） |
 | 【做法已定（决定 X-n），补测中】 | 做法已定，补测或原型还没做完；判定标准已在补测前写进本文，结论出来前工作假设不变 |
 | 【已定（决定 X-n；补测 Sm）】 | 做法已定的事已按补测前写定的标准补测，结论写入本节（补测报告 Sm；补测之后留给人定的事见[决定记录 2026-11-18](../validations/decisions-2026-11-18.md) 的决定 S-n）；补测前写定的判定标准原样保留 |
 | 【做法已定（决定 X-n），待补测】 | 2026-11-29 的目标没有赶上，补测或补跑还没做完，期限按决定 G-3；结论出来前工作假设不变 |
 | 【候选】 | 不依赖 11.1 的验证，但本文给出两个以上的做法、事先定下的判定标准与工作假设，由原型或评审决定（与 RFC 0002 的用法相同） |
+| 【建议】【细化】的定稿 | 2026-12-06 起，凡没有另注的，已按决定 H-1 采纳为定稿内容，标题里的标记不改。随决定改动的，改动处注“（决定 H-n）”；改的是方案本身的，另在该节首段末注“（决定 H-n：…）” |
 
-- 文中的数值（大小、数量上限、有效期）都是初值，用来让评审有东西可改；要压测才能定的写明“待压测”。
-- 负责人已确认的三十一项（总体设计 13.1）本文不改动。本文发现的总体设计的矛盾、歧义与缺口记在 §19，不直接改总体设计。
+- 文中的数值（大小、数量上限、有效期）都是初值，随本文定稿；要压测才能定的写明“待压测”，压测之前按初值实现（决定 H-8）。
+- 负责人已确认的三十一项（总体设计 13.1）本文不改动。本文发现的总体设计的矛盾、歧义与缺口记在 §19，不直接改总体设计；§19 各条已于 2026-12-06 逐条定了，采纳的写入总体设计修订 7（决定 H-3）。
 
 ## 摘要
 
@@ -48,7 +49,7 @@
 10. **交付形态**。系统扩展在没有实例时可以卸载，有实例（自建集群、未报废的主机等，清单见 RFC 0004 §17.7）时拒绝卸载；阶段一装下的 release 从现在起按未来扩展的名字与按侧固定的 release 名安装，阶段二由 Installation 以“接管”方式升级（§12）。
 11. **1.0 不开放的**：扩展创建 Bundle；扩展自带准入策略；`/ext` 指向成员集群；扩展之间以用户身份互相调用。
 
-没有结论、只有候选的部分汇总在 §17；留给评审决定的问题在 §18。
+没有结论、只有候选的部分汇总在 §17；留给评审决定的问题在 §18，2026-12-06 已逐条答复（决定 H-2）。
 
 ---
 
@@ -61,7 +62,7 @@
 | 事项 | 归属 | 本文与它的交界 |
 |---|---|---|
 | 扩展身份凭据的密钥用途、有效期、声明名与换发例外；`/ext` 访问检查的形状；网关的 URL 空间、通道表与访问检查清单；网关自身的权限表与失守后果；hub 上的命名空间清单；mcp 通道对资源的开放范围与权限范围的词表；重新认证清单与质询机制 | RFC 0001 | 本文定凭据的签发方、其余声明与校验库（§8.3、§8.4）、回调怎样确认调用方（§8.6）、权限点的写法（§8.5）；本文提议增补的静态资源路径与网关内部监听端口（§9.5、§8.6）、网关为扩展子系统要的权限（§8.6、§8.7、§9.5）、扩展 CRD 怎样进重新认证清单（§7.2）、新增资源与命名空间（§15），RFC 0001 已分别并入它的 §4.1 与 §3.2、§9.1、§6.10、§12.3 与 §14 |
-| Bundle 与 BundleDeployment 的字段与协议；agent 怎样应用、怎样上报；agent 在成员集群里的身份、档位与权限底线；证书层级、PKI 归档与根 CA 更换；隧道；单集群模式的宿主进程；hub 纪元、恢复流程与重放工具 | RFC 0002 | 本文列出扩展对 Bundle 的要求与 Installation 到 Bundle 的映射（§5.4）、成员集群侧安装身份与回调身份的需求（§7.5、§8.7）、扩展服务中间 CA 的需求（§8.2）、断连集群的语义（§5.11）、hub 作为成员集群侧目标时的规则（§5.12）、恢复后扩展子系统的暂停与要并入重放清单的条目（§5.13）；列定义在哪一侧求值随 RFC 0002（§10.3）。按 RFC 0002 §7.3，扩展的成员集群侧权限从已验签的元数据里读，不从 hub 写的对象里读；本文据此写工作假设（§4.4） |
+| Bundle 与 BundleDeployment 的字段与协议；agent 怎样应用、怎样上报；agent 在成员集群里的身份、档位与权限底线；证书层级、PKI 归档与根 CA 更换；隧道；单集群模式的宿主进程；hub 纪元、恢复流程与重放工具 | RFC 0002 | 本文列出扩展对 Bundle 的要求与 Installation 到 Bundle 的映射（§5.4）、成员集群侧安装身份与回调身份的需求（§7.5、§8.7）、扩展服务中间 CA 的需求（§8.2）、断连集群的语义（§5.11）、hub 作为成员集群侧目标时的规则（§5.12）、恢复后扩展子系统的暂停与要并入重放清单的条目（§5.13）；列定义在哪一侧求值归 RFC 0002，按其 §10.4 在 agent 一侧（§10.3）。按 RFC 0002 §7.3，扩展的成员集群侧权限从已验签的元数据里读，不从 hub 写的对象里读；本文据此取候选 L（§4.4，决定 H-2） |
 | 系统扩展（Cluster API 与已有主机 provider）的组件拆分、版本、实例清单与权限例外清单；hub 引导流程（含用 Helm 装的 hub）；集群模板及其组件清单、存储驱动健康检查声明的格式；UpgradePlan 等生命周期资源的字段 | RFC 0004 | 本文定系统扩展的卸载规则与例外机制（§12.1、§12.2），并要求阶段一的引导流程按未来扩展的名字与 release 名安装（§12.3） |
 | 可观测扩展自身的设计（存储位置、写入路径、通知通道配置） | 可观测扩展设计 | 看板的外壳与数据源规则（§10.4） |
 | 助手扩展、AI 算力套件、应用交付扩展自身的设计 | 各扩展设计 | 它们须满足本文的契约；助手类扩展的取数限制见 §7.2 |
@@ -88,7 +89,7 @@
 | Q12 | 阶段一的内置 Bundle 与引导流程装下的 release，阶段二怎样由 Installation 接管 | 3.2、4.5、11.5 | §12.3 | 已答；引导流程按约束安装见 RFC 0004 §17.2 第 7、8 步，成员集群侧的内置 Bundle 见 RFC 0002 §6.2、§6.3 |
 | Q13 | 一方扩展并入基础包，还是各自成为可选包 | 4.10 | §12.4 | 已答 |
 | Q14 | 后端权限申明的格式与强制方式（含助手取数路径由权限申明保证） | 4.7、第 14 节第 4 项；RFC 0001 §6.5 | §7 | 已答；调研结论见 §7.1 |
-| Q15 | agent 应用扩展组件时的收窄手段：每个 Installation 的专用安装身份；agent 独立验签 | 4.4 | §7.5、§4.4 | 安装身份已答；RBAC 由谁编译、是否独立验签是候选（与 RFC 0002 一并确认） |
+| Q15 | agent 应用扩展组件时的收窄手段：每个 Installation 的专用安装身份；agent 独立验签 | 4.4 | §7.5、§4.4 | 已答：安装身份见 §7.5；成员集群侧安装身份的 RBAC 由 agent 从已验签的元数据本地编译，agent 独立验签（§4.4 候选 L，已定，决定 H-2） |
 | Q16 | 扩展身份凭据的格式与校验库；扩展后端怎样取公钥集、信任锚是什么 | 4.7；RFC 0001 §6.1、§7.3 | §8.3、§8.4 | 已答 |
 | Q17 | 回调时网关怎样确认调用方就是该扩展 | 4.7 | §8.6 | 已答 |
 | Q18 | 路由到权限点的声明方式 | 4.7；RFC 0001 §11.4 | §8.5 | 已答 |
@@ -111,7 +112,7 @@
 | Q35 | 扩展自带的 CRD 怎样声明风险等级、怎样进入重新认证清单 | RFC 0001 §6.10 | §7.2 | 已答（跨文档核对时补入） |
 | Q36 | 扩展怎样声明可以进入租户内容的对象；集群级的租户对象交给谁 | RFC 0002 §6.5、§7.1 | §3.3 | 已答（跨文档核对时补入） |
 
-Q35、Q36 是四份 RFC 跨文档核对时发现、三份都以为对方会写的两处，按裁定由本文回答。第 6 节“名称未定的资源”表里归本文的三行（信任根配置、界面提示与列定义、看板定义）由 Q5、Q26、Q27 覆盖，汇总在 §15。总体设计 4.7 写明“后端权限申明格式的调研在 RFC 定稿前完成，A 线负责”，本文 §7.1 给出这次调研的结论，余项列在 §7.8。
+Q35、Q36 是四份 RFC 跨文档核对时发现、三份都以为对方会写的两处，按裁定由本文回答。第 6 节“名称未定的资源”表里归本文的三行（信任根配置、界面提示与列定义、看板定义）由 Q5、Q26、Q27 覆盖，汇总在 §15；2026-12-06 已并入第 6 节主表（总体设计修订 7，决定 H-7）。总体设计 4.7 写明“后端权限申明格式的调研在 RFC 定稿前完成，A 线负责”，本文 §7.1 给出这次调研的结论，余项列在 §7.8。余项不是定稿的前提，时点见 §7.8（决定 H-8）。
 
 ---
 
@@ -178,20 +179,20 @@ Q35、Q36 是四份 RFC 跨文档核对时发现、三份都以为对方会写�
 | `apiRoutes`、`callbacks` | 路由（§8.1）与回调范围（§8.7） | 生成 APIRoute 与回调身份的规则；计入权限摘要 |
 | `ui` | 是否带 ui 子制品、插件 API 范围 | 与 `host.pluginAPI` 一致 |
 | `toolsets` | 本包带的 ToolSet 名字列表 | 与声明式资源里的对象一致 |
-| `identity` | 是否需要一个机密客户端（OAuthClient）、它的 `allowedScopes`、是否申请令牌交换 | 助手类扩展用（按 RFC 0001 初稿 §6.5）；计入权限摘要；登记方式见下 |
+| `identity` | 是否需要一个机密客户端（OAuthClient）、它的 `allowedScopes`、是否申请令牌交换 | 助手类扩展用（按 RFC 0001 §6.5）；计入权限摘要；登记方式见下 |
 | `upgrade` | `from`：允许从哪些版本升级上来（semver 范围，默认是上一个次版本） | §5.6 |
 
 - 元数据里**不出现**“是不是系统扩展”。系统扩展由内核的版本清单认定（§12.1），不由包自报。
 - **严格解码**。控制器与 `matrctl` 解码 `ExtensionManifest` 时，遇到不认识的字段即拒绝，ExtensionVersion 置 `Verified=False` 并写明字段名。理由：旧控制器若忽略新版本包里的新权限字段，就等于没经批准就放行。
 - **清单版本的演进**。一个平台版本接受两个清单 `apiVersion`：当前的与上一个。清单的 `apiVersion` 随 extension 组的 API 版本演进：v0.6 只有 `v1alpha1`；1.0 起核心组升 `v1beta1`（总体设计第 6 节），清单同时接受 `v1alpha1` 与 `v1beta1`，下一个次版本起只接受 `v1beta1`。字段只在新的 `apiVersion` 里增加。
-- **`identity` 的登记**。申明了 `identity.oauthClient` 的扩展，由扩展控制器在 §5.5 第 6 步创建一个 OAuthClient，名为 `ext-<扩展名>`，与该 Installation 绑定；客户端密钥写进扩展命名空间的 Secret `matr-oauth-client`，只挂给申明里点名的 ServiceAccount 所在的 Pod。`spec.tokenExchange.enabled` 只在已批准的权限摘要覆盖了 `identity` 一段时才置为真（按 RFC 0001 初稿 §6.5 第 1 步的“平台管理员在安装界面确认后”）。创建 OAuthClient 在 RFC 0001 §6.10 的重新认证清单内：这个动作发生在管理员以重新认证提交的批准之后，控制器以自身身份执行，不经网关。客户端密钥是 hub 上保存的凭据（§19 第 6 条）。卸载时删除客户端与 Secret。
+- **`identity` 的登记**。申明了 `identity.oauthClient` 的扩展，由扩展控制器在 §5.5 第 6 步创建一个 OAuthClient，名为 `ext-<扩展名>`，与该 Installation 绑定；客户端密钥写进扩展命名空间的 Secret `matr-oauth-client`，只挂给申明里点名的 ServiceAccount 所在的 Pod。`spec.tokenExchange.enabled` 只在已批准的权限摘要覆盖了 `identity` 一段时才置为真（按 RFC 0001 §6.5 第 1 步的“平台管理员在安装界面确认后”）。创建 OAuthClient 在 RFC 0001 §6.10 的重新认证清单内：这个动作发生在管理员以重新认证提交的批准之后，控制器以自身身份执行，不经网关。客户端密钥是 hub 上保存的凭据（§19 第 6 条）。卸载时删除客户端与 Secret。
 - **`crds[].queryCache`**（裁定 U0002-5；RFC 0002 §10.2 引用这个字段，格式归本文）。布尔，默认假。只能对落点为 `cluster` 或 `both` 的本扩展 CRD 置真，表示请求把该资源加进 agent 的常驻缓存清单（RFC 0002 §10.1、§10.2），以便按列定义任意排序与过滤（§10.3）。它计入权限摘要（§7.2）：置真等于让 agent 的缓存身份去读这类资源的全部对象，安装界面列出“agent 的缓存身份将读取这些资源”。落点只有 `hub` 的项置真，`matrctl ext build` 与控制器同步时都拒绝。
 - **`tenantResources` 与租户内容**（Q36）。总体设计 4.3 的租户内容由 A 线的租户控制器渲染（渲染规则归 RFC 0001 §10.6），承载与成员集群一侧的权限归 RFC 0002（§6.5、§7.1）。扩展要让自己的命名空间级对象（例如算力套件的 LocalQueue）随环境命名空间下发，只能在这里声明：
   - 每项写组、版本、kind、`render`（真：租户控制器可以把它渲染进环境命名空间；假：只供本扩展 RoleTemplate 的成员集群规则授权，不渲染）与该版本 schema 的摘要（租户控制器渲染时按它校验，schema 变了摘要随之变，要重新批准）；`render: true` 的另写对象模板 `template`（下一条）。
   - **对象模板 `template`**（跨 RFC 的工作裁定 U0001-5，§18 第 24 条）。“对象怎样声明”归本文，“对象怎样渲染”归 RFC 0001 §10.6：渲染的时机、每个环境命名空间生成几个对象、替换变量后的校验、在租户分片里的落点与字节预算、升级与删除都以它为准。规则：
     1. `render: true` 的项必须带 `template`，`render: false` 的项不得带。
     2. `template` 是一个对象骨架，只能有 `metadata.name`、`metadata.labels` 与 `spec`。`apiVersion` 与 `kind` 取自本项的组、版本、kind，不写在模板里。不得写 `namespace`、`ownerReferences`、`annotations`、`status`。
-    3. 标签键只能以本扩展 `apiGroups` 里的组作前缀，不得带平台保留的标签与前缀（`matrspace.com/*`、`*.matrspace.com/*`）。所以组名以 `.matrspace.com` 结尾的一方扩展，模板里不能带标签。
+    3. 标签键只能以本扩展 `apiGroups` 里的组作前缀，不得带平台保留的标签与前缀（`matrspace.com/*`、`*.matrspace.com/*`）。所以组名以 `.matrspace.com` 结尾的一方扩展，模板里不能带标签。这一后果已接受，不为一方扩展开例外；一方扩展确需在模板里带标签时，另起本节的修订（决定 H-2）。
     4. 字符串值里可以出现五个变量：`$(workspace)`（企业空间名）、`$(project)`（项目名）、`$(environment)`（环境名）、`$(namespace)`（环境命名空间名）、`$(cluster)`（平台 Cluster 名）。平台按字面替换，不支持表达式；其余 `$(...)` 一律拒绝。
     5. 替换后的对象必须通过该项 schema 摘要所指 schema 的校验。
     6. `template` 计入权限摘要：§7.2“规范化与摘要”第 2 点的 `tenantResources` 原样包含它，改模板要重新批准。
@@ -200,7 +201,7 @@ Q35、Q36 是四份 RFC 跨文档核对时发现、三份都以为对方会写�
   - 只能是本扩展 `crds` 里落点含成员集群、作用域为命名空间的种类。不能是核心组与 Kubernetes 自带的种类。
   - 计入权限摘要（§7.2）。`matr-installer` 依据已验签的元数据里的这一段，生成该集群租户上限的扩展部分（RFC 0002 §7.1 的带上限聚合标签的 ClusterRole），全部条目都进上限；RFC 0002 §7.2 护栏 1 放行的“扩展经元数据声明进租户内容的命名空间级对象”只指其中 `render: true` 的种类。
   - RoleTemplate 的成员集群规则引用本扩展的命名空间级资源时，这些资源也必须列在这里（`render: false` 即可）。否则租户应用身份不持有它们，按防提权规则下发不了含它们的角色（RFC 0002 §7.1）；`matrctl ext build` 与控制器同步时直接拒绝。
-  - **集群级的租户对象一律不进租户内容**。例如总体设计 4.3 里 Workspace 在每个集群对应的 Kueue ClusterQueue：由扩展自己落地：随它的 agent chart 经安装身份应用（RFC 0002 §6.5 的写法），或由它的成员集群侧控制器以自身申明的权限创建。算力套件按这一条设计。
+  - **集群级的租户对象一律不进租户内容**。例如总体设计 4.3 里 Workspace 在每个集群对应的 Kueue ClusterQueue，由扩展自己落地：算力套件扩展按 hub 上 `WorkspaceQuota` 的份额在成员集群上落地，经安装身份（RFC 0002 §6.5 的写法）或成员集群侧控制器（以自身申明的权限创建）；具体做法随算力套件的设计写定（决定 H-8，跟进项）。
 
 ### 3.4 宿主 API 兼容范围【细化】（Q3）
 
@@ -215,7 +216,7 @@ Q35、Q36 是四份 RFC 跨文档核对时发现、三份都以为对方会写�
 | `host.kubernetes.hub` | hub 的 Kubernetes 版本范围（补充项） | 带 hub chart 且依赖特定版本时 | 核对 hub | 拒绝 |
 
 - 不声明内核版本号。兼容性只按这五项判定，这样内核升级只要不改这五项，扩展不必重新发布。
-- 总体设计 4.7 写的是“宿主 API 不兼容即拒绝，例外只有成员集群的 Kubernetes 版本范围”。本文把 `agentContract` 也改为逐集群跳过。理由：agent 的版本按集群各自升级，一个集群的 agent 落后就拒绝整个 Installation，等于让最慢的集群挡住全部集群；按 RFC 0002 初稿 §6.1，契约范围之外的 agent 本来就只接受自己的升级、暂停其余下发，逐集群跳过与它一致。这是一处设计取舍，列入 §19 第 33 条。
+- 总体设计 4.7 原写的是“宿主 API 不兼容即拒绝，例外只有成员集群的 Kubernetes 版本范围”。本文把 `agentContract` 也改为逐集群跳过。理由：agent 的版本按集群各自升级，一个集群的 agent 落后就拒绝整个 Installation，等于让最慢的集群挡住全部集群；按 RFC 0002 §6.1，契约范围之外的 agent 本来就只接受自己的升级、暂停其余下发，逐集群跳过与它一致。这是一处设计取舍，列入 §19 第 33 条，已写入总体设计修订 7（决定 H-3）。
 - `agentContract` 与 `kubernetes.cluster` 的逐集群判定用 agent 上报的版本。agent 上报的信息只进 status、不参与涉及授权的选择（总体设计 4.4）；这里的判定只决定“往不往这个集群装”，不扩大任何权限，所以可以用上报值。
 - 内核升级前的预检（总体设计 10.3）按同一套规则，列出与目标版本不兼容的已装扩展。
 
@@ -258,7 +259,7 @@ images:
 ```
 
 - **按 digest 固定**。安装时渲染结果里的每个容器镜像（`containers`、`initContainers`、`ephemeralContainers`，以及工作负载模板里的同名字段），以及 `locations[]` 声明的位置，都必须能在清单里找到：要么写法与某个 `ref` 相同，要么 digest 相同。找不到即拒绝（§7.3）。
-- **仓库前缀**。总体设计 4.7 写“由平台在安装时用统一的 values 注入，digest 不变”。本文分两步：
+- **仓库前缀**。总体设计 4.7 原写“由平台在安装时用统一的 values 注入，digest 不变”。本文分两步（已写入总体设计修订 7，决定 H-3）：
   1. 平台注入 values `matrspace.imageRegistry`（hub 侧取 hub 内置仓库或用户自带仓库的地址；成员集群侧逐集群取该集群在 Cluster 上声明的仓库地址，总体设计 4.10）。为本平台编写的 chart 用它拼镜像地址。
   2. 在 post-renderer 里统一改写：清单里匹配上的镜像一律改写为 `<仓库地址>/<镜像路径>@<digest>`。包装上游 chart 时不要求上游支持统一的仓库覆盖。
 - 改写后渲染结果里只剩 `@sha256:` 形式的镜像。这同时满足离线（总体设计 1.5 第 7 条）与已发布版本不可撤回（4.10）。
@@ -296,7 +297,7 @@ externalState:
 **扩展名**
 
 - DNS-1123 标签，2–40 个字符，小写字母、数字与连字符。上限取 40，是为了派生名字都放得下：命名空间 `matr-ext-<名>` 与 `matr-ext-<名>-cluster`（§5.12；命名空间上限 63）、虚拟权限点组 `<名>.ext.matrspace.com`（§8.5）、工具名 `<名>.<工具集>.<工具>`（MCP 建议工具名不超过 128 个字符，附录 A 第 16 条）。
-- 保留名：`matr`、`core`、`kernel`、`platform`、`system`、`api`、`apis`、`oauth`、`console`、`plugins`、`ext`、`install`、`callback`，以及以 `matr` 开头的名字。`matr.` 是内核 MCP 工具的前缀（§11.1）。`install` 与 `callback` 是因为扩展命名空间 `matr-ext-<名>` 会与 hub 上的两个专用命名空间 `matr-ext-install`、`matr-ext-callback`（§7.5、§8.7）同形（裁定 U0003-9）。
+- 保留名：`matr`、`core`、`kernel`、`platform`、`system`、`api`、`apis`、`oauth`、`console`、`plugins`、`ext`、`install`、`callback`、`shell`、`ui`，以及以 `matr` 开头的名字。`matr.` 是内核 MCP 工具的前缀（§11.1）。`shell` 是控制台外壳内置文字的 i18n 键前缀，扩展取这个名字，它的消息键就能覆盖外壳的内置文字；`ui` 预留给设计系统 `@matrspace/ui` 将来的内置文字（§10.5），现在还没有以 `ui.` 开头的键。扩展名一经安装不可改，保留名日后再加会让已装的同名扩展失效，所以现在一并保留（决定 H-5）。`install` 与 `callback` 是因为扩展命名空间 `matr-ext-<名>` 会与 hub 上的两个专用命名空间 `matr-ext-install`、`matr-ext-callback`（§7.5、§8.7）同形（裁定 U0003-9）。
 - **扩展名不得以 `-cluster` 结尾**（裁定 U0003-9）。hub 这个集群作为成员集群侧的目标时，扩展 `x` 的成员集群侧命名空间是 `matr-ext-x-cluster`（§5.12），与名为 `x-cluster` 的扩展在 hub 侧的命名空间相同。
 - 两个专用命名空间不改名，采用保留名：它们已在四份 RFC 里多处引用，改名牵动更大（跨 RFC 的工作裁定，§18 第 27 条）。`matrctl ext build` 与控制器同步时都拒绝保留名与以 `-cluster` 结尾的名字（ExtensionVersion 置 `Verified=False` 并写明原因）。
 - **一方扩展名**（如 `observability`、`gitops`、集群生命周期各扩展）由内核的已签名版本清单（总体设计 4.10）列为保留名：只有 TrustRoot `matrspace` 签名的包能用它们（§4.3）。这样第三方签名的同名包占不了一方扩展的 `/ext/<名>` 路径与工具前缀。
@@ -325,11 +326,12 @@ externalState:
 - 签名对象是顶层 index 的 digest。格式是 cosign v3 的 Sigstore bundle，作为 referrer 存放：一个以 index 为 `subject` 的 manifest，制品类型 `application/vnd.dev.sigstore.bundle.v0.3+json`（调研 12 第 23 条）。
 - 发布者用 `matrctl ext publish` 签名，底层调用与 cosign v3 相同的库。离线发布用私钥文件或 KMS 地址，不上传透明日志；cosign v3.1.4 的 `--tlog-upload=false` 已标为弃用，在默认的 `--use-signing-config` 下直接报错，不上传透明日志要用 `cosign signing-config create` 生成不含任何服务的 signing config，签名时以 `--signing-config` 传入（附录 A 第 10 条；验证 10 实测）。
 - 不使用 cosign 的 `--recursive`：子项由 index 的 digest 覆盖，不需要逐个签名。
+- **签名的形状**（验证 10 实测；决定 H-6）：cosign v3 的 `sign` 产生 DSSE 包着的 in-toto 声明，谓词类型 `https://sigstore.dev/cosign/sign/v1`；`matrctl ext publish` 产生同样的形状。用私有 CA 签名时，bundle 里只带叶证书，不用 `--certificate-chain`；中间证书由 TrustRoot 的 `certificateAuthorities[]` 提供（§4.2）。
 - 控制器用 sigstore-go 验签（总体设计 4.7、7.5）。sigstore-go v1.4.0 要求调用方显式选择时间来源（附录 A 第 11 条）。两个选项在这里的区别（附录 A 第 20 条）：`WithNoObserverTimestamps()` 下没有任何参照时间，公钥的有效期窗口根本不检查；`WithCurrentTime()` 把当前时间作为参照，公钥的有效期窗口与证书链的有效期都按当前时间检查，并且可以单独使用。本文的选择见 §4.2，各种动作以什么时间为参照见 §4.5。
 
 ### 4.2 信任根配置对象 `TrustRoot`【建议】（Q5）
 
-资源名 `TrustRoot`，extension 组，集群级。一个对象代表一个签名者（一个组织或一套密钥），平台可以有多个。
+资源名 `TrustRoot`，extension 组，集群级。一个对象代表一个签名者（一个组织或一套密钥），平台可以有多个。（决定 H-6：CA 型信任根补三条约束，身份一律由控制器在验签后核对，不接受 bundle 里的证书链）
 
 | 字段 | 内容 |
 |---|---|
@@ -345,8 +347,9 @@ externalState:
 
 - 只有平台管理员能写；不可经 mcp 通道修改（总体设计 4.2、RFC 0001 §12.3）；修改要求重新认证（RFC 0001 §6.10“信任与代码”一行的 `trustroots`）。
 - **身份必须收窄**。企业私有 CA 往往同时签服务器证书与员工证书；不限定身份时，这个 CA 签出的任何证书都能签扩展。所以 CA 型 TrustRoot 没有 `identities[]`，或正则无法编译时，置 `Ready=False`，不能被 Catalog 引用。另要求签名证书带代码签名用途。按验证 10：sigstore-go 只拒绝 EKU 明确不含 codeSigning 的证书，不拒绝没有 EKU 扩展与带 anyExtendedKeyUsage 的证书，所以控制器在验签后自己核对 EKU 含 codeSigning（验证 10）。
+- **CA 型信任根的三条补充**（验证 10 实测；决定 H-6）：① `identities[]` 里按 SAN 写的条目只能是电子邮件或 URI 型：只有 DNS 型 SAN 的证书 sigstore-go 直接拒绝。按主题匹配只能由控制器做；sigstore-go 的 `CertificateIdentity` 要求 issuer 条件，所以私有 CA 下不用它，身份一律由控制器在验签后按 `identities[]` 核对。② `certificateAuthorities[]` 必须带签名证书的中间证书。③ 不接受 bundle 里带的证书链（不调用 `bundle.AllowCertificateChain()`），与 §4.1 发布时只带叶证书一致，信任只锚在 TrustRoot 的根上。
 - **验签选项**：两种类型都用 `WithCurrentTime()`。公钥材料用 sigstore-go 的带有效期的公钥（`root.NewExpiringKey`，`notBefore`、`notAfter` 取自 `keys[]`）构造，由 sigstore-go 按当前时间核对有效期窗口；证书链同样按当前时间核对。不用 `WithNoObserverTimestamps()`：它下面公钥的有效期窗口不被检查（附录 A 第 20 条），`notAfter` 就要靠控制器自己比较，容易漏。只核对“密码学上有效”而不判定有效期的场合见 §4.5。
-- **内置信任根** `matrspace`：由 hub 引导流程预置（RFC 0004 §17.2 第 8 步），内容是项目方扩展签名公钥。它与 `matrctl` 内置的项目根公钥（总体设计 4.10）同一来源：扩展签名公钥列在已签名的版本清单里，引导时用内置根公钥核对清单后写入。这样平台管理员不必手工导入一方扩展的公钥。平台管理员可以停用或删除它，代价是一方扩展与系统扩展不能再安装与升级。这与总体设计 4.7、4.10“扩展签名者的信任根由平台管理员配置”的字面不同，列入 §19 第 37 条。用 Helm 装在已有集群上的 hub 没有引导流程，由 `matrctl hub prepare` 预置 `matrspace` 与 Catalog `matrspace`（§5.1；RFC 0004 §17.2），内容同样取自用内置根公钥核对过的版本清单，不由 chart 的 values 提供。
+- **内置信任根** `matrspace`：由 hub 引导流程预置（RFC 0004 §17.2 第 8 步），内容是项目方扩展签名公钥。它与 `matrctl` 内置的项目根公钥（总体设计 4.10）同一来源：扩展签名公钥列在已签名的版本清单里，引导时用内置根公钥核对清单后写入。这样平台管理员不必手工导入一方扩展的公钥。平台管理员可以停用或删除它，代价是一方扩展与系统扩展不能再安装与升级。这原与总体设计 4.7、4.10“扩展签名者的信任根由平台管理员配置”的字面不同，列入 §19 第 37 条，已写入总体设计修订 7（决定 H-3）。用 Helm 装在已有集群上的 hub 没有引导流程，由 `matrctl hub prepare` 预置 `matrspace` 与 Catalog `matrspace`（§5.1；RFC 0004 §17.2），内容同样取自用内置根公钥核对过的版本清单，不由 chart 的 values 提供。
 - 公钥与 CA 证书不是凭据，不进总体设计 4.6 的 hub 凭据清单；`TrustRoot` 的篡改等于引入任意代码，所以它与凭据类资源同等保护。钥匙与证书到期前 30 天，控制器在 TrustRoot 与受影响的 Installation 上告警，与总体设计 4.6 的到期告警用同一套机制。
 
 ### 4.3 Catalog 允许的签名者【建议】
@@ -367,7 +370,7 @@ signers:
 - Catalog 的 `signers` 为空时，这个 Catalog 里的一切都不受信，1.0 下等于不可安装。
 - 创建 Catalog 或修改它的 `signers`，效果等同于修改信任根：只有平台管理员能做，不可经 mcp 通道（RFC 0001 §12.3 已覆盖 Catalog），要求重新认证（RFC 0001 §6.10 的“信任与代码”一行已含 `catalogs`）。
 
-### 4.4 校验点【建议；agent 一侧为候选】（Q15 的一部分）
+### 4.4 校验点【建议；agent 一侧已定（决定 H-2）】（Q15 的一部分）
 
 | 时机 | 执行者 | 校验什么 | 失败时 |
 |---|---|---|---|
@@ -378,21 +381,25 @@ signers:
 | 网关提供 ui 静态资源 | 网关 | 只提供 UIPlugin 里登记、且没有被暂停的 digest 对应的层，层按 digest 取回后核对 | 不提供 |
 | agent 应用扩展的 Bundle | agent | 引用的子制品按 digest 核对（总体设计 4.10）；独立验签见下 | 不应用，上报 |
 
-**成员集群侧安装身份的 RBAC 由谁编译、agent 是否独立验签【候选，与 RFC 0002 一并确认】**。总体设计 4.4 的两个候选手段之一是“agent 用安装时写入本集群的信任根对扩展制品独立验签”。
+各校验点验签时都要求 DSSE 声明的谓词类型为 `https://sigstore.dev/cosign/sign/v1`，同一把钥匙签的其他声明不算签名（验证 10；决定 H-6）。agent 的独立验签核对同一项，与控制器用同一个 Go 包（RFC 0002 §7.3）。
+
+**成员集群侧安装身份的 RBAC 由谁编译、agent 是否独立验签【已定（决定 H-2）：取 L】**。总体设计 4.4 的两个候选手段之一是“agent 用安装时写入本集群的信任根对扩展制品独立验签”。
 
 | 候选 | 做法 | 损失上限（hub 失守、经扩展下发路径） |
 |---|---|---|
-| L：本地编译（工作假设） | agent 从 BundleDeployment 拿到顶层 index 的 digest，取回签名与元数据，用本集群的信任根自己验签，再从**已验签的元数据**里读出成员集群侧的权限申明，在本地编译安装身份的 RBAC（§7.5）。不采用 hub 写在任何对象里的权限描述 | 本地信任根不能由 hub 改时：“某个被本地信任的签名者签过的包所申明的权限”。本地信任根 hub 改得了时：仍是 agent 应用器的权限 |
-| H：hub 编译 | hub 按申明编译 RBAC，随 Bundle 下发，agent 照样应用 | agent 应用器的权限（总体设计 4.2 表里“Bundle 下发”一行） |
+| L：本地编译（按决定 H-2 采用） | agent 从 BundleDeployment 拿到顶层 index 的 digest，取回签名与元数据，用本集群的信任根自己验签，再从**已验签的元数据**里读出成员集群侧的权限申明，在本地编译安装身份的 RBAC（§7.5）。不采用 hub 写在任何对象里的权限描述 | 本地信任根不能由 hub 改时：“某个被本地信任的签名者签过的包所申明的权限”。本地信任根 hub 改得了时：仍是 agent 应用器的权限 |
+| H：hub 编译（决定 H-2 未采用） | hub 按申明编译 RBAC，随 Bundle 下发，agent 照样应用 | agent 应用器的权限（总体设计 4.2 表里“Bundle 下发”一行） |
 
-- 工作假设取 L，与 RFC 0002 初稿 §7.3 一致：信任根在安装 agent 时写入成员集群 `matr-system` 的 Secret `matr-trust`，只能由该集群的管理员带外更新（`matrctl` 直接对该集群操作），不经拉取连接下发。代价是管理员每导入一个新签名者，要在每个想用它的成员集群上各做一次。
-- **前提**：按 RFC 0002 初稿 §7.3，完整档（默认）下 `matr-applier-system` 是 `cluster-admin`，改得了 `matr-trust`；只有受限档下这个 Secret 才只由成员集群管理员能改。所以 L 的上限只在“受限档的纳管集群”上成立；完整档下 L 防的是仓库与传输被篡改、hub 的代码缺陷，不防 hub 失守。
+- 取 L（决定 H-2），与 RFC 0002 §7.3 一致：信任根在安装 agent 时写入成员集群 `matr-system` 的 Secret `matr-trust`，只能由该集群的管理员带外更新（`matrctl` 直接对该集群操作），不经拉取连接下发。代价是管理员每导入一个新签名者，要在每个想用它的成员集群上各做一次。
+- **前提**：按 RFC 0002 §7.3，完整档（默认）下 `matr-applier-system` 是 `cluster-admin`，改得了 `matr-trust`；只有受限档下这个 Secret 才只由成员集群管理员能改。所以 L 的上限只在“受限档的纳管集群”上成立；完整档下 L 防的是仓库与传输被篡改、hub 的代码缺陷，不防 hub 失守。
 - 它覆盖不到 hub 编译的 RBAC 与租户内容（总体设计 4.4 已写明）。
-- **事先定下的判定标准**（RFC 0002 与本文评审时一并确认）。下面三条都满足取 L，否则取 H：
+- **事先定下的判定标准**（2026-12-06 由本文与 RFC 0002 一并确认，结论见第 3 条之后，决定 H-2）。下面三条都满足取 L，否则取 H：
   1. agent 能从顶层 index 取回签名与元数据：BundleDeployment 的 `spec.install` 只带顶层 index 的 digest，元数据与各子项的 digest 由 agent 从已验签的 index 里读（RFC 0002 §6.3、§7.3 已是这种写法）。
   2. agent 本地编译与 hub 上的 `matrctl ext permissions` 用同一个 Go 包，对同一份元数据编译出同一组 RBAC 对象（§7.2 的测试向量覆盖）。
   3. 本地信任根的更新能由 `matrctl` 在断网环境里对单个成员集群完成，不需要 hub 可用。
-- **结论为 H 时的影响**：§5.4 第 4 条改为“RBAC 由 hub 编译下发”，Bundle 要另带编译产物；§7.4、§7.7 与 §19 第 5 条里“上限是该扩展申明的权限”的说法删去，回到总体设计 4.2 的原文；agent 仍按 digest 核对子制品。
+
+  **已定（决定 H-2）**：取 L。第 1 条现文已满足（RFC 0002 §6.3、§7.3）。第 2、3 条作为实现要求，由 §16“成员集群侧本地编译与本地信任根”一行核对：第 2 条要求 `matr-installer` 的本地编译与 `matrctl ext permissions` 共用 §7.2 的同一个 Go 包（§7.2“规范化与摘要”第 4 点）；第 3 条即上文的带外更新，`matr-trust` 只由成员集群管理员用 `matrctl` 直接对该集群更新，不经拉取连接，hub 不可用时同样能做。实现时第 2、3 条做不到的，按下一条经修订改取 H。RFC 0002 在其 §7.3 末段确认了同一结论。
+- **改取 H 时的影响**（实现时第 2、3 条做不到、经修订改取 H 时）：§5.4 第 4 条改为“RBAC 由 hub 编译下发”，Bundle 要另带编译产物；§7.4、§7.7 与 §19 第 5 条里“上限是该扩展申明的权限”的说法删去，回到总体设计 4.2 的原文；agent 仍按 digest 核对子制品。
 
 ### 4.5 离线环境的信任根【建议】
 
@@ -411,7 +418,7 @@ signers:
 | 改 values、集群新匹配选择器、断连集群重连、agent 重启、漂移修复 | 不重新验签；核对 digest 等于 `resolvedDigest`、签名者仍受信、版本没有被撤销 | 同上 | 同上 | 该集群跳过并报告 |
 
 - **验签历史**。控制器把每个验签通过的 digest、首次验签时刻与签名者记进 Installation 的注解 `extension.matrspace.com/verified`（JSON，保留最近 20 条，初值）。它不放在 status 里：status 在恢复时会丢（总体设计 4.6）。回滚到这份历史里的 digest 时按上表第二行处理；不在历史里的版本按新装完整验签（§5.7）。
-- **agent 首次应用时的验签**。agent 一侧的独立验签（§4.4）只防内容被篡改，不负责判定有效期，有效期由 hub 在创建与升级时判定。所以公钥型签名者用 `WithNoObserverTimestamps()`，只核对密码学上有效，不读本地时钟。CA 型签名者在 sigstore-go v1.4.0 里只能用 `WithCurrentTime()`，它直接取本机时间，不能注入别的时刻（附录 A 第 20 条）；所以 CA 型签名证书过期之后，新匹配的集群上首次应用会失败，该集群记为“跳过：签名证书已过期”，要等发布者补签。时钟偏差只在证书到期前后影响结果；agent 已经按 RFC 0002 初稿 §6.10 测量与 hub 的偏差并在超过阈值时告警，这里不另设。本集群已应用过的 digest 记在 agent 的本地清单里（RFC 0002 初稿 §6.8），重启后不重新验签。
+- **agent 首次应用时的验签**。agent 一侧的独立验签（§4.4）只防内容被篡改，不负责判定有效期，有效期由 hub 在创建与升级时判定。所以公钥型签名者用 `WithNoObserverTimestamps()`，只核对密码学上有效，不读本地时钟。CA 型签名者在 sigstore-go v1.4.0 里只能用 `WithCurrentTime()`，它直接取本机时间，不能注入别的时刻（附录 A 第 20 条）；所以 CA 型签名证书过期之后，新匹配的集群上首次应用会失败，该集群记为“跳过：签名证书已过期”，要等发布者补签。时钟偏差只在证书到期前后影响结果；agent 已经按 RFC 0002 §6.10 测量与 hub 的偏差并在超过阈值时告警，这里不另设。本集群已应用过的 digest 记在 agent 的本地清单里（RFC 0002 §6.8），重启后不重新验签。
 - **到期告警**。钥匙或证书到期前 30 天（初值），在 TrustRoot 与以它签名的 Installation 上告警（§4.2）。
 
 ### 4.6 Referrers 与标签回退【已验证 10】（Q4）
@@ -426,7 +433,7 @@ OCI distribution-spec v1.1.1 规定：客户端查询 Referrers API 得到 404 �
 |---|---|
 | 发布（`matrctl ext publish`） | 先探测 Referrers API；可用时只走 API；不可用时维护回退标签 |
 | 发现（控制器、agent、网关） | 先查 Referrers API，404 时读回退标签；两处都找不到即视为未签名 |
-| 镜像（`matrctl ext mirror` 与离线包导入） | 显式复制 index、全部子项与全部 referrer；目标仓库不支持 Referrers API 时同时写回退标签。不依赖仓库自带的同步功能带走 referrer |
+| 镜像（`matrctl ext mirror` 与离线包导入） | 显式复制 index、全部子项与全部 referrer；目标仓库不支持 Referrers API 时同时写回退标签。不依赖仓库自带的同步功能带走 referrer。复制源里的回退标签不照搬，按目标是否支持 Referrers API 重新生成（验证 10；决定 H-6） |
 | 内置仓库（zot） | 版本不低于 v2.1.21（总体设计 7.5）；它经 Referrers API 识别 cosign v3 bundle（调研 12 第 23 条）。v2.1.21、v2.1.23 的内置校验识别 index 上的 v3 bundle，只按上传的公钥判定可信，不能按证书身份或私有 CA 校验；上传公钥不触发对已有签名的重判（验证 10 实测） |
 
 “不依赖仓库自带的同步功能”的原因，是写这一节时 zot 的同步是否完整带走 v3 bundle 与子制品没有核实（调研 12 第 23 条）。验证 10 实测：zot 自带同步（v2.1.21、v2.1.23，轮询模式）带走子项与 referrer，源只有回退标签时也带走；Harbor 自带复制的拉取模式不带签名，推送到 distribution 时不写回退标签，签名查不到（验证 10 实测）。`matrctl` 自己的镜像路径是受支持的路径；仓库自带同步按验证 10：zot 的可作为可选路径，Harbor 的不通过第 2 条，Harbor 只支持经 `matrctl ext mirror` 镜像（验证 10）。
@@ -477,7 +484,7 @@ OCI distribution-spec 定义了列出一个仓库里全部标签的端点，但�
 | 来源 | 做法 | 适用 |
 |---|---|---|
 | 目录索引（默认） | 目录前缀下有一个固定的仓库 `<目录前缀>/catalog`，标签 `index` 指向一个 OCI 制品（`artifactType: application/vnd.matrspace.catalog.v1`），内容是 JSON：代数、生成时间、扩展列表（名字、仓库路径、版本与 digest）、撤销列表 `revoked[]`。它由目录签名者签名 | 项目方的官方目录、厂商目录、企业的内部目录 |
-| 仓库列表 | Catalog 的 `spec.source.repositories[]` 直接列出仓库路径；每个仓库的版本用标签列表接口取得 | 只有几个扩展的小目录 |
+| 仓库列表 | Catalog 的 `spec.source.repositories[]` 直接列出仓库路径；每个仓库的版本用标签列表接口取得：只取合乎 §3.8 的版本号，滤掉 `sha256-<十六进制>` 等回退标签；不依赖分页（distribution 2.8.3 不理会 `n`，验证 10；决定 H-6） | 只有几个扩展的小目录 |
 
 - 目录索引由 `matrctl ext publish --catalog` 维护：每次发布更新这份 JSON，代数加一，重新签名。
 - **防回退**：控制器记下见过的最大代数，拒绝代数更小的目录索引。攻击者把 `index` 标签指回旧内容，只会让同步停在上一次的结果。最大代数记在 Catalog 的注解 `extension.matrspace.com/index-generation` 里，不放在 status（status 在恢复时会丢，总体设计 4.6），并随审计流外送（§5.13）。
@@ -520,7 +527,7 @@ OCI distribution-spec 定义了列出一个仓库里全部标签的端点，但�
 
 ### 5.3 Installation【建议】
 
-`Installation` 是集群级对象，**对象名等于扩展名**（§3.8）。1.0 内只有平台管理员能创建与修改；对它的创建、修改与批准都在 RFC 0001 §6.10 的重新认证清单内（按 RFC 0001 初稿）。
+`Installation` 是集群级对象，**对象名等于扩展名**（§3.8）。1.0 内只有平台管理员能创建与修改；对它的创建、修改与批准都在 RFC 0001 §6.10 的重新认证清单内。
 
 **spec**
 
@@ -585,7 +592,7 @@ OCI distribution-spec 定义了列出一个仓库里全部标签的端点，但�
 1. 引用顶层 index 的 digest（Bundle 的 `spec.source.oci`，`artifactType: extension`；BundleDeployment 的 `spec.install`）。子项（成员集群侧 CRD、agent chart、元数据）与签名由 agent 从顶层 index 取回（§4.4）。
 2. 每个集群覆盖之后的 values（含平台注入的仓库地址，§3.6）写进该集群命名空间里的 Secret，BundleDeployment 只带引用与摘要（RFC 0002 §6.3 的 `valuesSecretRef`、`valuesDigest`）。Bundle 的 `spec.helm.values` 只含 Installation 里成员集群侧的非机密 values；机密不进 values（§5.9）。
 3. 成员集群侧需要的机密（`secretsFrom`，§5.9）作为单独的 Secret 只下发给点名的集群，同样只带引用与摘要：即 RFC 0002 §6.2 的 Bundle `spec.secretsFrom[]`，展开为 BundleDeployment 的 `spec.secretRefs[]`（RFC 0002 §6.3）。
-4. 安装身份的名字与元数据的 digest 由 agent 从已验签的 index 推出，Bundle 不携带（RFC 0002 §6.3）。按 §4.4 的工作假设（候选 L），RBAC 由 agent 从已验签的元数据本地编译，Bundle 也不带权限描述；结论为 H 时改为带 hub 编译的 RBAC。release 名与命名空间同样由 agent 按 §5.12 从已验签的扩展名与元数据 `components` 推出：普通成员集群上 release 名为 `<名>-cluster`、命名空间为 `matr-ext-<名>`（或 `components` 申明的组件命名空间）；hub 这个集群上命名空间为 `matr-ext-<名>-cluster`。Bundle 的 `spec.helm.releaseName`、`namespace` 对 `Extension` 类只用于核对，与推出的值不符即不应用（RFC 0002 §6.2、§6.3、§7.3）。
+4. 安装身份的名字与元数据的 digest 由 agent 从已验签的 index 推出，Bundle 不携带（RFC 0002 §6.3）。按 §4.4 取候选 L（决定 H-2），RBAC 由 agent 从已验签的元数据本地编译，Bundle 也不带权限描述；实现时 §4.4 判定标准第 2、3 条做不到、经修订改取 H 时，改为带 hub 编译的 RBAC。release 名与命名空间同样由 agent 按 §5.12 从已验签的扩展名与元数据 `components` 推出：普通成员集群上 release 名为 `<名>-cluster`、命名空间为 `matr-ext-<名>`（或 `components` 申明的组件命名空间）；hub 这个集群上命名空间为 `matr-ext-<名>-cluster`。Bundle 的 `spec.helm.releaseName`、`namespace` 对 `Extension` 类只用于核对，与推出的值不符即不应用（RFC 0002 §6.2、§6.3、§7.3）。
 5. 顺序：在每个集群内，CRD 先于 chart；本扩展的依赖在该集群就绪后才装（§5.10）。成员集群侧 CRD 不是 hub chart 的全局前置（§5.6）。
 6. 删除时的两种语义：卸载 release，或只解除归属不卸载（接管用，§12.3）。后一种由 RFC 0002 §6.3 的“转交归属”承担：新 BundleDeployment 的 `spec.adopts` 指向旧的，转移完成后旧的改为 `Orphan` 再删除。待处理的删除 CRD 按 Installation 的 UID 记录（§5.8），UID 在 RFC 0002 §6.3 的 `spec.ownerRef` 里。
 7. 逐集群状态：已装版本、release 修订号、失败原因、是否落在兼容窗口之外（§5.11）。前三项见 RFC 0002 §6.3 的 status（`installedVersion`、`helmRevision`、`failures[]`）；最后一项是它的条件 `OutsideUpgradeWindow`。
@@ -622,7 +629,7 @@ OCI distribution-spec 定义了列出一个仓库里全部标签的端点，但�
 7. **hub 侧 CRD**：以 server-side apply 安装，过 §7.3 的 CRD 升级安全检查，带 UID 注解。这一步只装 CRD，不开放访问。
 8. **hub chart**：在只持有安装身份令牌的子进程里执行 Helm 安装，post-renderer 再做一次第 3 步的核对（核对与应用在同一次渲染上；post-renderer 之后 Helm 还会改写哪些字段，见 §7.8 第 1 点）。等待 Helm 报告就绪（Helm 4 用 kstatus 等待，调研 04）。
 9. **声明式资源**：RoleTemplate（随后 RBAC 重新编译）、FormHint、ColumnSet、Dashboard、ToolSet（只创建，`enabled` 以 spec 为准）。
-10. **开放访问**：hub 侧 CRD 的 `reauth[]` 行先编译进重新认证清单的参数对象（§7.2），之后这些 CRD 组才加入网关 `/apis` 的白名单；hub 侧 `console` impersonator 的 `impersonate-on` 规则扩到这些组；`mcp` impersonator 只按 MCPAccessPolicy 与已批准的 `mcpRead` 扩（§11.4；按 RFC 0001 初稿 §9.2、§12.1）；生成 APIRoute；`ui.enabled` 为真时登记 UIPlugin。这些都在 hub chart 就绪之后，避免用户与页面先于后端碰到扩展。这一步回答 Q22。
+10. **开放访问**：hub 侧 CRD 的 `reauth[]` 行先编译进重新认证清单的参数对象（§7.2），之后这些 CRD 组才加入网关 `/apis` 的白名单；hub 侧 `console` impersonator 的 `impersonate-on` 规则扩到这些组；`mcp` impersonator 只按 MCPAccessPolicy 与已批准的 `mcpRead` 扩（§11.4；按 RFC 0001 §9.2、§12.1）；生成 APIRoute；`ui.enabled` 为真时登记 UIPlugin。这些都在 hub chart 就绪之后，避免用户与页面先于后端碰到扩展。这一步回答 Q22。
 11. **成员集群侧**：生成 Bundle，由 agent 逐集群安装（RFC 0002）；汇总进 `status.clusters`。
 
 ### 5.6 升级与顺序【建议】（Q8）
@@ -643,7 +650,7 @@ OCI distribution-spec 定义了列出一个仓库里全部标签的端点，但�
 - 当前已装版本不在新版本的 `upgrade.from` 内，拒绝升级。
 - 某个成员集群上的版本落在新版本的 `upgrade.from` 之外（通常是断连很久的集群），默认阻断整个升级，置 `UpgradeAllowed=False, reason=ClustersOutsideWindow` 并列出这些集群。管理员可以把它们排出 `clusterSelector`，或显式确认“继续，这些集群标为不兼容”。被标为不兼容的集群，hub 侧与 ui 不保证能正确对待它；SDK 的作用域上下文向插件提供该扩展在当前集群的已装版本，插件据此降级展示（总体设计 4.7 规则 2）。
 
-**自动升级**：`upgradePolicy.mode: Automatic` 且 `version` 是范围时，控制器在范围内选最高的可用版本，条件是：同一个 Catalog；签名者与当前版本相同；权限摘要不变；每个已启用工具集的摘要不变；兼容与依赖满足；不低于当前版本（总体设计 4.7）；版本没有被撤销；Catalog 没有处于 `IndexStale`（§5.1）；新版本在 Extension 的 `ledger` 里首次出现已满 `upgradePolicy.minAge`（默认 72 小时）。任何一条不满足就停下等人处理。观察期的用意：签名者失守时，问题版本不会在撤销记录到达之前就铺到全部集群。权限摘要覆盖 `identity` 与 `apiRoutes`（§7.2），所以新版本申请令牌交换、加一条路由或改一条路由的权限点，都会让自动升级停下。
+**自动升级**：`upgradePolicy.mode: Automatic` 且 `version` 是范围时，控制器在范围内选最高的可用版本，条件是：同一个 Catalog；签名者与当前版本相同；权限摘要不变；每个已启用工具集的摘要不变；兼容与依赖满足；不低于当前版本（总体设计 4.7）；版本没有被撤销；Catalog 没有处于 `IndexStale`（§5.1）；新版本在 Extension 的 `ledger` 里首次出现已满 `upgradePolicy.minAge`（默认 72 小时）。任何一条不满足就停下等人处理。观察期的用意：签名者失守时，问题版本不会在撤销记录到达之前就铺到全部集群。`minAge` 只约束自动升级：管理员手工把 `spec.version` 改到新版本不受它限制；离线环境要导入后尽快自动升级的，可以在 Installation 上调低 `minAge`，扩展运维文档写明这一点（决定 H-2）。权限摘要覆盖 `identity` 与 `apiRoutes`（§7.2），所以新版本申请令牌交换、加一条路由或改一条路由的权限点，都会让自动升级停下。
 
 **失败时**：hub chart 升级失败，置 `Failed`，不自动回滚，不推进到成员集群侧；管理员选择重试，或按 §5.7 回滚。成员集群侧某一批失败，按 `rollout` 的失败阈值停止后续批次。
 
@@ -720,9 +727,9 @@ clusterOverrides:
 
 断连集群上的扩展组件照常运行（总体设计第 2 节原则 5）。用户经平台访问它时，隧道不通，前端插件按 SDK 给出的“集群不可达”状态展示。
 
-### 5.12 hub 这个集群作为成员集群侧的目标【建议；与 RFC 0002 一并确认】
+### 5.12 hub 这个集群作为成员集群侧的目标【建议；已与 RFC 0002 一并确认（决定 H-2）】
 
-按 RFC 0002 初稿 §13.3，hub 自己注册为一个 `spec.type: Hub` 的平台 Cluster，可以承载 Project；单集群模式下它是唯一的成员集群。所以 Installation 的 `clusterSelector` 可能选中它，agent chart 会按成员集群侧的申明装进 hub。成员集群侧的申明比 hub 侧宽（§7.2），装进 hub 就绕过了 hub 侧的全部限制：例如申明集群范围读 Secret，就能读到签名密钥环与 Cluster API 的 Secret（RFC 0001 §9.5 写明，不论单集群还是多集群部署，hub 上平台自己的命名空间与 Project 的工作负载都在同一个集群里）。两侧还会同名冲突。规则：
+按 RFC 0002 §13.3，hub 自己注册为一个 `spec.type: Hub` 的平台 Cluster，可以承载 Project；单集群模式下它是唯一的成员集群。所以 Installation 的 `clusterSelector` 可能选中它，agent chart 会按成员集群侧的申明装进 hub。成员集群侧的申明比 hub 侧宽（§7.2），装进 hub 就绕过了 hub 侧的全部限制：例如申明集群范围读 Secret，就能读到签名密钥环与 Cluster API 的 Secret（RFC 0001 §9.5 写明，不论单集群还是多集群部署，hub 上平台自己的命名空间与 Project 的工作负载都在同一个集群里）。两侧还会同名冲突。规则：
 
 1. **默认排除**。`clusterSelector` 求值时排除 `type: Hub` 的 Cluster。要选中它，Installation 须显式置 `spec.includeHubCluster: true`；这是对 Installation 的写，要求重新认证（RFC 0001 §6.10），审阅页把它与权限申明放在一起展示（§5.3）。单集群模式下，带 agent chart 的扩展必须打开它才有成员集群侧，控制台在安装时提示。
 2. **按 hub 侧的规则再核一遍**。选中 hub 时，成员集群侧的申明再按 §7.2 的“hub 侧另行禁止”逐条核对；不满足的，hub 这个集群记为“跳过：违反 hub 侧限制”，在 `status.clusters` 里列出违反的条目。系统扩展按内核版本清单列出的例外处理（§12.1）。
@@ -735,9 +742,9 @@ clusterOverrides:
 | 安装身份 | `matr-install-<名>-hub`，在 hub 的 `matr-ext-install` | `matr-install-<名>`，在 `matr-system`（RFC 0002 §7.1） | 同左，在 hub 的 `matr-system` |
 | 回调身份（候选 A，§8.7） | `matr-hub-impersonator-ext-<名>-<通道>`，在 hub 的 `matr-ext-callback` | `matr-impersonator-ext-<名>-<通道>`，在 `matr-system` | 同左 |
 
-   hub 侧回调身份的名字仿照 RFC 0002 §13.2 的 `matr-hub-impersonator-*`，在单集群模式下与成员角色的那一对不会撞名。网关要为 hub 侧回调身份取令牌，`serviceaccounts/token` 的 create 只对 `matr-ext-callback` 里逐个列名的回调身份有（§8.7 的 Role `matr:gateway-token:<名>`，裁定 U0001-2）；对 `matr-ext-install` 没有任何权限，所以网关失守也为安装身份签不出令牌（§7.5、§8.7）。hub 侧的安装身份与回调身份再分放两个专用命名空间，是纵深防御：列名出错或日后有人按命名空间放开网关的权限，也覆盖不到安装身份。`matr-system` 在所有集群（含 hub）上只作 agent 一侧的命名空间（RFC 0002 §7.1），hub 侧的这两类身份不放进去。成员集群侧的命名空间在 hub 上另起名字，是因为包装上游 chart 时很难保证两侧 chart 的对象不重名；为了不与别的扩展的 hub 侧命名空间撞名，扩展名不得以 `-cluster` 结尾（§3.8）。`matrctl ext build` 拒绝两侧申明了同一个命名空间（含 `extraNamespaces`）的包。
+   hub 侧回调身份的名字仿照 RFC 0002 §13.2 的 `matr-hub-impersonator-*`，在单集群模式下与成员角色的那一对不会撞名。网关要为 hub 侧回调身份取令牌，`serviceaccounts/token` 的 create 只对 `matr-ext-callback` 里逐个列名的回调身份有（§8.7 的 Role `matr:gateway-token:<名>`，裁定 U0001-2）；对 `matr-ext-install` 没有任何权限，所以网关失守也为安装身份签不出令牌（§7.5、§8.7）。hub 侧的安装身份与回调身份再分放两个专用命名空间，是纵深防御：列名出错或日后有人按命名空间放开网关的权限，也覆盖不到安装身份。`matr-system` 在所有集群（含 hub）上只作 agent 一侧的命名空间（RFC 0002 §7.1），hub 侧的这两类身份不放进去。hub 这个集群上的成员集群侧回调身份（上表右列）在 hub 的 `matr-system` 里，令牌由网关取：`matr-installer` 为每个扩展在那里建 Role 与同名 RoleBinding `matr:gateway-token:<名>`，`resourceNames` 只列这一对，主体是网关的 `matr-apiserver`，随这一对一起删除（RFC 0002 §13.2，决定 H-4）。成员集群侧的命名空间在 hub 上另起名字，是因为包装上游 chart 时很难保证两侧 chart 的对象不重名；为了不与别的扩展的 hub 侧命名空间撞名，扩展名不得以 `-cluster` 结尾（§3.8）。`matrctl ext build` 拒绝两侧申明了同一个命名空间（含 `extraNamespaces`）的包。
 4. **两侧都声明的 CRD**（`side: both`）在 hub 这个集群上只应用一次：hub 侧的控制器先应用并写 UID 注解；成员集群侧的应用器看到注解里是同一个 Installation 的 UID，就跳过，不改字段管理者。卸载时由 hub 侧一次处理。
-5. **单集群模式**。成员集群侧的应用器在单集群模式下编入 `matr-controller-manager`（按 RFC 0002 初稿 §13.1），以上规则照样适用；agent 一侧的独立验签（§4.4）在 hub 上没有意义（hub 失守即全失），hub 这个集群上不做。
+5. **单集群模式**。成员集群侧的应用器在单集群模式下编入 `matr-controller-manager`（按 RFC 0002 §13.1），以上规则照样适用；agent 一侧的独立验签（§4.4）在 hub 上没有意义（hub 失守即全失），hub 这个集群上不做。
 
 ### 5.13 hub 从较旧的快照恢复之后【建议；恢复流程、hub 纪元与重放工具归 RFC 0002】
 
@@ -768,7 +775,7 @@ hub 从较旧的快照恢复后，扩展子系统的几类安全状态会回退�
 | `Paused` | （为真表示暂停） | `RecoveryEpochChanged`、`HubBehind` |
 | `Ready` | 汇总：已装的版本在运行，`Verified`、`SignerTrusted`、`Compatible`、`DependenciesSatisfied`、`HubReady` 都为真，`PermissionsApproved` 为真或只是 `UpgradePending`，`Paused` 为假，且没有进行中的动作。待批准的升级不影响 `Ready`：旧版本照常运行 | 取第一个不满足的条件名 |
 
-`Paused` 是唯一“为真表示异常”的条件，取这个名字是因为它表达的是一个开关状态，与 Bundle 的 `Paused` 阶段（RFC 0002 初稿 §6.2）同义。
+`Paused` 是唯一“为真表示异常”的条件，取这个名字是因为它表达的是一个开关状态，与 Bundle 的 `Paused` 阶段（RFC 0002 §6.2）同义。
 
 **`phase` 的派生**（按顺序取第一个命中的）：
 
@@ -825,7 +832,7 @@ hub 从较旧的快照恢复后，扩展子系统的几类安全状态会回退�
 独立源 iframe 与消息桥放在 1.0 之后（总体设计 13.1 第 28 项）。本文只定下三条边界，细节届时另起修订：
 
 1. **只承载前端**。不受信扩展不得携带任何后端内容（hub chart、agent chart、CRD、RoleTemplate、ToolSet，总体设计 4.7）。它的元数据里 `permissions`、`apiRoutes`、`callbacks`、`identity` 必须为空。
-2. **不进入同源**。它的代码不经 `/plugins/...` 路径（§9.5）提供，不经 Module Federation 加载，不能使用共享清单里的任何模块；控制台外壳只给它一个独立源的 sandbox iframe。“独立源”要求一个不同于控制台的源（不同的主机名或端口）；离线环境里要不要额外的主机名与证书，届时随实现方式一并定。
+2. **不进入同源**。它的代码不经 `/plugins/...` 路径（§9.5）提供，不经 Module Federation 加载，不能使用共享清单里的任何模块；控制台外壳只给它一个独立源的 sandbox iframe。“独立源”要求一个不同于控制台的源，取另一个主机（另一个域名或另一个 IP），不能只换端口：cookie 不按端口隔离，控制台源上的 cookie 会被带到同一主机的其他端口（与 RFC 0001 §6.10“认证源”的理由相同，决定 H-4）；离线环境里额外的主机名与证书怎样给，届时随实现方式一并定。
 3. **桥上每个特权请求由服务端鉴权**。消息桥只是转发，网关以当前用户身份按普通请求裁决，不另设一套权限。iframe 层可用的扩展点是本文 §9.4 九类中的子集，“AI 上下文提供者”不对它开放（总体设计 4.7）。
 
 为了日后不改 API，现在就定下：UIPlugin 的 `trustLevel`（§6.1）；`plugin.json` 里扩展点的声明格式与 iframe 层共用（§9.4）。
@@ -853,7 +860,7 @@ hub 从较旧的快照恢复后，扩展子系统的几类安全状态会回退�
 
 ### 7.2 申明格式【建议】（Q14）
 
-写在元数据的 `permissions.hub` 与 `permissions.cluster` 下，两侧格式相同，限制不同（表后）。示例见附录 B.2。
+写在元数据的 `permissions.hub` 与 `permissions.cluster` 下，两侧格式相同，限制不同（表后）。示例见附录 B.2。（决定 H-4：“hub 侧另行禁止”第 2 条为 ClusterProfile 消费方开一个只读的点名例外）
 
 | 字段 | 内容 | 是否高危 |
 |---|---|---|
@@ -900,7 +907,7 @@ hub 从较旧的快照恢复后，扩展子系统的几类安全状态会回退�
 
 - 上文之外的通配；
 - `impersonate`，以及以 `impersonate:`、`impersonate-on:` 开头的动词；`escalate`、`bind`；
-- 对内核 API 组（iam、tenant、cluster、delivery、extension、ops）的写。1.0 内扩展不能创建 Bundle（§8.9）。`ops` 组里的生命周期资源（例如 `UpgradePlan`、`NodeMaintenance`、`EtcdBackupPolicy`、`EtcdRestore`）的 CRD 由内核安装，不随系统扩展安装；系统扩展里的控制器对它们的写，由内核版本清单逐项列为例外（§12.1）。任何扩展都不能拥有内核 API 组；
+- 对内核 API 组（iam、tenant、cluster、delivery、extension、ops，以及只承载可观测虚拟资源、不对应 CRD 的 observability，RFC 0001 §11.3）的写。`observability.matrspace.com` 是平台保留的虚拟资源组：只有 `metrics`、`logs` 两个虚拟资源，不建 CRD，不在 `api/` module 里；有 CRD 的内核 API 组仍是括号里的前六组（决定 H-2）。1.0 内扩展不能创建 Bundle（§8.9）。`ops` 组里的生命周期资源（例如 `UpgradePlan`、`NodeMaintenance`、`EtcdBackupPolicy`、`EtcdRestore`）的 CRD 由内核安装，不随系统扩展安装；系统扩展里的控制器对它们的写，由内核版本清单逐项列为例外（§12.1）。任何扩展（含名为 `observability` 的一方扩展）都不能拥有内核 API 组与 `observability.matrspace.com`；
 - 拥有 `*.ext.matrspace.com` 下的任何组：这些是平台分配给各扩展的权限点命名空间（§8.5），任何扩展（含一方）都不能把 CRD 放进去；
 - 对 `runtime.cluster.x-k8s.io` 组的写（Cluster API 的 Runtime Extension 注册对象 `ExtensionConfig` 在这个组里，附录 A 第 30 条）：只给系统扩展，由内核版本清单列出。注册一个 Runtime Extension 就能挂上 Cluster API 的生命周期钩子，上游不替平台把关谁能注册（RFC 0004 §12.5）；
 - CSR 的批准与签发；为本扩展命名空间之外的 ServiceAccount 签发令牌；
@@ -916,7 +923,7 @@ hub 从较旧的快照恢复后，扩展子系统的几类安全状态会回退�
 **hub 侧另行禁止**。hub 失守等于全平台失守（总体设计 4.2），所以 hub 侧只收紧 RBAC 两项不够。系统扩展需要的例外由内核的已签名版本清单逐项列出，不由包自报：
 
 1. `clusterRules` 只能涉及本扩展 `apiGroups` 里的资源，加上下面这份显式清单：`namespaces`、`nodes`、`events` 的 get、list、watch；`events` 的 create、patch；`authentication.k8s.io/tokenreviews` 与 `authorization.k8s.io/subjectaccessreviews` 的 create。不含 Secret，不含 ConfigMap。RBAC 的集群范围规则排除不了个别命名空间，所以 hub 上的限制只能按资源种类来写。
-2. `namespacedRules` 不得点名本扩展命名空间之外的任何 `matr-*`、`kube-*` 命名空间，也不得点名 cert-manager 签发器所在的命名空间（RFC 0002 §4.3：`matr-pki-server` 放着服务端中间 CA 的私钥，`matr-pki-ext` 放着扩展服务中间 CA 的私钥）。这一条覆盖 RFC 0001 的 `matr-keys`、`matr-identity`、`matr-proj-*`，RFC 0002 的 `matr-pki`、`matr-pki-server`、`matr-pki-ext`、`matr-registration`、`matr-gateway-certs`、`matr-delivery`、`matr-inventory`，RFC 0004 的 `matr-capi-<集群名>`、`matr-hosts`、`matr-host-bootstrap`，以及 `matr-platform`、`matr-cluster-*`、`matr-ws-*`、`kube-system`。Secret 的写只能经 `namespacedRules` 点名命名空间取得。系统扩展的例外（例如 provider 读写 `matr-capi-*` 与 `matr-hosts`，这需要按名字模式点名，而普通扩展只能逐个点名）由内核版本清单列出（§12.1）。
+2. `namespacedRules` 不得点名本扩展命名空间之外的任何 `matr-*`、`kube-*` 命名空间，也不得点名 cert-manager 签发器所在的命名空间（RFC 0002 §4.3：`matr-pki-server` 放着服务端中间 CA 的私钥，`matr-pki-ext` 放着扩展服务中间 CA 的私钥）。这一条覆盖 RFC 0001 的 `matr-keys`、`matr-identity`、`matr-proj-*`，RFC 0002 的 `matr-pki`、`matr-pki-server`、`matr-pki-ext`、`matr-registration`、`matr-gateway-certs`、`matr-delivery`、`matr-inventory`，RFC 0004 的 `matr-capi-<集群名>`、`matr-hosts`、`matr-host-bootstrap`，以及 `matr-platform`、`matr-cluster-*`、`matr-ws-*`、`kube-system`。Secret 的写只能经 `namespacedRules` 点名命名空间取得。系统扩展的例外（例如 provider 读写 `matr-capi-*` 与 `matr-hosts`，这需要按名字模式点名，而普通扩展只能逐个点名）由内核版本清单列出（§12.1）。普通扩展唯一的点名例外（系统扩展的例外见上一句）：`namespacedRules` 可以点名 `matr-inventory`，规则只能是 `multicluster.x-k8s.io` 组 `clusterprofiles` 的 get、list、watch，供以扩展形式安装的 ClusterProfile 消费方使用；它计入权限摘要，不算高危项。ClusterProfile 是平台写的只读投影，不含凭据（RFC 0002 §8.4；RFC 0001 §14、§17 第 21 条；决定 H-4）。
 3. `podSecurity` 只能取 `restricted`。单节点 hub 上，挂宿主机目录的 Pod 碰到的就是控制面节点（`/etc/kubernetes/pki` 与 etcd 数据）。
 4. `clusterObjects` 是写死的白名单，1.0 内为空：不允许 PriorityClass（可以抢占平台 Pod），也不允许任何影响调度、准入、存储的集群级对象。
 5. 扩展命名空间默认拒绝出站，只放行 kube-apiserver、网关的内部监听端口（§8.6）、DNS 与 `egress[]` 申明的目标（外部状态的端点写在这里）。内核版本清单可以为系统扩展开出站的例外（例如 provider 连接成员集群的控制面与主机的 SSH 端口），具体内容见 §12.1。
@@ -927,7 +934,7 @@ hub 从较旧的快照恢复后，扩展子系统的几类安全状态会回退�
 **由控制器推导的高危类“等同特权”**。`podSecurity` 只管扩展自己的命名空间。下列申明实际等同于特权工作负载，界面上却可能显示为 `restricted`，所以控制器从申明里推导出这一类，排在高危项第二位（仅次于等同集群管理员），hub 侧一律拒绝：
 
 - 在本扩展命名空间与 `extraNamespaces` 之外创建或修改 Pod 与工作负载控制器（Deployment、StatefulSet、DaemonSet、ReplicaSet、Job、CronJob、ReplicationController）的规则，不论经 `clusterRules` 还是 `namespacedRules`：目标命名空间的 Pod 安全级别不受本扩展申明约束，`kube-system` 这类命名空间通常是宽松的；
-- 创建 PersistentVolume：可以指向宿主机路径，再经 PVC 挂进 Pod，避开 Pod 安全检查（推断，未核实）；
+- 创建 PersistentVolume：可以指向宿主机路径，再经 PVC 挂进 Pod，避开 Pod 安全检查。Pod Security Standards 只按 Pod 规格里的卷类型判断：`spec.volumes[*].hostPath` 从 baseline 起禁止，`persistentVolumeClaim` 卷在 restricted 下也允许，不看 PVC 绑定的 PV 是什么类型（Kubernetes 文档“Pod Security Standards”，2026-12-06 核对）；经 `hostPath` 型 PV 挂进 Pod 这一步本文没有实测；
 - 写 `nodes`、`pods/ephemeralcontainers`；
 - 匹配 Pod 的 mutating webhook：能往任意租户的 Pod 里注入特权容器。
 
@@ -940,7 +947,7 @@ hub 从较旧的快照恢复后，扩展子系统的几类安全状态会回退�
 
 完整规格计入权限摘要；第一道与第三道都按它逐字段核对，运行期只允许改 `caBundle`。
 
-**助手类扩展的取数限制**（按 RFC 0001 初稿 §6.5 的 Q21“取数路径”一行）：元数据里 `identity.oauthClient.tokenExchange` 为真的扩展，控制器另做一条核对：它的 ServiceAccount 不得有对本扩展命名空间之外的任何 Kubernetes 资源的读权限，`callbacks` 也必须为空，`clusterAdmin` 必须为假。这样它取集群数据的唯一路径是 `/mcp`（总体设计 4.9 B）。能否在 HolmesGPT 上做到，由验证 9 回答。
+**助手类扩展的取数限制**（按 RFC 0001 §6.5 的 Q21“取数路径”一行）：元数据里 `identity.oauthClient.tokenExchange` 为真的扩展，控制器另做一条核对：它的 ServiceAccount 不得有对本扩展命名空间之外的任何 Kubernetes 资源的读权限，`callbacks` 也必须为空，`clusterAdmin` 必须为假。这样它取集群数据的唯一路径是 `/mcp`（总体设计 4.9 B）。能否在 HolmesGPT 上做到，由验证 9 回答。
 
 **扩展 CRD 的风险等级与重新认证【建议】（Q35）**。RFC 0001 §6.10 的重新认证清单由内核内置，内核自己的 CRD 在代码里声明风险等级；扩展自带的 CRD 交给本文。清单、质询机制与“每次操作各自认证”都以 RFC 0001 §6.10 为准，本文只定扩展怎样声明、内核怎样编译：
 
@@ -956,14 +963,14 @@ hub 从较旧的快照恢复后，扩展子系统的几类安全状态会回退�
 1. **只由已验签的元数据算出**，不依赖 values 与集群状态。渲染核对只判断“渲染结果是申明的子集”，不产生新的申明（§5.5 第 3 步）。所以 `matrctl ext permissions <版本>` 能离线算出与控制器相同的值。
 2. **输入**是一个 `PermissionSet` 对象，字段为：两侧的 `permissions`（通配按上文展开）、`crds`（含 `risk`、`reauth[]` 与 `queryCache`）、`tenantResources`（原样，含 `template`）、`crossNamespaceRefs`、`callbacks`、`mcpRead`、RoleTemplate 的规则与聚合目标、`identity`、`apiRoutes`（除 `timeout`），以及控制器推导出的高危项清单。列表一律按固定的键排序、去重。
 3. **序列化**用 RFC 8785 的 JSON 规范化方案（JCS，附录 A 第 27 条），取 SHA-256，写成 `ps1:sha256:<hex>`。前缀 `ps1` 是规范化规则的版本：日后改规则（例如新增一个字段的展开方式）时升为 `ps2`；控制器同时接受当前与上一版前缀，对同一份元数据两版都算，已批准的旧前缀摘要只要与按旧规则算出的值相等就仍然有效，下一次批准时换成新前缀。这样改规则不会让全部已批准的摘要一起失效。
-4. 控制器与 `matrctl ext permissions` 共用一个 Go 包。§16 有固定的测试向量：同一份元数据，两处算出同一个值。
+4. 控制器与 `matrctl ext permissions` 共用一个 Go 包。§16 有固定的测试向量：同一份元数据，两处算出同一个值。同一个 Go 包也按成员集群侧申明编译安装身份的 RBAC，agent 一侧的本地编译用它（§4.4 判定标准第 2 条）；§16“成员集群侧本地编译与本地信任根”一行核对两处编译出同一组 RBAC 对象（决定 H-2）。
 5. ToolSet 的 `approvedDigest` 用同一套做法，前缀 `ts1`（§11.1）。
 
 ### 7.3 三道强制【建议】（Q14）
 
 **第一道：渲染核对（安装与升级时）**
 
-在 Helm 动作的 post-renderer 里对渲染出的对象列表逐个核对，不通过即中止这次 Helm 动作。post-renderer 之后 Helm 还会改写哪些字段，定稿前按 §7.8 第 1 点实测；下表已经计入源码里看到的两处（附录 A 第 21 条）：
+在 Helm 动作的 post-renderer 里对渲染出的对象列表逐个核对，不通过即中止这次 Helm 动作。post-renderer 之后 Helm 还会改写哪些字段，实现时按 §7.8 第 1 点实测（决定 H-8）；下表已经计入源码里看到的两处（附录 A 第 21 条）：
 
 | 核对项 | 规则 |
 |---|---|
@@ -1002,8 +1009,8 @@ Helm 在只持有安装身份令牌的子进程里执行（§3.2、§7.5）。�
 | 护栏 | 做法 |
 |---|---|
 | Pod 安全 | 扩展命名空间带 `pod-security.kubernetes.io/enforce: <申明的级别>`；只有 `matr-applier-system`、`matr-applier-tenant`（RFC 0002 §6.3 的 `system.guards`）与扩展控制器能改这个标签（总体设计 4.3 第 6 条的同一条策略）。成员集群上的放行主体另加 `matr-installer`（RFC 0002 §7.2 受限档策略表的“Pod 安全”一行）。成员集群上的扩展命名空间由 `matr-installer` 创建（RFC 0002 §7.3，裁定 U0003-5）：先写本扩展的护栏参数对象，再创建 `matr-ext-<名>`（hub 这个集群上为 `matr-ext-<名>-cluster`）与元数据 `extraNamespaces` 里申明的命名空间，然后才创建安装身份与它的 RBAC；命名空间带 `extension.matrspace.com/name` 标签与申明级别的 Pod 安全标签，不带租户归属标签 `matrspace.com/owner`，并建一条默认拒绝入站的 NetworkPolicy；名字只取自已验签的扩展名与元数据；卸载时按 §5.8 第 6 条保留并标为已卸载 |
-| 准入策略 | hub 与成员集群各内置一组 ValidatingAdmissionPolicy，匹配请求者为某个扩展的安装身份或扩展命名空间内 ServiceAccount 的请求：① 不得创建或修改申明之外名字或规格的 webhook 配置、APIService、ClusterRole、ClusterRoleBinding；webhook 配置在运行期只允许改 `caBundle`；② RoleBinding 与 ClusterRoleBinding 的主体只能是本扩展命名空间里申明的 ServiceAccount（内核版本清单可以为系统扩展开例外，例如 provider 在 `matr-capi-*` 里绑定 `matr-hosts` 里的主机身份，§12.1）；③ 创建的 ClusterRole 未申明时不得带 `aggregate-to-*` 标签，一律不得带 `aggregationRule`；④ 扩展命名空间里的 Pod 只能使用申明的 ServiceAccount；⑤ 只有安装身份能写带 `owner: helm` 标签的 Secret（Helm 的 release 记录，附录 A 第 21 条），扩展的工作负载不能篡改它；⑥ NetworkPolicy 不超出申明；⑦ 不得修改带平台管理标签的对象；不得修改命名空间的 Pod 安全标签与归属标签。写法见表后；在纳管集群各发行版上能否这样匹配，定稿前按 §7.8 第 3 点实测 |
-| 网络 | 默认拒绝入站，适用于 hub、成员集群与 `extraNamespaces`。放行：hub 上网关到 APIRoute 后端的端口；`ingress[]` 申明的端口与来源；申明了 webhook、APIService 或转换 webhook 的，这些端口对全部来源放行。NetworkPolicy 的对端只能是 Pod 选择器、命名空间选择器或地址段（附录 A 第 26 条），kube-apiserver 通常不是集群里的普通 Pod，纳管集群的控制面地址平台也不知道，所以不尝试按来源选择 kube-apiserver；webhook 端口的安全靠 TLS（apiserver 按 `caBundle` 校验服务证书），扩展不得在这些端口上提供别的接口。hub 侧另有默认拒绝出站（§7.2）；放行 kube-apiserver 的写法随 CNI 而定，定稿前按 §7.8 第 7 点实测 |
+| 准入策略 | hub 与成员集群各内置一组 ValidatingAdmissionPolicy，匹配请求者为某个扩展的安装身份或扩展命名空间内 ServiceAccount 的请求：① 不得创建或修改申明之外名字或规格的 webhook 配置、APIService、ClusterRole、ClusterRoleBinding；webhook 配置在运行期只允许改 `caBundle`；② RoleBinding 与 ClusterRoleBinding 的主体只能是本扩展命名空间里申明的 ServiceAccount（内核版本清单可以为系统扩展开例外，例如 provider 在 `matr-capi-*` 里绑定 `matr-hosts` 里的主机身份，§12.1）；③ 创建的 ClusterRole 未申明时不得带 `aggregate-to-*` 标签，一律不得带 `aggregationRule`；④ 扩展命名空间里的 Pod 只能使用申明的 ServiceAccount；⑤ 只有安装身份能写带 `owner: helm` 标签的 Secret（Helm 的 release 记录，附录 A 第 21 条），扩展的工作负载不能篡改它；⑥ NetworkPolicy 不超出申明；⑦ 不得修改带平台管理标签的对象；不得修改命名空间的 Pod 安全标签与归属标签。写法见表后；在纳管集群各发行版上能否这样匹配，按 §7.8 第 3 点在阶段一原型时实测（决定 H-4） |
+| 网络 | 默认拒绝入站，适用于 hub、成员集群与 `extraNamespaces`。放行：hub 上网关到 APIRoute 后端的端口；`ingress[]` 申明的端口与来源；申明了 webhook、APIService 或转换 webhook 的，这些端口对全部来源放行。NetworkPolicy 的对端只能是 Pod 选择器、命名空间选择器或地址段（附录 A 第 26 条），kube-apiserver 通常不是集群里的普通 Pod，纳管集群的控制面地址平台也不知道，所以不尝试按来源选择 kube-apiserver；webhook 端口的安全靠 TLS（apiserver 按 `caBundle` 校验服务证书），扩展不得在这些端口上提供别的接口。hub 侧另有默认拒绝出站（§7.2）；放行 kube-apiserver 的写法随 CNI 而定（`matrctl` 引导的 hub 现为 Cilium 1.20，决定 S-1、T-4；用 Helm 装在已有集群上的 hub 随用户的 CNI），实现时按 §7.8 第 7 点实测（决定 H-8） |
 | 镜像（可选，成员集群） | 扩展命名空间里的 Pod 与 Job 只能用镜像清单里的 digest。它覆盖 `runtime: true` 的镜像，弥补第一道的盲区；覆盖不到 §3.6 里“镜像未钉 digest”的那些 |
 | CRD 升级安全 | 升级时对每个 CRD 做兼容性检查，规则采用 OLM v1 的禁止清单（附录 A 第 12 条），版本的删除按下面的规则；不通过即拒绝升级。1.0 内不提供跳过检查的开关 |
 | CRD 归属 | 见下 |
@@ -1030,7 +1037,7 @@ Helm 在只持有安装身份令牌的子进程里执行（§3.2、§7.5）。�
 | `UseExisting` | 已有 CRD 提供的版本覆盖申明需要的版本，就直接用，不修改它，卸载时不碰它；不覆盖时按 `Fail` 处理 |
 | `Adopt` | 只在已有 CRD 没有归属注解（不属于内核或别的 Installation）且通过下面的升级安全检查时接管；列为高危项；要管理员在 `spec.crdAdoption` 里逐集群确认。接管来的 CRD 不受 `deleteCRDs` 影响 |
 
-- 以 `.matrspace.com` 结尾的组只允许 TrustRoot `matrspace` 签名的包拥有；内核 API 组与 `*.ext.matrspace.com` 下的组，任何扩展都不能拥有。
+- 以 `.matrspace.com` 结尾的组只允许 TrustRoot `matrspace` 签名的包拥有；内核 API 组（含平台保留的虚拟资源组 `observability.matrspace.com`，§7.2）与 `*.ext.matrspace.com` 下的组，任何扩展都不能拥有。
 
 **CRD 版本的删除**。OLM 禁止的是删除已存储的版本；本文还要保住回滚（总体设计 4.7 规则 3）。一个版本可以从 CRD 里删除，当且仅当：
 
@@ -1070,14 +1077,14 @@ Helm 在只持有安装身份令牌的子进程里执行（§3.2、§7.5）。�
 
 “扩展服务不得用自己的 ServiceAccount 代用户写 Kubernetes 资源”（总体设计 4.9 A）没有技术手段能区分“代谁写”。本文的处理是：对租户命名空间的写权限一律归入“跨命名空间的规则”这一高危项；扩展开发文档写明，以用户身份的写只能经回调（§8.7）；跨命名空间引用的约束见 §7.7。
 
-### 7.5 安装身份【建议；成员集群侧的 RBAC 编译为候选】（Q15）
+### 7.5 安装身份【建议；成员集群侧的 RBAC 编译已定（决定 H-2）】（Q15）
 
 **hub 侧**
 
 - 每个 Installation 一个 ServiceAccount `matr-install-<名>-hub`，在 hub 的专用命名空间 `matr-ext-install` 里，由扩展控制器创建。它**不在扩展命名空间里**：Pod 只能使用同一命名空间的 ServiceAccount（附录 A 第 29 条），所以扩展的工作负载即使有本命名空间 Pod 的创建权限，也借用不了它。Installation 上没有可以指定它的字段（§7.1 OLM 的教训）。
 - `matr-ext-install` 里只放安装身份，不与回调身份（`matr-ext-callback`，§8.7）同处。网关要为回调身份取令牌，它的 `serviceaccounts/token` create 只对 `matr-ext-callback` 里逐个列名的回调身份有（§8.7 的 Role `matr:gateway-token:<名>`，裁定 U0001-2），本来就签不出安装身份的令牌；两类身份再分放两个命名空间，是纵深防御：列名出错，或日后有人按命名空间放开网关的这项权限，也覆盖不到安装身份。按现在的划分，只有扩展控制器对 `matr-ext-install` 有 `serviceaccounts/token` 的 create，网关对它没有任何权限。
 - 它的权限由申明编译：
-  1. 基础角色，经 RoleBinding 授予，只在本扩展命名空间内：常见工作负载与配置对象的读写，含 Helm 记录 release 用的 Secret（Helm 的默认存储驱动是 Secret，附录 A 第 8 条），以及 kstatus 就绪等待要读的资源（是否够用，定稿前按 §7.8 第 2 点实测）。
+  1. 基础角色，经 RoleBinding 授予，只在本扩展命名空间内：常见工作负载与配置对象的读写，含 Helm 记录 release 用的 Secret（Helm 的默认存储驱动是 Secret，附录 A 第 8 条），以及 kstatus 就绪等待要读的资源（是否够用，实现时按 §7.8 第 2 点实测，决定 H-8）。
   2. 申明的命名空间规则与集群规则本身。安装身份必须**自己持有**这些规则，才能通过防提权检查去创建授予它们的 Role 与绑定；它不持有 `escalate` 与 `bind`。
   3. 申明的高危对象种类（webhook 配置、APIService、额外命名空间里的对象）的写权限；名字与规格的限制由第三道的准入策略补上（`resourceNames` 限不住 create）。
   4. 申明了 `clusterAdmin` 的，直接绑定 `cluster-admin`。
@@ -1088,7 +1095,7 @@ Helm 在只持有安装身份令牌的子进程里执行（§3.2、§7.5）。�
 **成员集群侧**（RFC 0002 §7.1、§7.3；成员集群一侧怎样执行以 RFC 0002 为准）
 
 - 每个 Installation 在每个目标集群一个 ServiceAccount `matr-install-<名>`，在 `matr-system` 里，由 agent 的 `matr-installer` 身份创建；它在扩展命名空间里的权限经 RoleBinding 授予。回调身份（§8.7，候选 A）同样在 `matr-system`，同样由 `matr-installer` 创建。扩展的工作负载因此同样借用不了它们。
-- RBAC 的编译规则与 hub 侧相同，另受 RFC 0002 §7.3 的底线约束（本文 §7.2 的“成员集群侧另行禁止”写的就是这条底线）。由谁编译是 §4.4 的候选：工作假设 L 为 agent 从已验签的元数据本地编译；结论为 H 时由 hub 编译后随 Bundle 下发。
+- RBAC 的编译规则与 hub 侧相同，另受 RFC 0002 §7.3 的底线约束（本文 §7.2 的“成员集群侧另行禁止”写的就是这条底线）。由谁编译按 §4.4 取 L（决定 H-2）：agent 从已验签的元数据本地编译；实现时 §4.4 判定标准第 2、3 条做不到、经修订改取 H 时，由 hub 编译后随 Bundle 下发。
 - `matr-installer` 以这个身份的令牌执行 Helm；`matr-installer` 自己只用于写本扩展的护栏参数对象、创建扩展命名空间与安装身份、应用 CRD 与安装身份的 RBAC（RFC 0002 §7.3），以及创建回调身份（RFC 0002 §7.1）。
 - hub 这个集群作为成员集群侧目标时的名字见 §5.12。
 
@@ -1113,7 +1120,7 @@ Helm 在只持有安装身份令牌的子进程里执行（§3.2、§7.5）。�
 | 扩展命名空间的 Pod 安全级别不超出申明 | 阻止扩展在申明的权限内代任意用户写（只能把这类权限列为高危，§7.4） |
 | 申明变化必须重新批准 | 约束 operator 在运行期、在别的命名空间创建的工作负载（那些命名空间按自己的 Pod 安全标签；这类申明归入“等同特权”） |
 | 对申明了的跨命名空间引用，在准入时核对请求者的权限 | 发现扩展在没有申明的字段里做跨命名空间引用（只能由契约条款与评审约束） |
-| | 在 hub 被攻破时保护成员集群（除非采用 §4.4 的候选 L，且该集群是受限档） |
+| | 在 hub 被攻破时保护成员集群（受限档的纳管集群除外：§4.4 已取候选 L，决定 H-2） |
 | | 约束系统扩展经内核版本清单获得的例外（§12.1；裁定 U0003-9）。集群生命周期系统扩展的例外第 1 项（RFC 0004 §17.7）让 Cluster API core 与 kubeadm provider 在集群范围读写 Secret，读这一侧限不住；这个扩展的任一身份失守，即可读 hub 上全部 Secret，含 `matr-keys` 的签名密钥、`matr-pki` 的中间 CA 私钥与 `matr-identity`，等同 hub 失守 |
 
 **跨命名空间引用（代理人混淆）**。多租户下最常见的扩展漏洞是：租户在自己的命名空间里建一个扩展的 CR，在里面引用另一个命名空间的 Secret 或 ConfigMap，扩展控制器用自己的集群级权限去读写，越过了租户边界。总体设计 4.3 第 5 条对平台自己的 CR 要求做引用校验；Flux 的多租户锁定用 `--no-cross-namespace-refs`（附录 A 第 13 条）。本文对扩展的约束：
@@ -1128,17 +1135,17 @@ Helm 在只持有安装身份令牌的子进程里执行（§3.2、§7.5）。�
 
 ### 7.8 调研的余项
 
-定稿前要实测或补查的几点，每点写明通过标准与不通过时的退路：
+实现阶段要实测或补查的几点，不是定稿的前提（决定 H-8）；每点写明通过标准、不通过时的退路与时点。结论出来前按 §7.3、§7.5、§5.14 现写的工作假设实现；不通过时走表里的退路，退路要改 §7.2 等契约的，按定稿后的修改规则先写决定再改（见评审记录）：
 
-| # | 问题 | 通过标准 | 不通过时 |
-|---|---|---|---|
-| 1 | Helm 4 在 post-renderer 之后还会改写哪些字段。源码里看到两处：给没有命名空间的对象补命名空间；加归属标签与两个注解（附录 A 第 21 条） | 用覆盖全部常见种类的测试 chart，比较 post-renderer 拿到的对象与 apiserver 上最终的对象，差异只有上述两处 | 第一道只核对种类、命名空间、RBAC 与镜像，其余字段的差异由第二道与第三道兜底，§7.3 的表相应改写 |
-| 2 | 安装身份以受限权限执行 Helm 时，就绪等待要读哪些资源，基础角色是否够用 | §16 列出的一方扩展在基础角色加各自申明下，安装、升级、回滚的就绪等待全部成功 | 基础角色补上所缺资源的只读，只在扩展命名空间内 |
-| 3 | §7.3 准入策略的写法（一个按参数对象列表匹配的绑定，策略的 `matchConditions` 经 `params` 按请求者用户名前缀判断所属扩展）是否按预期工作：选择器选中多个参数对象时，不属于该扩展的参数对象是否各自跳过；在纳管集群上是否都可用（版本下限见总体设计 7.1） | 一个集群装 20 个扩展的参数对象，每个扩展的违规请求只被它自己的参数拒绝、合规请求不被别的扩展的参数拒绝；F 线纳管测试矩阵里的每种发行版上，§16 的第三道用例全部通过 | hub 与成员集群两侧相同，都退回每个 Installation 一个绑定：hub 上由扩展控制器创建，成员集群上由 `matr-installer` 本地创建（RFC 0002 §7.2 护栏 7 的退路；裁定 U0002-1） |
-| 4 | Helm 的存储命名空间与 release 命名空间不同时，整条路径是否正常 | 安装、升级、回滚、卸载、中断后的状态识别都正常 | release 记录留在扩展命名空间，靠第三道的 ⑤ 保护（现在的工作假设） |
-| 5 | Helm 4 的动作中途被杀，release 记录是否停在 `pending-*` | §16 的“每一步杀掉控制器”用例里，每次都能在重启后识别出中断 | 控制器在每次 Helm 动作前在 Installation 上写一个“进行中”的注解，动作完成后清除，以它为准 |
-| 6 | 一方扩展能否按本文的申明格式表达 | 用 `matrctl ext build` 的核对代码跑一遍：Cluster API core 加 kubeadm bootstrap 与 control-plane 两个 provider、Flux、prometheus-operator、GPU Operator，列出全部违规项，逐项确认能用 §7.2 的某种写法表达（含 `clusterAdmin`），并能装上。前两者的上游清单已核对（附录 A 第 22、23 条），后两者未核对 | 修订 §7.2，再跑一遍 |
-| 7 | hub 侧默认拒绝出站时，放行 kube-apiserver 的写法 | 在选定的 CNI 上，按控制面节点地址段放行 apiserver 端口后，扩展 Pod 访问 `kubernetes.default` 正常 | 换用该 CNI 支持的写法；仍不行时 hub 侧的出站限制只放行到控制面节点的全部端口，文档写明 |
+| # | 问题 | 通过标准 | 不通过时 | 时点 |
+|---|---|---|---|---|
+| 1 | Helm 4 在 post-renderer 之后还会改写哪些字段。源码里看到两处：给没有命名空间的对象补命名空间；加归属标签与两个注解（附录 A 第 21 条） | 用覆盖全部常见种类的测试 chart，比较 post-renderer 拿到的对象与 apiserver 上最终的对象，差异只有上述两处 | 第一道只核对种类、命名空间、RBAC 与镜像，其余字段的差异由第二道与第三道兜底，§7.3 的表相应改写 | 阶段二扩展框架后端的 Installation 上线之前（A 线），最迟 v0.6（§16） |
+| 2 | 安装身份以受限权限执行 Helm 时，就绪等待要读哪些资源，基础角色是否够用 | §16 列出的一方扩展在基础角色加各自申明下，安装、升级、回滚的就绪等待全部成功 | 基础角色补上所缺资源的只读，只在扩展命名空间内 | 阶段二扩展框架后端的 Installation 上线之前（A 线），最迟 v0.6（§16） |
+| 3 | §7.3 准入策略的写法（一个按参数对象列表匹配的绑定，策略的 `matchConditions` 经 `params` 按请求者用户名前缀判断所属扩展）是否按预期工作：选择器选中多个参数对象时，不属于该扩展的参数对象是否各自跳过；在纳管集群上是否都可用（版本下限见总体设计 7.1） | 一个集群装 20 个扩展的参数对象，每个扩展的违规请求只被它自己的参数拒绝、合规请求不被别的扩展的参数拒绝；F 线纳管测试矩阵里的每种发行版上，§16 的第三道用例全部通过 | hub 与成员集群两侧相同，都退回每个 Installation 一个绑定：hub 上由扩展控制器创建，成员集群上由 `matr-installer` 本地创建（RFC 0002 §7.2 护栏 7 的退路；裁定 U0002-1） | 阶段一原型，同 RFC 0002 §17 V-R6；B 线负责，本文一侧 A 线合做，纳管矩阵部分用 F 线的纳管测试矩阵（决定 H-4） |
+| 4 | Helm 的存储命名空间与 release 命名空间不同时，整条路径是否正常 | 安装、升级、回滚、卸载、中断后的状态识别都正常 | release 记录留在扩展命名空间，靠第三道的 ⑤ 保护（现在的工作假设） | 阶段二扩展框架后端的 Installation 上线之前（A 线），最迟 v0.6（§16） |
+| 5 | Helm 4 的动作中途被杀，release 记录是否停在 `pending-*` | §16 的“每一步杀掉控制器”用例里，每次都能在重启后识别出中断 | 控制器在每次 Helm 动作前在 Installation 上写一个“进行中”的注解，动作完成后清除，以它为准 | 阶段二扩展框架后端的 Installation 上线之前（A 线），最迟 v0.6（§16） |
+| 6 | 一方扩展能否按本文的申明格式表达 | 用 `matrctl ext build` 的核对代码跑一遍：Cluster API core 加 kubeadm bootstrap 与 control-plane 两个 provider、Flux、prometheus-operator、GPU Operator，列出全部违规项，逐项确认能用 §7.2 的某种写法表达（含 `clusterAdmin`），并能装上。前两者的上游清单已核对（附录 A 第 22、23 条），后两者未核对 | 修订 §7.2，再跑一遍 | 阶段一试跑，阶段二接管之前写定，同 RFC 0004 §23；C 线（例外表）与 A 线（核对代码）合做；打包安装的端到端用例在 v0.6（§16；决定 H-4） |
+| 7 | hub 侧默认拒绝出站时，放行 kube-apiserver 的写法 | 在选定的 CNI 上，按控制面节点地址段放行 apiserver 端口后，扩展 Pod 访问 `kubernetes.default` 正常 | 换用该 CNI 支持的写法；仍不行时 hub 侧的出站限制只放行到控制面节点的全部端口，文档写明 | 阶段二扩展框架后端的 Installation 上线之前（A 线），最迟 v0.6（§16） |
 
 ---
 
@@ -1174,7 +1181,7 @@ apiRoutes:
 3. **重叠检查**以（方法, 路径模板）为单位：同一方法下，只要存在一条两个模板都能匹配的具体路径，安装即拒绝。所以任何请求至多匹配一条路由，不需要优先级。同一路径挂 GET 与 DELETE 两条路由是允许的。
 4. **转发**。转发给后端的路径是规范化检查通过后的原始字节，去掉 `/ext/<名>` 前缀；查询串原样转发。后端还要核对自己分派到的路由名等于凭据里的 `route`（§8.4 第 5 点）。
 
-**按扩展的上限**（数值待压测）。一个慢或恶意的后端不能占满网关的连接与隧道：每个扩展在 `/ext/<名>` 上有并发连接数与长连接数的上限，在内部监听端口上有回调的每秒请求数上限（§8.6）。超出返回 429，不计入用户本人的限流。
+**按扩展的上限**（初值，待压测，§16）。一个慢或恶意的后端不能占满网关的连接与隧道：每个扩展在 `/ext/<名>` 上有并发连接数与长连接数的上限，在内部监听端口上有回调的每秒请求数上限（§8.6）。超出返回 429，不计入用户本人的限流。初值按网关副本计，不跨副本汇总：每个扩展在每个副本上，`/ext/<名>` 的并发请求至多 500 个，其中长连接（`stream` 为 `sse` 或 `websocket`）至多 200 个；内部监听端口上的回调至多每秒 100 个请求、突发 200 个（决定 H-7）。
 
 **APIRoute 的字段**
 
@@ -1189,7 +1196,7 @@ apiRoutes:
 ### 8.2 后端与连接【细化】
 
 - 后端只能是本扩展命名空间内的 Service（总体设计 4.7 第 1 条）。
-- **mTLS**：控制器用集群内签发器（cert-manager，内核依赖）为每个后端 Service 签发服务证书，签发者是平台根 CA 下的一个专用中间 CA（“扩展服务中间 CA”）；证书写进 Secret `matr-route-tls-<service>`，经平台注入的 values 键告诉 chart。网关以自己的客户端证书（同一中间 CA，URI SAN 为 `matr:gateway`）连接后端；后端只接受这个客户端证书。这张客户端证书由扩展控制器创建 Certificate `matr-ext-client`，经扩展服务中间 CA 的集群级签发器申请，落在 `matr-gateway-certs` 的 Secret `matr-ext-client-tls`，网关热加载；网关本来就能读这个命名空间的 Secret，不新增权限（裁定 U0003-9）。SDK 的 Go 中间件（§8.4）封装这一步。准入 webhook 与转换 webhook 的服务证书也由这个中间 CA 签发（§7.3）。
+- **mTLS**：控制器用集群内签发器（cert-manager，内核依赖）为每个后端 Service 签发服务证书，签发者是平台根 CA 下的一个专用中间 CA（“扩展服务中间 CA”）；证书写进 Secret `matr-route-tls-<service>`，经平台注入的 values 键告诉 chart。网关以自己的客户端证书（同一中间 CA，URI SAN 为 `matr:gateway`）连接后端；后端只接受这个客户端证书。这张客户端证书由扩展控制器创建 Certificate `matr-ext-client`，经扩展服务中间 CA 的集群级签发器申请，落在 `matr-gateway-certs` 的 Secret `matr-ext-client-tls`，网关热加载；网关本来就能读这个命名空间的 Secret，不新增权限（裁定 U0003-9）。SDK 的 Go 中间件（§8.4）封装这一步。hub 上扩展的准入 webhook 与转换 webhook 的服务证书也由这个中间 CA 签发：Secret 名为 `matr-webhook-tls-<service>`，在本扩展命名空间里，经平台注入的 values 键告诉 chart；90 天，剩 30 天时续签；webhook 配置与 CRD 转换配置的 `caBundle` 由控制器写入（§7.3；决定 H-4）。成员集群侧扩展的 webhook 证书不由这个中间 CA 签发（它的私钥只在 hub），由 B 线随 agent 的扩展应用器实现写定（跟进项，决定 H-8），约束三条：签发用的私钥只在该成员集群内；`caBundle` 由 `matr-installer` 以单独的字段管理者写入；Secret 名同为 `matr-webhook-tls-<service>`。
 - **证书清单与根 CA 的更换归 RFC 0002**（总体设计 4.6 表后、11.5）。扩展服务中间 CA 并进 RFC 0002 §4.3 的层级，作为根 CA 之下的第五个中间 CA，不另立一套恢复与更换规则：PKI 归档、`matrctl pki rotate` 的换发、根 CA 的三阶段更换（RFC 0002 §4.7）与用 Helm 装的 hub 上的 `matrctl pki import`（RFC 0002 §4.3 末）都覆盖它。按 RFC 0002 §4.3 的“cert-manager 签发器的落点”，它的私钥放在 `matr-pki-ext`，经 cert-manager 的集群级签发器使用，这个命名空间只放这一个 CA 的 Secret，只有扩展控制器能向它申请证书（工作假设，按 RFC 0002 §17 的 V-R8 核实）。
 - **两张 `matr:gateway` 证书**。网关另有一张隧道客户端证书（RFC 0002 §4.3：网关中间 CA 签发，30 天，由注册控制器签发），主体备用名同为 `matr:gateway`。两张证书的签发者不同，验证方各只以自己那一个中间 CA 为信任锚：agent 校验隧道内层只认网关中间 CA（RFC 0002 §4.3），扩展后端只认扩展服务中间 CA（§8.4）。所以拿到其中一张，也当不了另一张用：扩展服务中间 CA 签出的证书连不上任何 agent 的隧道，隧道客户端证书也连不上扩展后端。
 - **四类证书**（初值，补进总体设计 4.6 的证书与密钥清单，§19 第 45 条）。证书清单归 RFC 0002 §4.3（裁定 x-01）；其中“网关内部监听端口的服务证书”一行已按裁定 U0003-6 由 RFC 0002 §4.3 补进它的清单，本文按裁定的内容抄在这里：
@@ -1199,7 +1206,7 @@ apiRoutes:
 | 扩展服务中间 CA | 平台根 CA，由 `matrctl` 签出（根 CA 私钥不进 etcd，RFC 0002 §4.3） | 3 年 | 由 `matrctl pki rotate` 换发，新旧并存一个后端证书的有效期：新中间 CA 先写进各扩展命名空间的 `matr-ca`，之后才改由它签发网关客户端证书、网关内部监听端口的服务证书与各后端的服务证书；旧的留在 `matr-ca` 里，直到它签出的证书全部过期 | 随 PKI 归档与备份集恢复（RFC 0002 §4.7） | 有，hub 侧检查；剩 1 年时告警，与 RFC 0002 §4.3 的中间 CA 相同 |
 | 网关客户端证书 | 扩展服务中间 CA（集群级签发器）；Certificate `matr-ext-client` 由扩展控制器创建，Secret `matr-ext-client-tls` 在 `matr-gateway-certs` | 90 天 | cert-manager 自动续签，本文把续签点设在剩余 30 天时（初值）；网关热加载 | 用恢复的中间 CA 重新签发 | 有，hub 侧检查 |
 | 网关内部监听端口的服务证书 | 扩展服务中间 CA（集群级签发器）；Certificate 由扩展控制器创建，Secret `matr-gateway-internal-tls` 在 `matr-gateway-certs` | 90 天 | 剩 30 天时续签；网关热加载 | 同上 | 有，hub 侧检查 |
-| 各后端的服务证书 | 扩展服务中间 CA | 90 天 | 同网关客户端证书；后端按 Secret 的更新重新加载 | 同上 | 有，hub 侧检查；随扩展的状态上报 |
+| 各后端的服务证书；hub 上扩展的准入 webhook 与转换 webhook 的服务证书（Secret `matr-webhook-tls-<service>`，决定 H-4） | 扩展服务中间 CA | 90 天 | 同网关客户端证书；后端按 Secret 的更新重新加载 | 同上 | 有，hub 侧检查；随扩展的状态上报 |
 
 - **网关内部监听端口的服务证书**（裁定 U0003-6）。主体备用名为内部 Service 的 DNS 名，以及 `*.<无头 Service>.<网关命名空间>.svc`：后者让 SDK 的回调客户端按 `rep` 直连某个副本（§8.3）时也能校验通过。它与网关客户端证书都放在 `matr-gateway-certs`，网关本来就能读这个命名空间的 Secret，不新增权限。扩展后端以 `matr-ca` 里的扩展服务中间 CA 校验它（§8.4），所以内部监听端口上出示别的中间 CA 签出的服务证书，后端一律不接受。
 
@@ -1209,7 +1216,7 @@ apiRoutes:
 
 ### 8.3 身份凭据的格式【建议】（Q16）
 
-按 RFC 0001 §6.1：受众 `matr:ext:<扩展名>`，有效期 60 秒，密钥用途 `ext`，不撤销。凭据类别的模型、密钥用途、有效期与换发例外以 RFC 0001 为准；凭据的格式、校验库与回调时怎样确认调用方由本文定（总体设计 4.7“APIRoute 的身份与授权”之后的待定项）。
+按 RFC 0001 §6.1：受众 `matr:ext:<扩展名>`，有效期 60 秒，密钥用途 `ext`，不撤销。凭据类别的模型、密钥用途、有效期与换发例外以 RFC 0001 为准；凭据的格式、校验库与回调时怎样确认调用方由本文定（原为总体设计 4.7“APIRoute 的身份与授权”之后的待定项，已按本文写入总体设计修订 7，决定 H-3）。
 
 - JWT，算法 ES256，头里 `typ` 为 `matr-ext+jwt`。
 - **签发方单独一个地址** `<入口>/oauth/ext`，公钥集在 `<入口>/oauth/ext/jwks`，里面只有 `ext` 用途的密钥。理由与 RFC 0001 §6.7 为直连令牌单设签发方相同：扩展后端拿到的公钥集里不应有能验证用户令牌的密钥（RFC 0001 §7.1）。RFC 0001 §6.1 的线格式表与 §4.1 的端点表已按此写。
@@ -1231,17 +1238,17 @@ apiRoutes:
 | `mcp` | 仅 mcp 通道：MCP 客户端与工具标识 |
 | `ver` | 该扩展 hub 侧已装的版本 |
 
-**凭据只在请求处理期间可用**。它 60 秒过期，不能换发成长期凭据（按 RFC 0001 初稿 §6.5，令牌交换是一个例外，换出来的是 5 分钟的助手委托令牌）。由此得出扩展开发文档里要写明的一条约束：**以用户身份的动作只能在请求处理期间完成**。超过这个时长的任务，做法是让用户以自己的身份创建一个 CR，扩展控制器以自身申明的权限处理它（不能借用户的身份），或把工作交给成员集群内的控制器。这与 RFC 0001 §5.2 第 3 点“没有代用户异步执行的组件”一致。
+**凭据只在请求处理期间可用**。它 60 秒过期，不能换发成长期凭据（按 RFC 0001 §6.5，令牌交换是一个例外，换出来的是 5 分钟的助手委托令牌）。由此得出扩展开发文档里要写明的一条约束：**以用户身份的动作只能在请求处理期间完成**。超过这个时长的任务，做法是让用户以自己的身份创建一个 CR，扩展控制器以自身申明的权限处理它（不能借用户的身份），或把工作交给成员集群内的控制器。这与 RFC 0001 §5.2 第 3 点“没有代用户异步执行的组件”一致。
 
 **流式路由的续期**。路由允许 300 秒超时与 SSE，WebSocket 最长 60 分钟，凭据却只有 60 秒：请求开始约 70 秒后，后端再回调或做令牌交换都会失败，§8.1 的示例路由 `chat` 正是这种形态。三个候选：
 
 | 候选 | 做法 | 得失 |
 |---|---|---|
-| (a) | 回调窗口写明为“请求开始后 60 秒”，流式路由必须在开头完成令牌交换与回调 | 不改 RFC 0001；但助手的委托令牌只有 5 分钟、不能再交换，对话一长就失去 `/mcp` |
-| (b)（建议） | 内部监听端口上加续期端点 `POST /oauth/ext/renew`：调用方出示当前仍有效的凭据与工作负载令牌（§8.6），网关确认同一 `jti` 的流仍开着，才签发一枚新的 60 秒凭据，`jti` 不变；流关闭即停止签发 | 不延长单枚凭据的有效期；续期的总时长受长连接最长寿命约束，会话被撤销、用户被禁用或组关系变化时网关主动断开流（按 RFC 0001 初稿 §6.9），续期随之停止 |
-| (c) | 流式路由不允许回调 | 最简单；助手这类扩展做不出来 |
+| (a)（决定 H-2 未采用） | 回调窗口写明为“请求开始后 60 秒”，流式路由必须在开头完成令牌交换与回调 | 不改 RFC 0001；但助手的委托令牌只有 5 分钟、不能再交换，对话一长就失去 `/mcp` |
+| (b)（按决定 H-2 采用） | 内部监听端口上加续期端点 `POST /oauth/ext/renew`：调用方出示当前仍有效的凭据与工作负载令牌（§8.6），网关确认同一 `jti` 的流仍开着，才签发一枚新的 60 秒凭据，`jti` 不变；流关闭即停止签发 | 不延长单枚凭据的有效期；续期的总时长受长连接最长寿命约束，会话被撤销、用户被禁用或组关系变化时网关主动断开流（按 RFC 0001 §6.9），续期随之停止 |
+| (c)（决定 H-2 未采用） | 流式路由不允许回调 | 最简单；助手这类扩展做不出来 |
 
-- 换发例外归 RFC 0001。RFC 0001 §6.5 已把 (b) 列为令牌交换之外的第二个换发例外（【建议】，待它的评审，RFC 0001 §17 第 18 条）；评审不通过时退回 (a)，扩展开发文档写明。
+- 换发例外归 RFC 0001。RFC 0001 §6.5 已把 (b) 列为令牌交换之外的第二个换发例外，RFC 0001 §17 第 18 条已接受（决定 H-2），本文取 (b)。
 - 网关多副本时，续期请求必须落到持有这条流的副本：凭据带 `rep`，内部监听端口另有一个无头 Service，SDK 的回调客户端按 `rep` 找到对应副本的地址。那个副本退出时流本来就断了。
 - 续期只对 `stream` 不为 `none` 的路由开放；SDK 的回调客户端在凭据剩余 15 秒时自动续期。
 
@@ -1268,7 +1275,7 @@ apiRoutes:
 
 - 虚拟组是**平台分配的权限点命名空间，不是扩展拥有的 API 组**。任何扩展（含一方）都不能把 CRD 放进 `*.ext.matrspace.com`（§7.2、§7.3），否则权限点的 RBAC 规则会与真实资源撞名，RoleTemplate 授出的权限随之越界。
 - 网关的 `/apis` 白名单与 hub 侧 impersonator 的授权都不含虚拟组。
-- 这一约定建议并入总体设计第 6 节的约定（§15）。
+- 这一约定已并入总体设计第 6 节的约定（§15）。
 
 路由的 `permission` 写资源与动词：
 
@@ -1288,9 +1295,9 @@ permission: {resource: chat, verb: use}    # 即 <名>.ext.matrspace.com / chat 
 | `project` | `{workspace}`、`{project}` | `matr-proj-<项目 UID>`（RFC 0001 §10.1）。网关从 `{workspace}`、`{project}` 解析出项目 UID | — |
 
 - 网关在检查前校验作用域对象存在，且项目属于该企业空间；不存在即 404。作用域不采信扩展后端的说法（RFC 0001 §11.4 第 2 点）。
-- 项目范围不在企业空间命名空间里借资源名区分：按 RFC 0001 §10.3 的编译方式，角色内容只有一份，RoleBinding 不能给共用的角色注入资源名，那样写会让同一企业空间里的项目互相越权（RFC 0001 §11.3）。RFC 0001 §17 第 15 条若最终取备选（不设项目命名空间），本表与 RFC 0001 一起改成备选的写法。
-- **没有声明权限点的路由**：对内核定义的权限点 `extension.matrspace.com` / `apiroutes/admin` / `use`（资源名为扩展名）做同样的访问检查。只有平台管理员的内置角色带这条规则（按 RFC 0001 初稿 §11.4 第 4 点：实现为访问检查，不在代码里判断角色名）。没有匹配任何路由的请求返回 404（§8.1），不做检查。
-- mcp 通道的请求（§11.2 的 APIRoute 类工具）另以 hub 的 `mcp` 身份、对同一权限点、用 `impersonate-on` 动词再查一次（按 RFC 0001 初稿 §11.4 第 5 点）。
+- 项目范围不在企业空间命名空间里借资源名区分：按 RFC 0001 §10.3 的编译方式，角色内容只有一份，RoleBinding 不能给共用的角色注入资源名，那样写会让同一企业空间里的项目互相越权（RFC 0001 §11.3）。RFC 0001 §17 第 15 条已定取首选，设项目命名空间（决定 H-2），本表照此写。
+- **没有声明权限点的路由**：对内核定义的权限点 `extension.matrspace.com` / `apiroutes/admin` / `use`（资源名为扩展名）做同样的访问检查。只有平台管理员的内置角色带这条规则（按 RFC 0001 §11.4 第 4 点：实现为访问检查，不在代码里判断角色名）。没有匹配任何路由的请求返回 404（§8.1），不做检查。
+- mcp 通道的请求（§11.2 的 APIRoute 类工具）另以 hub 的 `mcp` 身份、对同一权限点、用 `impersonate-on` 动词再查一次（按 RFC 0001 §11.4 第 5 点）。
 - 结果缓存 10 秒（RFC 0001 §11.4）。
 - APIRoute 处于 `suspended` 时（§4.7），检查之前直接返回 403。
 
@@ -1298,7 +1305,7 @@ permission: {resource: chat, verb: use}    # 即 <名>.ext.matrspace.com / chat 
 
 扩展后端以用户身份回到网关时，网关要同时确认三件事：凭据是网关签给这个扩展的；调用方就是这个扩展的工作负载；凭据没有从别处被重放。
 
-1. **只在内部监听端口受理**。网关另开一个只在 hub 集群内可达的监听端口（内部 Service），只受理扩展回调（`/apis`、`/clusters/{name}`）、令牌交换（`/oauth/token`，按 RFC 0001 初稿 §6.5）、凭据续期（`/oauth/ext/renew`，§8.3）与 `/oauth/ext/jwks`。扩展身份凭据出现在对外入口上一律拒绝。NetworkPolicy 只放行带扩展命名空间标签（由扩展控制器设置，§5.5 第 5 步）的命名空间访问这个端口。这样凭据即使泄漏到浏览器或日志，也不能从 hub 之外使用。总体设计 4.7 第 4 条写的是回到网关的 `/apis` 与 `/clusters/{name}`，没有限定端口；这是一处设计取舍，列入 §19 第 36 条（§18 第 3 条）：网关对外的 API 面归 RFC 0001，它已把这个端口并进 §4.1 的 URL 空间（“只在 hub 集群内可达的两个端口”）、§3.2 的通道表与 §6.1 的验证方矩阵。
+1. **只在内部监听端口受理**。网关另开一个只在 hub 集群内可达的监听端口（内部 Service），只受理扩展回调（`/apis`、`/clusters/{name}`）、令牌交换（`/oauth/token`，按 RFC 0001 §6.5）、凭据续期（`/oauth/ext/renew`，§8.3）与 `/oauth/ext/jwks`。扩展身份凭据出现在对外入口上一律拒绝。NetworkPolicy 只放行带扩展命名空间标签（由扩展控制器设置，§5.5 第 5 步）的命名空间访问这个端口。这样凭据即使泄漏到浏览器或日志，也不能从 hub 之外使用。总体设计 4.7 第 4 条原写的是回到网关的 `/apis` 与 `/clusters/{name}`，没有限定端口；这是一处设计取舍，列入 §19 第 36 条（§18 第 3 条），已写入总体设计修订 7（决定 H-3）：网关对外的 API 面归 RFC 0001，它已把这个端口并进 §4.1 的 URL 空间（“只在 hub 集群内可达的两个端口”）、§3.2 的通道表与 §6.1 的验证方矩阵。
 2. **工作负载令牌**。回调请求另带请求头 `Matr-Workload-Token`，内容是 kubelet 投射给扩展 Pod 的 ServiceAccount 令牌，受众为 `matr:gateway:callback`。投射令牌的受众与有效期可配置，由 kubelet 自动轮换，Pod 或 ServiceAccount 删除即失效（附录 A 第 17 条）。网关用 TokenReview（带受众）核对它，得到 `system:serviceaccount:<命名空间>:<名>`，要求命名空间是 `matr-ext-<凭据 aud 里的扩展名>`，名字是该扩展申明的 ServiceAccount 之一。核对结果按令牌哈希缓存至多 60 秒。网关为此要有 `tokenreviews` 的 create，RFC 0001 §9.1 的网关权限表已列入这一行。
 3. **凭据本身**：按 §8.4 第 2 点校验。
 
@@ -1324,11 +1331,11 @@ permission: {resource: chat, verb: use}    # 即 <名>.ext.matrspace.com / chat 
 
 **验证 5 的结论**（2026-11-15，[报告](../validations/05-impersonation.md) 第 5 节第 4 条、第 6 节）：取候选 A。判定标准第 1 条满足：`userextras/matrspace.com/extension` 加 `resourceNames` 能把 `extension` 钉成单一值，扩展身份写别的值或两个值都返回 403；按本节规则，第 1 条满足即取 A，不论第 2 条如何。钉值写法的把握高。
 
-**验证 5 的结果**（2026-11-15，[报告](../validations/05-impersonation.md) 第 5 节第 9 条）：关于扩展数上限，判定标准第 2 条里令牌维护两项在验证服务器上满足（agent 常驻内存增加：空闲时 +0.7 MiB，负载后 +0.3 MiB，交错测时 −1.1 / +0.5 MiB，上限 20 MiB；TokenRequest 稳态折算每小时 315 次，上限 400 次）；回调请求的 P99 增量在验证服务器上是 +20.0 毫秒（组不限名）与 +201.7 毫秒（组限名 1,000 项），在 Mac 的 envtest 上是 +1.05 毫秒与 +1.14 毫秒。标准是没有参考环境的绝对阈值，结论随环境翻转，报告判为无法判定，所以“申明回调范围的扩展数上限（初值 20）”是否需要没有定论，报告把它改为临时值。本节末段的规则（只有第 2 条不满足时取 A 并限制扩展数）不变；第 2 条没有判定，上限 20 是否施加待定，待 A 线给标准补参考环境后重测，§8.7 的标准由 A、B 线确认（验证后待定的事第 1 条）。
+**验证 5 的结果**（2026-11-15，[报告](../validations/05-impersonation.md) 第 5 节第 9 条）：关于扩展数上限，判定标准第 2 条里令牌维护两项在验证服务器上满足（agent 常驻内存增加：空闲时 +0.7 MiB，负载后 +0.3 MiB，交错测时 −1.1 / +0.5 MiB，上限 20 MiB；TokenRequest 稳态折算每小时 315 次，上限 400 次）；回调请求的 P99 增量在验证服务器上是 +20.0 毫秒（组不限名）与 +201.7 毫秒（组限名 1,000 项），在 Mac 的 envtest 上是 +1.05 毫秒与 +1.14 毫秒。标准是没有参考环境的绝对阈值，结论随环境翻转，报告判为无法判定，所以“申明回调范围的扩展数上限（初值 20）”是否需要没有定论，报告把它改为临时值。本节末段的规则（只有第 2 条不满足时取 A 并限制扩展数）不变；第 2 条没有判定，上限 20 是否施加待定，待 A 线给标准补参考环境后重测，§8.7 的标准由 A、B 线确认（验证后待定的事第 1 条；2026-12-06 按负责人授权由编排者代两线确认现行标准，不改标准本身，决定 H-10）。
 
 **决定 D-1**（2026-11-15，[决定记录](../validations/decisions-2026-11-15.md)）：成员集群的回退档维持 (b)：负责人代 A 线负责人与安全评审人签署威胁建模，(a1)、(a2) 都不取，`spec.impersonation.mode` 只有 `Constrained`；(b) 下成员集群回调不可用，下文“回退档的集群”一段按此改写，回填时加在这里的注删去。**决定 D-3**：判定标准第 2 条补参考环境与负载参数（见下文第 2 条），阈值不变，在参考环境上重测；参考环境要先有负责人给的硬件基线；这是看到验证 5 的结果之后补上的一项，规格取自目标硬件基线与生产负载、在重测前写定、重测后不改，不算改判定标准；2026-11-29 的目标没有赶上（负责人还没有给目标机房控制面的硬件基线，重测没有做），按决定 G-3 不晚于第 10 周。**决定 D-4**：重测之前，扩展数上限取临时值 20，阶段二实现扩展框架后端时施加，超出 20 个申明回调范围的扩展安装失败并提示；标“临时值，待参考环境重测”。
 
-总体设计 4.2 要求回调“在 agent 侧与直接来自 console、mcp 的请求分开授权和审计”，并留了三个问题：每个扩展一个身份还是共用；默认授予什么；hub 侧用哪个 impersonator。本节按验证 5 取候选 A；其他各节提到“回调身份”时，都指本节的结论。
+总体设计 4.2 要求回调“在 agent 侧与直接来自 console、mcp 的请求分开授权和审计”，并留了三个问题：每个扩展一个身份还是共用；默认授予什么；hub 侧用哪个 impersonator。本节按验证 5 取候选 A；其他各节提到“回调身份”时，都指本节的结论。（决定 H-6：每个回调身份的上限另加发现类与自查类两组平台固定规则）
 
 **候选 A：每个扩展一对 impersonator（按验证 5 采用）**
 
@@ -1347,9 +1354,10 @@ hub 侧的名字带 `hub`，单集群模式下与成员角色的那一对不撞�
   - “`matr-ext-callback` 只放回调 impersonator、只有扩展控制器能在其中创建 ServiceAccount”的约束保留，作为纵深防御：即使有人在其中另建 ServiceAccount，网关也为它取不到令牌（§16“安装身份借用不到”）。
 
   网关对 `matr-ext-install` 没有任何权限（§7.5）。网关失守时，攻击者在 hub 上另得到全部 hub 侧回调 impersonator 的授权，上限是各扩展申明的 hub 回调范围的并集，且仍受用户本人 RBAC 的约束；得不到任何安装身份，也得不到 `matr-ext-callback` 里没有列名的身份。网关的权限表与失守后果以 RFC 0001 §9.1、§7.5 为准（§19 第二张表第 15 条）。
-- **成员集群侧由谁创建、规则从哪里来**。以 RFC 0002 §7.1 为准，本文的工作假设：`matr-installer` 创建这一对 ServiceAccount；“模拟时可做什么”的上限由 `matr-installer` 从已验签的元数据（`callbacks.cluster`）本地编译，与 §4.4 候选 L 一致；“可模拟谁”的组清单与 mcp 一个要取交集的 MCPAccessPolicy 清单是 hub 编译的，随 `system.impersonation` 由 `matr-applier-system` 应用（RFC 0002 §6.3）。`matr-agent` 取令牌的 `resourceNames`（RFC 0002 §7.1）要随这些身份增减。RFC 0002 已按此写进 §7.1 的身份表与取令牌护栏、§6.3 的 `system.impersonation`。
+- **成员集群侧由谁创建、规则从哪里来**。以 RFC 0002 §7.1 为准，已定（决定 H-7），与 RFC 0002 一致：`matr-installer` 创建这一对 ServiceAccount；“模拟时可做什么”的上限由 `matr-installer` 从已验签的元数据（`callbacks.cluster`）本地编译，与 §4.4 候选 L 一致；“可模拟谁”的组清单与 mcp 一个要取交集的 MCPAccessPolicy 清单是 hub 编译的，随 `system.impersonation` 由 `matr-applier-system` 应用（RFC 0002 §6.3）。`matr-agent` 取令牌的 `resourceNames`（RFC 0002 §7.1）要随这些身份增减。RFC 0002 已按此写进 §7.1 的身份表与取令牌护栏、§6.3 的 `system.impersonation`。
 - **受限档的限制**。受限档下 `matr-applier-system` 只能更新两个固定名字的 impersonator ClusterRole（RFC 0002 §7.2 护栏 4），`matr-installer` 只持有允许清单里扩展的权限，也不持有 `impersonate:user-info` 与 `impersonate-on` 类动词，所以建不出、也更新不了每扩展的这一对。在受限档的集群上，扩展的成员集群回调默认不可用：网关在转发前以 403 拒绝并写明原因；成员集群管理员在安装 agent 时为该扩展一并授予，才可用（随 RFC 0002 §7.2 的允许清单）。
 - “模拟时可做什么”是由 `impersonate-on:user-info:<动词>` 规则表达的上限（RFC 0001 §9.2），apiserver 强制。实际效果是“用户本人的 RBAC ∩ 扩展申明的回调范围 ∩（mcp 通道时）MCP 路径上限”。
+- 平台另在每个回调身份的上限里加两组固定规则（验证 5 报告第 7 节；决定 H-6）：① 发现类非资源请求：`nonResourceURLs` `/api`、`/api/*`、`/apis`、`/apis/*`、`/openapi`、`/openapi/*`、`/version` 上的 `impersonate-on:user-info:get`，否则扩展后端用 client-go 做发现会失败（报告标为推断，机制与 mcp 去掉这条规则后的失败相同）；② 自查类接口：`selfsubjectreviews`、`selfsubjectaccessreviews`、`selfsubjectrulesreviews` 的 `impersonate-on:user-info:create`，否则 `kubectl auth whoami`、`kubectl auth can-i` 不可用。两组都不让回调读写任何资源，hub 与成员集群的回调身份都带，扩展不必申明，不计入回调范围与权限摘要。写法见附录 B.9。
 - **默认授予：什么都没有**。没有申明 `callbacks` 的扩展不能回调，网关在转发前就以 403 拒绝并写明原因；它的 impersonator 也不创建。
 - 回调范围的写法与限制：
 
@@ -1365,7 +1373,7 @@ callbacks:
   动词逐个列出，不允许通配；不允许 Secret（1.0 内不进回调范围）；不允许 exec、attach、port-forward、proxy 子资源与 `serviceaccounts/token`；不允许 iam 组与 `rbac.authorization.k8s.io` 组的写。回调范围计入权限摘要（§7.2）。
 - 共用的 `console`、`mcp` 两个 impersonator **不能**带 `extension` 附加信息。RFC 0001 §9.2 的表已写明候选 A 下共用身份的这一键为“无”（§19 第 23 条）。这样回调只能走本扩展的那一对，换不到别的扩展或共用身份上。
 - 网关与 agent 按断言里的 `ext` 声明（RFC 0001 §6.6）选身份；该集群上没有这一对（扩展没有申明成员集群回调范围，或该集群不在选择器内），拒绝。
-- 审计：成员集群与 hub 的审计事件里 `user` 是该扩展的 impersonator，一眼可见是哪个扩展；附加信息另带扩展名。
+- 审计：成员集群与 hub 的审计事件里 `user` 是该扩展的 impersonator，一眼可见是哪个扩展；附加信息另带扩展名。被模拟的用户在 hub 与成员集群上都按 RFC 0001 §9.2 的 (u2) 写成占位名，真实用户在附加信息 `matrspace.com/user` 与 `Impersonate-Uid`；经回调到达的请求，扩展的准入 webhook 要按请求用户判断时，两侧都读附加信息 `matrspace.com/user`，不读用户名（决定 H-7）。
 - 签名者被撤销时（§4.7），扩展控制器与 agent 撤下这一对的 `impersonate-on` 规则，网关同时在内部监听端口上拒绝。
 - 代价：每个申明了回调范围的扩展在 hub 与每个目标集群各多两个 ServiceAccount 与两组 RBAC，hub 上另多一对让网关取令牌的 Role 与 RoleBinding；网关与 agent 为它们各维护一枚 TokenRequest 令牌；受限档的集群上默认没有成员集群回调。
 
@@ -1374,16 +1382,20 @@ callbacks:
 - 回调带 `extension` 附加信息，按它匹配的准入策略拒绝回调范围之外的写；读方向由 agent 与网关的代理按回调范围过滤。不创建任何身份，回调范围写进这条准入策略的参数（§5.5 第 5 步）。
 - 好处：不增加身份。代价：读方向的上限在 agent 与网关的代码里，不是 apiserver 强制；与 RFC 0001 回退档 (a) 下 mcp 读方向的保证同一档（成员集群的回退档按验证 5 取 (b)，RFC 0001 §9.4）。
 
-**回退档的集群**（受限 impersonation 不可用，RFC 0001 §9.4）：按决定 D-1，回退档为 (b)；(b) 下成员集群回调不可用，网关在转发前以 403 拒绝并写明原因。原文“两个候选都只放行回调范围内的读动词，由 agent 过滤；回调写一律拒绝”假定回退档的集群上仍有经 agent 的回调读，(b) 下不适用。
+**回退档的集群**（受限 impersonation 不可用，RFC 0001 §9.4）：按决定 D-1，回退档为 (b)；(b) 下成员集群回调不可用，网关在转发前以 403 拒绝并写明原因。原文“两个候选都只放行回调范围内的读动词，由 agent 过滤；回调写一律拒绝”假定回退档的集群上仍有经 agent 的回调读，(b) 下不适用。hub 自己落在回退档 (h1) 时，每扩展的 hub 回调 impersonator 不换旧动词，hub 侧回调同样在转发前以 403 拒绝并写明原因（RFC 0001 §9.3，决定 H-7）。
 
 **判定标准**（随验证 5 一并实测，开始前由 A、B 线确认）：
 
 1. `userextras/matrspace.com/extension` 能用 `resourceNames` 钉成单一值（RFC 0001 §16 验证 5 的第 2 个追加验证点覆盖同一写法）。
-2. 规模。基线是只有共用的 `console`、`mcp` 两个身份的同一集群。负载：每集群 50 QPS 的代理请求，用户 64 个组，20 个扩展各一对回调身份，回调与直接请求各占一半；用户数 500，apiserver 上的 RoleBinding 数在重测前写定（决定 D-3 补入）。测量点：从 agent 收到请求到成员 apiserver 返回。参考环境（决定 D-3 补入）：x86_64，CPU 代际与核数按负责人给的目标机房控制面硬件基线，apiserver 节点专用；测量期间的负载上限按生产负载的估计写定；三成员 etcd、生产规格的盘（与验证 4 的 P99 重测共用一套环境）；Kubernetes 版本取首发基线；规格在重测前写定，重测后不改。标准：
+2. 规模。基线是只有共用的 `console`、`mcp` 两个身份的同一集群。负载：每集群 50 QPS 的代理请求，用户 64 个组，20 个扩展各一对回调身份，回调与直接请求各占一半；用户数 500，apiserver 上的 RoleBinding 数 20,000（决定 D-3 补入；2026-12-06 写定，取 RFC 0001 §10.3 的每集群绑定预算，与 RFC 0001 §16 验证 5 组是否限名一条相同，决定 H-7）。测量点：从 agent 收到请求到成员 apiserver 返回。参考环境（决定 D-3 补入）：x86_64，CPU 代际与核数按负责人给的目标机房控制面硬件基线，apiserver 节点专用；测量期间的负载上限按生产负载的估计写定；三成员 etcd、生产规格的盘（与验证 4 的 P99 重测共用一套环境）；Kubernetes 版本取首发基线；规格在重测前写定，重测后不改。标准：
    - 回调请求的 P99 延迟相对基线增加不超过 5 毫秒（初值）；
    - 令牌维护单列上限：agent 内存增加不超过 20 MiB，每小时 TokenRequest 不超过 400 次（初值；按 40 个身份、10 分钟令牌、到期前约 2 分钟换新估算约 300 次）。
 
 两条都满足取 A；第 1 条不满足取 B；只有第 2 条不满足时取 A，但限制申明回调范围的扩展数（初值 20），超出的扩展安装失败并提示。上限 20 现为临时值，待参考环境重测（决定 D-4）：重测之前，阶段二实现扩展框架后端时按它施加。
+
+（2026-12-06 补记：上面的标准按负责人授权由编排者代 A、B 线确认，标准本身不改（决定 H-10）；第 2 条的 RoleBinding 数是“重测前写定”的一项，按决定 H-7 写定。CPU 代际与核数、盘的规格与测量期间的负载上限，等负责人给出目标机房控制面的硬件基线与高峰负载后写进第 2 条，写定后才重测；由负责人提供，期限按决定 G-3 不晚于第 10 周（决定 H-9，与 RFC 0001 §16 验证 5 的同一句一致）。）
+
+（2026-12-07 补记：参考环境硬件的形态，以及到第 10 周仍没有硬件时的处理，同 RFC 0001 §16 验证 5（决定 H-12）。）
 
 ### 8.8 `/ext` 能否指向成员集群内的服务【建议】（Q21）
 
@@ -1407,7 +1419,7 @@ callbacks:
 
   成员集群侧组件主动连 hub 侧后端的通用通道，若日后需要，归 RFC 0002 与本文的下一次修订一并设计。
 
-**1.0 内扩展不能创建 Bundle**。Bundle 由 agent 以接近集群管理员的权限应用（按 RFC 0001 初稿 §12.3），Bundle 里的原始清单也不经过本文的 post-renderer，第一道核对对它不起作用；让扩展自己创建 Bundle，等于在总体设计 4.2 的攻击路径表之外再开一条下发路径。所以初稿里的 `delivery` 申明项与“创建 Bundle”高危项已删去，禁止项“对内核 API 组的写”没有例外。日后有明确需要时再开放，前提至少有三条：扩展只能写本命名空间里的一个带命名空间的中间对象，由扩展控制器转写成 Bundle，“归属扩展”与类别由平台钉死，不能冒充别的扩展或租户内容；目标只能是该 Installation `clusterSelector` 的子集；agent 先按第一道的同一套规则核对内容，再只以该扩展的安装身份应用，失败时不回落到 `matr-agent` 自己的身份。届时另起本文的修订，并改写总体设计 4.2 的攻击路径表与 4.4。
+**1.0 内扩展不能创建 Bundle**。Bundle 由 agent 以接近集群管理员的权限应用（按 RFC 0001 §12.3），Bundle 里的原始清单也不经过本文的 post-renderer，第一道核对对它不起作用；让扩展自己创建 Bundle，等于在总体设计 4.2 的攻击路径表之外再开一条下发路径。所以初稿里的 `delivery` 申明项与“创建 Bundle”高危项已删去，禁止项“对内核 API 组的写”没有例外。日后有明确需要时再开放，前提至少有三条：扩展只能写本命名空间里的一个带命名空间的中间对象，由扩展控制器转写成 Bundle，“归属扩展”与类别由平台钉死，不能冒充别的扩展或租户内容；目标只能是该 Installation `clusterSelector` 的子集；agent 先按第一道的同一套规则核对内容，再只以该扩展的安装身份应用，失败时不回落到 `matr-agent` 自己的身份。届时另起本文的修订，并改写总体设计 4.2 的攻击路径表与 4.4。
 
 ---
 
@@ -1422,7 +1434,7 @@ callbacks:
 
 ### 9.2 共享模块清单【建议】（Q24）
 
-原则：**只共享“必须单例才能正确运行”的模块**，其余由插件自己打包。共享得越多，插件 API 越大，升级时迁移成本越高（OpenShift Console 4.22 一次升级了 React、react-router、Redux 等共享模块并要求插件跟进，调研 04）。
+原则：**只共享“必须单例才能正确运行”的模块**，其余由插件自己打包。共享得越多，插件 API 越大，升级时迁移成本越高（OpenShift Console 4.22 一次升级了 React、react-router、Redux 等共享模块并要求插件跟进，调研 04）。（决定 H-6：共享副本的核对改为清单法、构建记录法、产物法三法并用，安装时另核对资源基路径与样式产物）
 
 | 模块 | 单例 | 由谁提供 | 插件侧配置 | 说明 |
 |---|---|---|---|---|
@@ -1432,7 +1444,8 @@ callbacks:
 | `@matrspace/sdk` | 是 | 宿主 | 同上 | 插件面向的入口（总体设计 4.8） |
 | `@matrspace/ui` | 是 | 宿主 | 同上 | 设计系统；底座库封装在内，不暴露（总体设计 4.8） |
 
-- `import: false` 表示插件产物里不打包这个模块，只用宿主提供的（附录 A 第 15 条）。调研 04 建议 4 的“不允许插件 fallback”即指这一点。插件自带回退副本时，Module Federation 的单例模式在版本不一致时会选较高的版本（附录 A 第 15 条），插件就可能用自己带的版本顶替宿主的（推断，取决于加载顺序）。所以控制器在安装时核对：插件的 Module Federation 清单里，这五项都不带自己的副本。按验证 7，清单只对声明为共享的模块写出是否带副本（`import: false` 时 `version` 与 `assets` 为空，带回退副本时有值），漏声明的模块不出现在清单里（验证 7 实测）；所以按 §17 追加验证点 2 的规则，控制器另在产物里检查已知模块的特征（验证 7）。验证 7 同时发现，只用清单加复核前的产物特征，会漏掉只漏声明 sdk 或 react 的插件（那些特征会被摇树去掉）；修订后的产物特征对 sdk、ui 要靠它们入口里的副本标记。报告的结论是清单法、构建记录法、产物特征法三法并用（把握中，这一把握属于三法并用）；其中构建记录法与 SDK 的副本标记超出判定标准，见 §17“验证后待评审的建议”第 4、5 条。
+- `import: false` 表示插件产物里不打包这个模块，只用宿主提供的（附录 A 第 15 条）。调研 04 建议 4 的“不允许插件 fallback”即指这一点。插件自带回退副本时，Module Federation 的单例模式在版本不一致时会选较高的版本（附录 A 第 15 条）；但宿主在登记插件之前已加载五个共享模块时，本原型的启动顺序下没有发生顶替：回退副本版本相同或更高、共享策略为 `loaded-first` 或 `version-first`，插件都用宿主的实例（验证 7 实测；原因依据源码，是推断，附录 A 第 33 条；宿主尚未加载某个共享模块的情形没有测）。副本仍随产物分发、仍登记进共享作用域。反例（验证 7 实测）：插件完全不声明共享时用自己的 React，在 hook 处崩溃；只漏声明 sdk 时，插件读不到宿主设的上下文而报错（决定 H-6）。所以控制器在安装时核对：插件的 Module Federation 清单里，这五项都不带自己的副本。按验证 7，清单只对声明为共享的模块写出是否带副本（`import: false` 时 `version` 与 `assets` 为空，带回退副本时有值），漏声明的模块不出现在清单里（验证 7 实测）；所以按 §17 追加验证点 2 的规则，控制器另在产物里检查已知模块的特征（验证 7）。验证 7 同时发现，只用清单加复核前的产物特征，会漏掉只漏声明 sdk 或 react 的插件（那些特征会被摇树去掉）；修订后的产物特征对 sdk、ui 要靠它们入口里的副本标记。报告的结论是清单法、构建记录法、产物特征法三法并用（把握中，这一把握属于三法并用）；按决定 H-6，控制器在安装时三法并用，任一法不通过即拒绝：① 清单法：Module Federation 清单里出现的这五项，`version` 与 `assets` 都为空；② 构建记录法：`plugin.json` 的 `build.bundledPackages`（§9.4）里没有 `react`、`react-dom`、`@matrspace/sdk`、`@matrspace/ui`，没有这份记录的插件一律拒绝；③ 产物法：JS 产物里没有 sdk、ui 入口的副本标记（§9.3），也没有 react 系模块顶层必然执行的写法（验证 7 报告第 5.7 节）。构建记录由构建预设自报，react 系的特征随压缩器与 React 版本变，所以三法防的是受信作者的失误，不防有意绕过。
+- 安装时另核对两项（验证 7；决定 H-6）：Module Federation 清单的 `metaData.publicPath` 为 `auto`，且没有 `getPublicPath`（§9.5）；第一条路插件的样式产物按 §9.7 的规则核对。
 - **不进共享清单的**：路由库（§9.6）、数据请求与缓存库、i18n 库、图表与编辑器等。SDK 导出插件需要的钩子与组件，底层用宿主内部的那一份；插件若自己打包同类库，它们与宿主的实例互不相干。
 - 共享清单随 SDK 发布为 `@matrspace/sdk/shared-modules.json`（列出模块、版本范围、是否单例、是否已弃用、别名），构建预设（§9.3）读它生成插件的 Module Federation 配置。这一做法对照 OpenShift 的 `shared-modules`（调研 04）。
 
@@ -1440,22 +1453,23 @@ callbacks:
 
 **验证 7 的结果**（2026-11-15，[报告](../validations/07-plugin-contract.md) 第 5.6、7 节）：只装 tarball 的独立项目在 macOS（arm64）与 Linux（x86_64）上，`skipLibCheck` 开、关都通过类型检查，反例报 TS2339、TS2322，没有 `@mf-types`；Windows 没有环境，没有测。§17 追加验证点 1 要求三个平台都通过，这一项没有完成，报告不按“通过”处理；若改由 CI 矩阵兜底 Windows，等于放宽事先定下的门槛，报告写明须 D 线确认。工作假设暂不变，待 D 线决定（验证后待定的事第 2 条）。
 
-**决定 E-5**（2026-11-15，[决定记录](../validations/decisions-2026-11-15.md)）：现在补测：在原生 Windows 上跑同一套类型检查，门槛不变，不改由 CI 矩阵兜底；补测通过之前本节仍是待定、工作假设不变，通过后才标“已验证 7”（§17 验证 7 末“通过之前 §9.3 维持‘验证 7 后待定’”即指这一点）。补测的判定标准与不通过、到期没有环境时的处置见 §17 验证 7 末；2026-11-29 的目标没有赶上（还没有原生 Windows 环境，补测没有做），按决定 G-3 不晚于第 10 周，门槛不变。
+**决定 E-5**（2026-11-15，[决定记录](../validations/decisions-2026-11-15.md)）：现在补测：在原生 Windows 上跑同一套类型检查，门槛不变，不改由 CI 矩阵兜底；补测通过之前本节仍是待定、工作假设不变，通过后才标“已验证 7”（§17 验证 7 末“通过之前 §9.3 维持‘验证 7 后待定’”即指这一点）。补测的判定标准与不通过、到期没有环境时的处置见 §17 验证 7 末；2026-11-29 的目标没有赶上（还没有原生 Windows 环境，补测没有做），按决定 G-3 不晚于第 10 周，门槛不变。补测的环境取 CI 的 Windows 托管机器（§17 验证 7 末“做法”里的环境一项已允许，WSL 不算）；这不是改由 CI 矩阵兜底。推送、触发与取回日志由负责人做（决定 H-12）。
 
 | 包 | 运行时是否共享 | 内容 |
 |---|---|---|
 | `@matrspace/sdk` | 是 | 由 OpenAPI 生成的类型化 API 客户端（总体设计 4.1）与数据钩子；认证与作用域上下文（含该扩展在当前集群的已装版本，总体设计 4.7 规则 2）；扩展点注册；导航与路由原语（§9.6）；i18n；通知与确认对话框；访问检查的辅助函数（只用于决定显示与否，不构成边界） |
 | `@matrspace/ui` | 是 | 设计系统的组件、布局原语、设计令牌（§9.7） |
-| `@matrspace/plugin-build` | 否（只在构建时） | 构建预设：Rsbuild 加 Module Federation 2.x 插件（总体设计 4.8：不用 Rspack 内建的 1.5 版）、共享清单、`plugin.json` 生成、产物核对（不带共享模块的副本、文件清单与摘要） |
+| `@matrspace/plugin-build` | 否（只在构建时） | 构建预设：Rsbuild 加 Module Federation 2.x 插件（总体设计 4.8：不用 Rspack 内建的 1.5 版）、共享清单、`plugin.json` 生成、产物核对（不带共享模块的副本、构建记录即打进产物的包（§9.4 的 `build`）、样式规则（§9.7）、文件清单与摘要）；随包提供 CSS Modules 与静态资源的模块声明 `client.d.ts`（验证 7；决定 H-6） |
 | `@matrspace/plugin-test` | 否 | 测试用的宿主替身与渲染辅助 |
 
+- **副本标记**（验证 7 报告第 5.7 节；决定 H-6）：`@matrspace/sdk` 与 `@matrspace/ui` 的入口各带一个副本标记（字符串 `matr-module-copy:<包名>`，写在入口的顶层语句里），入口列入 `package.json` 的 `sideEffects`。这样包里任何代码被打进插件产物，标记就在，控制器的产物法据此核对（§9.2）。
 - **类型随 npm 包发布**：`@matrspace/sdk` 与 `@matrspace/ui` 自带 `.d.ts`；插件用 `tsc` 对它们做类型检查。不使用 Module Federation 的 dts 插件在运行时拉取类型（总体设计 4.8；调研 04 核对过该插件的三个问题：rspack 下生成失败、Windows 下不生成、rsbuild 插件的类型问题）。
 - 离线开发：这些包同时以 tarball 随扩展开发文档发布，可导入企业内部的 npm 镜像。
 - 内置页面与扩展用同一套 SDK（总体设计 4.8）。CI 用“上一个宿主版本加当前宿主版本”的矩阵测试一方插件（调研 04 建议 4）。
 
 ### 9.4 插件清单与扩展点【建议】
 
-ui 子制品的根目录有 `plugin.json`。宿主只读它就能画出导航，组件按需加载。
+ui 子制品的根目录有 `plugin.json`。宿主只读它就能画出导航，组件按需加载。（决定 H-6：`plugin.json` 加 `build` 构建信息，没有的插件拒绝安装）
 
 ```json
 {
@@ -1467,6 +1481,7 @@ ui 子制品的根目录有 `plugin.json`。宿主只读它就能画出导航，
     {"type": "route", "scope": "project", "path": "/gitops/*", "component": "./GitOpsPage"},
     {"type": "resourceTab", "target": {"group": "apps", "kind": "Deployment"}, "id": "gitops-source", "title": "gitops.tab.source", "component": "./SourceTab"}
   ],
+  "build": {"bundledPackages": [{"name": "@module-federation/runtime-core", "version": "2.9.3"}]},
   "files": [{"path": "static/js/main.js", "sha256": "…"}]
 }
 ```
@@ -1485,13 +1500,15 @@ ui 子制品的根目录有 `plugin.json`。宿主只读它就能画出导航，
 | 设置页 | `settingsPage` | `scope` | 作用域上下文 |
 | AI 上下文提供者 | `aiContextProvider` | `target` 或页面 | 返回结构化数据（JSON，至多 16 KiB），在侧栏里先展示给用户、再随对话发给助手；助手按不可信数据处理（总体设计 4.9 A） |
 
-- 每个 `contributions` 条目可带 `showIf`：一个访问检查的描述，控制台据此决定是否显示。它只是视图，不是授权；授权在组件发出的每个请求上由网关与 apiserver 裁决。
+- 每个 `contributions` 条目可带 `showIf`：一个访问检查的描述，控制台据此决定是否显示。它只是视图，不是授权；授权在组件发出的每个请求上由网关与 apiserver 裁决。格式随 D 线阶段二的扩展前端运行时写定，写进 SDK 的类型与 API 参考（决定 H-8）。约束：取 SelfSubjectAccessReview 的 `resourceAttributes` 子集（组、资源、子资源、动词、名字，可选命名空间与集群），没写命名空间与集群的，取扩展点上下文里的。
 - `component` 必须是 Module Federation 清单里暴露的模块名；控制器在安装时核对每个引用都能对上。
+- `build` 是构建信息，由 `@matrspace/plugin-build` 在构建结束时写入（验证 7；决定 H-6）：`bundledPackages` 按打包器的模块图列出进了分块的全部包与版本（含被合并进别的模块的），控制器据此核对共享副本（§9.2 构建记录法），没有这一项的插件拒绝安装。它由构建预设自报，控制器不能独立核实它与产物一致。
 
 ### 9.5 静态资源的提供【建议】
 
 - 插件代码与 i18n 文件经网关的同源路径 `/plugins/<扩展名>/<子制品 digest>/<文件>` 提供（总体设计 4.8：按已验签的 OCI digest 提供）。路径带 digest，内容不可变，可以长期缓存。
 - 网关只提供 UIPlugin 登记、且没有被暂停的 digest 对应的层里、`plugin.json` 的 `files` 列出的文件；路径按 §8.1 的同一套规则规范化，不在 `files` 里的一律 404；`Content-Type` 按扩展名的白名单决定（脚本、样式、JSON、字体、图片），一律带 `X-Content-Type-Options: nosniff`。
+- 控制台从哪个端点取已启用、没有被暂停的 UIPlugin 清单，是网关与外壳之间的内核内部约定，不属于插件 API，随实现写定并写进 API 参考（决定 H-8）。
 - 这条路径**不在 `/ext` 之下**：`/ext/*` 的响应被强制加上 `Content-Security-Policy: sandbox`（RFC 0001 §5.5），脚本在那里无法运行，而插件代码是有意要在控制台的源上运行的受信代码。URL 空间归 RFC 0001，它的 §4.1 已并入 `/plugins/<扩展名>/<digest>/...` 一行（§19 第 21 条）。
 - 网关从仓库按 digest 读取这些层，需要仓库的只读凭据（与 Catalog 的拉取凭据同属 hub 上保存的凭据，§19 第 6 条）。它单独放一个 Secret `matr-plugin-pull`，在 `matr-platform` 里；网关对它只有 get，用 `resourceNames` 限定，不 list、不 watch，所以读不到同一命名空间里的其他 Secret。这一行已由 RFC 0001 并进 §9.1 的网关权限表（已回应，裁定 U0001-4；§19 第二张表第 15 条）。`matr-plugin-pull` 由引导流程（`matrctl`）写入，日后更换也只经本地 `matrctl` 与管理员 kubeconfig，不经网关（RFC 0001 §14 表后第 2 条，裁定 U0001-6）。
 - **缓存**。网关在每个副本本地（内存或临时卷，不进 etcd）按 digest 缓存取回并核对过的层。仓库不可用时，已缓存的插件照常提供；没有缓存的返回 503，控制台把该插件显示为“暂不可用”，宿主其余部分不受影响。
@@ -1515,19 +1532,19 @@ ui 子制品的根目录有 `plugin.json`。宿主只读它就能画出导航，
 
 **验证 7 的结论**（2026-11-15，[报告](../validations/07-plugin-contract.md) 第 5.8 节）：保留 TanStack Router。按本节的判定标准，深链接、前进后退、懒加载、停用后移除四项都通过，把握高。
 
-总体设计 4.8 写“路由属于版本化插件 API，选型在扩展契约 RFC 里确认”。本文的结论是：**路由库不进插件 API**；宿主内部的路由库按验证 7 保留 TanStack Router。
+总体设计 4.8 原写“路由属于版本化插件 API，选型在扩展契约 RFC 里确认”（已按本节改写，总体设计修订 7，决定 H-3）。本文的结论是：**路由库不进插件 API**；宿主内部的路由库按验证 7 保留 TanStack Router。
 
 - SDK 导出路由原语：`<Link>`、`useNavigate`、`useParams`、`useSearch`、`useScope`，以及 `plugin.json` 里声明式的 `route`。插件不直接导入任何路由库。
 - 宿主内部用哪个路由库是实现细节，日后可以更换，与设计系统不暴露 Radix 同一个思路（总体设计 4.8）。
-- 插件的路由在运行时注册：宿主为每个 `route` 声明挂一个通配路由，在其下把匹配交给 SDK 的路由原语。
-- **按验证 7**：保留总体设计 4.8 的 TanStack Router（原为工作假设）。这项选型本身**未经调研**（总体设计第 14 节第 4 项仍列为未调研），本文没有补这项调研。
+- 插件的路由在运行时注册：宿主为每个 `route` 声明挂一个通配路由，在其下把匹配交给 SDK 的路由原语。实现要点（验证 7；决定 H-6）：插件的 `route` 声明 `/x/*` 在宿主挂成一条 `/x/$`（它也匹配 `/x`），插件内的子路由由 SDK 的 `PluginRoutes` 匹配。
+- **按验证 7**：保留总体设计 4.8 的 TanStack Router（原为工作假设）。不另做选型调研（决定 H-7）：路由库不进插件 API，宿主内部日后可以更换（见上），插件依赖的行为由验证 7 的四项判定覆盖；总体设计第 14 节第 4 项随之改为 TanStack Router 已由 11.1 第 7 项判定。
 - **事先定下的判定标准**（并入验证 7）：在所选路由库上，用运行时注册的方式做出参照插件的路由，四项都通过即保留 TanStack Router，任一项不通过即更换：
   1. 深链接：直接打开插件内的任一路径，页面正确渲染；
   2. 前进后退：浏览器的前进后退在宿主页面与插件页面之间往返，状态正确；
   3. 懒加载：插件的组件只在首次进入其路由时加载；
   4. 停用后移除：停用插件后下一次页面加载，它的路由不再存在，访问其路径得到宿主的“页面不存在”。
 - 结论为“更换”时的影响（验证 7 未采用）：只换宿主内部，插件 API 不变；SDK 的路由原语在新路由库上重新实现，随宿主的次版本发布。
-- 这改变了总体设计 4.7 的两句：共享清单里的“路由”与弃用策略里的“路由的主版本升级”，见 §19 第 34 条。
+- 这改变了总体设计 4.7 的两句：共享清单里的“路由”与弃用策略里的“路由的主版本升级”，见 §19 第 34 条，已写入总体设计修订 7（决定 H-3）。
 
 ### 9.7 样式约定【建议；已验证 7】（Q25）
 
@@ -1542,8 +1559,9 @@ ui 子制品的根目录有 `plugin.json`。宿主只读它就能画出导航，
 | 进入插件 API 的 | 布局原语；设计令牌（CSS 变量名与语义） | 同左，另加 Tailwind 的版本（进入共享清单的一项，控制器核对） |
 | 宿主升级 Tailwind | 对插件无影响 | 次版本升级时插件要随之重建 |
 
-- 第一条路里“可以写 CSS Modules”是本文对总体设计 4.8“只用宿主导出的组件与设计令牌”的放宽：局部样式不影响宿主与其他插件，又不把 Tailwind 版本拉进插件 API。这是一处设计取舍，列入 §19 第 19 条。
+- 第一条路里“可以写 CSS Modules”是本文对总体设计 4.8“只用宿主导出的组件与设计令牌”的放宽：局部样式不影响宿主与其他插件，又不把 Tailwind 版本拉进插件 API。这是一处设计取舍，列入 §19 第 19 条，已写入总体设计修订 7（决定 H-3）。
 - **按验证 7 取第一条路**（原为工作假设）。原先的理由：它不把宿主的构建工具版本变成插件的兼容约束；调研 04 记录了 Tailwind v4 与 v3 同页共存时 `@property` 规则冲突的问题，运行时加载、各自构建的插件之间的行为没有权威资料。
+- **样式产物的核对规则**（验证 7 报告第 5.3 节；决定 H-6）。构建预设（构建时）与控制器（安装时）共用同一份规则代码，各执行一次：① 构建预设生成的 CSS Modules 类名以插件名开头（插件名里的 `-` 换成 `_`，如 `p1_list__card-PTKTNN`），默认命名会在两个插件间相撞；② 每个复合选择器在括号外都带 `.<插件名>__` 类，`:root`、元素选择器、`.<插件名>__a button` 一类都拒绝；③ at 规则用白名单：`@media`、`@supports`、`@container`、`@starting-style` 递归核对其中的规则，`@font-face` 的 family 与 `@keyframes` 的名字必须以插件名开头，其余一律拒绝（含 `@property`、`@layer`、`@import`）；④ 只能声明以插件名开头的自定义属性，不能声明 `--matr-*`；⑤ `var()` 只能引用宿主令牌清单里的 `--matr-*` 或插件自己的自定义属性。字面的颜色与长度不禁止。
 - 判定标准见 §17 的验证 7。
 
 ### 9.8 弃用策略与 0.x 期间的规则【细化】（Q34）
@@ -1554,7 +1572,7 @@ ui 子制品的根目录有 `plugin.json`。宿主只读它就能画出导航，
 |---|---|
 | 1.0 之前 | 不适用：插件 API 为 0.x，按下面的 0.x 规则 |
 | 1.0 之后、第一条延长维护分支开出之前 | 两个次版本，约 8 个月，即社区补丁窗口（总体设计 13.1 第 25 项） |
-| 延长维护分支开出之后 | 按总体设计 4.7：一个延长维护周期 |
+| 延长维护分支开出之后 | 按总体设计 4.7：一个延长维护周期，即 18 个月（总体设计 1.8；决定 H-12） |
 
 **1.0 之后**（沿用总体设计 4.7，补具体做法）：
 
@@ -1600,10 +1618,10 @@ ui 子制品的根目录有 `plugin.json`。宿主只读它就能画出导航，
 | `spec.hidden[]` | 不在表单里显示的路径（仍原样保留在对象里） |
 
 - 不在 `FormHint` 里写默认值与校验规则：默认值来自 schema，校验以 server-side dry-run 为准（总体设计 4.8）。
-- 骨架层的 RJSF v6 保留，但不用 `@rjsf/validator-ajv8`：它在运行时用 `new Function` 编译 schema，在 `script-src 'self'` 下被拦，只返回一条 CSP 报错、没有字段级错误；改用解释执行的校验器（验证 7，报告第 5.1 节）。
+- 骨架层的 RJSF v6 保留，但不用 `@rjsf/validator-ajv8`：它在运行时用 `new Function` 编译 schema，在 `script-src 'self'` 下被拦，只返回一条 CSP 报错、没有字段级错误；改用解释执行的校验器（验证 7，报告第 5.1 节）。表单关闭浏览器原生校验（RJSF 的 `noHtml5Validate`），校验仍以 server-side dry-run 为准（验证 7 报告第 7 节；决定 H-6）。
 - 目标不是本扩展拥有的组时（例如为 `apps/Deployment` 加提示），属于“为别的资源提供界面”，在安装界面列出，但不算高危；同一目标的冲突按 `priority` 再按对象名决定。
 
-### 10.3 列定义 `ColumnSet`【建议；求值侧随 RFC 0002】（Q26）
+### 10.3 列定义 `ColumnSet`【建议】（Q26）
 
 | 字段 | 内容 |
 |---|---|
@@ -1612,9 +1630,9 @@ ui 子制品的根目录有 `plugin.json`。宿主只读它就能画出导航，
 | `spec.columns[]` | `id`、`title`（i18n 键）、`jsonPath`、`type`、`format`、`priority`、`sortable`、`filterable`、`render` |
 | `columns[].render` | `text`（默认）、`status`、`time`、`link`（指向另一个资源，名字取自另一个 `jsonPath`）、`component`（引用插件的 `columnRenderer`，§9.4） |
 
-- `jsonPath`、`type`、`priority` 的写法沿用 CRD 的 `additionalPrinterColumns`（附录 A 第 18 条：`priority` 为 0 的在标准视图显示，大于 0 的只在宽视图显示）。选这个写法是因为它不依赖求值的位置：浏览器、agent 都能求值，Kubernetes 生态里也已经熟悉。支持的 JSONPath 子集以实现时选用的库为准，定稿前写明。
+- `jsonPath`、`type`、`priority` 的写法沿用 CRD 的 `additionalPrinterColumns`（附录 A 第 18 条：`priority` 为 0 的在标准视图显示，大于 0 的只在宽视图显示）。选这个写法是因为它不依赖求值的位置：浏览器、agent 都能求值，Kubernetes 生态里也已经熟悉。支持的 JSONPath 子集由平台写定，浏览器与 agent 两侧按同一子集、同一组测试向量实现，不随所选的库变（决定 H-7）：字段访问 `.a.b`（键里含 `.` 等字符时写 `['a.b']`）；数组下标 `[n]`（n 为非负整数）；一个按字段等值过滤的 `[?(@.<字段>=="<字面量>")]`，用于从 `status.conditions` 这类列表里取一项，其后可以再接字段访问。不支持通配 `*`、递归下降 `..`、切片、并集与函数。结果只取第一个匹配；没有匹配时单元格为空。`matrctl ext build` 与控制器同步时拒绝超出子集的写法，从 CRD 的 `additionalPrinterColumns` 照搬的路径同样按此核对。
 - `sortable` 与 `filterable` 只在 `/query` 路径生效；经 `/clusters` 透传 Table 响应的列表不提供任意列排序（总体设计 4.8）。在 `/query` 路径上，它们也只对 RFC 0002 §10.1 缓存清单内的类型、以及元数据里置了 `queryCache` 的本扩展类型（§3.3）生效；其余类型上这两个标记不起作用（裁定 U0002-5）。
-- 列在哪一侧求值（agent 以 Table 表示缓存列值，还是严格按清单分流）由 RFC 0002 定（总体设计 4.8）；按 RFC 0002 初稿 §10.4，在 agent 一侧求值。在 agent 一侧求值时，`ColumnSet` 要经拉取连接下发到 agent；`render: component` 只在浏览器里有意义，agent 忽略它。本文的格式对两种结论都适用。
+- 列在哪一侧求值（agent 以 Table 表示缓存列值，还是严格按清单分流）由 RFC 0002 定（总体设计 4.8）；按 RFC 0002 §10.4，在 agent 一侧求值。在 agent 一侧求值时，`ColumnSet` 要经拉取连接下发到 agent；`render: component` 只在浏览器里有意义，agent 忽略它。本文的格式对两种结论都适用。
 
 ### 10.4 看板 `Dashboard`【建议】（Q27）
 
@@ -1643,7 +1661,8 @@ ui 子制品的根目录有 `plugin.json`。宿主只读它就能画出导航，
 - 变量里涉及集群、命名空间的，绑定到 `spec.scope` 给出的范围，用户只能在其中选择；访问代理照常按用户身份强制过滤（总体设计 4.1）。
 - Perses 升级（随版本元组）时，平台在升级流程里迁移已有对象的内层，或要求扩展重新发布；这一点进兼容矩阵。
 - 本资源只承载扩展随包带来的看板。租户自己创建的看板是否用同一个 kind（带命名空间的版本），在可观测扩展设计里定。
-- Perses 的前端组件能否嵌入控制台、在 `script-src 'self'` 下工作，原未调研，并入了验证 7（§17）。按验证 7 可以作为宿主内部依赖嵌入，把握中（报告第 5.10 节）：看板外壳与时序面板在不放开 `unsafe-eval` 时渲染并取数。条件：`@perses-dev/*` 的 ESM 包需要宽松的 CommonJS 互操作；emotion 运行时插入 `<style>`，需要 `style-src 'unsafe-inline'` 或 nonce；每次加载有 1 条来自 zod `Function("")` 探测的违规报告，被 zod 自己捕获，不影响功能；上游 peer 只声明 React 18（验证 7 实测）。不能时，看板由可观测扩展的 ui 制品自己渲染（验证 7 未采用），外壳格式不变。
+- Perses 的前端组件能否嵌入控制台、在 `script-src 'self'` 下工作，原未调研，并入了验证 7（§17）。按验证 7 可以作为宿主内部依赖嵌入，把握中（报告第 5.10 节）：看板外壳与时序面板在不放开 `unsafe-eval` 时渲染并取数。条件：`@perses-dev/*` 的 ESM 包需要宽松的 CommonJS 互操作；emotion 运行时插入 `<style>`，需要 `style-src 'unsafe-inline'` 或 nonce；每次加载有 1 条来自 zod `Function("")` 探测的违规报告，被 zod 自己捕获，不影响功能；上游 peer 只声明 React 18（验证 7 实测）。另有四条（验证 7 报告第 5.10 节；决定 H-6）：宿主每次升级 React 主版本都要回归 Perses 嵌入；zod 开 `jitless`，免去那条违规报告（推断，验证 7 没有测）；Perses 主分块约 1 MB（gzip），只在看板页按需加载；它对 `@tanstack/react-table` 的 `ColumnMeta` 的全局类型扩充会进入宿主的类型检查，设计系统的表格不经 `meta` 传同名字段。不能时，看板由可观测扩展的 ui 制品自己渲染（验证 7 未采用），外壳格式不变。
+- **`style-src` 的取舍**（决定 H-7）：首选 nonce，只用于 `<style>` 元素。网关提供控制台入口页时为每个响应生成一个 nonce，写进 `style-src-elem` 与页面；宿主给 emotion 的 cache，以及 Monaco、xterm.js 能接受 nonce 的接口，设同一个 nonce；`script-src 'self'` 不变，`worker-src` 同样限 `'self'`（总体设计 4.8）。nonce 管不到 style 属性：能不用 style 属性就不用；用不了时（Monaco 会写，验证 7 报告第 5.1 节），只对 `style-src-attr` 放开 `'unsafe-inline'`，`<style>` 元素仍要 nonce。样式策略是整页的，emotion、Monaco、xterm.js 按同一个结论处理（总体设计 4.8）。nonce 方案验证 7 没有测，由 D 线在阶段一实现控制台的 CSP 时在原型上验证：三者插入的 `<style>` 元素在 nonce 下都生效、`style-src-elem` 没有违规报告，即采用；`<style>` 元素也做不到 nonce 时，`style-src` 整体放开 `'unsafe-inline'`，只放开样式，`script-src` 不变。
 
 **重新考虑的条件**：Perses 发布 1.0 并给出数据模型的兼容承诺时，评估改用候选 A 作为导入导出格式。
 
@@ -1651,10 +1670,10 @@ ui 子制品的根目录有 `plugin.json`。宿主只读它就能画出导航，
 
 - i18n 是静态文件，放在声明式资源子制品的 `i18n/<语言>.json`（中英两种必备：`zh-CN`、`en`），**不建成 CRD**：消息文件不小，放进 etcd 没有收益（总体设计 4.6 的容量约束）。
 - 网关与插件代码一样按 digest 提供（§9.5）；控制台加载插件时合并它的消息。
-- 键必须以 `<扩展名>.` 开头；宿主拒绝合并不带前缀的键，避免覆盖内置文字。
+- 键必须以 `<扩展名>.` 开头；宿主拒绝合并不带前缀的键，避免覆盖内置文字。外壳内置文字的键以 `shell.` 开头，`ui.` 预留给设计系统；两者都是保留的扩展名（§3.8，决定 H-5）。
 - 声明式资源（`FormHint`、`ColumnSet`、`Dashboard`、导航）里的文字一律写 i18n 键；ToolSet 的工具描述不走 i18n（§11.1）。
 
-总体设计 4.7 的落点表把 i18n 与 RoleTemplate 等并列为“hub、扩展控制器、随 Installation 删除”。按本节，它的安装者是网关的静态资源服务，删除随 UIPlugin（§19 第 8 条）。
+总体设计 4.7 的落点表原把 i18n 与 RoleTemplate 等并列为“hub、扩展控制器、随 Installation 删除”。按本节，它的安装者是网关的静态资源服务，删除随 UIPlugin（§19 第 8 条，已写入总体设计修订 7，决定 H-3）。
 
 ---
 
@@ -1662,7 +1681,7 @@ ui 子制品的根目录有 `plugin.json`。宿主只读它就能画出导航，
 
 ### 11.1 声明格式【建议】（Q31）
 
-`ToolSet` 在声明式资源子制品里，extension 组，集群级，对象名 `<扩展名>.<工具集名>`。完整示例见附录 B.6。
+`ToolSet` 在声明式资源子制品里，extension 组，集群级，对象名 `<扩展名>.<工具集名>`。完整示例见附录 B.6（决定 H-6：本节末条补了工具名规范化后仍须唯一的核对）。
 
 | 字段 | 内容 |
 |---|---|
@@ -1678,11 +1697,12 @@ ui 子制品的根目录有 `plugin.json`。宿主只读它就能画出导航，
 - 内核工具以 `matr.` 开头（`matr` 是保留的扩展名，§3.8），与扩展工具不会撞名。
 - MCP 规范要求客户端把工具注解当作不可信的，除非来自受信的服务端（附录 A 第 16 条）。平台按 `access` 自己生成注解，不采用扩展自报的注解。
 - **`approvedDigest` 覆盖整个工具定义**：工具集的 `title` 与 `description`，以及每个工具的 `name`、`description`、`access`、`permission`、`inputSchema`、`outputSchema` 与 `execute` 的全文；`apiRoute` 类工具另带上所指路由的方法、路径模板与权限点。规范化与写法同 §7.2，前缀 `ts1`。升级时其中任何一项变化（例如把一个已批准的“暂停”工具改成删除别的资源，或改指别的路由），该工具集停用，等管理员重新审阅（总体设计 4.7：工具描述需要管理员审阅）。
-- **`inputSchema`、`outputSchema` 不允许布尔子 schema**（决定 E-4；[补测报告 S3](../validations/s3-mcp-tools-call.md) 第 5.6、7 节；§17 待评审第 22 条 ①）：`inputSchema`、`outputSchema`（含内核工具）的任何一层都不允许布尔子 schema，输入、输出两侧都查，控制器拒绝。理由是输入一侧的实测：Gemini CLI 0.68.0 在 `matr.tools.call` 的 `arguments` 为 `true` 时丢掉整个服务器条目的工具（补测 S3 第 5.6 节）；输出一侧同样（验证 11 [报告](../validations/11-mcp-clients.md) 第 5.7 节）。补测里实测被拒的只有 `arguments` 为 `true` 的写法（V1，Gemini CLI 0.68.0 拒绝）；`additionalProperties: true` 的写法（V2）三个客户端都接受（补测 S3 第 5.6 节），补测的扫描按预注册的定义把它也计为布尔子 schema（补测 S3 第 5.1 节）。校验是否连 V2 一并拒绝，补测报告与决定都没有写明，待定（§17 待评审第 22 条）。官方 Go SDK 对 `any` 推断出 `true`、对 `map[string]any` 推断出 `additionalProperties: true`，工具注册时不能直接用推断的 schema。
+- **`inputSchema`、`outputSchema` 不允许布尔子 schema**（决定 E-4；[补测报告 S3](../validations/s3-mcp-tools-call.md) 第 5.6、7 节；§17 待评审第 22 条 ①）：`inputSchema`、`outputSchema`（含内核工具）的任何一层都不允许布尔子 schema，输入、输出两侧都查，控制器拒绝。理由是输入一侧的实测：Gemini CLI 0.68.0 在 `matr.tools.call` 的 `arguments` 为 `true` 时丢掉整个服务器条目的工具（补测 S3 第 5.6 节）；输出一侧同样（验证 11 [报告](../validations/11-mcp-clients.md) 第 5.7 节）。补测里实测被拒的只有 `arguments` 为 `true` 的写法（V1，Gemini CLI 0.68.0 拒绝）；`additionalProperties: true` 的写法（V2）三个客户端都接受（补测 S3 第 5.6 节），补测的扫描按预注册的定义把它也计为布尔子 schema（补测 S3 第 5.1 节）。V2 也拒绝（决定 H-7）：`additionalProperties: true` 本身就是布尔子 schema，与“任何一层都不允许”的字面和补测扫描的定义一致；需要任意属性时写 `additionalProperties: {}`。官方 Go SDK 对 `any` 推断出 `true`、对 `map[string]any` 推断出 `additionalProperties: true`，工具注册时不能直接用推断的 schema。
+- **工具名规范化后仍须唯一**（验证 11 [报告](../validations/11-mcp-clients.md) 第 7 节；决定 H-6）：Claude Code 与 Codex 把工具名里的 `.` 换成 `_`，只差 `.` 与 `_` 的两个名字会撞（推断，撞名本身没有测）。`matrctl ext build` 与控制器同步时核对：同一个包里的工具名把 `.` 换成 `_` 之后仍两两不同，否则拒绝，ExtensionVersion 置 `Verified=False` 并写明冲突的名字。扩展名不含 `.` 与 `_`（§3.8），内核工具以保留的 `matr.` 开头，所以不同扩展之间、扩展与内核工具之间换后不会撞名。
 
 ### 11.2 两类执行体【建议】（Q31）
 
-**(1) Kubernetes 操作模板**（总体设计 4.9 A 第 1 条）
+**(1) Kubernetes 操作模板**（总体设计 4.9 A 第 1 条；决定 H-4：下面列表末条补了 `access` 与 `operation` 的一致性核对）
 
 ```yaml
 execute:
@@ -1700,6 +1720,7 @@ execute:
 - 参数只能替换 JSON 的值（`$arg`），不能替换键、路径或拼接字符串；名字与命名空间参数按 DNS 名校验。这对应总体设计 4.9 A“禁止拼接命令行”的同一类风险。
 - `apply` 的输入必须是目标 kind 的完整对象，以 dry-run 校验。
 - 目标资源受 mcp 通道的 RBAC 上限约束（RFC 0001 §12.1）；扩展资源要进读清单见 §11.4。
+- **`access` 与 `operation` 一致**（决定 H-4）：`access: read` 的只能是 `get`、`list`；`access: write` 的只能是 `create`、`patch`、`apply`、`delete`。执行体由内核执行，这条核对是准确的，不同于 APIRoute 类的粗核对；`matrctl ext build` 与控制器同步 ToolSet 时都拒绝不一致的，ToolSet 的 `status` 写明原因。所以 `matr.tools.search` 按 `access` 隐去写工具（§11.3，决定 T-3），对这一类是准确的。
 
 **(2) 调用本扩展的 APIRoute**（总体设计 4.9 A 第 2 条）
 
@@ -1749,7 +1770,7 @@ execute:
   - 搜索按令牌过滤，只返回在下面这几项上令牌能调用的工具。在“已启用、调用者有权限点”之外，`access` 为 `write` 的工具只对带 `mcp:write`、且凭据类别不是 `serviceaccount` 的令牌返回（RFC 0001 §6.3、§12.2）；只带 `mcp:read` 的令牌搜不到写工具，平台服务账号的令牌也包括在内。
   - 这几项判断与 `matr.tools.call` 执行前的检查用同一套规则，不另写一套：在工具集、权限点、权限范围与凭据类别这几项上，搜得到的不会因这几项被拒，搜不到的按名调用必在其中一项上被拒。按集群的写开关、MCP 路径上限、目标对象上的 RBAC 与客户端是否支持协议内确认，取决于调用参数或这一次请求，搜索时不判断，只在调用时由原有的强制点拒绝（RFC 0001 §12.1、§12.2；总体设计 4.9 A）；所以搜得到不等于一定执行成功。
   - 总体设计 4.9 A 对 `tools/list` 另写按 MCP 路径上限裁剪（上表候选 A 一行同样）。扩展工具的上限取决于目标集群等调用参数，搜索不做这一项；本决定不改 4.9 A 对 `tools/list` 的写法。与内核工具在 `tools/list` 里的裁剪一致的，只是按权限范围这一项。
-  - 过滤只是第一道尽力而为的关口，不构成边界（总体设计 4.9 A）：`matr.tools.call` 照旧逐次检查，只读令牌按名直接调写工具时以权限范围被拒、不出现确认（补测 S3 第 5.3 节 (d)，原型实测）。过滤按扩展自报的 `access` 判读写（§11.1；APIRoute 类工具按 HTTP 方法的粗核对见 §11.2），判错只影响搜索里看到什么，不影响边界。
+  - 过滤只是第一道尽力而为的关口，不构成边界（总体设计 4.9 A）：`matr.tools.call` 照旧逐次检查，只读令牌按名直接调写工具时以权限范围被拒、不出现确认（补测 S3 第 5.3 节 (d)，原型实测）。过滤按工具的 `access` 判读写：Kubernetes 操作模板类的 `access` 经与 `operation` 的一致性核对（§11.2，决定 H-4）；APIRoute 类是扩展自报的，只有按 HTTP 方法的粗核对（§11.2）。判错只影响搜索里看到什么，不影响边界。
   - 依据：总体设计 4.9 A 写“令牌不带写权限范围时网关不列出写工具”；B 下扩展工具只经搜索发现，“列出”就落在搜索结果上。内核工具在 `tools/list` 里按令牌的权限范围裁剪（总体设计 4.9 A“工具预算”；原型同样如此，补测 S3 第 4.4 节：只读令牌下只列读工具）。补测的原型对未启用的工具集与调用者没有权限点的工具，搜索结果本来就是空的（补测 S3 第 5.3 节 (a)(b) 的另记，不进判定）；隐去写工具，是把同一原则延伸到权限范围。MCP 2026-07-28 允许 `tools/list` 随请求出示的授权变化，规范举的例子就是只返回调用者被授予的权限范围允许的工具（附录 A 第 16 条）；搜索结果是工具的输出，规范不约束，这里取同一取向（类推）。
   - 后果：只读令牌的用户在搜索里看不到写工具；要写，由平台管理员把 `mcp:write` 加进客户端的 `allowedScopes` 并经用户同意，与内核写工具现在的做法相同。官方助手的客户端默认只有 `mcp:read`（RFC 0001 §6.5），在搜索里同样看不到扩展的写工具；建议模式以后若要提议扩展写工具，另行设计，不放宽搜索。
   - 隐去之后的搜索结果没有实测，用例见 RFC 0001 §15“只读令牌的搜索结果不含写工具”一行。本决定不改补测 S3 的落行，也不改补测前写定的判定标准。
@@ -1767,14 +1788,16 @@ execute:
 - 另设一个单独的测点，不进判定：客户端会不会调用 `tools/list` 之外的工具名。会的客户端，`insufficient_scope` 路径对它额外可用；结果记进受支持客户端清单。
 - 两者不同时提供：B 的通用调用工具若不再按权限范围限制，A 的限制就失效。
 
+（2026-12-06 补记：上面的标准按负责人授权由编排者代 E、A 线确认，标准本身不改；决定 H-10。）
+
 ### 11.4 与 MCP 路径权限上限的关系【建议】（Q29）
 
-按 RFC 0001 初稿 §12.1：mcp 身份的读清单是允许清单，新装的 CRD 默认读不到；编译产物平铺写出、不用聚合；扩展要把自己的资源并入，只能经“hub 上的申明对象”，由 hub 把 MCPAccessPolicy 与这些申明合并、按不变量校验后编译成平铺的规则再下发。本文把这个“申明对象”落实为：Installation（它的已批准摘要覆盖 `mcpRead`），内容取自已验签的元数据。约束：
+按 RFC 0001 §12.1：mcp 身份的读清单是允许清单，新装的 CRD 默认读不到；编译产物平铺写出、不用聚合；扩展要把自己的资源并入，只能经“hub 上的申明对象”，由 hub 把 MCPAccessPolicy 与这些申明合并、按不变量校验后编译成平铺的规则再下发。本文把这个“申明对象”落实为：Installation（它的已批准摘要覆盖 `mcpRead`），内容取自已验签的元数据。约束：
 
 - 扩展在元数据的 `mcpRead` 里列出要并入读清单的资源。只能是本扩展 `apiGroups` 里的资源；不能是 Secret，不能是任何子资源。
 - `mcpRead` 计入权限摘要，安装时与其他权限一起批准。
 - **由平台编译，不由扩展安装**：MCPAccessPolicy 的控制器把已批准的 `mcpRead` 并进 `mcp` impersonator 的上限规则（RFC 0001 §12.1 的编译产物 `matr:impersonator:mcp:ceiling`），按 RFC 0001 §12.1 的不变量校验。扩展的安装身份不创建任何含 `impersonate-on` 动词的对象；它也创建不了，因为它自己不持有这些动词（§7.5）。
-- **两侧的落地**。hub 上由控制器直接写；成员集群上，hub 编译后与 RBAC 编译产物走同一条拉取路径下发（RFC 0001 初稿 §12.1 的编译产物表；承载是 RFC 0002 初稿 §6.3 的 `system.impersonation`）。只并进 `clusterSelector` 选中、且装了本扩展成员集群侧的集群。
+- **两侧的落地**。hub 上由控制器直接写；成员集群上，hub 编译后与 RBAC 编译产物走同一条拉取路径下发（RFC 0001 §12.1 的编译产物表；承载是 RFC 0002 §6.3 的 `system.impersonation`）。只并进 `clusterSelector` 选中、且装了本扩展成员集群侧的集群。
 - **写方向不能经扩展并入**。MCP 写只能由平台管理员在 MCPAccessPolicy 里显式打开（RFC 0001 §12.2）。
 - 卸载、或签名者被撤销时（§4.7），从上限规则里移除。
 
@@ -1848,7 +1871,7 @@ execute:
 
 ### 12.4 一方扩展的离线交付【建议】（Q13）
 
-总体设计 4.10 写“其余一方扩展并入基础包还是各自成为可选包，随扩展框架交付时定”。本文的建议：
+总体设计 4.10 原写“其余一方扩展并入基础包还是各自成为可选包，随扩展框架交付时定”。本文的建议如下，已写入总体设计修订 7（决定 H-3）：
 
 | 包 | 内容 |
 |---|---|
@@ -1884,7 +1907,7 @@ execute:
 | 集中索引 | 一方的可选扩展包，与网关之间是内部契约 | 不开放 | 总体设计 4.7 |
 | 准入策略（扩展自带 ValidatingAdmissionPolicy） | chart 里的集群级对象 | 1.0 不开放：§7.3 第一道的对象种类不含它 | 需要时另起修订 |
 
-与总体设计 4.7 的表相比，本表多了三行：以用户身份回调、集群模板组件、扩展自带的准入策略（1.0 不开放）。补进总体设计的建议见 §19 第 38 条。除此之外，本文没有发现总体设计正文里提到、而表里漏掉的扩展点。扩展创建 Bundle 不是扩展点，1.0 不开放（§8.9）。
+与总体设计 4.7 的表相比，本表多了三行：以用户身份回调、集群模板组件、扩展自带的准入策略（1.0 不开放）。补进总体设计的建议见 §19 第 38 条，已写入总体设计修订 2。除此之外，本文没有发现总体设计正文里提到、而表里漏掉的扩展点。扩展创建 Bundle 不是扩展点，1.0 不开放（§8.9）。
 
 ---
 
@@ -1894,10 +1917,10 @@ execute:
 
 | 子命令 | 做什么 | 交付 |
 |---|---|---|
-| `mirror`（最小形态） | 在仓库之间或仓库与 OCI layout 文件之间复制扩展：index、全部子项、全部 referrer，目标仓库不支持 Referrers API 时同时写回退标签（§4.6）。与总体设计 11.3 F 线阶段一“一条命令镜像全部制品”共用同一段复制代码 | 阶段一（F 线）：验证 10 与总体设计 11.4 阶段一第 5 条的输入；验证 10 的矩阵里最小形态没有不通过的格子，没有发现缺陷（验证 10） |
+| `mirror`（最小形态） | 在仓库之间或仓库与 OCI layout 文件之间复制扩展：index、全部子项、全部 referrer，目标仓库不支持 Referrers API 时同时写回退标签（§4.6）。与总体设计 11.3 F 线阶段一“一条命令镜像全部制品”共用同一段复制代码。做法沿用验证 10 的原型：复制 index 图，探测目标的 Referrers API，复制全部 referrer 及其 referrer（决定 H-6） | 阶段一（F 线）：验证 10 与总体设计 11.4 阶段一第 5 条的输入；验证 10 的矩阵里最小形态没有不通过的格子，没有发现缺陷（验证 10） |
 | `init` | 生成骨架：`extension.yaml`、`charts/hub`、`charts/agent`、`ui/`（带 `@matrspace/plugin-build` 预设）、`resources/`（RoleTemplate、ToolSet、FormHint、ColumnSet、Dashboard、`i18n/` 的样例）、CI 样例。模板分四种：只有前端、后端加前端、包装上游 chart 的集群组件、全部 | 阶段二（A 线） |
-| `build` | 严格校验元数据；把上游 chart 的 CRD 移到声明式资源，去掉 `inject-ca-from` 注解（§7.3）；把镜像标签解析成 digest；用样例 values 渲染并跑与控制器相同的核对（§7.3 第一道）；告警：未声明位置的形似镜像的字符串（§3.6）、CRD 里未申明的 `namespace` 引用字段（§7.7）；拒绝：两侧申明了同一个命名空间（§5.12）、版本号带大写字母、扩展名是保留名或以 `-cluster` 结尾（§3.8）、`tenantResources` 的对象模板违反 §3.3 的规则、落点只有 `hub` 的 CRD 置了 `queryCache`（§3.3）；构建 ui；输出本地 OCI layout 与权限摘要 | 阶段二（A 线，随 `init`） |
-| `permissions` | 打印规范化的权限申明与摘要（`ps1:sha256:…`），供 GitOps 写 `approvedPermissions`；与控制器共用同一个 Go 包（§7.2） | 阶段二（A 线） |
+| `build` | 严格校验元数据；把上游 chart 的 CRD 移到声明式资源，去掉 `inject-ca-from` 注解（§7.3）；把镜像标签解析成 digest；用样例 values 渲染并跑与控制器相同的核对（§7.3 第一道）；告警：未声明位置的形似镜像的字符串（§3.6）、CRD 里未申明的 `namespace` 引用字段（§7.7）；拒绝：两侧申明了同一个命名空间（§5.12）、版本号带大写字母、扩展名是保留名或以 `-cluster` 结尾（§3.8）、`tenantResources` 的对象模板违反 §3.3 的规则、落点只有 `hub` 的 CRD 置了 `queryCache`（§3.3）、Kubernetes 操作模板类工具的 `access` 与 `operation` 不一致（§11.2，决定 H-4）、`jsonPath` 超出平台写定的子集（§10.3，决定 H-7）、同一个包里的工具名把 `.` 换成 `_` 之后撞名（§11.1，决定 H-6）；构建 ui；输出本地 OCI layout 与权限摘要 | 阶段二（A 线，随 `init`） |
+| `permissions` | 打印规范化的权限申明与摘要（`ps1:sha256:…`），供 GitOps 写 `approvedPermissions`；与控制器共用同一个 Go 包（§7.2）；可选打印按成员集群侧申明编译出的安装身份 RBAC 对象，供与 agent 一侧的编译结果比对（§4.4 判定标准第 2 条，决定 H-2） | 阶段二（A 线） |
 | `publish` | 推送 OCI layout；用私钥或 KMS 对顶层 digest 签名（总体设计 4.7：publish 含签名）；可选更新目录索引与撤销制品并对它签名（§5.1） | 阶段二（A 线） |
 | `verify` | 用给定的信任根离线验签，并打印子制品清单 | 阶段二（A 线） |
 | `mirror`（完整形态） | 在最小形态上加：按目录索引批量镜像、断点续传、镜像后自动验签 | 阶段二（F 线） |
@@ -1905,7 +1928,7 @@ execute:
 | `purge` | 清除已卸载扩展留下的命名空间与数据（§5.8） | 阶段二（A 线） |
 | `dev` | 本机运行控制台外壳与热更新，用 `matrctl login` 得到的令牌把 API 请求代理到远端 hub（总体设计 4.7） | 1.0 之后（总体设计 11.3） |
 
-总体设计 11.3 的 A 线阶段二只列了 `init` 与 `publish`。上表多出的子命令与 `mirror` 的提前，建议写进 11.3，供第 10 周重排估算（§19 第 35 条）。
+总体设计 11.3 的 A 线阶段二只列了 `init` 与 `publish`。上表多出的子命令与 `mirror` 的提前，已写进 11.3，供第 10 周重排估算（§19 第 35 条，总体设计修订 2）。
 
 扩展开发文档在阶段二交付（D 线，总体设计 11.3），覆盖本文 §3、§7、§8、§9、§10、§11 面向作者的部分。阶段二出口“团队外的人能照着文档写出一个扩展”（总体设计 11.4）以它为依据。
 
@@ -1922,10 +1945,10 @@ extension 组现有的资源（Catalog、Extension、ExtensionVersion、Installa
 
 | 资源 | 组 | 范围 | 用途 | 状态 |
 |---|---|---|---|---|
-| `TrustRoot` | extension | 集群级 | 信任根配置：签名者的公钥、私有 CA 与身份约束（§4.2）。对应第 6 节“名称未定”表的“信任根配置” | 建议 |
-| `FormHint` | extension | 集群级 | 表单的界面提示（§10.2） | 建议 |
-| `ColumnSet` | extension | 集群级 | 列表的列定义（§10.3） | 建议 |
-| `Dashboard` | extension | 集群级 | 看板定义：平台外壳加 Perses 内层（§10.4） | 建议 |
+| `TrustRoot` | extension | 集群级 | 信任根配置：签名者的公钥、私有 CA 与身份约束（§4.2）。原对应第 6 节“名称未定”表的“信任根配置”，已并入第 6 节主表（总体设计修订 7） | 已定（决定 H-7） |
+| `FormHint` | extension | 集群级 | 表单的界面提示（§10.2） | 已定（决定 H-7） |
+| `ColumnSet` | extension | 集群级 | 列表的列定义（§10.3） | 已定（决定 H-7） |
+| `Dashboard` | extension | 集群级 | 看板定义：平台外壳加 Perses 内层（§10.4） | 已定（决定 H-7） |
 
 已有资源上本文定下的命名与字段：
 
@@ -1940,7 +1963,7 @@ extension 组现有的资源（Catalog、Extension、ExtensionVersion、Installa
 
 不新增资源的：i18n 是静态文件（§10.5）；安装身份与回调身份是 ServiceAccount 与 RBAC（§7.5；回调身份按 §8.7 的结论，验证 5 取候选 A）；目录索引与撤销制品是仓库里的制品（§5.1）；扩展 CRD 的风险等级与 `reauth[]`、`tenantResources` 是元数据里的字段（§7.2、§3.3），编译进已有的对象。
 
-**建议并入第 6 节“约定”的一条**：`<扩展名>.ext.matrspace.com` 形式的组是平台分配给各扩展的权限点命名空间，只出现在 RBAC 规则与访问检查里，不对应任何 API；任何扩展都不能拥有 `*.ext.matrspace.com` 下的组（§8.5）。
+**并入第 6 节“约定”的一条**（§19 第 47 条，已写入总体设计修订 2）：`<扩展名>.ext.matrspace.com` 形式的组是平台分配给各扩展的权限点命名空间，只出现在 RBAC 规则与访问检查里，不对应任何 API；任何扩展都不能拥有 `*.ext.matrspace.com` 下的组（§8.5）。
 
 **本文用到的命名空间**。hub 上的命名空间清单以 RFC 0001 §14 为准，`matr-system` 在所有集群（含 hub）上只作 agent 一侧的命名空间（RFC 0002 §7.1）。下表各行 RFC 0001 已并入 §14 的命名空间表，受保护的名单由内核版本清单发布（§7.2）：
 
@@ -1953,7 +1976,7 @@ extension 组现有的资源（Catalog、Extension、ExtensionVersion、Installa
 | `matr-gateway-certs` | hub | 本文往里放网关的两张证书：客户端证书（Certificate `matr-ext-client`、Secret `matr-ext-client-tls`）与内部监听端口的服务证书（Secret `matr-gateway-internal-tls`）（§8.2）。命名空间本身归 RFC 0002 | 扩展控制器创建这两个 Certificate；网关读其中的 Secret，不新增权限 |
 | `matr-ext-<名>` | hub 与成员集群 | 扩展的工作负载（§5.4） | hub 上由扩展控制器创建，成员集群上由 `matr-installer` 创建（§7.3）；该扩展的安装身份与工作负载读写 |
 | `matr-ext-<名>-cluster` | 仅 hub 这个集群作为成员集群侧目标时 | 扩展的成员集群侧工作负载（§5.12） | 由 hub 上的 `matr-installer` 创建；该扩展的安装身份与工作负载读写 |
-| `matr-system` | 成员集群（含 hub） | 成员集群侧的安装身份与回调身份（§7.5、§8.7）。命名空间本身归 RFC 0002 §7.1 | `matr-installer` 等 agent 身份 |
+| `matr-system` | 成员集群（含 hub） | 成员集群侧的安装身份与回调身份（§7.5、§8.7）；hub 这个集群上另有网关为成员集群侧回调身份取令牌的 Role 与 RoleBinding `matr:gateway-token:<名>`（§5.12，决定 H-4）。命名空间本身归 RFC 0002 §7.1 | `matr-installer` 等 agent 身份；hub 上网关只为逐个列名的回调身份取令牌 |
 
 **RFC 0001 §12.3 的对应行**（mcp 通道对 hub 资源的开放范围）。RFC 0001 §12.3 的 hub 资源表已按本文的资源名写出“extension：TrustRoot、Catalog、Installation、ToolSet、UIPlugin、APIRoute”与“extension：Dashboard、FormHint、ColumnSet”两行，取值与本文一致：
 
@@ -1998,15 +2021,16 @@ RFC 0001 §6.10 重新认证清单的“信任与代码”一行同样已写为 
 | 验签的时间语义（§4.5） | 钥匙过 `notAfter` 后：新装、升级、改 values、集群新匹配、重连、回滚到历史 digest；删除钥匙后回滚；CA 型证书过期后新匹配的集群 | 集成 | v0.6 | 新装与升级失败；改 values、新匹配、重连照常；回滚到历史 digest 成功；删除钥匙后回滚被拒；CA 型新匹配的集群记为跳过 |
 | 包的硬上限与子进程（§3.2） | 超过大小的层；解压炸弹；含 `..`、绝对路径、符号链接、设备文件的层；YAML 别名炸弹；values schema 带 `http` 与 `file:///` 的 `$ref`；渲染死循环 | 单元、集成 | v0.6 | 全部 `Verified=False` 或在时限内被中止；控制器主进程不受影响；没有任何出站连接与本地文件读取 |
 | 元数据严格解码（§3.3） | 含未知字段的元数据；上一版 `apiVersion`；再早一版 | 单元 | v0.6 | 未知字段与过旧版本被拒；上一版被接受 |
-| 扩展名的保留与派生名撞名（§3.8） | 扩展名为 `install`、`callback`；扩展名以 `-cluster` 结尾（如 `widgets-cluster`） | 单元、集成 | v0.6 | `matrctl ext build` 与控制器同步都拒绝，ExtensionVersion `Verified=False` |
+| 扩展名的保留与派生名撞名（§3.8） | 扩展名为 `install`、`callback`、`shell`、`ui`（后两个按决定 H-5 补入）；扩展名以 `-cluster` 结尾（如 `widgets-cluster`） | 单元、集成 | v0.6 | `matrctl ext build` 与控制器同步都拒绝，ExtensionVersion `Verified=False` |
 
 **批准与摘要**
 
 | 性质 | 用例（含反例） | 层级 | 阶段 | 通过标准 |
 |---|---|---|---|---|
 | 摘要的测试向量（§7.2） | 固定的一组元数据与期望的 `ps1:`、`ts1:` 值；同一元数据打乱字段与列表顺序 | 单元 | v0.6 | 控制器与 `matrctl ext permissions` 算出的值相同，且等于期望值；打乱顺序后不变 |
+| 成员集群侧本地编译与本地信任根（§4.4 判定标准第 2、3 条） | 同一组元数据分别由 agent 一侧的编译代码与 `matrctl ext permissions` 编译成员集群侧安装身份的 RBAC；断开 hub 后，用 `matrctl` 直接在单个成员集群的 `matr-trust` 里加一个签名者，恢复连接后下发一个由它签名、本集群没有应用过的扩展版本；再断开 hub、删掉这个签名者，恢复连接后下发另一个由它签名的新版本 | 单元、端到端 | v0.6 | 两处编译出的 RBAC 对象相同；断开期间两次更新都完成；加入签名者后的版本被应用，删掉后的版本不应用并上报（决定 H-2） |
 | 权限批准（§5.3） | 升级包分别只多一条规则、只改 `identity`、只改一条路由的权限点、只把一个 CRD 的 `queryCache` 置真、只改 `tenantResources` 里一个对象模板的 `spec`、只改一个工具的 `execute` | 集成 | v0.6 | 前五种停在 `UpgradePending`，第六种该工具集停用；旧版本照常运行；自动升级不越过 |
-| 自动升级的观察期（§5.6） | 新版本在目录里出现不满 `minAge` | 集成 | v0.6 | 不满时不升级，满后升级 |
+| 自动升级的观察期（§5.6） | 新版本在目录里出现不满 `minAge`；同一时刻管理员手工改 `spec.version` 到这个版本 | 集成 | v0.6 | 不满时不自动升级，满后升级；手工改版本照常升级（决定 H-2） |
 
 **后端权限的三道强制**
 
@@ -2017,7 +2041,7 @@ RFC 0001 §6.10 重新认证清单的“信任与代码”一行同样已写为 
 | 运行期护栏（§7.3 第三道） | 扩展工作负载：创建特权 Pod；改命名空间的 Pod 安全标签；创建未申明名字的 webhook 配置；运行期改 webhook 的 `rules`；把绑定给未申明的主体；以未申明的 ServiceAccount 起 Pod；写带 `owner: helm` 标签的 Secret | 集成 | v0.6 | 全部被拒绝；只改 `caBundle` 被允许 |
 | 网络（§7.2、§7.3） | 申明了 webhook 的扩展装在纳管集群上；未申明的来源访问扩展的端口；hub 侧扩展访问 `egress[]` 之外的地址 | 端到端 | v0.6 | 默认策略下 webhook 仍然可达；后两种被拒绝 |
 | 安装身份借用不到（§7.5、§8.7） | 扩展 operator 运行期以 `matr-install-<名>-hub` 起 Pod；以扩展工作负载的身份为安装身份申请令牌；以网关的身份为安装身份申请令牌；以集群管理员身份在 `matr-ext-callback` 里另建一个 ServiceAccount，再以网关的身份为它申请令牌；卸载一个扩展后，以网关的身份为它原来的回调身份名申请令牌 | 集成 | v0.6 | 全部失败：网关为 `matr-ext-callback` 里另建的 ServiceAccount 取令牌失败，卸载后 `matr:gateway-token:<名>` 已删除；网关为已装扩展逐个列名的回调身份取令牌成功 |
-| hub 侧另行禁止与“等同特权”（§7.2） | hub 侧申明 `privileged`、`extraNamespaces: [kube-system]`、PriorityClass、集群范围读 Secret、`clusterAdmin`、`namespacedRules` 点名 `matr-keys`、`matr-pki`、`matr-capi-<集群名>`、cert-manager 签发器所在的命名空间；成员集群侧申明在别的命名空间创建 Deployment、`namespacedRules` 点名 `matr-system`、写名字以 `matr-` 开头的 ValidatingAdmissionPolicy；任一侧申明对 `runtime.cluster.x-k8s.io` 或 `ops` 组的写 | 单元 | v0.6 | hub 侧各项在同步时被拒；成员集群侧第一项被推导为“等同特权”，排在高危项第二位，其余两项被拒；对两个组的写被拒，内核版本清单列出的系统扩展例外被放行 |
+| hub 侧另行禁止与“等同特权”（§7.2） | hub 侧申明 `privileged`、`extraNamespaces: [kube-system]`、PriorityClass、集群范围读 Secret、`clusterAdmin`、`namespacedRules` 点名 `matr-keys`、`matr-pki`、`matr-capi-<集群名>`、cert-manager 签发器所在的命名空间；成员集群侧申明在别的命名空间创建 Deployment、`namespacedRules` 点名 `matr-system`、写名字以 `matr-` 开头的 ValidatingAdmissionPolicy；任一侧申明对 `runtime.cluster.x-k8s.io` 或 `ops` 组的写；hub 侧 `namespacedRules` 点名 `matr-inventory`，只申明 `clusterprofiles` 的 get、list、watch，与另加写动词或别的资源的各一（决定 H-4） | 单元 | v0.6 | hub 侧各项在同步时被拒；成员集群侧第一项被推导为“等同特权”，排在高危项第二位，其余两项被拒；对两个组的写被拒，内核版本清单列出的系统扩展例外被放行；点名 `matr-inventory` 的，只读 `clusterprofiles` 的被接受并计入权限摘要，另加写动词或别的资源的被拒（决定 H-4） |
 | 扩展 CRD 的重新认证（§7.2） | 元数据缺 `risk`；`risk: normal` 却带 `reauth[]`；`reauth[]` 指向别的组；装好后经网关以会话写 `risk: high` 的资源，不带与带重新认证凭据；经 mcp 通道与扩展回调写它；卸载后再写 | 单元、集成 | v0.6 | 前三种同步即拒；不带凭据的写收到质询，带凭据的放行；mcp 通道与回调的写被拒；卸载后这些组已不在 `/apis` 白名单里 |
 | 租户内容里的扩展对象（§3.3） | `tenantResources` 列出核心组的种类、集群级的种类；RoleTemplate 的成员集群规则引用未列出的本扩展资源；对象模板：`render: true` 不带 `template`、`render: false` 带 `template`、模板写了 `namespace` 或 `annotations` 或 `ownerReferences`、标签键用别的组或 `matrspace.com/` 前缀、出现 `$(user)` 这类不在五个之内的变量、替换后不符合 schema；列出 LocalQueue（附录 B.2 末的模板）后创建环境命名空间 | 单元、端到端 | v0.6 | 前三种同步即拒，对象模板的各项在 `matrctl ext build` 与同步时都被拒；最后一种 LocalQueue 随环境命名空间下发，`spec.clusterQueue` 为该企业空间的 ClusterQueue 名，租户上限含它 |
 | webhook 的完整规格（§7.2） | 名字合规但规则为 `*/*`；指向外部 URL；运行期改规则；对 `kube-system` 里对象的写 | 集成 | v0.6 | 前三种被拒绝；`kube-system` 的写不经过扩展的 webhook |
@@ -2067,8 +2091,12 @@ RFC 0001 §6.10 重新认证清单的“信任与代码”一行同样已写为 
 | 性质 | 用例（含反例） | 层级 | 阶段 | 通过标准 |
 |---|---|---|---|---|
 | 插件 API 核对（§9.1、§9.2） | `pluginAPI` 范围不含宿主版本的插件；产物里带 React 副本的插件 | 集成 | v0.6 | 均被拒绝 |
+| 插件产物的其余核对（§9.2、§9.4、§9.5、§9.7） | `plugin.json` 没有 `build`；`build.bundledPackages` 列出 `react`；JS 产物里带 `@matrspace/sdk` 的副本标记；清单 `metaData.publicPath` 不是 `auto`，或带 `getPublicPath`；样式产物带 `:root` 选择器、`@layer` 规则或声明 `--matr-*` 自定义属性；合规的参照插件 | 集成 | v0.6 | 前五种被拒绝，构建预设对同一份样式产物给出同样的结论；合规的被接受（决定 H-6） |
 | 静态资源越界读取（§9.5） | `/plugins` 路径里的 `..` 与编码斜杠；没有列入 `files` 的文件；不在白名单里的扩展名；被暂停的插件 | 集成 | v0.6 | 依次 400、404、按附件下发或拒绝、拒绝 |
-| ToolSet（§11） | 工具描述、`execute`、`permission` 在升级中变化；读工具指向 `POST` 路由；APIRoute 写工具重放同一句柄；工具集启用后，已有的令牌（B 下只带 `mcp:read` 与带 `mcp:write` 的各一枚，调用者对工具集里的工具都有权限点） | 集成 | v0.6 | 前三种该工具集停用或被拒；后端按 `Idempotency-Key` 去重；已有令牌里不出现新工具集（候选 A 下；验证 11 未采用，B 下的期望随 §11.3 与待评审第 23 条确定）（补测后：§11.3 已按 B 定稿，待评审第 23 条已关闭；补测 S3 没有单独测“工具集启用后，已有的令牌”，B 下这一项的期望没有写定，待定）（决定 T-3（2026-12-06）：B 下的期望写定。已有令牌不重新授权（决定 E-3）；工具集的启用生效后，两枚令牌都能搜到其中的读工具，经 `matr.tools.call` 调用不在“工具集未启用、没有权限点”上被拒；写工具只有带 `mcp:write` 的那枚搜得到，只带 `mcp:read` 的那枚搜不到、按名调用以权限范围被拒（§11.3）；`tools/list` 不变，只有内核工具、`matr.tools.search` 与 `matr.tools.call`） |
+| ToolSet（§11） | 工具描述、`execute`、`permission` 在升级中变化；读工具指向 `POST` 路由；Kubernetes 操作模板类的读工具声明 `operation: patch`（决定 H-4）；APIRoute 写工具重放同一句柄；工具集启用后，已有的令牌（B 下只带 `mcp:read` 与带 `mcp:write` 的各一枚，调用者对工具集里的工具都有权限点） | 集成 | v0.6 | 前三种该工具集停用或被拒；Kubernetes 操作模板类读工具声明 `operation: patch` 的，`matrctl ext build` 与同步时被拒（决定 H-4）；后端按 `Idempotency-Key` 去重；已有令牌里不出现新工具集（候选 A 下；验证 11 未采用，B 下的期望随 §11.3 与待评审第 23 条确定）（补测后：§11.3 已按 B 定稿，待评审第 23 条已关闭；补测 S3 没有单独测“工具集启用后，已有的令牌”，B 下这一项的期望没有写定，待定）（决定 T-3（2026-12-06）：B 下的期望写定。已有令牌不重新授权（决定 E-3）；工具集的启用生效后，两枚令牌都能搜到其中的读工具，经 `matr.tools.call` 调用不在“工具集未启用、没有权限点”上被拒；写工具只有带 `mcp:write` 的那枚搜得到，只带 `mcp:read` 的那枚搜不到、按名调用以权限范围被拒（§11.3）；`tools/list` 不变，只有内核工具、`matr.tools.search` 与 `matr.tools.call`） |
+| 工具名规范化后唯一（§11.1） | 同一个包里两个工具名只差 `.` 与 `_` | 单元 | v0.6 | `matrctl ext build` 与同步都拒绝，ExtensionVersion `Verified=False` 并写明冲突的名字（决定 H-6） |
+| 布尔子 schema（§11.1） | `inputSchema` 某一层写 `additionalProperties: true`；同一处改写为 `additionalProperties: {}` | 单元 | v0.6 | 前者被控制器拒绝，后者接受（决定 H-7） |
+| 列定义的 JSONPath 子集（§10.3） | `jsonPath` 用通配 `*`、递归下降 `..`、切片；`.status.conditions[?(@.type=="Ready")].status` | 单元 | v0.6 | 前三种在 `matrctl ext build` 与同步时被拒；最后一种在浏览器与 agent 两侧对同一组测试向量求值相同（决定 H-7） |
 
 **容量**
 
@@ -2082,7 +2110,7 @@ RFC 0001 §6.10 重新认证清单的“信任与代码”一行同样已写为 
 
 ## 17. 待验证项与判定标准
 
-总体设计 11.1 的限时验证，第 1–7、10、11 项已于 2026-11-15 在开工前由原型做完，第 8、9 项按计划后做。与本文有关的是第 4、5、7、10、11 项，每项一份报告，在 `docs/validations/`，链接见下面的汇总表。执行者不是下面各小节标题里写的工作线；“开始前由 X 线确认”的追加标准、阈值与读法都没有经该线确认，判定按 11.1 与本文写定的文字做，随本文评审确认。2026-11-16 写入 2026-11-15 的决定，见“决定（2026-11-15）”。2026-12-02 写入补测结论与 2026-11-18 的决定，见“补测结果与决定（2026-11-18）”。2026-12-06 写入决定 T-3，见“决定（2026-12-06）”。
+总体设计 11.1 的限时验证，第 1–7、10、11 项已于 2026-11-15 在开工前由原型做完，第 8、9 项按计划后做。与本文有关的是第 4、5、7、10、11 项，每项一份报告，在 `docs/validations/`，链接见下面的汇总表。执行者不是下面各小节标题里写的工作线；“开始前由 X 线确认”的追加标准、阈值与读法都没有经该线确认，判定按 11.1 与本文写定的文字做，随本文评审确认；2026-12-06 按负责人授权，由编排者代 A、B、D、E、F 线确认这些现行标准、阈值与读法，不改标准本身，判定按写定的文字做，各项结论不变（决定 H-10）。2026-11-16 写入 2026-11-15 的决定，见“决定（2026-11-15）”。2026-12-02 写入补测结论与 2026-11-18 的决定，见“补测结果与决定（2026-11-18）”。2026-12-06 写入决定 T-3，见“决定（2026-12-06）”；同日定稿，定稿轮的评审决定注在本节各条（[评审记录](../validations/review-2026-12-06.md)）。待补测的两项（决定 D-3、E-5）与 §7.8 的原型余项不挡定稿：结论出来前按本文的工作假设实现，结论按下面的回填规则写回（决定 H-8）。D-3 要的目标机房控制面硬件基线与 E-5 要的原生 Windows 环境由负责人提供，期限照决定 G-3，不晚于第 10 周（决定 H-9）。
 
 回填按以下规则（2026-11-15）：
 
@@ -2136,7 +2164,7 @@ E-4 的补测按决定 E-1 取接法 B（见验证 11 末）；决定 E-1 本身
 |---|---|---|---|---|
 | 验证 4：内嵌授权服务器用哪个库 | 选 `authelia.com/provider/oauth2` v0.4.3；助手委托令牌与直连令牌都由网关自己实现，两者同一套代码 | 高（两库之间的取舍） | 无。报告写明 §8.3 不改：委托令牌由网关实现时，“5 分钟的助手委托令牌”与扩展身份凭据的声明表保持原样；只在 A 线改为由库承载委托令牌时才改（报告不建议，见验证后待评审的建议第 25 条） | [04-authserver-lib.md](../validations/04-authserver-lib.md) 第 6、7 节 |
 | 验证 5：分通道 impersonation | 主路径成立；§8.7 取候选 A（判定标准第 1 条满足）；第 2 条的 P99 一项无法判定；成员集群回退档按签署规则取 (b) | 主路径、钉值写法高；P99 一项无法判定 | 摘要第 6 条；§2 Q19、Q20；§5.4、§5.5 第 5 步、§5.8 第 4 步、§8.7、§11.2、§15、§16、附录 B.9。扩展数上限待定（§8.7“回退档的集群”一段另见 §8.7 的注）。决定 D-3、D-4：扩展数上限取临时值 20，待补测（2026-11-29 的目标没有赶上，缺硬件基线，不晚于第 10 周）；决定 D-1：“回退档的集群”一段已改写，注已删去 | [05-impersonation.md](../validations/05-impersonation.md) 第 5 节第 4、9 条，第 6 节 |
-| 验证 7：前端插件契约 | 样式取第一条路；宿主保留 TanStack Router；资源基路径可在运行时注入，禁用 `getPublicPath`；RJSF v6 保留、校验器换成解释执行的；Perses 可嵌入；清单只对声明为共享的模块可读，清单加复核前的产物特征会漏掉只漏声明一项的插件，报告的结论是清单法、构建记录法、产物特征法三法并用，具体核对法待评审；类型分发缺 Windows，未完成 | 样式取舍、路由、基路径、CSP 高；类型分发中；共享副本的核对中（三法并用的把握）；Perses 中 | 摘要第 7 条；§2 Q23、Q25；§9.2、§9.5、§9.6、§9.7、§10.2、§10.4；附录 A“没有核对”段。§9.3 待定（决定 E-5，待补测：2026-11-29 的目标没有赶上，缺原生 Windows 环境，不晚于第 10 周） | [07-plugin-contract.md](../validations/07-plugin-contract.md) 第 5、6 节 |
+| 验证 7：前端插件契约 | 样式取第一条路；宿主保留 TanStack Router；资源基路径可在运行时注入，禁用 `getPublicPath`；RJSF v6 保留、校验器换成解释执行的；Perses 可嵌入；清单只对声明为共享的模块可读，清单加复核前的产物特征会漏掉只漏声明一项的插件，报告的结论是清单法、构建记录法、产物特征法三法并用，具体核对法待评审（2026-12-06 已定，决定 H-6：三法并用，§9.2）；类型分发缺 Windows，未完成 | 样式取舍、路由、基路径、CSP 高；类型分发中；共享副本的核对中（三法并用的把握）；Perses 中 | 摘要第 7 条；§2 Q23、Q25；§9.2、§9.5、§9.6、§9.7、§10.2、§10.4；附录 A“没有核对”段。§9.3 待定（决定 E-5，待补测：2026-11-29 的目标没有赶上，缺原生 Windows 环境，不晚于第 10 周） | [07-plugin-contract.md](../validations/07-plugin-contract.md) 第 5、6 节 |
 | 验证 10：扩展包与签名在仓库间的往返 | 方向成立；签名两种都读；`matrctl ext mirror` 为受支持路径；zot 自带同步可作可选路径，Harbor 只支持 `matrctl ext mirror`；所测五种仓库都进受支持清单；控制器自己核对 EKU 含 codeSigning | 高（限所测版本，仓库都是明文 HTTP） | 摘要第 2 条；§2 Q1、Q4；§3.1、§4.1、§4.2、§4.6、§14.1；附录 A 第 10 条与“没有核对”段 | [10-oci-signing.md](../validations/10-oci-signing.md) 第 5、6 节 |
 | 验证 11：主流 MCP 客户端的支持情况 | Claude Code 2.1.325、Codex CLI 0.169.0、Gemini CLI 0.68.0 进受支持清单；工具集的选用按 §11.3 的判定标准取 B。补测 S3：B 的 `matr.tools.call` 五条都满足，落映射第 3 行（决定 S-2） | 中（取 B 依据的事实高；B 本身没有测；改路径保留 A 的前提低）。补测 S3 之后 B 已测：服务端一侧（③–⑤）较高；客户端一侧限于所测的三个版本，且驱动对 Codex 不可靠 | 摘要第 9 条；§2 Q28；§11.3；§18 第 7 条、§19 第 22 条与第二张表第 18 条末尾的注；附录 A“没有核对”段。改路径保留 A 与否待定（决定 E-3 已定：不改路径；B 的 `matr.tools.call` 按决定 E-4 补测）。补测 S3 与决定 S-2：§11.3 按 B 定稿，§11.1 补布尔子 schema 的校验，见“补测结果与决定（2026-11-18）” | [11-mcp-clients.md](../validations/11-mcp-clients.md) 第 5.5、5.8、6 节；补测 [s3-mcp-tools-call.md](../validations/s3-mcp-tools-call.md) 第 5.7、6、7 节 |
 
@@ -2144,43 +2172,43 @@ E-4 的补测按决定 E-1 取接法 B（见验证 11 末）；决定 E-1 本身
 
 | # | 事项 | 来自 | 由谁定 | 涉及章节 |
 |---|---|---|---|---|
-| 1 | 申明回调范围的扩展数要不要设上限（初值 20）。§8.7 判定标准第 2 条里令牌维护两项满足；回调请求的 P99 增量在验证服务器上超过 5 毫秒、在 Mac 的 envtest 上不超过，标准没有参考环境，判为无法判定；报告把上限 20 改为临时值，待参考环境重测后再定。**做法已定**（决定 D-3），补测中：标准见 §8.7 判定标准第 2 条（已补参考环境与负载参数），以 2026-11-29 为目标，赶不上的不晚于第 10 周；重测之前按决定 D-4 取临时值 20，阶段二实现扩展框架后端时施加。**待补测**：重测没有做，负责人还没有给目标机房控制面的硬件基线；2026-11-29 的目标没有赶上，按决定 G-3 不晚于第 10 周；上限 20 仍是临时值 | 验证 5（报告第 5 节第 9 条、第 6 节） | A 线给标准补参考环境后重测；§8.7 的标准由 A、B 线确认 | §8.7、摘要第 6 条、§2 Q19 |
-| 2 | 类型分发在 Windows 上是否通过。macOS、Linux 通过（含反例），Windows 没有环境，验证 7 追加验证点 1 未完成；改由 CI 矩阵兜底等于放宽事先定下的门槛。**做法已定**（决定 E-5），补测中：在原生 Windows 上补测，不改由 CI 矩阵兜底；标准与处置见本节验证 7 末“补测的判定标准”，以 2026-11-29 为目标，赶不上的不晚于第 10 周。**待补测**：补测没有做，还没有原生 Windows 环境；2026-11-29 的目标没有赶上，按决定 G-3 不晚于第 10 周；门槛不变 | 验证 7（报告第 5.6、7 节） | D 线：在 Windows 上补测，或明确确认改由 CI 矩阵兜底并记录 | §9.3、§2 Q24 |
+| 1 | 申明回调范围的扩展数要不要设上限（初值 20）。§8.7 判定标准第 2 条里令牌维护两项满足；回调请求的 P99 增量在验证服务器上超过 5 毫秒、在 Mac 的 envtest 上不超过，标准没有参考环境，判为无法判定；报告把上限 20 改为临时值，待参考环境重测后再定。**做法已定**（决定 D-3），补测中：标准见 §8.7 判定标准第 2 条（已补参考环境与负载参数），以 2026-11-29 为目标，赶不上的不晚于第 10 周；重测之前按决定 D-4 取临时值 20，阶段二实现扩展框架后端时施加。**待补测**：重测没有做，负责人还没有给目标机房控制面的硬件基线；2026-11-29 的目标没有赶上，按决定 G-3 不晚于第 10 周；上限 20 仍是临时值 | 验证 5（报告第 5 节第 9 条、第 6 节） | A 线给标准补参考环境后重测；§8.7 的标准由 A、B 线确认（2026-12-06 按负责人授权由编排者代两线确认，决定 H-10） | §8.7、摘要第 6 条、§2 Q19 |
+| 2 | 类型分发在 Windows 上是否通过。macOS、Linux 通过（含反例），Windows 没有环境，验证 7 追加验证点 1 未完成；改由 CI 矩阵兜底等于放宽事先定下的门槛。**做法已定**（决定 E-5），补测中：在原生 Windows 上补测，不改由 CI 矩阵兜底；标准与处置见本节验证 7 末“补测的判定标准”，以 2026-11-29 为目标，赶不上的不晚于第 10 周。**待补测**：补测没有做，还没有原生 Windows 环境；2026-11-29 的目标没有赶上，按决定 G-3 不晚于第 10 周；门槛不变。补记（决定 H-12）：补测在 CI 的 Windows 托管机器上做（本节验证 7 末的环境一项已允许，WSL 不算），结果照预注册判一次，不是改由 CI 矩阵兜底；推送、触发与取回日志由负责人做 | 验证 7（报告第 5.6、7 节） | D 线：在 Windows 上补测，或明确确认改由 CI 矩阵兜底并记录 | §9.3、§2 Q24 |
 | 3 | 要不要改走“用户在客户端里重新授权、授权服务器在同意页签发未申请的工具集范围”这条本文没有的路径来保留候选 A。三个客户端都走得通，但前提（所选的库允许在同意时授予申请之外的范围，并在令牌响应里返回实际授予的范围；重新授权时按同意记录补回以前同意过的工具集；Codex CLI 与 Gemini CLI 收不到通知）只在原型里模拟过。**已定**（决定 E-3）：不改路径，候选 B 定案，候选 A 不保留；B 的 `matr.tools.call` 按决定 E-4 补测，见本节验证 11 末。**已定**（补测 S3 第 6 节；决定 S-2）：B 的 `matr.tools.call` 五条都满足，落映射第 3 行，E-3“不改，取 B 定案”维持，§11.3 按 B 定稿 | 验证 11（报告第 5.5、6 节） | E、A 线裁定 | §11.3、摘要第 9 条、§2 Q28 |
 
 另有一项待定不在上表：只读令牌下 `matr.tools.search` 的结果要不要隐去写工具（补测 S3 第 6、7 节），与 RFC 0001 §12.2 对齐后再定，定下后作为 RFC 0001 §15 的用例。写在摘要第 9 条、§11.3（标题与表后“待定，不按实测写定”一条）、本节“补测结果与决定（2026-11-18）”的 E-4 一行与验证 11 的补测结果里。另外，§16 测试表 ToolSet 一行与“签名者撤销（§4.7）”一行里 B 下的期望也写作待定，同样没有写由谁、何时定。**已定**（决定 T-3（2026-12-06））：隐去，只读令牌的搜索结果不含写工具；在工具集、权限点、权限范围与凭据类别这几项上，判断与 `matr.tools.call` 执行前的检查同一套规则，`matr.tools.call` 照旧逐次检查（§11.3）；用例写进 RFC 0001 §15；§16 两行 B 下的期望已写定；§11.3 表后那一条现标为“只读令牌下搜索结果里的写工具：隐去”。
 
 ### 验证后待评审的建议
 
-下列建议出自各报告“对设计的影响”一节（各报告的第 7 节），超出事先定下的判定标准，没有写进正文，随本文评审处理。
+下列建议出自各报告“对设计的影响”一节（各报告的第 7 节），超出事先定下的判定标准，原没有写进正文，随本文评审处理。2026-12-06 逐条注明了决定，采纳的已写入各条“涉及章节”所列之处（决定 H-6）。
 
 | # | 来自 | 建议 | 涉及章节 |
 |---|---|---|---|
-| 1 | 验证 5（报告第 7 节，RFC 0003 §8.7 一行） | §8.7 补三点：① 回调变慢的机制是上游缓存按发起者身份分开、被 40 个回调身份切碎，代价是单次检查耗时乘以检查次数，所以与组是否限名、与环境都强相关；② 负载的用户数要写进标准（验证 5 自定 500），它决定基线的缓存命中率；③ 与 RFC 0001 §16 一样补参考环境。**已定**（决定 D-3）：按决定 D-3 采纳，§8.7 判定标准第 2 条补了参考环境、用户数 500 与 RoleBinding 数（数值在重测前写定） | §8.7 |
-| 2 | 验证 5（报告第 7 节，RFC 0003“§8.7 回调范围的编译”一行） | 每扩展身份的上限里也要有发现类 `nonResourceURLs`，否则扩展后端用 client-go 做发现会失败。报告标为推断：原型里扩展 demo 的上限没有这一条，没有单独测，机制与 mcp 去掉这条规则后的失败相同 | §8.7、附录 B.9 |
-| 3 | 验证 5（报告第 7 节，RFC 0001“§9.2 模拟时可做什么”一行，点名每扩展的回调身份） | 发现类非资源请求要 `nonResourceURLs`（`/api`、`/api/*`、`/apis`、`/apis/*`、`/openapi`、`/openapi/*`、`/version`）上的 `impersonate-on:user-info:get`，四类上限（console、mcp、Hub 类型集群的成员角色、每扩展的回调身份）都要编译进去；上限收窄时（mcp、Hub 类型集群、回调身份）另授予 `selfsubjectreviews`、`selfsubjectaccessreviews`、`selfsubjectrulesreviews` 的 `impersonate-on:user-info:create`，否则 `kubectl auth whoami`/`can-i` 不可用 | §8.7、附录 B.9 |
-| 4 | 验证 7（报告第 7 节，RFC 0003 §9.2 一条） | 控制器的核对改为三法并用：清单法（清单的 `shared` 项 `version` 为空、`assets` 为空）；构建记录法（`plugin.json` 的 `build.bundledPackages` 里没有五个模块所在的包，没有记录即拒绝）；产物法（JS 产物里没有 sdk、ui 的副本标记与 react 系的顶层特征） | §9.2 |
-| 5 | 验证 7（同上） | 对 SDK 发布的要求：`@matrspace/sdk` 与 `@matrspace/ui` 的入口带副本标记，入口列入 `sideEffects` | §9.2、§9.3 |
-| 6 | 验证 7（同上） | 补实测：宿主在登记插件前已加载五个共享模块时，插件的回退副本无论版本相同还是更高，`loaded-first` 与 `version-first` 下都用宿主的实例（原因依据源码，宿主尚未加载的情形未测），所以原文“插件就可能用自己带的版本顶替宿主的”改为“本原型的启动顺序下没有发生，但副本仍随产物分发、仍登记进共享作用域，控制器仍拒绝”；补反例：插件完全不声明共享时会用自己的 React 并在 hook 处崩溃，只漏声明 sdk 时插件读不到宿主的上下文而报错 | §9.2 |
-| 7 | 验证 7（同上） | 安装时另核对：清单 `metaData.publicPath` 为 `auto` 且没有 `getPublicPath`；第一条路插件的样式产物按 §9.7 的规则核对 | §9.2 |
-| 8 | 验证 7（报告第 7 节，RFC 0003 §9.3 一条） | 补“`@matrspace/plugin-build` 随包提供 CSS Modules 与静态资源的模块声明（`client.d.ts`）”；表里 plugin-build 的“产物核对”补“构建记录（打进产物的包）与样式规则的核对” | §9.3 |
-| 9 | 验证 7（报告第 7 节，RFC 0003 §9.5 一条） | §9.4 的 `plugin.json` 可加 `build` 字段（构建信息，含 `bundledPackages`），控制器用它核对共享副本 | §9.4 |
-| 10 | 验证 7（报告第 7 节，RFC 0003 §9.6 一条） | 补实现要点：插件的 `route` 声明 `/x/*` 在宿主挂成一条 `/x/$`（它也匹配 `/x`），插件内的子路由由 SDK 的 `PluginRoutes` 匹配。“工作假设”一条里“（总体设计第 14 节第 4 项仍列为未调研）”随总体设计第 14 节第 4 项的改动一并更新（报告对总体设计的建议：第 14 节第 4 项改为 TanStack Router、Monaco、xterm.js 已由 11.1 第 7 项判定，TanStack Query 与 TanStack Table 仍未调研） | §9.6；附录 A“没有核对”段的同一说法随之 |
-| 11 | 验证 7（报告第 7 节，RFC 0003 §9.7 一条） | 补“构建预设的 CSS Modules 类名必须含插件名（默认命名会在插件间相撞）”；“第一条路”一列“插件能写什么样式”补上报告第 5.3 节的核对规则（选择器、at 规则白名单、自定义属性、`var()`），写明这些规则在构建预设与控制器里各执行一次 | §9.7 |
-| 12 | 验证 7（报告第 7 节，RFC 0003 §10.2 一条） | 表单关闭浏览器原生校验（`noHtml5Validate`），校验仍以 server-side dry-run 为准 | §10.2 |
-| 13 | 验证 7（报告第 7 节，RFC 0003 §10.4 一条） | 写明 Perses 嵌入的另几条：随 React 主版本升级要回归；zod 宜开 `jitless`；Perses 主分块约 1 MB（gzip），只在看板页按需加载；它对 `@tanstack/react-table` 的类型扩充会进入宿主的类型检查 | §10.4 |
-| 14 | 验证 7（报告第 7 节，RFC 0003 附录 A 一条） | 附录 A 补四条上游事实：Module Federation 2.9.3 的 `mf-manifest.json` 对 `import: false` 的共享项写空的 `version` 与 `assets`、不声明的模块不出现；`@module-federation/sdk` 2.9.3 用 `new Function` 求值 `getPublicPath`；`@module-federation/runtime-core` 2.9.3 的单例版本选择不替换已加载的版本（`version-first` 也如此，按源码）；monaco-editor 0.56 改了 exports 与 `editor.createWebWorker` 的参数，monaco-yaml 5.5.1 未跟进 | 附录 A |
-| 15 | 验证 10（报告第 7 节，RFC 0003 §4.1 一行） | 写明 cosign v3 `sign` 产生的是 DSSE 包着的 in-toto 声明（谓词 `https://sigstore.dev/cosign/sign/v1`），`matrctl ext publish` 产生同样的形状；发布时只带叶证书，不用 `--certificate-chain` | §4.1 |
-| 16 | 验证 10（报告第 7 节，RFC 0003 §4.2 一行） | `identities[]`：SAN 必须是电子邮件或 URI 型，只有 DNS 型 SAN 的证书 sigstore-go 直接拒绝；主题匹配只能由控制器做；sigstore-go 的 `CertificateIdentity` 要求 issuer 条件，私有 CA 下写匹配空串的正则，或干脆不用它、全部由控制器核对。`certificateAuthorities[]` 必须带中间证书；若要接受 bundle 里的证书链，须显式用 `bundle.AllowCertificateChain()`，这时 bundle 里的中间证书会参与建链，信任仍只锚在根上 | §4.2 |
-| 17 | 验证 10（报告第 7 节，RFC 0003 §4.4 一行） | “校验什么”加一列：DSSE 声明的谓词类型必须是 `https://sigstore.dev/cosign/sign/v1`，同一把钥匙签的其他声明不算签名 | §4.4 |
-| 18 | 验证 10（报告第 7 节，RFC 0003 §4.6 一行） | 表的“镜像”一行补：`matrctl ext mirror` 复制源里的标签时跳过回退标签，按目标能力重新生成 | §4.6 |
-| 19 | 验证 10（报告第 7 节，RFC 0003 §5.1 一行） | 仓库列表来源用标签列表接口发现版本时，只取合乎 §3.8 的版本号，滤掉 `sha256-<十六进制>` 等回退标签；不依赖分页（distribution 2.8.3 不理会 `n`） | §5.1 |
-| 20 | 验证 10（报告第 7 节，RFC 0003 §14.1 一行） | 原型的做法可直接沿用：复制 index 图、探测目标 Referrers API、复制全部 referrer 及其 referrer | §14.1 |
-| 21 | 验证 10（报告第 7 节，RFC 0003 附录 A 第 11、20 条一行） | 补：sigstore-go v1.4.0 要求 Go 1.27.0 | 附录 A |
-| 22 | 验证 11（报告第 7 节，RFC 0003 §11.1 一行） | 补两条校验：① `inputSchema`、`outputSchema`（含内核工具）不允许布尔子 schema，控制器拒绝；Go 代码里不要用 `any` 字段直接生成 schema（Gemini CLI 0.68.0 会因一个工具拒掉整个 `tools/list`）；② 工具名把 `.` 换成 `_` 之后仍须唯一：Claude Code 与 Codex 都这样换，只差 `.` 与 `_` 的两个名字会撞（推断，未测撞名本身）。**做法已定**（决定 E-4），补测中：第 ① 条随 §11.3 的 B 一行一并处理，补测第 ① 条要求输入、输出两侧都没有布尔子 schema，结果怎样写进 §11.1 见本节验证 11 末；第 ② 条决定没有涉及。**已定**（补测 S3 第 5.6、7 节；决定 E-4）：第 ① 条已写入 §11.1，输入、输出两侧都查；理由写为输入一侧的实测：Gemini CLI 0.68.0 在 `matr.tools.call` 的 `arguments` 为 `true` 时丢掉整个服务器条目的工具，输出一侧同样（验证 11 报告第 5.7 节）；官方 Go SDK 对 `any` 推断出 `true`、对 `map[string]any` 推断出 `additionalProperties: true`，工具注册时不能直接用推断的 schema。补测里实测被拒的只有 `arguments` 为 `true` 的写法（V1），`additionalProperties: true` 的写法（V2）三个客户端都接受（补测 S3 第 5.6 节）；校验是否连 V2 一并拒绝，补测报告与决定都没有写明，待定。第 ② 条补测没有涉及，仍待评审 | §11.1 |
+| 1 | 验证 5（报告第 7 节，RFC 0003 §8.7 一行） | §8.7 补三点：① 回调变慢的机制是上游缓存按发起者身份分开、被 40 个回调身份切碎，代价是单次检查耗时乘以检查次数，所以与组是否限名、与环境都强相关；② 负载的用户数要写进标准（验证 5 自定 500），它决定基线的缓存命中率；③ 与 RFC 0001 §16 一样补参考环境。**已定**（决定 D-3）：按决定 D-3 采纳，§8.7 判定标准第 2 条补了参考环境、用户数 500 与 RoleBinding 数（2026-12-06 写定为 20,000，取 RFC 0001 §10.3 的每集群绑定预算，决定 H-7；硬件规格与负载上限等负责人给出硬件基线后写定，见 §8.7） | §8.7 |
+| 2 | 验证 5（报告第 7 节，RFC 0003“§8.7 回调范围的编译”一行） | 每扩展身份的上限里也要有发现类 `nonResourceURLs`，否则扩展后端用 client-go 做发现会失败。报告标为推断：原型里扩展 demo 的上限没有这一条，没有单独测，机制与 mcp 去掉这条规则后的失败相同。**已定**（决定 H-6）：采纳，与第 3 条一并写入 §8.7 与附录 B.9 | §8.7、附录 B.9 |
+| 3 | 验证 5（报告第 7 节，RFC 0001“§9.2 模拟时可做什么”一行，点名每扩展的回调身份） | 发现类非资源请求要 `nonResourceURLs`（`/api`、`/api/*`、`/apis`、`/apis/*`、`/openapi`、`/openapi/*`、`/version`）上的 `impersonate-on:user-info:get`，四类上限（console、mcp、Hub 类型集群的成员角色、每扩展的回调身份）都要编译进去；上限收窄时（mcp、Hub 类型集群、回调身份）另授予 `selfsubjectreviews`、`selfsubjectaccessreviews`、`selfsubjectrulesreviews` 的 `impersonate-on:user-info:create`，否则 `kubectl auth whoami`/`can-i` 不可用。**已定**（决定 H-6）：采纳，写入 §8.7 与附录 B.9；另外三类上限按 RFC 0001 §16 待评审第 12 条与 RFC 0002 §17 待评审第 16、17 条处理 | §8.7、附录 B.9 |
+| 4 | 验证 7（报告第 7 节，RFC 0003 §9.2 一条） | 控制器的核对改为三法并用：清单法（清单的 `shared` 项 `version` 为空、`assets` 为空）；构建记录法（`plugin.json` 的 `build.bundledPackages` 里没有五个模块所在的包，没有记录即拒绝）；产物法（JS 产物里没有 sdk、ui 的副本标记与 react 系的顶层特征）。**已定**（决定 H-6）：采纳，写入 §9.2 | §9.2 |
+| 5 | 验证 7（同上） | 对 SDK 发布的要求：`@matrspace/sdk` 与 `@matrspace/ui` 的入口带副本标记，入口列入 `sideEffects`。**已定**（决定 H-6）：采纳，写入 §9.3；脚手架里 sdk、ui 的 `sideEffects` 随实现改（D 线，跟进项） | §9.2、§9.3 |
+| 6 | 验证 7（同上） | 补实测：宿主在登记插件前已加载五个共享模块时，插件的回退副本无论版本相同还是更高，`loaded-first` 与 `version-first` 下都用宿主的实例（原因依据源码，宿主尚未加载的情形未测），所以原文“插件就可能用自己带的版本顶替宿主的”改为“本原型的启动顺序下没有发生，但副本仍随产物分发、仍登记进共享作用域，控制器仍拒绝”；补反例：插件完全不声明共享时会用自己的 React 并在 hook 处崩溃，只漏声明 sdk 时插件读不到宿主的上下文而报错。**已定**（决定 H-6）：采纳，属于上游事实的改正，按本节回填规则改正 §9.2 的原句并补两个反例（验证 7 实测） | §9.2 |
+| 7 | 验证 7（同上） | 安装时另核对：清单 `metaData.publicPath` 为 `auto` 且没有 `getPublicPath`；第一条路插件的样式产物按 §9.7 的规则核对。**已定**（决定 H-6）：采纳，写入 §9.2 | §9.2 |
+| 8 | 验证 7（报告第 7 节，RFC 0003 §9.3 一条） | 补“`@matrspace/plugin-build` 随包提供 CSS Modules 与静态资源的模块声明（`client.d.ts`）”；表里 plugin-build 的“产物核对”补“构建记录（打进产物的包）与样式规则的核对”。**已定**（决定 H-6）：采纳，写入 §9.3 的表 | §9.3 |
+| 9 | 验证 7（报告第 7 节，RFC 0003 §9.5 一条） | §9.4 的 `plugin.json` 可加 `build` 字段（构建信息，含 `bundledPackages`），控制器用它核对共享副本。**已定**（决定 H-6）：采纳，写入 §9.4 | §9.4 |
+| 10 | 验证 7（报告第 7 节，RFC 0003 §9.6 一条） | 补实现要点：插件的 `route` 声明 `/x/*` 在宿主挂成一条 `/x/$`（它也匹配 `/x`），插件内的子路由由 SDK 的 `PluginRoutes` 匹配。“工作假设”一条里“（总体设计第 14 节第 4 项仍列为未调研）”随总体设计第 14 节第 4 项的改动一并更新（报告对总体设计的建议：第 14 节第 4 项改为 TanStack Router、Monaco、xterm.js 已由 11.1 第 7 项判定，TanStack Query 与 TanStack Table 仍未调研）。**已定**（决定 H-6）：采纳，实现要点写入 §9.6；“未经调研”的说法已改写（§9.6、附录 A），总体设计第 14 节第 4 项随之改写 | §9.6；附录 A“没有核对”段的同一说法随之 |
+| 11 | 验证 7（报告第 7 节，RFC 0003 §9.7 一条） | 补“构建预设的 CSS Modules 类名必须含插件名（默认命名会在插件间相撞）”；“第一条路”一列“插件能写什么样式”补上报告第 5.3 节的核对规则（选择器、at 规则白名单、自定义属性、`var()`），写明这些规则在构建预设与控制器里各执行一次。**已定**（决定 H-6）：采纳，写入 §9.7 | §9.7 |
+| 12 | 验证 7（报告第 7 节，RFC 0003 §10.2 一条） | 表单关闭浏览器原生校验（`noHtml5Validate`），校验仍以 server-side dry-run 为准。**已定**（决定 H-6）：采纳，写入 §10.2 | §10.2 |
+| 13 | 验证 7（报告第 7 节，RFC 0003 §10.4 一条） | 写明 Perses 嵌入的另几条：随 React 主版本升级要回归；zod 宜开 `jitless`；Perses 主分块约 1 MB（gzip），只在看板页按需加载；它对 `@tanstack/react-table` 的类型扩充会进入宿主的类型检查。**已定**（决定 H-6）：采纳，写入 §10.4 | §10.4 |
+| 14 | 验证 7（报告第 7 节，RFC 0003 附录 A 一条） | 附录 A 补四条上游事实：Module Federation 2.9.3 的 `mf-manifest.json` 对 `import: false` 的共享项写空的 `version` 与 `assets`、不声明的模块不出现；`@module-federation/sdk` 2.9.3 用 `new Function` 求值 `getPublicPath`；`@module-federation/runtime-core` 2.9.3 的单例版本选择不替换已加载的版本（`version-first` 也如此，按源码）；monaco-editor 0.56 改了 exports 与 `editor.createWebWorker` 的参数，monaco-yaml 5.5.1 未跟进。**已定**（决定 H-6）：采纳，写入附录 A 第 31–34 条 | 附录 A |
+| 15 | 验证 10（报告第 7 节，RFC 0003 §4.1 一行） | 写明 cosign v3 `sign` 产生的是 DSSE 包着的 in-toto 声明（谓词 `https://sigstore.dev/cosign/sign/v1`），`matrctl ext publish` 产生同样的形状；发布时只带叶证书，不用 `--certificate-chain`。**已定**（决定 H-6）：采纳，写入 §4.1 | §4.1 |
+| 16 | 验证 10（报告第 7 节，RFC 0003 §4.2 一行） | `identities[]`：SAN 必须是电子邮件或 URI 型，只有 DNS 型 SAN 的证书 sigstore-go 直接拒绝；主题匹配只能由控制器做；sigstore-go 的 `CertificateIdentity` 要求 issuer 条件，私有 CA 下写匹配空串的正则，或干脆不用它、全部由控制器核对。`certificateAuthorities[]` 必须带中间证书；若要接受 bundle 里的证书链，须显式用 `bundle.AllowCertificateChain()`，这时 bundle 里的中间证书会参与建链，信任仍只锚在根上。**已定**（决定 H-6）：采纳，写入 §4.2；身份全部由控制器核对，不开启 bundle 证书链 | §4.2 |
+| 17 | 验证 10（报告第 7 节，RFC 0003 §4.4 一行） | “校验什么”加一列：DSSE 声明的谓词类型必须是 `https://sigstore.dev/cosign/sign/v1`，同一把钥匙签的其他声明不算签名。**已定**（决定 H-6）：采纳，写入 §4.4；agent 一侧见 RFC 0002 §17 待评审第 21 条 | §4.4 |
+| 18 | 验证 10（报告第 7 节，RFC 0003 §4.6 一行） | 表的“镜像”一行补：`matrctl ext mirror` 复制源里的标签时跳过回退标签，按目标能力重新生成。**已定**（决定 H-6）：采纳，写入 §4.6 | §4.6 |
+| 19 | 验证 10（报告第 7 节，RFC 0003 §5.1 一行） | 仓库列表来源用标签列表接口发现版本时，只取合乎 §3.8 的版本号，滤掉 `sha256-<十六进制>` 等回退标签；不依赖分页（distribution 2.8.3 不理会 `n`）。**已定**（决定 H-6）：采纳，写入 §5.1 | §5.1 |
+| 20 | 验证 10（报告第 7 节，RFC 0003 §14.1 一行） | 原型的做法可直接沿用：复制 index 图、探测目标 Referrers API、复制全部 referrer 及其 referrer。**已定**（决定 H-6）：采纳，写入 §14.1 | §14.1 |
+| 21 | 验证 10（报告第 7 节，RFC 0003 附录 A 第 11、20 条一行） | 补：sigstore-go v1.4.0 要求 Go 1.27.0。**已定**（决定 H-6）：采纳，写入附录 A 第 35 条；与决定 C-3（Go 基线升到 1.27）一致 | 附录 A |
+| 22 | 验证 11（报告第 7 节，RFC 0003 §11.1 一行） | 补两条校验：① `inputSchema`、`outputSchema`（含内核工具）不允许布尔子 schema，控制器拒绝；Go 代码里不要用 `any` 字段直接生成 schema（Gemini CLI 0.68.0 会因一个工具拒掉整个 `tools/list`）；② 工具名把 `.` 换成 `_` 之后仍须唯一：Claude Code 与 Codex 都这样换，只差 `.` 与 `_` 的两个名字会撞（推断，未测撞名本身）。**做法已定**（决定 E-4），补测中：第 ① 条随 §11.3 的 B 一行一并处理，补测第 ① 条要求输入、输出两侧都没有布尔子 schema，结果怎样写进 §11.1 见本节验证 11 末；第 ② 条决定没有涉及。**已定**（补测 S3 第 5.6、7 节；决定 E-4）：第 ① 条已写入 §11.1，输入、输出两侧都查；理由写为输入一侧的实测：Gemini CLI 0.68.0 在 `matr.tools.call` 的 `arguments` 为 `true` 时丢掉整个服务器条目的工具，输出一侧同样（验证 11 报告第 5.7 节）；官方 Go SDK 对 `any` 推断出 `true`、对 `map[string]any` 推断出 `additionalProperties: true`，工具注册时不能直接用推断的 schema。补测里实测被拒的只有 `arguments` 为 `true` 的写法（V1），`additionalProperties: true` 的写法（V2）三个客户端都接受（补测 S3 第 5.6 节）；校验是否连 V2 一并拒绝，补测报告与决定都没有写明，待定。第 ② 条补测没有涉及，仍待评审。**已定**（决定 H-6）：第 ② 条采纳，写入 §11.1；第 ① 条余下的 V2 一并拒绝，需要任意属性时写 `{}`（§11.1） | §11.1 |
 | 23 | 验证 11（报告第 7 节，RFC 0003 §11.3 一行） | B 的 `matr.tools.call` 要另行验证（验证 11 没有测）。**做法已定**（决定 E-4），补测中：采纳，本文定稿前补做；判定标准见本节验证 11 末，以 2026-11-29 为目标，赶不上的不晚于第 10 周。**已定**（补测 S3 第 6、7 节；决定 S-2）：已补测，五条都满足，落映射第 3 行，§11.3 按 B 定稿；本条关闭 | §11.3 |
 | 24 | 验证 11（报告第 7 节第二张表，仅当 E、A 线改路径保留 A；报告不作此建议） | §11.3 的两条路径改为一条：用户在客户端里重新授权，同意页列出“已启用、未授予”的工具集供勾选，授权服务器签发申请之外的范围；搜索结果与控制台提示用户去重新授权（Codex、Gemini CLI 收不到通知）。判定标准相应改写并重新验证（要用真实的同意界面与验证 4 选定的库）。**不适用**（决定 E-3）：不改路径，候选 A 不保留 | §11.3 |
-| 25 | 验证 4（报告第 7 节，RFC 0001“§6.5 判定栏（备选，不建议）”一行与 RFC 0003 §8.3 一行，仅当 A 线改由库承载委托令牌；报告不建议） | RFC 0003 §8.3 里两处以 5 分钟为前提的文字（“换出来的是 5 分钟的助手委托令牌”，候选 (a) 的代价）要改，这时候选 (b) 的续期成为任何超过 60 秒的对话的必要条件；同一备选下 §8.3 的声明表给扩展身份凭据加 `scope`（用户对该助手同意过的 MCP 权限范围）。委托令牌由网关实现时 §8.3 不改 | §8.3 |
+| 25 | 验证 4（报告第 7 节，RFC 0001“§6.5 判定栏（备选，不建议）”一行与 RFC 0003 §8.3 一行，仅当 A 线改由库承载委托令牌；报告不建议） | RFC 0003 §8.3 里两处以 5 分钟为前提的文字（“换出来的是 5 分钟的助手委托令牌”，候选 (a) 的代价）要改，这时候选 (b) 的续期成为任何超过 60 秒的对话的必要条件；同一备选下 §8.3 的声明表给扩展身份凭据加 `scope`（用户对该助手同意过的 MCP 权限范围）。委托令牌由网关实现时 §8.3 不改。**不适用**（决定 H-6）：验证 4 定助手委托令牌由网关自己实现（总体设计 4.2），A 线不改由库承载，§8.3 不改 | §8.3 |
 
 ### 验证 7：前端插件契约（D 线）
 
@@ -2188,13 +2216,13 @@ E-4 的补测按决定 E-1 取接法 B（见验证 11 末）；决定 E-1 本身
 |---|---|---|---|
 | §9.7 样式 | 第一条路；第二条路 | 第一条路 | 取第一条路（验证 7） |
 | §9.3 类型分发 | npm 包自带 `.d.ts` | 成立 | macOS、Linux 成立，Windows 没有测；暂不变，见待定第 2 条。决定 E-5：在 Windows 上补测，标准见本小节末“补测的判定标准”；待补测（2026-11-29 的目标没有赶上，缺原生 Windows 环境，见本小节末“补测的状态”） |
-| §9.2 共享模块不带副本的核对 | 从 Module Federation 清单核对；从产物内容核对 | 从清单核对 | 清单只对声明为共享的模块可读，漏声明的不出现；按追加验证点 2 另查产物特征（验证 7）。清单加复核前的产物特征会漏掉只漏声明 sdk 或 react 的插件；报告的结论是清单法、构建记录法、产物特征法三法并用（把握中），具体核对法待评审，见待评审第 4、5 条 |
+| §9.2 共享模块不带副本的核对 | 从 Module Federation 清单核对；从产物内容核对 | 从清单核对 | 清单只对声明为共享的模块可读，漏声明的不出现；按追加验证点 2 另查产物特征（验证 7）。清单加复核前的产物特征会漏掉只漏声明 sdk 或 react 的插件；报告的结论是清单法、构建记录法、产物特征法三法并用（把握中），具体核对法已定（决定 H-6）：三法并用，见 §9.2 与待评审第 4、5 条 |
 | §9.6 宿主内部的路由库 | 保留 TanStack Router；更换 | 保留（这项选型本身未经调研） | 保留 TanStack Router，四项都通过（验证 7） |
 | §9.5 运行时注入资源基路径 | 可行；不可行 | 可行 | 可行，禁用 `getPublicPath`（验证 7） |
 | §10.4 Perses 组件嵌入控制台 | 可行；由可观测扩展的 ui 自己渲染 | 可行 | 可行，带构建互操作与 `style-src` 的条件；React 19 不在上游支持范围内（验证 7，把握中） |
 
 - 总体设计的标准：4.8 的 CSP 不放宽，在 `script-src 'self'` 下不可用的表单库或编辑器即更换；两条样式路的取舍标准开始前由 D 线写明。
-- 验证结果（总体设计的标准）：RJSF v6 加 `@rjsf/validator-ajv8` 在 `script-src 'self'` 下不可用（ajv 运行时编译被拦），换成解释执行的校验器后可用，所以 RJSF 保留、校验器更换（§10.2）；Monaco 0.57 加 monaco-yaml 5.5.1 可用，monaco-yaml 需要一处与 CSP 无关的适配；没有找到 D 线确认下面这份样式取舍标准的记录，验证按草案原样执行（报告第 2、5.1 节）。
+- 验证结果（总体设计的标准）：RJSF v6 加 `@rjsf/validator-ajv8` 在 `script-src 'self'` 下不可用（ajv 运行时编译被拦），换成解释执行的校验器后可用，所以 RJSF 保留、校验器更换（§10.2）；Monaco 0.57 加 monaco-yaml 5.5.1 可用，monaco-yaml 需要一处与 CSP 无关的适配；没有找到 D 线确认下面这份样式取舍标准的记录，验证按草案原样执行（报告第 2、5.1 节）。2026-12-06 按负责人授权由编排者代 D 线确认这份标准，不改标准本身，验证 7 的结论不变（决定 H-10）。
 - 本文提出的样式取舍标准（供 D 线开始前确认）：
   - **截图对比的做法**：三类页面（资源列表、资源详情、多步创建表单）× 两种视口（1440×900、390×844）× 两种主题（亮、暗），共 12 张；逐张比较像素，差异像素占比不超过 0.1%（初值）算“没有差异”。
   1. 第一条路通过，要同时满足：用宿主组件、布局原语与 CSS Modules 写出三个参照插件（列表加详情页、多步创建表单、概览卡片网格），不写全局样式；加载这三个插件前后，宿主页面的 12 张截图都没有差异；每个插件的样式产物压缩后不超过 30 KiB（初值）。
@@ -2369,129 +2397,133 @@ E-4 的补测按决定 E-1 取接法 B（见验证 11 末）；决定 E-1 本身
 
 | 章节 | 候选 | 工作假设 | 由谁、何时决定 |
 |---|---|---|---|
-| §4.4、§7.5 成员集群侧安装身份的 RBAC 由谁编译 | L：agent 本地编译；H：hub 编译 | L | 与 RFC 0002 一并评审；判定标准见 §4.4 |
-| §8.3 流式路由的凭据续期 | (a) 只在前 60 秒；(b) 续期端点；(c) 不允许回调 | (b) | 换发例外归 RFC 0001，以它的结论为准；不接受时取 (a) |
-| §7.3 运行期护栏的写法 | 固定策略加一个按选择器匹配参数对象的绑定；每个 Installation 一个绑定（hub 上由扩展控制器、成员集群上由 `matr-installer` 本地创建） | 前者，两侧相同（裁定 U0002-1） | 原型，§7.8 第 3 点；不成立时两侧都退回后者，成员集群一侧按 RFC 0002 §7.2 护栏 7 的退路 |
-| §8.7 成员集群回调身份的规则从哪里来 | 上限本地编译、组清单与 MCP 清单由 hub 下发；全部由 hub 下发 | 前者 | 与 RFC 0002 一并评审（身份表、`system.impersonation` 与护栏） |
-| §7.5 Helm release 记录的存放 | 扩展命名空间加准入策略；移出扩展命名空间 | 前者 | 原型，§7.8 第 4 点 |
-| §7.8 其余各点 | 见 §7.8 的表 | 见 §7.8 | 原型，定稿前 |
+| §4.4、§7.5 成员集群侧安装身份的 RBAC 由谁编译 | L：agent 本地编译；H：hub 编译 | L | 已定（决定 H-2，同 §18 第 10 条）：取 L；§4.4 判定标准第 2、3 条作为实现要求，由 §16“成员集群侧本地编译与本地信任根”一行核对 |
+| §8.3 流式路由的凭据续期 | (a) 只在前 60 秒；(b) 续期端点；(c) 不允许回调 | (b) | 已定（决定 H-2，同 §18 第 19 条）：取 (b)；RFC 0001 §17 第 18 条已接受续期例外 |
+| §7.3 运行期护栏的写法 | 固定策略加一个按选择器匹配参数对象的绑定；每个 Installation 一个绑定（hub 上由扩展控制器、成员集群上由 `matr-installer` 本地创建） | 前者，两侧相同（裁定 U0002-1） | 阶段一原型（§7.8 第 3 点，同 RFC 0002 §17 V-R6；决定 H-4）；不成立时两侧都退回后者，成员集群一侧按 RFC 0002 §7.2 护栏 7 的退路 |
+| §8.7 成员集群回调身份的规则从哪里来 | 上限本地编译、组清单与 MCP 清单由 hub 下发；全部由 hub 下发 | 前者 | 已定（决定 H-7）：取前者，与候选 L 一致；RFC 0002 §7.1、§6.3 已按此写 |
+| §7.5 Helm release 记录的存放 | 扩展命名空间加准入策略；移出扩展命名空间 | 前者 | 原型，§7.8 第 4 点，时点见 §7.8 的表（决定 H-8） |
+| §7.8 其余各点 | 见 §7.8 的表 | 见 §7.8 | 原型，时点见 §7.8 的表（决定 H-8） |
 
 ### 等其他 RFC 写出的内容
 
-下列各项由另外三份 RFC 负责，本文已按跨文档核对的裁定写好自己这一半，等对方写出后改为引用：
+下列各项由另外三份 RFC 负责，本文已按跨文档核对的裁定写好自己这一半，原定等对方写出后改为引用；2026-12-06 起已全部对齐（决定 H-4）：
 
 | 本文章节 | 等什么 | 归谁 |
 |---|---|---|
-| §12.1 | 系统扩展 hub 侧权限例外清单的完整内容：RFC 0004 §17.7 已列出已知的部分，其余按 §7.8 第 6 点试跑后写定 | RFC 0004 §17.7、§23 |
+| §12.1 | 系统扩展 hub 侧权限例外清单的完整内容。已对齐（决定 H-4）：按 RFC 0004 §17.7 已知的部分定稿，余项按 RFC 0004 §23 的时点（阶段一试跑，阶段二接管之前）补齐，由 C 线（例外表）与 A 线（申明格式的核对代码）合做；试跑前按已知部分实现，表外不留未申明的权限 | RFC 0004 §17.7、§23 |
 
 ---
 
 ## 18. 留给评审的问题
 
-1. 回调的执行身份取“每个扩展一对 impersonator”（§8.7 候选 A）。它让回调上限由 apiserver 强制，代价是身份数随扩展数增长。是否接受？
-2. 回调用投射的 ServiceAccount 令牌证明调用方（§8.6），而不是每个扩展一张客户端证书。是否接受？
-3. 网关新增一个只在 hub 集群内可达的内部监听端口，扩展身份凭据只在那里有效（§8.6）。这改变了网关的入口模型，RFC 0001 §4.1、§3.2 已按此写入。是否接受？
-4. 看板采用“平台外壳 + Perses 内层”（§10.4）。Perses 升级时平台负责迁移内层，这是长期的维护负担。是否接受，还是先只做外壳、内层由可观测扩展自行渲染？
-5. 插件样式的工作假设是第一条路，并允许 CSS Modules（§9.7）。这放宽了总体设计 4.8 的字面要求。是否接受？
-6. 路由库不进插件 API（§9.6）。插件只能用 SDK 导出的路由原语，表达力受限。是否接受？
+2026-12-06 按负责人授权由编排者代评审，各条的答复注在条末（决定 H-2；[评审记录](../validations/review-2026-12-06.md)）。第 7 条已在 2026-11-15 按决定 E-3 作答，不另答。
+
+1. 回调的执行身份取“每个扩展一对 impersonator”（§8.7 候选 A）。它让回调上限由 apiserver 强制，代价是身份数随扩展数增长。是否接受？**已定（决定 H-2）**：接受候选 A。验证 5 按事先定下的判定标准第 1 条已取 A（§8.7）；身份数随扩展数增长的代价接受，申明回调范围的扩展数上限按决定 D-4 取临时值 20，是否施加与取值随决定 D-3 的重测定（§8.7）。
+2. 回调用投射的 ServiceAccount 令牌证明调用方（§8.6），而不是每个扩展一张客户端证书。是否接受？**已定（决定 H-2）**：接受。投射令牌由 kubelet 轮换，Pod 或 ServiceAccount 删除即失效（附录 A 第 17 条），效果与每扩展一张客户端证书相同，平台不必另管一套证书（§8.6）。
+3. 网关新增一个只在 hub 集群内可达的内部监听端口，扩展身份凭据只在那里有效（§8.6）。这改变了网关的入口模型，RFC 0001 §4.1、§3.2 已按此写入。是否接受？**已定（决定 H-2）**：接受。凭据只在 hub 集群内可用，泄漏到浏览器或日志也不能从外部使用（§8.6）；RFC 0001 §4.1、§3.2、§6.1 已按此写，RFC 0002 §4.3 的证书清单已补内部监听端口的服务证书（§19 第二张表第 30 条）。
+4. 看板采用“平台外壳 + Perses 内层”（§10.4）。Perses 升级时平台负责迁移内层，这是长期的维护负担。是否接受，还是先只做外壳、内层由可观测扩展自行渲染？**已定（决定 H-2）**：接受外壳加钉版本的 Perses 内层。验证 7 已证实可以作为宿主内部依赖嵌入（把握中，§10.4）；Perses 升级时内层的迁移进兼容矩阵，某个版本嵌入不成立时退到由可观测扩展自己渲染，外壳格式不变（§10.4）。`style-src` 首选 nonce，见 §10.4。
+5. 插件样式的工作假设是第一条路，并允许 CSS Modules（§9.7）。这放宽了总体设计 4.8 的字面要求。是否接受？**已定（决定 H-2）**：接受。验证 7 已取第一条路（§9.7）；CSS Modules 的局部样式只引用设计令牌、不写全局选择器，不影响宿主与其他插件，也不把 Tailwind 版本拉进插件 API。
+6. 路由库不进插件 API（§9.6）。插件只能用 SDK 导出的路由原语，表达力受限。是否接受？**已定（决定 H-2）**：接受。宿主内部按验证 7 保留 TanStack Router（§9.6），换库对插件不可见（§9.8）；表达力不够时在 SDK 里补原语，随插件 API 的次版本发布。
 7. 工具集映射为令牌的权限范围（§11.3 候选 A），不提供“全部已启用”的通配。加一个工具集要重新授权。是否接受？（验证 11：按 §11.3 的判定标准取候选 B，见 §17）（决定 E-3：不改路径，B 定案，本条按 B 作答：工具集不映射为权限范围，启用工具集后用户不需要重新授权，令牌只带 `mcp:read`、`mcp:write`，同意页不列工具集；代价见 §11.3 候选 B）（补测后：B 的 `matr.tools.call` 已按补测前写定的标准补测，五条都满足，落映射第 3 行（补测 S3；决定 S-2），§11.3 按 B 定稿，见 §11.3、§17）
-8. 系统扩展在有实例时拒绝卸载（§12.2），实例清单按 RFC 0004 §17.7，含未报废的主机（否则这些主机 agent 会失联，RFC 0002 §11.6）与未终结的升级计划、节点维护、etcd 恢复。是否接受？
-9. 扩展的成员集群侧组件与 hub 侧组件之间，1.0 不提供通用通信通道，扩展也不能创建 Bundle（§8.9）。是否有已知的一方扩展因此做不出来？
-10. agent 本地编译安装身份的 RBAC、成员集群本地信任根只能带外更新（§4.4 候选 L）。它只在受限档的纳管集群上防得住 hub 失守。安全收益与运维成本是否值得？（与 RFC 0002 一并决定）
-11. 权限批准做成 Installation 上的一个摘要字段（§5.3），GitOps 可以直接写。这意味着能写 Installation 的人就能批准权限。1.0 内只有平台管理员能写 Installation，且每次写都要重新认证，这个等价是否可以接受？
-12. 一方扩展合为一个可选离线包 `extensions`（§12.4），而不是每个扩展一个包。是否接受？
-13. 扩展名上限 40 个字符、不可改名（§3.8）。是否合适？
-14. 签名者被撤销时，带用户身份的路径全部关闭，工作负载与 CRD 保留（§4.7）。已打开的页面会被强制重新加载。这对正在操作的用户是一次中断，是否合适？
-15. 安装身份在 OLM v1 已被弃用（§7.1）。本文认为差别在于身份由平台从申明编译、用户无法指定。评审是否认可这个区分足以让它有价值？
-16. 成员集群侧允许申明“等同集群管理员”，只给系统扩展与 `allowClusterAdmin` 的签名者（§7.2）。Flux 这类 GitOps 组件按上游设计就要它。是否接受，还是要求 GitOps 扩展改用多租户锁定的部署方式（它需要 `impersonate`，同样在禁止项里）？
-17. hub 这个集群默认不作为成员集群侧的目标（§5.12）。单集群模式下，每个带 agent chart 的扩展都要显式打开。是否接受这个使用成本？
-18. 自动升级默认要等新版本出现满 72 小时（§5.6）。离线环境里导入即希望升级的用户会觉得慢。默认值是否合适？
-19. 流式路由的凭据可以在流开着时续期（§8.3 候选 (b)）。它让一枚 60 秒的凭据实际可用到长连接的最长寿命。是否接受？
-20. hub 侧的出站默认拒绝（§7.2）。扩展连接外部数据库、对象存储都要在 `egress[]` 里申明地址。是否接受？
-21. 扩展的 CRD 必须逐个声明风险等级，没有默认值（§7.2）。不取“没写即高危”的理由是 mcp 通道写不了清单内的资源。是否接受？
-22. 受限档的纳管集群上，扩展的成员集群回调默认不可用，要成员集群管理员在安装 agent 时为该扩展一并授予（§8.7）。是否接受这个使用成本？
+8. 系统扩展在有实例时拒绝卸载（§12.2），实例清单按 RFC 0004 §17.7，含未报废的主机（否则这些主机 agent 会失联，RFC 0002 §11.6）与未终结的升级计划、节点维护、etcd 恢复。是否接受？**已定（决定 H-2）**：接受。实例清单以 RFC 0004 §17.7 为准，已写进 §12.2；有未报废的主机时卸载会让主机 agent 失联（RFC 0002 §11.6），所以照拒。
+9. 扩展的成员集群侧组件与 hub 侧组件之间，1.0 不提供通用通信通道，扩展也不能创建 Bundle（§8.9）。是否有已知的一方扩展因此做不出来？**已定（决定 H-2）**：目前没有已知案例（推断：一方扩展各自的设计还没写）。已知的需要都落在 §8.9 的三种模式与 §3.3 末条之内：可观测扩展走它自己的写入路径；算力套件扩展按 hub 上 `WorkspaceQuota` 的份额在成员集群上落地 ClusterQueue，经安装身份或成员集群侧控制器，具体做法随算力套件的设计写定（§3.3 末条；跟进项）。出现做不出来的案例时，按 §8.9 另起本文与 RFC 0002 的修订。
+10. agent 本地编译安装身份的 RBAC、成员集群本地信任根只能带外更新（§4.4 候选 L）。它只在受限档的纳管集群上防得住 hub 失守。安全收益与运维成本是否值得？（与 RFC 0002 一并决定）**已定（决定 H-2）**：取 L，并确认 §4.4 的三条判定标准：第 1 条现文已满足（RFC 0002 §6.3、§7.3）；第 2、3 条作为实现要求，由 §16“成员集群侧本地编译与本地信任根”一行核对，做不到时按 §4.4 经修订改取 H。逐集群带外导入签名者的成本接受：完整档下 L 仍防仓库与传输被篡改、hub 的代码缺陷，受限档的纳管集群上另防 hub 失守（§4.4）；H 只省这项运维成本，没有安全上的收益。RFC 0002 一侧已在其 §7.3 末段一并确认。
+11. 权限批准做成 Installation 上的一个摘要字段（§5.3），GitOps 可以直接写。这意味着能写 Installation 的人就能批准权限。1.0 内只有平台管理员能写 Installation，且每次写都要重新认证，这个等价是否可以接受？**已定（决定 H-2）**：接受。1.0 内只有平台管理员能写 Installation，每次写都在重新认证清单内（§5.3；RFC 0001 §6.10）：经网关的会话带本次操作的重新认证，`oidc` 令牌要求认证时间新鲜，个人访问令牌与平台服务账号须带 `admin` 权限范围。能写即能批准与这条限制等价，最后一种正是 GitOps 直接写摘要的路径；摘要只由已验签的元数据算出，GitOps 可以用 `matrctl ext permissions` 离线算出同一个值（§7.2）。
+12. 一方扩展合为一个可选离线包 `extensions`（§12.4），而不是每个扩展一个包。是否接受？**已定（决定 H-2）**：接受。一方扩展一起联测、一起发布（版本元组），分开交付只增加导入步骤（§12.4）；系统扩展留在 `base`。
+13. 扩展名上限 40 个字符、不可改名（§3.8）。是否合适？**已定（决定 H-2）**：接受。40 是派生名字都放得下的上限（`matr-ext-<名>-cluster` 至多 57 个字符，在命名空间的 63 之内，§3.8）；扩展名同时是路径段、工具前缀与命名空间名的一部分，改名等于另一个扩展。
+14. 签名者被撤销时，带用户身份的路径全部关闭，工作负载与 CRD 保留（§4.7）。已打开的页面会被强制重新加载。这对正在操作的用户是一次中断，是否合适？**已定（决定 H-2）**：接受，取失败即关闭。受信按当前的信任根判定（§4.7）；工作负载与 CRD 保留，业务不中断，中断的只是经平台的操作，控制台先推送“插件已停用”再重新加载。
+15. 安装身份在 OLM v1 已被弃用（§7.1）。本文认为差别在于身份由平台从申明编译、用户无法指定。评审是否认可这个区分足以让它有价值？**已定（决定 H-2）**：认可。OLM v1 弃用的是用户可以指定任意 ServiceAccount 的模型；本文的安装身份由控制器创建、权限由已验签的申明编译，Installation 上没有指定身份的字段（§7.1、§7.5），所以它是 RBAC 防提权检查的强制点。
+16. 成员集群侧允许申明“等同集群管理员”，只给系统扩展与 `allowClusterAdmin` 的签名者（§7.2）。Flux 这类 GitOps 组件按上游设计就要它。是否接受，还是要求 GitOps 扩展改用多租户锁定的部署方式（它需要 `impersonate`，同样在禁止项里）？**已定（决定 H-2）**：接受。Flux 按上游设计就要 `cluster-admin`（附录 A 第 23 条），按名逐条申明表达不了；限制已足够：只限成员集群侧，签名者须带 `allowClusterAdmin` 或是系统扩展，受限档的纳管集群另须本地放行，hub 侧不允许（§7.2）。不要求改用多租户锁定的部署：它要 `impersonate`，同样在禁止项里。
+17. hub 这个集群默认不作为成员集群侧的目标（§5.12）。单集群模式下，每个带 agent chart 的扩展都要显式打开。是否接受这个使用成本？**已定（决定 H-2）**：接受。选中 hub 会绕过 hub 侧的全部限制（§5.12），默认排除是安全的方向；单集群模式下控制台在安装时提示打开 `includeHubCluster`（§5.12 第 1 条）。RFC 0002 §6.6 已按此写（裁定 x-19）。
+18. 自动升级默认要等新版本出现满 72 小时（§5.6）。离线环境里导入即希望升级的用户会觉得慢。默认值是否合适？**已定（决定 H-2）**：保留默认 72 小时。`minAge` 只约束自动升级（`upgradePolicy.mode` 默认 `Manual`），管理员手工改版本不受它限制；离线环境要导入后尽快自动升级的，可以按 Installation 调低 `minAge`，§5.6 已写明。
+19. 流式路由的凭据可以在流开着时续期（§8.3 候选 (b)）。它让一枚 60 秒的凭据实际可用到长连接的最长寿命。是否接受？**已定（决定 H-2）**：接受 (b)，与 RFC 0001 §17 第 18 条一并定。续期只在内部监听端口、只对仍开着的流，单枚有效期仍是 60 秒；会话撤销、用户禁用或组变化时网关断开流，续期随之停止（§8.3）。
+20. hub 侧的出站默认拒绝（§7.2）。扩展连接外部数据库、对象存储都要在 `egress[]` 里申明地址。是否接受？**已定（决定 H-2）**：接受。hub 失守等于全平台失守（总体设计 4.2），hub 侧出站默认拒绝；扩展本来就要申明外部状态依赖（§3.7），端点一并写进 `egress[]`。放行 kube-apiserver 的写法在实现时按 §7.8 第 7 点实测。
+21. 扩展的 CRD 必须逐个声明风险等级，没有默认值（§7.2）。不取“没写即高危”的理由是 mcp 通道写不了清单内的资源。是否接受？**已定（决定 H-2）**：接受。“没写即高危”会让扩展的 CRD 全部进重新认证清单，mcp 通道就写不了（RFC 0001 §6.10）；必填加上构建与同步时拒绝缺失，已能防漏写，`risk` 计入权限摘要（§7.2）。
+22. 受限档的纳管集群上，扩展的成员集群回调默认不可用，要成员集群管理员在安装 agent 时为该扩展一并授予（§8.7）。是否接受这个使用成本？**已定（决定 H-2）**：接受。受限档下平台经 agent 在该集群上建不出、也更新不了每扩展的回调身份：`matr-applier-system` 只能更新两个固定名字的 impersonator ClusterRole，`matr-installer` 不持有 `impersonate:user-info` 与 `impersonate-on` 类动词（§8.7；RFC 0002 §7.2 护栏 4）。由成员集群管理员一并授予，与受限档的用意一致；未授予时网关在转发前以 403 拒绝并写明原因。
 
-第 23–27 条是仲裁者对四份 RFC 之间剩下的分歧所作的跨 RFC 工作裁定，本文已按裁定改写，评审可以推翻（处理记录见附录 E）。
+第 23–27 条是仲裁者对四份 RFC 之间剩下的分歧所作的跨 RFC 工作裁定，本文已按裁定改写（处理记录见附录 E）；2026-12-06 五条都按裁定确认，见各条末（决定 H-2）。
 
-23. 网关为 hub 侧回调身份取令牌的权限逐个名字授予：扩展控制器为每个扩展在 `matr-ext-callback` 里建 Role 与 RoleBinding `matr:gateway-token:<名>`（§8.7）。这是跨 RFC 的工作裁定（U0001-2，以 RFC 0001 为准，与 `matr-hosts` 里主机身份的做法一致）。备选是本文原来的写法：网关对 `matr-ext-callback` 按命名空间持有 `serviceaccounts/token` 的 create，靠“这个命名空间只放回调身份、只有扩展控制器能在其中创建 ServiceAccount”限定范围，省去每扩展一对 RBAC 对象，也不必每装一个扩展就改网关的授权；代价是这条约束一旦被绕过（有人在其中另建 ServiceAccount），网关就能为它签令牌。是否接受？
-24. `tenantResources` 里 `render: true` 的项带对象模板 `template`：只能有名字、标签与 `spec`，字符串里只能用五个封闭变量做字面替换（§3.3）。这是跨 RFC 的工作裁定（U0001-5）：声明格式归本文，渲染的时机、数量、校验、落点、预算与升级删除归 RFC 0001 §10.6。备选有二：不让扩展给模板，由租户控制器按 schema 只生成带名字的对象，表达不了 LocalQueue 指向企业空间的 ClusterQueue；或允许表达式（例如 CEL）计算字段，表达力强，但渲染结果在安装时难以审阅，摘要覆盖的是表达式而不是结果。另有一个附带的后果：组名以 `.matrspace.com` 结尾的一方扩展按 §3.3 的规则不能在模板里带标签。是否接受？
-25. 运行期护栏两侧都用“固定策略加一个按选择器匹配参数对象的绑定”，受限档下任何应用身份对 ValidatingAdmissionPolicy 及其绑定都没有写权限（§7.3）。这是跨 RFC 的工作裁定（U0002-1，取本文 §7.3 的写法）。备选是 RFC 0002 原来的写法：每个 Installation 一个绑定，由 `matr-installer` 本地创建，护栏 7 为它开例外；现在它降为退路，只在 §7.8 第 3 点实测不通过时启用，hub 与成员集群两侧同时退到这一形态。是否接受？
-26. 扩展后端的 `matr-ca` 只放扩展服务中间 CA，网关内部监听端口的服务证书改由它签发（§8.2、§8.4）。这是跨 RFC 的工作裁定（U0003-6，证书清单的这一行已补进 RFC 0002 §4.3）。备选是本文原来的写法：内部监听端口的服务证书由 RFC 0002 层级里别的中间 CA 签发，`matr-ca` 另放平台根 CA；代价是后端校验服务端时，根下任一中间 CA 签出的、名字相符的证书都会被接受。是否接受？
-27. 扩展名另保留 `install`、`callback`，并且不得以 `-cluster` 结尾（§3.8）。这是跨 RFC 的工作裁定（U0003-9）。备选是改名：两个专用命名空间不再用 `matr-ext-` 前缀，hub 这个集群上的成员集群侧命名空间也改成不会与扩展名派生名重叠的形式；这些名字已在四份 RFC 里多处引用，改名牵动更大，所以没取。同一条裁定另有两处改动，请一并确认：§7.7“做不到”一列如实写明了系统扩展例外的残余风险（集群生命周期扩展的任一身份失守即等同 hub 失守）；网关访问扩展后端的客户端证书落在 `matr-gateway-certs`，由扩展控制器经扩展服务中间 CA 的集群级签发器申请（§8.2）。是否接受？
+23. 网关为 hub 侧回调身份取令牌的权限逐个名字授予：扩展控制器为每个扩展在 `matr-ext-callback` 里建 Role 与 RoleBinding `matr:gateway-token:<名>`（§8.7）。这是跨 RFC 的工作裁定（U0001-2，以 RFC 0001 为准，与 `matr-hosts` 里主机身份的做法一致）。备选是本文原来的写法：网关对 `matr-ext-callback` 按命名空间持有 `serviceaccounts/token` 的 create，靠“这个命名空间只放回调身份、只有扩展控制器能在其中创建 ServiceAccount”限定范围，省去每扩展一对 RBAC 对象，也不必每装一个扩展就改网关的授权；代价是这条约束一旦被绕过（有人在其中另建 ServiceAccount），网关就能为它签令牌。是否接受？**已定（决定 H-2）**：接受裁定，逐个名字授予。备选靠“这个命名空间只放回调身份”的约束，一旦被绕过网关就能为另建的身份签令牌；逐名授予加专用命名空间是两层防护（§5.12、§8.7），与 `matr-hosts` 的做法一致。
+24. `tenantResources` 里 `render: true` 的项带对象模板 `template`：只能有名字、标签与 `spec`，字符串里只能用五个封闭变量做字面替换（§3.3）。这是跨 RFC 的工作裁定（U0001-5）：声明格式归本文，渲染的时机、数量、校验、落点、预算与升级删除归 RFC 0001 §10.6。备选有二：不让扩展给模板，由租户控制器按 schema 只生成带名字的对象，表达不了 LocalQueue 指向企业空间的 ClusterQueue；或允许表达式（例如 CEL）计算字段，表达力强，但渲染结果在安装时难以审阅，摘要覆盖的是表达式而不是结果。另有一个附带的后果：组名以 `.matrspace.com` 结尾的一方扩展按 §3.3 的规则不能在模板里带标签。是否接受？**已定（决定 H-2）**：接受裁定，附带后果也接受：1.0 内一方扩展的模板不带标签，不开例外，确需时另起 §3.3 的修订。不给模板就表达不了 LocalQueue 指向 ClusterQueue，允许表达式则安装时审阅不到渲染结果；保留前缀不开例外，平台标签就只由平台写（§3.3）。
+25. 运行期护栏两侧都用“固定策略加一个按选择器匹配参数对象的绑定”，受限档下任何应用身份对 ValidatingAdmissionPolicy 及其绑定都没有写权限（§7.3）。这是跨 RFC 的工作裁定（U0002-1，取本文 §7.3 的写法）。备选是 RFC 0002 原来的写法：每个 Installation 一个绑定，由 `matr-installer` 本地创建，护栏 7 为它开例外；现在它降为退路，只在 §7.8 第 3 点实测不通过时启用，hub 与成员集群两侧同时退到这一形态。是否接受？**已定（决定 H-2）**：接受裁定。受限档下任何应用身份都写不了 ValidatingAdmissionPolicy 及其绑定，`matr-installer` 只写参数对象，护栏 7 不开例外（§7.3）；这一写法能否成立在阶段一原型里按 §7.8 第 3 点实测，不通过时两侧同时退到每个 Installation 一个绑定。
+26. 扩展后端的 `matr-ca` 只放扩展服务中间 CA，网关内部监听端口的服务证书改由它签发（§8.2、§8.4）。这是跨 RFC 的工作裁定（U0003-6，证书清单的这一行已补进 RFC 0002 §4.3）。备选是本文原来的写法：内部监听端口的服务证书由 RFC 0002 层级里别的中间 CA 签发，`matr-ca` 另放平台根 CA；代价是后端校验服务端时，根下任一中间 CA 签出的、名字相符的证书都会被接受。是否接受？**已定（决定 H-2）**：接受裁定。`matr-ca` 只放扩展服务中间 CA，后端校验内部监听端口时不接受根下其他中间 CA 签出的同名证书（§8.4）；RFC 0002 §4.3 的证书清单已补这一行。
+27. 扩展名另保留 `install`、`callback`，并且不得以 `-cluster` 结尾（§3.8）。这是跨 RFC 的工作裁定（U0003-9）。备选是改名：两个专用命名空间不再用 `matr-ext-` 前缀，hub 这个集群上的成员集群侧命名空间也改成不会与扩展名派生名重叠的形式；这些名字已在四份 RFC 里多处引用，改名牵动更大，所以没取。同一条裁定另有两处改动，请一并确认：§7.7“做不到”一列如实写明了系统扩展例外的残余风险（集群生命周期扩展的任一身份失守即等同 hub 失守）；网关访问扩展后端的客户端证书落在 `matr-gateway-certs`，由扩展控制器经扩展服务中间 CA 的集群级签发器申请（§8.2）。是否接受？**已定（决定 H-2）**：接受裁定，采用保留名，不给专用命名空间改名。§7.7“做不到”一列的残余风险（集群生命周期扩展的任一身份失守即等同 hub 失守）照写；网关客户端证书落在 `matr-gateway-certs`（§8.2）。保留名另加 `shell` 与预留的 `ui`，见 §3.8。
 
 ---
 
 ## 19. 对总体设计的修改建议
 
-本文没有改动总体设计。下面是写作、第一轮评审与跨文档核对中发现的矛盾、歧义与缺口，建议在总体设计下一次修订时处理；第 33 条起是第一轮评审之后新增的，第 48 条起是跨文档核对之后新增的。每条标出类型：**纠错或澄清**（不改变设计意图，只是把话说准或补上漏掉的事实）；**设计取舍**（本文作了选择，需要评审确认）。表后另有一张表，列出要另外三份 RFC 改动或确认的地方。
+2026-12-06 逐条定了，状态注在各条（决定 H-3）；采纳的已写入总体设计修订 7。
+
+本文本身没有改动总体设计。下面是写作、第一轮评审与跨文档核对中发现的矛盾、歧义与缺口，原建议在总体设计下一次修订时处理；第 33 条起是第一轮评审之后新增的，第 48 条起是跨文档核对之后新增的。每条标出类型：**纠错或澄清**（不改变设计意图，只是把话说准或补上漏掉的事实）；**设计取舍**（本文作了选择，需要评审确认）。状态写在每行最后一格的末尾（第 22 条的旧注在“建议的改法”一格，照留）：纠错或澄清的 24 条已写入总体设计修订 2，其中第 45 条另有一行一句补写进修订 7；设计取舍的 27 条，第 22 条已写入修订 5，其余 26 条 2026-12-06 采纳，写入修订 7。“建议的改法”一列是当时的原文，写入时的调整注在状态里。表后另有一张表，列出要另外三份 RFC 改动或确认的地方。
 
 | # | 章节 | 问题 | 建议的改法 | 类型 |
 |---|---|---|---|---|
-| 1 | 3.2 交付形态表“系统扩展”一行 | “能否卸载由扩展契约 RFC 定” | 改为“可以不装；没有实例时可以卸载；有实例时拒绝卸载，实例清单见‘已有主机 provider 与集群生命周期’RFC（RFC 0004 §17.7、RFC 0003 §12.2）” | 设计取舍 |
-| 2 | 3.3 连接 (3) 表后、4.7“APIRoute 的身份与授权”之后的待定项 | “能否指向成员集群内的服务在 RFC 里定” | 改为“`/ext` 只指向 hub 上本扩展命名空间内的 Service；1.0 不经隧道（RFC 0003 §8.8）”，删去“允许的话加进这一行” | 设计取舍 |
-| 3 | 4.2“在 agent 侧 impersonate”第二条 | 回调的执行身份、默认授予、hub 侧 impersonator 待定 | 改为“每个扩展在 hub 与每个目标集群各一对 impersonator，默认不授予任何权限，上限是扩展申明的回调范围；hub 侧的这一对放在专用命名空间，与扩展的安装身份分开，网关只对其中逐个列名的回调身份有取令牌的权限；受限档的纳管集群上默认没有成员集群回调（RFC 0003 §8.7，待验证 5）”（验证 5：取候选 A；扩展数上限与回退档集群上的回调待定，见 §17“验证后待定的事”第 1 条与 §8.7“回退档的集群”一段）（决定 D-1：回退档维持 (b)，(b) 下成员集群回调不可用；扩展数上限按决定 D-4 取临时值 20，做法已定，决定 D-3，待补测；见 §8.7） | 设计取舍 |
-| 4 | 4.2 凭据表后“表外另有两类凭据” | 回调还要出示扩展工作负载的投射令牌，没有提到 | 补一句：“扩展回调另带扩展工作负载的投射 ServiceAccount 令牌，由网关经 TokenReview 核对（RFC 0003 §8.6）” | 纠错或澄清 |
-| 5 | 4.2 攻击路径表“Bundle 下发”一行；4.4 拉取一段 | 损失上限写的是 agent 应用器的权限 | 补：“扩展的 Bundle 由 agent 以该扩展的安装身份应用。仅当采用本地验签（agent 从已验签的元数据本地编译安装身份的 RBAC），且该集群是受限档、本地信任根不能由 hub 修改时，上限是该扩展在成员集群侧申明的权限；否则上限仍是 agent 应用器的权限。RBAC 编译产物与租户内容不受此限（RFC 0003 §4.4、§7.5，与 RFC 0002 一并确认）” | 设计取舍 |
-| 6 | 4.6“hub 上保存的凭据”表 | 漏了扩展子系统在 hub 上保存的三类凭据 | 增加三行：“扩展仓库的拉取凭据｜同步目录、安装扩展、提供插件静态资源｜每个 Catalog”（RFC 0003 §5.1、§9.5）；“扩展服务中间 CA 的私钥｜签发 APIRoute 后端、webhook 服务、网关客户端与网关内部监听端口的证书｜全平台”（RFC 0003 §8.2；它是“agent、隧道与下发”RFC 证书层级里根 CA 之下的一个中间 CA，恢复与更换按那份 RFC）；“助手类扩展的 OAuthClient 客户端密钥｜令牌交换｜每个此类扩展”（RFC 0003 §3.3）。证书一侧见第 45 条 | 纠错或澄清 |
-| 7 | 4.6 灾备的备份集表 | 没有写扩展的外部状态是否在备份集内 | 补一句：“扩展申明的外部状态（含随 chart 部署在扩展命名空间里的数据卷）不在备份集内，由用户负责（RFC 0003 §3.7）” | 纠错或澄清 |
-| 8 | 4.7 落点表“RoleTemplate、ToolSet、看板、界面提示与列定义、i18n”一行 | i18n 不适合建成 CRD | 把 i18n 移出这一行，单列：“i18n｜hub｜网关按 digest 提供的静态文件｜随 UIPlugin 删除（RFC 0003 §10.5）” | 设计取舍 |
-| 9 | 4.7“生命周期对象”一段 | “状态里有逐集群进度”，500 个集群时对象过大、更新过频 | 改为“状态里有逐集群进度的汇总；逐集群的明细在 BundleDeployment（RFC 0003 §5.3）” | 纠错或澄清 |
-| 10 | 4.7“镜像清单”一段 | 只写了“用统一的 values 注入”；包装的上游 chart 不一定支持；自定义资源里的镜像没有覆盖 | 改为“平台注入仓库地址的 values，并在 post-renderer 里把清单内的镜像统一改写为 `<仓库>/<路径>@<digest>`；渲染结果里只允许 digest 形式的镜像；写在自定义资源里的镜像按元数据声明的位置核对与改写，改写不了的列为“未钉 digest”（RFC 0003 §3.6）” | 设计取舍 |
-| 11 | 4.7“后端权限” | 方案待定 | 按 RFC 0003 §7 概括为三道强制：post-renderer 里的渲染核对；按 Installation 的安装身份应用；扩展命名空间的 Pod 安全级别与准入策略。保留“机制交付前不承诺最小权限”，并把交付后的对外说法定为“权限不超出安装时批准的申明” | 设计取舍 |
-| 12 | 4.7“后端接入方式”与第 6 节 | `Dashboard` 的格式待定 | 改为“平台外壳加钉版本的 Perses 内层，数据源由平台注入（RFC 0003 §10.4）”，第 6 节 extension 一行补 `Dashboard` | 设计取舍 |
-| 13 | 4.7“插件 API 是版本化的”弃用策略 | 以“延长维护周期”为单位，而第一条分支在 1.0 之后、有付费客户时才开 | 补：“延长维护分支开出之前，周期单位取两个次版本（约 8 个月，社区补丁窗口）（RFC 0003 §9.8）” | 纠错或澄清 |
-| 14 | 4.7“生命周期对象”末段 | “扩展名必须全局唯一”的范围不明 | 改为“扩展名在一个 hub 内唯一，由集群级 Installation 的对象名保证；跨 hub 靠命名约定与签名者区分（RFC 0003 §3.8）” | 纠错或澄清 |
-| 15 | 4.7“信任级别” | “Installation 钉住来源 Catalog”，但没有说不同 Catalog 的同名扩展在目录里怎样并存 | 补：“Extension 与 ExtensionVersion 的对象名带 Catalog 前缀，同名扩展可以同时列出，但只能装一个（RFC 0003 §5.2）” | 纠错或澄清 |
-| 16 | 4.7 | 没有写扩展的成员集群侧组件怎样与 hub 侧组件通信 | 补一句：“1.0 的扩展契约不提供成员集群侧到 hub 侧的通用通道；可用的模式见 RFC 0003 §8.9” | 纠错或澄清 |
-| 17 | 4.1 URL 空间、3.1 架构图 | `/ext/{extension}/...` 同时承载扩展 API 与可观测访问代理，而 `observability` 是一方扩展名（RFC 0003 §3.8），访问代理放在 `/ext/<名>` 下会与它撞路径 | 访问代理的路径以 RFC 0001 §4.1 定下的为准：`/ext/-/observability/...`。扩展名是 DNS 标签、不能是 `-`，所以它不与任何合法扩展名的 `/ext/<名>` 重叠 | 纠错或澄清 |
-| 18 | 4.3 命名空间归属第 2 条 | 保留命名空间名单没有包括扩展申明的额外命名空间 | 补：“扩展申明的额外命名空间在安装时自动加入保留名单（RFC 0003 §7.4）” | 纠错或澄清 |
-| 19 | 4.8“插件样式约定”第一条路 | 字面上插件只能用宿主组件与令牌，不能写任何自己的样式 | 改为“只用宿主组件、布局原语与设计令牌，可用 CSS Modules 写只引用令牌的局部样式，不写 Tailwind 工具类与全局选择器（RFC 0003 §9.7）”；取舍仍以 11.1 第 7 项为准 | 设计取舍 |
-| 20 | 4.8“技术栈” | “路由属于版本化插件 API” | 改为“路由库不进插件 API，SDK 导出路由原语；宿主内部的路由库暂用 TanStack Router，未经调研，选型并入 11.1 第 7 项，判定标准见 RFC 0003 §9.6” | 设计取舍 |
-| 21 | 4.8“会话与内容安全”、4.1 URL 空间 | 插件静态资源的路径没有写，而 `/ext/*` 的强制 CSP 会让脚本无法运行 | 补：“插件代码与 i18n 经 `/plugins/<扩展名>/<digest>/...` 提供，不在 `/ext` 之下（RFC 0003 §9.5）”；RFC 0001 §4.1 的 URL 表已同步 | 纠错或澄清 |
+| 1 | 3.2 交付形态表“系统扩展”一行 | “能否卸载由扩展契约 RFC 定” | 改为“可以不装；没有实例时可以卸载；有实例时拒绝卸载，实例清单见‘已有主机 provider 与集群生命周期’RFC（RFC 0004 §17.7、RFC 0003 §12.2）” | 设计取舍。状态：已采纳，已写入总体设计修订 7（决定 H-3）：3.2 写“可以不装，没有实例时可以卸载”，有实例时拒绝卸载与实例清单用 RFC 0004 §25 第 42 条写入同一格的那一句（RFC 0004 §17.7） |
+| 2 | 3.3 连接 (3) 表后、4.7“APIRoute 的身份与授权”之后的待定项 | “能否指向成员集群内的服务在 RFC 里定” | 改为“`/ext` 只指向 hub 上本扩展命名空间内的 Service；1.0 不经隧道（RFC 0003 §8.8）”，删去“允许的话加进这一行” | 设计取舍。状态：已采纳，已写入总体设计修订 7（决定 H-3） |
+| 3 | 4.2“在 agent 侧 impersonate”第二条 | 回调的执行身份、默认授予、hub 侧 impersonator 待定 | 改为“每个扩展在 hub 与每个目标集群各一对 impersonator，默认不授予任何权限，上限是扩展申明的回调范围；hub 侧的这一对放在专用命名空间，与扩展的安装身份分开，网关只对其中逐个列名的回调身份有取令牌的权限；受限档的纳管集群上默认没有成员集群回调（RFC 0003 §8.7，待验证 5）”（验证 5：取候选 A；扩展数上限与回退档集群上的回调待定，见 §17“验证后待定的事”第 1 条与 §8.7“回退档的集群”一段）（决定 D-1：回退档维持 (b)，(b) 下成员集群回调不可用；扩展数上限按决定 D-4 取临时值 20，做法已定，决定 D-3，待补测；见 §8.7） | 设计取舍。状态：已采纳，已写入总体设计修订 7（决定 H-3）：写入时去掉“待验证 5”，补回退档 (b) 下成员集群回调不可用（决定 D-1），扩展数上限写为临时值 20（决定 D-4） |
+| 4 | 4.2 凭据表后“表外另有两类凭据” | 回调还要出示扩展工作负载的投射令牌，没有提到 | 补一句：“扩展回调另带扩展工作负载的投射 ServiceAccount 令牌，由网关经 TokenReview 核对（RFC 0003 §8.6）” | 纠错或澄清。状态：已写入总体设计修订 2 |
+| 5 | 4.2 攻击路径表“Bundle 下发”一行；4.4 拉取一段 | 损失上限写的是 agent 应用器的权限 | 补：“扩展的 Bundle 由 agent 以该扩展的安装身份应用。仅当采用本地验签（agent 从已验签的元数据本地编译安装身份的 RBAC），且该集群是受限档、本地信任根不能由 hub 修改时，上限是该扩展在成员集群侧申明的权限；否则上限仍是 agent 应用器的权限。RBAC 编译产物与租户内容不受此限（RFC 0003 §4.4、§7.5，与 RFC 0002 一并确认）” | 设计取舍。状态：已采纳，已写入总体设计修订 7（决定 H-3）：候选 L 已定（§4.4、§18 第 10 条），写入时去掉“仅当采用本地验签”的条件；受限档的纳管集群上，损失上限写为本地信任的签名者签过的包在成员集群侧申明的权限，另受受限档的底线约束，完整档下仍是 agent 应用器的权限（RFC 0002 §7.3） |
+| 6 | 4.6“hub 上保存的凭据”表 | 漏了扩展子系统在 hub 上保存的三类凭据 | 增加三行：“扩展仓库的拉取凭据｜同步目录、安装扩展、提供插件静态资源｜每个 Catalog”（RFC 0003 §5.1、§9.5）；“扩展服务中间 CA 的私钥｜签发 APIRoute 后端、webhook 服务、网关客户端与网关内部监听端口的证书｜全平台”（RFC 0003 §8.2；它是“agent、隧道与下发”RFC 证书层级里根 CA 之下的一个中间 CA，恢复与更换按那份 RFC）；“助手类扩展的 OAuthClient 客户端密钥｜令牌交换｜每个此类扩展”（RFC 0003 §3.3）。证书一侧见第 45 条 | 纠错或澄清。状态：已写入总体设计修订 2 |
+| 7 | 4.6 灾备的备份集表 | 没有写扩展的外部状态是否在备份集内 | 补一句：“扩展申明的外部状态（含随 chart 部署在扩展命名空间里的数据卷）不在备份集内，由用户负责（RFC 0003 §3.7）” | 纠错或澄清。状态：已写入总体设计修订 2 |
+| 8 | 4.7 落点表“RoleTemplate、ToolSet、看板、界面提示与列定义、i18n”一行 | i18n 不适合建成 CRD | 把 i18n 移出这一行，单列：“i18n｜hub｜网关按 digest 提供的静态文件｜随 UIPlugin 删除（RFC 0003 §10.5）” | 设计取舍。状态：已采纳，已写入总体设计修订 7（决定 H-3） |
+| 9 | 4.7“生命周期对象”一段 | “状态里有逐集群进度”，500 个集群时对象过大、更新过频 | 改为“状态里有逐集群进度的汇总；逐集群的明细在 BundleDeployment（RFC 0003 §5.3）” | 纠错或澄清。状态：已写入总体设计修订 2 |
+| 10 | 4.7“镜像清单”一段 | 只写了“用统一的 values 注入”；包装的上游 chart 不一定支持；自定义资源里的镜像没有覆盖 | 改为“平台注入仓库地址的 values，并在 post-renderer 里把清单内的镜像统一改写为 `<仓库>/<路径>@<digest>`；渲染结果里只允许 digest 形式的镜像；写在自定义资源里的镜像按元数据声明的位置核对与改写，改写不了的列为“未钉 digest”（RFC 0003 §3.6）” | 设计取舍。状态：已采纳，已写入总体设计修订 7（决定 H-3） |
+| 11 | 4.7“后端权限” | 方案待定 | 按 RFC 0003 §7 概括为三道强制：post-renderer 里的渲染核对；按 Installation 的安装身份应用；扩展命名空间的 Pod 安全级别与准入策略。保留“机制交付前不承诺最小权限”，并把交付后的对外说法定为“权限不超出安装时批准的申明” | 设计取舍。状态：已采纳，已写入总体设计修订 7（决定 H-3）；第 14 节第 4 项的“扩展”一条随之删去 |
+| 12 | 4.7“后端接入方式”与第 6 节 | `Dashboard` 的格式待定 | 改为“平台外壳加钉版本的 Perses 内层，数据源由平台注入（RFC 0003 §10.4）”，第 6 节 extension 一行补 `Dashboard` | 设计取舍。状态：已采纳，已写入总体设计修订 7（决定 H-3） |
+| 13 | 4.7“插件 API 是版本化的”弃用策略 | 以“延长维护周期”为单位，而第一条分支在 1.0 之后、有付费客户时才开 | 补：“延长维护分支开出之前，周期单位取两个次版本（约 8 个月，社区补丁窗口）（RFC 0003 §9.8）” | 纠错或澄清。状态：已写入总体设计修订 2 |
+| 14 | 4.7“生命周期对象”末段 | “扩展名必须全局唯一”的范围不明 | 改为“扩展名在一个 hub 内唯一，由集群级 Installation 的对象名保证；跨 hub 靠命名约定与签名者区分（RFC 0003 §3.8）” | 纠错或澄清。状态：已写入总体设计修订 2 |
+| 15 | 4.7“信任级别” | “Installation 钉住来源 Catalog”，但没有说不同 Catalog 的同名扩展在目录里怎样并存 | 补：“Extension 与 ExtensionVersion 的对象名带 Catalog 前缀，同名扩展可以同时列出，但只能装一个（RFC 0003 §5.2）” | 纠错或澄清。状态：已写入总体设计修订 2 |
+| 16 | 4.7 | 没有写扩展的成员集群侧组件怎样与 hub 侧组件通信 | 补一句：“1.0 的扩展契约不提供成员集群侧到 hub 侧的通用通道；可用的模式见 RFC 0003 §8.9” | 纠错或澄清。状态：已写入总体设计修订 2 |
+| 17 | 4.1 URL 空间、3.1 架构图 | `/ext/{extension}/...` 同时承载扩展 API 与可观测访问代理，而 `observability` 是一方扩展名（RFC 0003 §3.8），访问代理放在 `/ext/<名>` 下会与它撞路径 | 访问代理的路径以 RFC 0001 §4.1 定下的为准：`/ext/-/observability/...`。扩展名是 DNS 标签、不能是 `-`，所以它不与任何合法扩展名的 `/ext/<名>` 重叠 | 纠错或澄清。状态：已写入总体设计修订 2 |
+| 18 | 4.3 命名空间归属第 2 条 | 保留命名空间名单没有包括扩展申明的额外命名空间 | 补：“扩展申明的额外命名空间在安装时自动加入保留名单（RFC 0003 §7.4）” | 纠错或澄清。状态：已写入总体设计修订 2 |
+| 19 | 4.8“插件样式约定”第一条路 | 字面上插件只能用宿主组件与令牌，不能写任何自己的样式 | 改为“只用宿主组件、布局原语与设计令牌，可用 CSS Modules 写只引用令牌的局部样式，不写 Tailwind 工具类与全局选择器（RFC 0003 §9.7）”；取舍仍以 11.1 第 7 项为准 | 设计取舍。状态：已采纳，已写入总体设计修订 7（决定 H-3） |
+| 20 | 4.8“技术栈” | “路由属于版本化插件 API” | 改为“路由库不进插件 API，SDK 导出路由原语；宿主内部的路由库暂用 TanStack Router，未经调研，选型并入 11.1 第 7 项，判定标准见 RFC 0003 §9.6” | 设计取舍。状态：已采纳，已写入总体设计修订 7（决定 H-3）：写入时把“暂用 TanStack Router，未经调研，选型并入 11.1 第 7 项”改为“宿主内部保留 TanStack Router（11.1 第 7 项已判定）” |
+| 21 | 4.8“会话与内容安全”、4.1 URL 空间 | 插件静态资源的路径没有写，而 `/ext/*` 的强制 CSP 会让脚本无法运行 | 补：“插件代码与 i18n 经 `/plugins/<扩展名>/<digest>/...` 提供，不在 `/ext` 之下（RFC 0003 §9.5）”；RFC 0001 §4.1 的 URL 表已同步 | 纠错或澄清。状态：已写入总体设计修订 2 |
 | 22 | 4.9 A“工具预算” | 机制待定 | 改为“已启用的工具集映射为令牌的权限范围 `mcp:toolset:<扩展>.<工具集>`；内核提供 `matr.tools.search`；按 11.1 第 11 项的结果确认，不成立时改为目录搜索加按名调用（RFC 0003 §11.3）”（验证 11：不成立，按判定标准取目录搜索加按名调用，见 §17）（决定 E-3：目录搜索加按名调用定案）（补测后：B 的 `matr.tools.call` 五条都满足，RFC 0003 §11.3 按 B 定稿，补测 S3 与决定 S-2，见 §17；已写入总体设计修订 5） | 设计取舍 |
-| 23 | 4.2（经 RFC 0001 §9.2） | 共用的 `console`、`mcp` impersonator 可以带任意值的 `extension` 附加信息 | 若采用 §8.7 候选 A，共用身份不得带 `extension` 键，回调只能走本扩展的那一对；RFC 0001 §9.2 已同步 | 设计取舍 |
-| 24 | 4.9 A“扩展工具的执行约束”第 2 条 | 调用扩展服务的写工具没有防重放手段（没有 resourceVersion 可用） | 补：“读工具只能指向 GET 路由，写工具只能指向写方法的路由；写工具每次协议内确认，执行时带 `Idempotency-Key`，后端必须按它去重（RFC 0003 §11.2）” | 设计取舍 |
-| 25 | 4.10“包的清单与命名” | 一方扩展的交付形态待定 | 增加可选包 `extensions`（`matrspace-extensions-<平台版本>-<架构>`），系统扩展留在 `base`（RFC 0003 §12.4） | 设计取舍 |
-| 26 | 3.2 交付形态表后、11.5 | “阶段二起由 Installation 接管”，但阶段一没有任何约束，阶段一的安装方式可能让接管不可行 | 补：“阶段一起，将来会成为扩展的组件一律以 Helm release 安装：hub 侧 release 名等于未来的扩展名，成员集群侧为 `<扩展名>-cluster`，命名空间等于未来的扩展命名空间；CRD 以 server-side apply 安装；镜像引用与阶段二的改写结果逐字相同（RFC 0003 §12.3）” | 设计取舍 |
-| 27 | 4.1“URL 空间”的 `/apis` 白名单 | 没有写扩展的 CRD 组进入白名单时，hub 侧 impersonator 的授权怎样同步 | 补：“扩展在 hub 上声明的 CRD 组在 hub chart 就绪后加入白名单，hub 侧 `console` impersonator 的授权同步扩到这些组；`mcp` 只按 MCPAccessPolicy 与已批准的扩展读清单扩（RFC 0003 §5.5 第 10 步）。`*.ext.matrspace.com` 是权限点命名空间，不进白名单” | 纠错或澄清 |
-| 28 | 4.7“宿主 API”四项 | 带 hub chart 的扩展可能依赖 hub 的 Kubernetes 版本 | 补第五项“hub 的 Kubernetes 版本范围（可选）”，并写明不声明内核版本号（RFC 0003 §3.4） | 设计取舍 |
-| 29 | 11.1 第 7 项“事先定下的判定标准” | “两条样式路的取舍标准开始前由 D 线写明”；宿主内部路由库的选型没有判定标准 | 以 RFC 0003 §17 验证 7 的样式取舍标准（含截图做法与“表达力不通过”的定义）为草案，交 D 线确认；“做什么”里加入 §17 列出的五个验证点，其中第 3 点即路由库的判定标准（RFC 0003 §9.6） | 纠错或澄清 |
-| 30 | 11.1 第 10 项 | 判定标准只有一句，仓库与镜像方式的范围不明；签名证书的代码签名用途没有测 | 按 RFC 0003 §17 验证 10 的矩阵与判定写明，另加代码签名用途一点 | 纠错或澄清 |
-| 31 | 11.1 第 5 项、第 11 项 | 本文的回调身份与工具集选用依赖它们 | 第 5 项“做什么”加入“回调身份（候选 A 的每扩展 impersonator）的附加信息钉值，以及按写明的基线、负载与测量点测规模”；第 11 项加入“扩充工具集的两条路径与 `insufficient_scope` 增量授权”（RFC 0003 §8.7、§11.3、§17） | 纠错或澄清 |
-| 32 | 第 12 节风险表 | 没有一行写扩展后端在申明权限内代用户写的风险 | 增加一行：“扩展后端在批准的权限内可以代任意用户写｜对租户命名空间的写列为高危项；以用户身份的写只能经回调；租户 CR 的跨命名空间引用只允许申明过的字段，并在准入时核对请求者的权限；外部安全评审覆盖（RFC 0003 §7.4、§7.7）” | 纠错或澄清 |
-| 33 | 4.7“生命周期对象”一段与“宿主 API”四项 | 宿主 API 不兼容即拒绝，例外只有成员集群的 Kubernetes 版本范围 | 改为“例外是成员集群的 Kubernetes 版本范围与 Bundle、agent 的契约版本：逐集群校验，不满足的集群跳过并在 Installation 状态里报告（RFC 0003 §3.4）” | 设计取舍 |
-| 34 | 4.7“插件 API 是版本化的” | 共享清单写“React、路由、设计系统”；弃用策略写“路由与设计系统的主版本升级，提供……别名垫片或兼容导出” | 共享清单改为“React、ReactDOM、SDK、设计系统”；弃用策略里的“路由”改为“SDK 的路由原语”（RFC 0003 §9.2、§9.6） | 设计取舍 |
-| 35 | 11.3 A 线阶段二、F 线阶段一与阶段二 | 只列了 `matrctl ext init` 与 `publish` | 写入：F 线阶段一，`matrctl ext mirror` 的最小形态（与“一条命令镜像全部制品”共用代码）；A 线阶段二，`build`、`permissions`、`verify`、`trust import`、`purge`；F 线阶段二，`mirror` 的完整形态（RFC 0003 §14.1）。供第 10 周重排估算 | 纠错或澄清 |
-| 36 | 4.7“APIRoute 的身份与授权”第 4 条、4.1 URL 空间 | 回调“回到网关的 `/apis` 与 `/clusters/{name}`”，没有限定入口 | 改为“经网关只在 hub 集群内可达的内部监听端口回到 `/apis` 与 `/clusters/{name}`，另须出示扩展工作负载的投射令牌；扩展身份凭据出现在对外入口上一律拒绝（RFC 0003 §8.6）”；4.1 的 URL 空间补这个端口；RFC 0001 §4.1 已写入 | 设计取舍 |
-| 37 | 4.7“信任级别”、4.10“信任锚与校验点” | “扩展签名者的信任根由平台管理员配置”；版本清单只列二进制、镜像、chart、离线软件源元数据 | 补：“一方扩展的信任根 `matrspace` 由 hub 引导流程预置（用 Helm 装的 hub 由 `matrctl hub prepare` 预置，见‘已有主机 provider 与集群生命周期’RFC，RFC 0004 §17.2），平台管理员可以停用或删除”；版本清单增列项目方的扩展签名公钥与一方扩展的保留名（RFC 0003 §3.8、§4.2） | 设计取舍 |
-| 38 | 4.7 扩展点总表 | 比 RFC 0003 §13 的表少三行 | 增补：以用户身份回调（进程外，经网关的内部监听端口；开放，须申明回调范围）；集群模板组件（扩展包，经集群模板引用；开放）；扩展自带的准入策略（1.0 不开放） | 纠错或澄清 |
-| 39 | 4.7“信任级别”、4.9 A“边界” | 没有写已装扩展后来不再受信时怎样 | 补：“受信按当前的信任根判定。签名者被撤销或版本被撤销后，扩展按不受信处理：插件、APIRoute、回调、令牌交换、工具集一律失败即关闭，已打开的页面强制重新加载；工作负载与 CRD 保留，不自动卸载（RFC 0003 §4.7）。Catalog 可以撤销单个版本，可以设索引的最长有效时长（RFC 0003 §5.1）” | 设计取舍 |
-| 40 | 4.7“后端权限” | 至少满足的几条里，没有给“按设计就要集群管理员”的上游组件留出写法 | 补：“资源与动词的通配只允许在本扩展的组内。成员集群侧可以申明等同集群管理员，只给系统扩展与管理员明确允许的签名者，列为第一位的高危项；完整档的集群上不需要本地放行，受限档的纳管集群上另须成员集群管理员本地放行；hub 侧不允许，系统扩展的例外由内核版本清单逐项列出（RFC 0003 §7.2、§12.1）” | 设计取舍 |
-| 41 | 4.7“后端权限” | 只写了两侧共同的要求 | 补：“hub 侧另有一组更严的禁止项：Pod 安全只能是 `restricted`，额外命名空间、集群级对象与出站受限，等同特权的申明一律拒绝；webhook 与 APIService 按完整规格申明并由平台改写（RFC 0003 §7.2）” | 设计取舍 |
-| 42 | 3.2“单集群模式”、4.4“agent 在 hub 侧的权限契约” | 没有写 hub 这个集群作为扩展成员集群侧目标时怎样 | 补：“Installation 的集群选择器默认不选中 hub 这个集群；要选中须显式打开，成员集群侧的申明按 hub 侧的规则再核一遍；两侧的 release、命名空间与身份按侧区分（RFC 0003 §5.12，与 RFC 0002 一并确认）” | 设计取舍 |
-| 43 | 4.6 灾备“待 RFC 明确”的四种情况 | 没有扩展子系统 | 增补一种：“扩展的签名者撤销、版本撤销、工具集与插件的停用回退，目录的防回退记录回退。默认方向：扩展子系统暂停，按审计流逐项确认后放行（RFC 0003 §5.13）” | 纠错或澄清 |
-| 44 | 4.2 攻击路径表、4.7 | 没有写扩展能否自己向成员集群下发内容 | 补：“1.0 内扩展不能创建 Bundle；扩展的成员集群侧内容只随它的 agent chart 经 Installation 下发（RFC 0003 §8.9）” | 纠错或澄清 |
-| 45 | 4.6 证书与密钥清单 | 没有扩展子系统的证书 | 增加四行：扩展服务中间 CA、网关客户端证书、网关内部监听端口的服务证书、扩展后端与 webhook 的服务证书。扩展服务中间 CA 并进“agent、隧道与下发”RFC 的证书层级（根 CA 之下的中间 CA 之一），PKI 归档、换发与根 CA 的更换按那份 RFC；网关内部监听端口的服务证书同由扩展服务中间 CA 签发，列在那份 RFC 的证书清单里（RFC 0002 §4.3）；其余各行的签发者、有效期初值、轮换与告警按 RFC 0003 §8.2 的表。扩展后端的信任锚只有扩展服务中间 CA，不含平台根 CA（RFC 0003 §8.4）。10.3 的版本清单 API 随之报告它们的到期时间 | 纠错或澄清 |
-| 46 | 4.7“APIRoute 的身份与授权”第 2 条 | 凭据“短期”，流式路由上会在请求处理中途过期 | 补：“流式路由上，凭据可以在流开着时经网关的内部监听端口续期，单枚有效期不变，流关闭即停止（RFC 0003 §8.3；RFC 0001 §6.5 已列为换发例外，待其评审）” | 设计取舍 |
-| 47 | 第 6 节“约定” | 没有写 `*.ext.matrspace.com` 的归属 | 补：“`<扩展名>.ext.matrspace.com` 是平台分配给各扩展的权限点命名空间，不对应 API，任何扩展都不能拥有其下的组（RFC 0003 §8.5）” | 纠错或澄清 |
-| 48 | 4.3“GPU 配额经 Kueue 落地” | 写了 Workspace 在每个集群对应一个 ClusterQueue、环境命名空间对应 LocalQueue，没有写由谁创建；租户应用身份写不了集群级对象 | 补：“ClusterQueue 这类集群级的租户对象不进租户内容，由算力套件扩展经它自己的安装身份或成员集群侧控制器落地；LocalQueue 这类命名空间级对象由扩展在元数据里声明并给出对象模板，由租户控制器随环境命名空间渲染（RFC 0003 §3.3，RFC 0001 §10.6，RFC 0002 §6.5）” | 设计取舍 |
-| 49 | 4.2 高危写操作的重新认证、4.7“后端权限” | 没有写扩展自带的 CRD 怎样进重新认证清单 | 补：“扩展在元数据里为自己在 hub 上的每个 CRD 声明风险等级（必填）与需要重新认证的（资源, 动词, 条件），由内核编译进重新认证清单；系统扩展的这部分以内核版本清单为准（RFC 0003 §7.2）” | 设计取舍 |
-| 50 | 4.7“后端权限” | 禁止项没有覆盖 Cluster API 的 Runtime Extension 注册，也没有写系统扩展怎样写内核 `ops` 组里的生命周期资源 | 补：“`runtime.cluster.x-k8s.io` 组的写只给系统扩展；`ops` 组的 CRD 一律由内核安装，系统扩展里的控制器对其中生命周期资源的写由内核版本清单逐项列为例外（RFC 0003 §7.2、§12.1）”。第 6 节“`ops.matrspace.com` 归内核”不变 | 纠错或澄清 |
-| 51 | 4.7“后端权限” | hub 侧扩展的权限申明可以点名放着凭据的平台命名空间 | 补：“hub 侧的命名空间级规则不得点名本扩展命名空间之外的任何 `matr-*`、`kube-*` 命名空间与 cert-manager 签发器所在的命名空间；受保护的命名空间名单由内核版本清单发布（RFC 0003 §7.2）” | 纠错或澄清 |
+| 23 | 4.2（经 RFC 0001 §9.2） | 共用的 `console`、`mcp` impersonator 可以带任意值的 `extension` 附加信息 | 若采用 §8.7 候选 A，共用身份不得带 `extension` 键，回调只能走本扩展的那一对；RFC 0001 §9.2 已同步 | 设计取舍。状态：已采纳，已写入总体设计修订 7（决定 H-3）：验证 5 已取候选 A，写入时去掉“若采用”的条件 |
+| 24 | 4.9 A“扩展工具的执行约束”第 2 条 | 调用扩展服务的写工具没有防重放手段（没有 resourceVersion 可用） | 补：“读工具只能指向 GET 路由，写工具只能指向写方法的路由；写工具每次协议内确认，执行时带 `Idempotency-Key`，后端必须按它去重（RFC 0003 §11.2）” | 设计取舍。状态：已采纳，已写入总体设计修订 7（决定 H-3） |
+| 25 | 4.10“包的清单与命名” | 一方扩展的交付形态待定 | 增加可选包 `extensions`（`matrspace-extensions-<平台版本>-<架构>`），系统扩展留在 `base`（RFC 0003 §12.4） | 设计取舍。状态：已采纳，已写入总体设计修订 7（决定 H-3）；1.5 第 7 条与第 9 节“安装”一行的可选包随之补上 `extensions` |
+| 26 | 3.2 交付形态表后、11.5 | “阶段二起由 Installation 接管”，但阶段一没有任何约束，阶段一的安装方式可能让接管不可行 | 补：“阶段一起，将来会成为扩展的组件一律以 Helm release 安装：hub 侧 release 名等于未来的扩展名，成员集群侧为 `<扩展名>-cluster`，命名空间等于未来的扩展命名空间；CRD 以 server-side apply 安装；镜像引用与阶段二的改写结果逐字相同（RFC 0003 §12.3）” | 设计取舍。状态：已采纳，已写入总体设计修订 7（决定 H-3）；阶段一的实现照此遵守 |
+| 27 | 4.1“URL 空间”的 `/apis` 白名单 | 没有写扩展的 CRD 组进入白名单时，hub 侧 impersonator 的授权怎样同步 | 补：“扩展在 hub 上声明的 CRD 组在 hub chart 就绪后加入白名单，hub 侧 `console` impersonator 的授权同步扩到这些组；`mcp` 只按 MCPAccessPolicy 与已批准的扩展读清单扩（RFC 0003 §5.5 第 10 步）。`*.ext.matrspace.com` 是权限点命名空间，不进白名单” | 纠错或澄清。状态：已写入总体设计修订 2 |
+| 28 | 4.7“宿主 API”四项 | 带 hub chart 的扩展可能依赖 hub 的 Kubernetes 版本 | 补第五项“hub 的 Kubernetes 版本范围（可选）”，并写明不声明内核版本号（RFC 0003 §3.4） | 设计取舍。状态：已采纳，已写入总体设计修订 7（决定 H-3） |
+| 29 | 11.1 第 7 项“事先定下的判定标准” | “两条样式路的取舍标准开始前由 D 线写明”；宿主内部路由库的选型没有判定标准 | 以 RFC 0003 §17 验证 7 的样式取舍标准（含截图做法与“表达力不通过”的定义）为草案，交 D 线确认；“做什么”里加入 §17 列出的五个验证点，其中第 3 点即路由库的判定标准（RFC 0003 §9.6） | 纠错或澄清。状态：已写入总体设计修订 2 |
+| 30 | 11.1 第 10 项 | 判定标准只有一句，仓库与镜像方式的范围不明；签名证书的代码签名用途没有测 | 按 RFC 0003 §17 验证 10 的矩阵与判定写明，另加代码签名用途一点 | 纠错或澄清。状态：已写入总体设计修订 2 |
+| 31 | 11.1 第 5 项、第 11 项 | 本文的回调身份与工具集选用依赖它们 | 第 5 项“做什么”加入“回调身份（候选 A 的每扩展 impersonator）的附加信息钉值，以及按写明的基线、负载与测量点测规模”；第 11 项加入“扩充工具集的两条路径与 `insufficient_scope` 增量授权”（RFC 0003 §8.7、§11.3、§17） | 纠错或澄清。状态：已写入总体设计修订 2 |
+| 32 | 第 12 节风险表 | 没有一行写扩展后端在申明权限内代用户写的风险 | 增加一行：“扩展后端在批准的权限内可以代任意用户写｜对租户命名空间的写列为高危项；以用户身份的写只能经回调；租户 CR 的跨命名空间引用只允许申明过的字段，并在准入时核对请求者的权限；外部安全评审覆盖（RFC 0003 §7.4、§7.7）” | 纠错或澄清。状态：已写入总体设计修订 2 |
+| 33 | 4.7“生命周期对象”一段与“宿主 API”四项 | 宿主 API 不兼容即拒绝，例外只有成员集群的 Kubernetes 版本范围 | 改为“例外是成员集群的 Kubernetes 版本范围与 Bundle、agent 的契约版本：逐集群校验，不满足的集群跳过并在 Installation 状态里报告（RFC 0003 §3.4）” | 设计取舍。状态：已采纳，已写入总体设计修订 7（决定 H-3） |
+| 34 | 4.7“插件 API 是版本化的” | 共享清单写“React、路由、设计系统”；弃用策略写“路由与设计系统的主版本升级，提供……别名垫片或兼容导出” | 共享清单改为“React、ReactDOM、SDK、设计系统”；弃用策略里的“路由”改为“SDK 的路由原语”（RFC 0003 §9.2、§9.6） | 设计取舍。状态：已采纳，已写入总体设计修订 7（决定 H-3） |
+| 35 | 11.3 A 线阶段二、F 线阶段一与阶段二 | 只列了 `matrctl ext init` 与 `publish` | 写入：F 线阶段一，`matrctl ext mirror` 的最小形态（与“一条命令镜像全部制品”共用代码）；A 线阶段二，`build`、`permissions`、`verify`、`trust import`、`purge`；F 线阶段二，`mirror` 的完整形态（RFC 0003 §14.1）。供第 10 周重排估算 | 纠错或澄清。状态：已写入总体设计修订 2 |
+| 36 | 4.7“APIRoute 的身份与授权”第 4 条、4.1 URL 空间 | 回调“回到网关的 `/apis` 与 `/clusters/{name}`”，没有限定入口 | 改为“经网关只在 hub 集群内可达的内部监听端口回到 `/apis` 与 `/clusters/{name}`，另须出示扩展工作负载的投射令牌；扩展身份凭据出现在对外入口上一律拒绝（RFC 0003 §8.6）”；4.1 的 URL 空间补这个端口；RFC 0001 §4.1 已写入 | 设计取舍。状态：已采纳，已写入总体设计修订 7（决定 H-3） |
+| 37 | 4.7“信任级别”、4.10“信任锚与校验点” | “扩展签名者的信任根由平台管理员配置”；版本清单只列二进制、镜像、chart、离线软件源元数据 | 补：“一方扩展的信任根 `matrspace` 由 hub 引导流程预置（用 Helm 装的 hub 由 `matrctl hub prepare` 预置，见‘已有主机 provider 与集群生命周期’RFC，RFC 0004 §17.2），平台管理员可以停用或删除”；版本清单增列项目方的扩展签名公钥与一方扩展的保留名（RFC 0003 §3.8、§4.2） | 设计取舍。状态：已采纳，已写入总体设计修订 7（决定 H-3）：4.10 的版本清单一句写全由它发布的各份名单 |
+| 38 | 4.7 扩展点总表 | 比 RFC 0003 §13 的表少三行 | 增补：以用户身份回调（进程外，经网关的内部监听端口；开放，须申明回调范围）；集群模板组件（扩展包，经集群模板引用；开放）；扩展自带的准入策略（1.0 不开放） | 纠错或澄清。状态：已写入总体设计修订 2 |
+| 39 | 4.7“信任级别”、4.9 A“边界” | 没有写已装扩展后来不再受信时怎样 | 补：“受信按当前的信任根判定。签名者被撤销或版本被撤销后，扩展按不受信处理：插件、APIRoute、回调、令牌交换、工具集一律失败即关闭，已打开的页面强制重新加载；工作负载与 CRD 保留，不自动卸载（RFC 0003 §4.7）。Catalog 可以撤销单个版本，可以设索引的最长有效时长（RFC 0003 §5.1）” | 设计取舍。状态：已采纳，已写入总体设计修订 7（决定 H-3） |
+| 40 | 4.7“后端权限” | 至少满足的几条里，没有给“按设计就要集群管理员”的上游组件留出写法 | 补：“资源与动词的通配只允许在本扩展的组内。成员集群侧可以申明等同集群管理员，只给系统扩展与管理员明确允许的签名者，列为第一位的高危项；完整档的集群上不需要本地放行，受限档的纳管集群上另须成员集群管理员本地放行；hub 侧不允许，系统扩展的例外由内核版本清单逐项列出（RFC 0003 §7.2、§12.1）” | 设计取舍。状态：已采纳，已写入总体设计修订 7（决定 H-3） |
+| 41 | 4.7“后端权限” | 只写了两侧共同的要求 | 补：“hub 侧另有一组更严的禁止项：Pod 安全只能是 `restricted`，额外命名空间、集群级对象与出站受限，等同特权的申明一律拒绝；webhook 与 APIService 按完整规格申明并由平台改写（RFC 0003 §7.2）” | 设计取舍。状态：已采纳，已写入总体设计修订 7（决定 H-3） |
+| 42 | 3.2“单集群模式”、4.4“agent 在 hub 侧的权限契约” | 没有写 hub 这个集群作为扩展成员集群侧目标时怎样 | 补：“Installation 的集群选择器默认不选中 hub 这个集群；要选中须显式打开，成员集群侧的申明按 hub 侧的规则再核一遍；两侧的 release、命名空间与身份按侧区分（RFC 0003 §5.12，与 RFC 0002 一并确认）” | 设计取舍。状态：已采纳，已写入总体设计修订 7（决定 H-3）：写在 3.2“单集群模式”一段之后与 4.7 的目标集群选择器一句之后，不写进 4.4 |
+| 43 | 4.6 灾备“待 RFC 明确”的四种情况 | 没有扩展子系统 | 增补一种：“扩展的签名者撤销、版本撤销、工具集与插件的停用回退，目录的防回退记录回退。默认方向：扩展子系统暂停，按审计流逐项确认后放行（RFC 0003 §5.13）” | 纠错或澄清。状态：已写入总体设计修订 2 |
+| 44 | 4.2 攻击路径表、4.7 | 没有写扩展能否自己向成员集群下发内容 | 补：“1.0 内扩展不能创建 Bundle；扩展的成员集群侧内容只随它的 agent chart 经 Installation 下发（RFC 0003 §8.9）” | 纠错或澄清。状态：已写入总体设计修订 2 |
+| 45 | 4.6 证书与密钥清单 | 没有扩展子系统的证书 | 增加四行：扩展服务中间 CA、网关客户端证书、网关内部监听端口的服务证书、扩展后端与 webhook 的服务证书。扩展服务中间 CA 并进“agent、隧道与下发”RFC 的证书层级（根 CA 之下的中间 CA 之一），PKI 归档、换发与根 CA 的更换按那份 RFC；网关内部监听端口的服务证书同由扩展服务中间 CA 签发，列在那份 RFC 的证书清单里（RFC 0002 §4.3）；其余各行的签发者、有效期初值、轮换与告警按 RFC 0003 §8.2 的表。扩展后端的信任锚只有扩展服务中间 CA，不含平台根 CA（RFC 0003 §8.4）。10.3 的版本清单 API 随之报告它们的到期时间 | 纠错或澄清。状态：已写入总体设计修订 2（扩展子系统的三行与表后说明）；“网关内部监听端口的服务证书”一行与“扩展后端的信任锚只有扩展服务中间 CA”一句补写进修订 7（决定 H-3） |
+| 46 | 4.7“APIRoute 的身份与授权”第 2 条 | 凭据“短期”，流式路由上会在请求处理中途过期 | 补：“流式路由上，凭据可以在流开着时经网关的内部监听端口续期，单枚有效期不变，流关闭即停止（RFC 0003 §8.3；RFC 0001 §6.5 已列为换发例外，待其评审）” | 设计取舍。状态：已采纳，已写入总体设计修订 7（决定 H-3）；RFC 0001 §17 第 18 条已接受这条续期例外，写入时与 RFC 0001 的换发例外并成一句 |
+| 47 | 第 6 节“约定” | 没有写 `*.ext.matrspace.com` 的归属 | 补：“`<扩展名>.ext.matrspace.com` 是平台分配给各扩展的权限点命名空间，不对应 API，任何扩展都不能拥有其下的组（RFC 0003 §8.5）” | 纠错或澄清。状态：已写入总体设计修订 2 |
+| 48 | 4.3“GPU 配额经 Kueue 落地” | 写了 Workspace 在每个集群对应一个 ClusterQueue、环境命名空间对应 LocalQueue，没有写由谁创建；租户应用身份写不了集群级对象 | 补：“ClusterQueue 这类集群级的租户对象不进租户内容，由算力套件扩展经它自己的安装身份或成员集群侧控制器落地；LocalQueue 这类命名空间级对象由扩展在元数据里声明并给出对象模板，由租户控制器随环境命名空间渲染（RFC 0003 §3.3，RFC 0001 §10.6，RFC 0002 §6.5）” | 设计取舍。状态：已采纳，已写入总体设计修订 7（决定 H-3）：写入时补上按 hub 上 `WorkspaceQuota` 的份额落地、扩展不自己定额度；具体做法随算力套件的设计写定（跟进项） |
+| 49 | 4.2 高危写操作的重新认证、4.7“后端权限” | 没有写扩展自带的 CRD 怎样进重新认证清单 | 补：“扩展在元数据里为自己在 hub 上的每个 CRD 声明风险等级（必填）与需要重新认证的（资源, 动词, 条件），由内核编译进重新认证清单；系统扩展的这部分以内核版本清单为准（RFC 0003 §7.2）” | 设计取舍。状态：已采纳，已写入总体设计修订 7（决定 H-3） |
+| 50 | 4.7“后端权限” | 禁止项没有覆盖 Cluster API 的 Runtime Extension 注册，也没有写系统扩展怎样写内核 `ops` 组里的生命周期资源 | 补：“`runtime.cluster.x-k8s.io` 组的写只给系统扩展；`ops` 组的 CRD 一律由内核安装，系统扩展里的控制器对其中生命周期资源的写由内核版本清单逐项列为例外（RFC 0003 §7.2、§12.1）”。第 6 节“`ops.matrspace.com` 归内核”不变 | 纠错或澄清。状态：已写入总体设计修订 2 |
+| 51 | 4.7“后端权限” | hub 侧扩展的权限申明可以点名放着凭据的平台命名空间 | 补：“hub 侧的命名空间级规则不得点名本扩展命名空间之外的任何 `matr-*`、`kube-*` 命名空间与 cert-manager 签发器所在的命名空间；受保护的命名空间名单由内核版本清单发布（RFC 0003 §7.2）” | 纠错或澄清。状态：已写入总体设计修订 2 |
 
-**交其他 RFC 确认的改动**。下列各条是本文对另外三份 RFC 提出的改动或需要对方确认的假设。第 15 条起是跨文档核对之后新增的，第 30 条起是跨文档分歧的裁定（附录 E）之后新增的；各条按核对与裁定写，归属以第 1 节的分工为准。
+**交其他 RFC 确认的改动**。下列各条是本文对另外三份 RFC 提出的改动或需要对方确认的假设。第 15 条起是跨文档核对之后新增的，第 30 条起是跨文档分歧的裁定（附录 E）之后新增的；各条按核对与裁定写，归属以第 1 节的分工为准。2026-12-06 起各条都已回应或已定，原先还开着的第 3、9 条按决定 H-4 定了。
 
 | # | RFC | 章节 | 改动或假设 | 本文出处 |
 |---|---|---|---|---|
 | 1 | RFC 0001 | §4.1 URL 表与端点表、§3.2 通道表 | 已回应（可观测访问代理为 `/ext/-/observability/...`）。增加扩展身份凭据的签发方 `/oauth/ext`、`/oauth/ext/jwks`、续期端点 `/oauth/ext/renew`；增加网关的内部监听端口（只受理回调、令牌交换、续期与公钥集）；增加 `/plugins/...` 一行；可观测访问代理的路径由 RFC 0001 定，不与任何 `/ext/<扩展名>` 重叠 | §8.3、§8.6、§9.5；§19 第 17 条 |
 | 2 | RFC 0001 | §6.1 线格式表 | 已回应。扩展身份凭据的 `iss` 改为 `<入口>/oauth/ext`。声明名沿用该表：原请求的凭据类别叫 `ocred`；另有 `sid`、`route`、`rep`、`ctx`（项目作用域带项目 UID）由本文定 | §8.3 |
-| 3 | RFC 0001 | §6.5 换发例外表、§6.1 验证方矩阵 | 已回应（【建议】，待 RFC 0001 评审，其 §17 第 18 条）。令牌交换之外，另加一条换发例外：流式路由上的续期。以 RFC 0001 的结论为准，本文建议采纳 | §8.3 |
+| 3 | RFC 0001 | §6.5 换发例外表、§6.1 验证方矩阵 | 已回应；已定（决定 H-4）：RFC 0001 §17 第 18 条已接受这条续期例外，RFC 0001 §6.5 的两个换发例外定稿。令牌交换之外，另加一条换发例外：流式路由上的续期。以 RFC 0001 的结论为准，本文建议采纳 | §8.3 |
 | 4 | RFC 0001 | §9.2 附加信息表 | 已回应。候选 A 下，共用的 `console`、`mcp` 身份的 `extension` 键改为“无” | §8.7（本节第 23 条） |
 | 5 | RFC 0001 | §6.10 清单 | 已回应。“信任与代码”一行里待定的资源名写为 `trustroots` | §4.2、§15 |
 | 6 | RFC 0001 | §12.3 hub 资源表 | 已回应。把“信任根配置”“看板定义、界面提示与列定义”两行的暂名换成 TrustRoot、FormHint、ColumnSet、Dashboard | §15 |
 | 7 | RFC 0001 | §12.1 | 已回应。“hub 上的申明对象”落实为 Installation（它的已批准摘要覆盖 `mcpRead`）；成员集群侧随 `system.impersonation` 下发 | §11.4 |
 | 8 | RFC 0002 | §6.2、§6.3 | 已回应（Bundle 的 `spec.secretsFrom[]`、BundleDeployment 的 `spec.secretRefs[]`）。BundleDeployment 的 spec 只带覆盖之后 values 的 Secret 引用与摘要；Bundle 的 `spec.helm.values` 只含非机密 values；Bundle 补 `secretsFrom` 字段：作为单独的 Secret 只下发给点名的集群，不经 `/apis`，mcp 通道读不到 | §5.4、§5.9 |
-| 9 | RFC 0002 | §6.3、§7.3 | §4.4 候选 L 的三条判定标准 | §4.4 |
+| 9 | RFC 0002 | §6.3、§7.3 | 已定（决定 H-4）：取 L，§4.4 的三条判定标准由两份 RFC 一并确认。第 1 条已由 RFC 0002 §6.3、§7.3 的写法满足；第 2、3 条作为实现要求，由 §16“成员集群侧本地编译与本地信任根”一行核对。原请求：§4.4 候选 L 的三条判定标准 | §4.4 |
 | 10 | RFC 0002 | §7.1、§13.2、§15 | 已回应。成员集群侧安装身份 `matr-install-<名>` 与回调身份放在 `matr-system`，由 `matr-installer` 创建；hub 侧的安装身份在 `matr-ext-install`、回调身份在 `matr-ext-callback`，都不在 hub 的 `matr-system` | §5.12、§7.5、§8.7 |
 | 11 | RFC 0002 | §12.1、§12.4、§12.6 | 已回应（放行项为 `Recovery.spec.extensions`）。合并后的重放与核对工具里加入扩展子系统的条目（§5.13 第 2、4 条）；`Recovery` 上为扩展子系统开一项放行；放行的唯一来源与它怎样送到各方写在一处 | §5.13 |
 | 12 | RFC 0002 | §6.6 | 已回应。hub 这个集群默认不作为扩展成员集群侧的目标 | §5.12 |
@@ -2519,7 +2551,7 @@ E-4 的补测按决定 E-1 取接法 B（见验证 11 末）；决定 E-1 本身
 
 ## 附录 A：本文新核对的上游事实
 
-调研记录与 RFC 0001 附录 A 里已有的事实，本文直接引用。下表是它们没有、本文为写这份 RFC 新核对的。全部于 2026-11-14 直接读取一手来源；版本类事实会过时，用于决策前请重新核对。第 20–29 条是第一轮评审之后新核对的；第 4 条在同一轮里按源码改写得更准确；第 30 条是跨文档核对时新核对的；第 16 条末句是 2026-12-06 为决定 T-3 补核的。
+调研记录与 RFC 0001 附录 A 里已有的事实，本文直接引用。下表是它们没有、本文为写这份 RFC 新核对的。全部于 2026-11-14 直接读取一手来源；版本类事实会过时，用于决策前请重新核对。第 20–29 条是第一轮评审之后新核对的；第 4 条在同一轮里按源码改写得更准确；第 30 条是跨文档核对时新核对的；第 16 条末句是 2026-12-06 为决定 T-3 补核的；第 31–35 条出自验证 7、验证 10 的报告（实测或读源码），2026-12-06 按决定 H-6 补入（§17 待评审第 14、21 条）。
 
 | # | 事实 | 来源 |
 |---|---|---|
@@ -2553,8 +2585,13 @@ E-4 的补测按决定 E-1 取接法 B（见验证 11 末）；决定 E-1 本身
 | 28 | SemVer 2.0.0：预发布与构建元数据的标识只能由 ASCII 字母数字与连字符组成（`[0-9A-Za-z-]`），即允许大写字母 | semver/semver，`semver.md` |
 | 29 | ServiceAccount 准入插件按 Pod 所在的命名空间查找 `spec.serviceAccountName` 指的 ServiceAccount（`getServiceAccount(a.GetNamespace(), ...)`），即 Pod 只能使用同一命名空间里的 ServiceAccount。NetworkPolicy 之间不冲突、效果叠加：只要有一条策略放行，流量即被放行 | kubernetes/kubernetes release-1.36，`plugin/pkg/admission/serviceaccount/admission.go`；Kubernetes 文档 Network Policies（kubernetes/website main，`content/en/docs/concepts/services-networking/network-policies.md`） |
 | 30 | Cluster API v1.14.4 core：Runtime Extension 的注册对象是 CRD `extensionconfigs.runtime.cluster.x-k8s.io`，组 `runtime.cluster.x-k8s.io`，kind `ExtensionConfig`，集群级；提供已废弃的 `v1alpha1` 与存储版本 `v1beta2`。钩子 API 的组是 `hooks.runtime.cluster.x-k8s.io`（调研 01） | kubernetes-sigs/cluster-api v1.14.4，`core/config/crd/bases/runtime.cluster.x-k8s.io_extensionconfigs.yaml`（2026-11-14 读取） |
+| 31 | Module Federation 2.9.3 的构建清单 `mf-manifest.json` 只列声明为共享的模块：`import: false` 的共享项写空的 `version` 与 `assets`，带回退副本的写出版本与分块；没有声明共享的模块不出现在清单里 | 验证 7 [报告](../validations/07-plugin-contract.md) 第 5.7 节（实测，`@module-federation/rsbuild-plugin`、enhanced、runtime 2.9.3） |
+| 32 | `@module-federation/sdk` 2.9.3：清单里的 `getPublicPath` 是一段字符串，运行时经 `new Function` 求值（`utils.js`），在 `script-src 'self'` 下被拦 | 验证 7 报告第 5.9 节（读源码，实测被拦） |
+| 33 | `@module-federation/runtime-core` 2.9.3：单例的版本选择不替换已加载的版本。`loaded-first` 优先已加载的版本；`version-first` 从先登记的版本开始查找，当前选中的版本已加载时不再换成更高的版本。这一条限定第 15 条的“版本不一致时加载较高的版本”：宿主先加载时，插件的高版本副本只登记、不加载 | 验证 7 报告第 5.2 节（`dist/utils/share.cjs`，读源码，推断；宿主先加载五个共享模块的情形实测，宿主尚未加载的情形没有测） |
+| 34 | monaco-editor 0.56（2026-07）改了包的 exports，公开的 `editor.createWebWorker` 只接受 `{ worker, host, keepIdleModels }`；monaco-yaml 5.5.1（2026-06）依赖的 monaco-worker-manager 2.0.1 仍传 `{ moduleId, label, createData }`，没有跟进，校验与补全都不工作 | 验证 7 报告第 5.1 节（实测，与 CSP 无关） |
+| 35 | sigstore-go v1.4.0 的 `go.mod` 要求 Go 1.27.0；cosign v3.1.4 要求 Go 1.27 及以上 | 验证 10 [报告](../validations/10-oci-signing.md) 第 7 节 |
 
-没有核对、正文里已标明要在验证或原型里确认的：TanStack Router 这项选型本身未经调研（§9.6）；Helm 动作中途被杀后 release 记录是否停在 `pending-*`（§5.14，附录 A 第 21 条只说明了状态与锁，没有测中断）；Helm 存储命名空间与 release 命名空间不同时整条路径是否正常（§7.5）；经 PersistentVolume 指向宿主机路径能否避开 Pod 安全检查（§7.2，推断）；hub 侧出站默认拒绝时放行 kube-apiserver 的写法随 CNI 而定（§7.3）；prometheus-operator 与 GPU Operator 的上游 RBAC 清单（§7.8 第 6 点）；Perses 数据模型的兼容承诺与迁移工具（§10.4）；`additionalPrinterColumns` 支持的 JSONPath 子集（§10.3）；一个绑定按选择器选中多个参数对象时，策略的 `matchConditions` 是否对每个参数对象各求一次、不属于该扩展的是否各自跳过（§7.3，按附录 A 第 24 条推断，§7.8 第 3 点）；cert-manager 签发器的形态与扩展服务中间 CA 私钥的存放（§8.2；RFC 0002 §4.3 的工作假设，按其 V-R8 核实）；§7.8 的其余各点。
+没有核对、正文里已标明要在验证或原型里确认的：Helm 动作中途被杀后 release 记录是否停在 `pending-*`（§5.14，附录 A 第 21 条只说明了状态与锁，没有测中断）；Helm 存储命名空间与 release 命名空间不同时整条路径是否正常（§7.5）；经 `hostPath` 型 PersistentVolume 挂进 Pod 能否避开 Pod 安全检查（§7.2：Pod Security Standards 只按 Pod 规格里的卷类型判断，已于 2026-12-06 对照文档核对，这一步本身没有实测）；hub 侧出站默认拒绝时放行 kube-apiserver 的写法随 CNI 而定（§7.3）；prometheus-operator 与 GPU Operator 的上游 RBAC 清单（§7.8 第 6 点）；Perses 数据模型的兼容承诺与迁移工具（§10.4）；一个绑定按选择器选中多个参数对象时，策略的 `matchConditions` 是否对每个参数对象各求一次、不属于该扩展的是否各自跳过（§7.3，按附录 A 第 24 条推断，§7.8 第 3 点）；cert-manager 签发器的形态与扩展服务中间 CA 私钥的存放（§8.2；RFC 0002 §4.3 的工作假设，按其 V-R8 核实）；§7.8 的其余各点。原列的“TanStack Router 这项选型本身未经调研”与“`additionalPrinterColumns` 支持的 JSONPath 子集”两项，2026-12-06 删去：前者不另调研（§9.6），后者由平台写定子集，不再依赖上游（§10.3；决定 H-7）。
 
 原列在上一段、已由 2026-11-15 的验证回答的：Module Federation 2.x 的清单里能否读出共享模块是否打包了副本（§9.2）、TanStack Router 能否承载运行时注册的插件路由（§9.6）、插件的资源基路径能否在运行时注入（§9.5）、Perses 前端组件能否在 `script-src 'self'` 下嵌入控制台（§10.4），见验证 7；Harbor 与 distribution 对带 `artifactType` 的 index 与 referrer 的处理、zot 同步是否带走 referrer（§4.6）、sigstore-go 是否检查签名证书的代码签名用途（§4.2）、Helm 的仓库客户端按 digest 拉取 index 子项时是否核对 chart 名与仓库路径（§3.1，不核对），见验证 10；主流 MCP 客户端对增量授权的支持（§11.3：服务端回 403 时只有 Claude Code 自动增量授权并重试），见验证 11。结果汇总在 §17。
 
@@ -2742,7 +2779,7 @@ tenantResources:
   schemaDigest: "sha256:dd…"
   template:                      # 只能有 metadata.name、metadata.labels 与 spec；apiVersion、kind 取自上面三项
     metadata:
-      name: default              # 总体设计 4.3 的做法之一：名为 default 的 LocalQueue 接收没带队列标签的负载
+      name: default              # 总体设计 4.3 已定的做法（决定 H-7）：名为 default 的 LocalQueue 接收没带队列标签的负载
       labels:
         queues.example.com/project: "$(project)"     # 标签键只能以本扩展 apiGroups 里的组作前缀
     spec:
@@ -2983,7 +3020,7 @@ spec:
 
 ### B.9 成员集群里每扩展 `mcp` impersonator 的规则（候选 A）
 
-两个 ClusterRole 都绑定到 `matr-system` 里的 ServiceAccount `matr-impersonator-ext-widgets-mcp`（§5.12 的名字表），由 `matr-installer` 创建（§8.7）。hub 侧的那一对名为 `matr-hub-impersonator-ext-widgets-<通道>`，在 `matr-ext-callback` 里，规则的写法相同，“模拟时可做什么”只在 `/apis` 白名单组内。
+两个 ClusterRole 都绑定到 `matr-system` 里的 ServiceAccount `matr-impersonator-ext-widgets-mcp`（§5.12 的名字表），由 `matr-installer` 创建（§8.7）。hub 侧的那一对名为 `matr-hub-impersonator-ext-widgets-<通道>`，在 `matr-ext-callback` 里，规则的写法相同，除 §8.7 的两组平台固定规则外，“模拟时可做什么”只在 `/apis` 白名单组内。
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -2992,8 +3029,13 @@ metadata:
   name: matr:impersonator:ext:widgets:mcp:identity
 rules:
 - apiGroups: ["authentication.k8s.io"]
-  resources: ["users", "uids"]
+  resources: ["users"]
   verbs: ["impersonate:user-info"]
+  resourceNames: ["matr:proxy"]        # 按 RFC 0001 §9.2 的 (u2)：只列一个占位名（原型用 matr:proxy，名字随实现写定；决定 D-2，hub 侧那一对同取，决定 H-7）
+- apiGroups: ["authentication.k8s.io"]
+  resources: ["uids"]
+  verbs: ["impersonate:user-info"]
+# (u2) 下真实用户所在的附加信息键 matrspace.com/user 的规则，细节随实现写定（RFC 0001 §9.2）
 - apiGroups: ["authentication.k8s.io"]
   resources: ["groups"]
   verbs: ["impersonate:user-info"]
@@ -3019,6 +3061,15 @@ rules:
   - "impersonate-on:user-info:get"
   - "impersonate-on:user-info:list"
   - "impersonate-on:user-info:watch"
+# 平台固定加入的两组（§8.7），不计入回调范围
+- nonResourceURLs: ["/api", "/api/*", "/apis", "/apis/*", "/openapi", "/openapi/*", "/version"]
+  verbs: ["impersonate-on:user-info:get"]
+- apiGroups: ["authentication.k8s.io"]
+  resources: ["selfsubjectreviews"]
+  verbs: ["impersonate-on:user-info:create"]
+- apiGroups: ["authorization.k8s.io"]
+  resources: ["selfsubjectaccessreviews", "selfsubjectrulesreviews"]
+  verbs: ["impersonate-on:user-info:create"]
 ```
 
 hub 上让网关只为 `widgets` 的那一对取令牌的 Role（§8.7，裁定 U0001-2）。扩展控制器随回调身份创建它与同名 RoleBinding（主体为网关的 `matr-apiserver`），随回调身份一起删除：

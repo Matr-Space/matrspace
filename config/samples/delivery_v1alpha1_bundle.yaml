@@ -1,6 +1,6 @@
 # Bundle：把一个制品按某种策略交付到一组集群（集群级，面向平台管理员与平台控制器）。总体设计 4.4。
-# 名称与字段待 RFC 评审；脚手架阶段 spec 只留空骨架。
-# TODO(RFC 0002 §6.2)：制品引用、目标集群、values 引用、发布策略；本组按“自研薄 agent”的工作假设写，11.1 第 2 项若采用 OCM 则重写。
+# 名称已按 RFC 定稿，字段随实现写定、以 RFC 定稿文本为准；脚手架阶段 spec 只留空骨架。
+# TODO(RFC 0002 §6.2)：制品引用、目标集群、values 引用、发布策略；本组按自研薄 agent 写（验证 2 的结论是维持自研，RFC 0002 §3）。
 apiVersion: delivery.matrspace.com/v1alpha1
 kind: Bundle
 metadata:

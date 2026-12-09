@@ -82,7 +82,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		log.Error(err, "unable to load kubeconfig")
 		return 1
 	}
-	// TODO(RFC 0002 §9.2)：隧道的 Connector 待总体设计 11.1 第 3 项验证；在那之前不建隧道。
+	// TODO(RFC 0002 §9.2 (a)、§9.3)：隧道的 Connector 按决定 B-1 取 (a)（内嵌 remotedialer v0.6.2，只用会话层），
+	// 随实现补上；隧道代码移进来之前先按决定 C-3 把 Go 升到 1.27.3 以上。在那之前不建隧道。
 	mgr, err := agent.NewManager(opts, log, agent.Dependencies{RESTConfig: cfg})
 	if err != nil {
 		log.Error(err, "unable to create agent manager")

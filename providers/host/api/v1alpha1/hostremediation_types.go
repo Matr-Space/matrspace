@@ -22,8 +22,8 @@ import (
 
 // HostRemediationSpec 是 HostRemediation 的期望状态。
 type HostRemediationSpec struct {
-	// TODO(RFC 0004 §14.2)：字段待评审。候选：decision（动作 Reenter、Dismiss、Wait、Retire，
-	// 决定者，作出决定时的 hub 纪元）。
+	// TODO(RFC 0004 §14.2)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：decision（动作
+	// Reenter、Dismiss、Wait、Retire，决定者，作出决定时的 hub 纪元）。
 }
 
 // HostRemediationStatus 是 HostRemediation 的观测状态，由控制器写。
@@ -38,8 +38,8 @@ type HostRemediationStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0004 §14.2)：其余状态字段待评审。候选：阶段（含 AwaitingDecision）、
-	// 已做的重启次数。
+	// TODO(RFC 0004 §14.2)：其余状态字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：阶段（含
+	// AwaitingDecision）、已做的重启次数。
 }
 
 // HostRemediation 是一次外部修复：由 MachineHealthCheck 按 HostRemediationTemplate 创建，
@@ -49,7 +49,8 @@ type HostRemediationStatus struct {
 //
 // 依据：总体设计 4.5“节点故障处置”；RFC 0004 §4.1、§14.1、§14.2、§21、附录 B.5。
 //
-// 名称、字段与短名（hrem）待 RFC 评审。
+// 名称已按 RFC 定稿（RFC 0004 §24 第 2 条，决定 H-2）；字段与短名（hrem）随实现写定，以 RFC 定稿文
+// 本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

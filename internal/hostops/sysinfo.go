@@ -78,7 +78,7 @@ func isDir(fsys fs.FS, name string) bool {
 // SystemInfoCheck 是一项只读检查的示例：打印本机的 cgroup 版本与内核版本，不做判定。
 //
 // TODO(RFC 0004 §6.2)：判定表里的内核版本下限、是否要求 cgroup v2，以及按发行版的支持矩阵
-// （总体设计 7.2），待 RFC 0004 评审后把结果从 Info 改为 Pass、Warn 或 Fail。
+// （总体设计 7.2），按 RFC 0004 定稿的判定表实现时把结果从 Info 改为 Pass、Warn 或 Fail。
 type SystemInfoCheck struct {
 	// FS 是根文件系统；为空时用 os.DirFS("/")。
 	FS fs.FS

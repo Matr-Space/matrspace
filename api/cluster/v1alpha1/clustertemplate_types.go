@@ -22,10 +22,10 @@ import (
 
 // ClusterTemplateSpec 是 ClusterTemplate 的期望状态。
 type ClusterTemplateSpec struct {
-	// TODO(RFC 0004 §18)：字段待评审。候选：集群形状（阶段二起引用一个 ClusterClass）；
-	// spec.components[]（name、category、extension.name 与 extension.version、storage）；
-	// 默认策略（MachineHealthCheck 参数、节点池策略、备份策略、审计策略档位、时间源与 DNS）；
-	// 适用的平台版本与 Kubernetes 次版本。
+	// TODO(RFC 0004 §18)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：集群形状（阶段二起引
+	// 用一个 ClusterClass）；spec.components[]（name、category、extension.name 与
+	// extension.version、storage）；默认策略（MachineHealthCheck 参数、节点池策略、备份策略、审计策
+	// 略档位、时间源与 DNS）；适用的平台版本与 Kubernetes 次版本。
 }
 
 // ClusterTemplateStatus 是 ClusterTemplate 的观测状态，由控制器写。
@@ -40,7 +40,7 @@ type ClusterTemplateStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0004 §18)：其余状态字段待评审。
+	// TODO(RFC 0004 §18)：其余状态字段随实现写定，以 RFC 定稿文本为准。
 }
 
 // ClusterTemplate 是集群模板：ClusterClass + 组件清单 + 默认策略，
@@ -51,7 +51,7 @@ type ClusterTemplateStatus struct {
 //
 // 依据：总体设计 3.2“交付形态”、4.5、第 6 节；RFC 0004 §16、§18、§21、附录 B.8。
 //
-// 名称、字段与短名（pclt）待 RFC 评审。
+// 名称已按 RFC 定稿；字段与短名（pclt）随实现写定，以 RFC 定稿文本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

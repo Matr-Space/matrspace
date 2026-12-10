@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="MatrSpace 的组件、一次请求的路径，以及本预览版的单集群模式。">
+<title>架构 · MatrSpace 文档</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5eff'/%3E%3Cpath d='M9 23V10l7 7.5 7-7.5v13' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="container header-inner">
+    <a class="brand" href="../index.html" aria-label="MatrSpace 首页"><svg viewBox="0 0 152 32" width="152" height="32" aria-hidden="true" focusable="false"><rect class="brand-tile" width="32" height="32" rx="7"/><path class="brand-m" d="M9 23V10l7 7.5 7-7.5v13"/><text class="brand-word" x="41" y="22.5" textLength="110" lengthAdjust="spacingAndGlyphs">MatrSpace</text></svg></a>
+    <nav class="site-nav" aria-label="主导航">
+      <ul>
+        <li><a href="../index.html">首页</a></li>
+        <li><a href="../docs/index.html" aria-current="page">文档</a></li>
+        <li><a href="../download.html">下载</a></li>
+        <li><a href="../roadmap.html">路线图</a></li>
+        <li><a href="../community.html">社区</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+<div class="preview-bar" role="note" aria-label="版本状态">
+  <div class="container">
+    <p><strong>预览版（alpha）</strong>：@@VERSION@@ 只提供 x86_64，不承诺就地升级，不建议承载生产负载。<a href="../releases/v0.3.0-alpha.1.html">发行说明</a></p>
+  </div>
+</div>
+<div class="container docs-layout">
+  <nav class="docs-nav" aria-label="文档目录">
+    <p class="docs-nav-title">文档</p>
+    <ul>
+      <li><a href="../docs/index.html">文档首页</a></li>
+      <li><a href="../docs/quick-start.html">快速开始</a></li>
+      <li><a href="../docs/install.html">安装指南</a></li>
+      <li><a href="../docs/concepts.html">概念</a></li>
+      <li><a href="../docs/architecture.html" aria-current="page">架构</a></li>
+      <li><a href="../docs/user-guide.html">控制台使用</a></li>
+      <li><a href="../releases/v0.3.0-alpha.1.html">@@VERSION@@ 发行说明</a></li>
+    </ul>
+  </nav>
+  <main id="main" class="docs-content" tabindex="-1">
+    <h1>架构</h1>
+    <p class="summary">先讲完整设计里的组件与连接，再讲一次请求经过哪些环节，最后讲 @@VERSION@@ 的单集群模式：它实际部署了什么，hub 在集群 API 路径上有哪些权限。</p>
+
+    <nav class="toc" aria-labelledby="toc-title">
+      <h2 id="toc-title">本页内容</h2>
+      <ul>
+        <li><a href="#overview">总体架构</a></li>
+        <li><a href="#components">组件清单</a></li>
+        <li><a href="#request-path">一次请求的路径</a></li>
+        <li><a href="#single-cluster">单集群模式（本版）</a></li>
+        <li><a href="#gateway-paths">本版网关的路径</a></li>
+        <li><a href="#hub-permissions">hub 在集群 API 路径上的权限</a></li>
+      </ul>
+    </nav>
+
+    <h2 id="overview">总体架构</h2>
+    <p>hub 是运行平台内核的管理集群，网关 <code>matr-apiserver</code> 是它唯一的入口。成员集群里的 agent 主动出站连接 hub：期望状态一律由 agent 拉取，隧道只承载交互式访问。</p>
+    <figure class="figure">
+      <div class="figure-scroll" role="region" aria-label="总体架构图（可左右滚动）" tabindex="0">
+        <svg class="arch" viewBox="0 0 900 640" role="img" aria-labelledby="arch-title arch-desc" xmlns="http://www.w3.org/2000/svg">
+          <title id="arch-title">MatrSpace 总体架构</title>
+          <desc id="arch-desc">四类客户端（控制台、kubectl 与 matrctl、GitOps 与 Terraform、AI Agent）都经网关 matr-apiserver 进入 hub。hub 里还有控制器管理器、内置仓库、集群生命周期系统扩展，以及保存期望状态的 kube-apiserver 与 etcd。成员集群里运行 matr-agent，自建集群的每台主机运行主机 agent matr-hostagent。hub 与成员集群之间有三条主要连接：生命周期（hub 连接自建集群的控制面端点）、拉取（agent 拨号 hub，取期望状态并上报状态）、隧道（agent 拨号 hub，承载控制台、kubectl 与 MCP 的交互式访问）。</desc>
+          <defs>
+            <marker id="arch-arrow-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path class="arch-arrowhead" d="M0 0L10 5L0 10z"/>
+            </marker>
+          </defs>
+
+          <rect x="16" y="16" width="202" height="56" rx="8"/>
+          <text class="arch-t" x="117" y="40" text-anchor="middle">控制台（浏览器）</text>
+          <text class="arch-s" x="117" y="60" text-anchor="middle">会话 cookie</text>
+          <rect x="238" y="16" width="202" height="56" rx="8"/>
+          <text class="arch-t" x="339" y="40" text-anchor="middle">kubectl / matrctl</text>
+          <text class="arch-s" x="339" y="60" text-anchor="middle">访问令牌</text>
+          <rect x="460" y="16" width="202" height="56" rx="8"/>
+          <text class="arch-t" x="561" y="40" text-anchor="middle">GitOps / Terraform</text>
+          <text class="arch-s" x="561" y="60" text-anchor="middle">访问令牌</text>
+          <rect x="682" y="16" width="202" height="56" rx="8"/>
+          <text class="arch-t" x="783" y="40" text-anchor="middle">AI Agent（MCP）</text>
+          <text class="arch-s" x="783" y="60" text-anchor="middle">受众绑定的令牌</text>
+          <path class="arch-line" d="M117 72V92M339 72V92M561 72V92M783 72V92M117 92H783"/>
+          <path class="arch-line" d="M278 92V144" marker-end="url(#arch-arrow-a)"/>
+
+          <rect class="arch-hub" x="16" y="112" width="868" height="278" rx="12"/>
+          <text class="arch-zone" x="32" y="134">hub（管理集群）</text>
+
+          <rect x="36" y="146" width="484" height="228" rx="8"/>
+          <text class="arch-t" x="52" y="170">matr-apiserver（网关）</text>
+          <text class="arch-s" x="52" y="190">内嵌授权服务器 · 浏览器会话 · 认证 → 审计 → 路由</text>
+          <text class="arch-mono" x="52" y="218">/console/</text>
+          <text x="232" y="218">控制台静态资源</text>
+          <text class="arch-mono" x="52" y="244">/apis/*.matrspace.com</text>
+          <text x="232" y="244">平台资源，在 hub 上 impersonation</text>
+          <text class="arch-mono" x="52" y="270">/clusters/{name}/…</text>
+          <text x="232" y="270">成员集群 API，签发断言交给 agent</text>
+          <text class="arch-mono" x="52" y="296">/query/…</text>
+          <text x="232" y="296">分页、排序、搜索</text>
+          <text class="arch-mono" x="52" y="322">/ext/…</text>
+          <text x="232" y="322">扩展 API、可观测访问代理</text>
+          <text class="arch-mono" x="52" y="348">/mcp</text>
+          <text x="232" y="348">平台工具，默认只读</text>
+
+          <rect x="540" y="146" width="324" height="50" rx="8"/>
+          <text class="arch-t" x="556" y="166">matr-controller-manager</text>
+          <text class="arch-s" x="556" y="186">IAM、租户与 RBAC 编译、集群、扩展、下发</text>
+          <rect x="540" y="204" width="324" height="50" rx="8"/>
+          <text class="arch-t" x="556" y="224">内置仓库（zot）</text>
+          <text class="arch-s" x="556" y="244">镜像、chart、扩展包、主机包与签名</text>
+          <rect x="540" y="262" width="324" height="50" rx="8"/>
+          <text class="arch-t" x="556" y="282">集群生命周期（系统扩展）</text>
+          <text class="arch-s" x="556" y="302">Cluster API + 已有主机 provider</text>
+          <rect x="540" y="320" width="324" height="54" rx="8"/>
+          <text class="arch-t" x="556" y="341">kube-apiserver 与 etcd</text>
+          <text class="arch-s" x="556" y="361">平台唯一的状态库，期望状态存 CRD</text>
+
+          <path class="arch-line" d="M120 392V466" marker-end="url(#arch-arrow-a)"/>
+          <text x="132" y="424">① 生命周期：hub 连接控制面端点</text>
+          <text class="arch-s" x="132" y="442">只用于自建集群</text>
+          <path class="arch-line" d="M390 468V394" marker-end="url(#arch-arrow-a)"/>
+          <text x="402" y="424">② 拉取：agent 拨号 hub</text>
+          <text class="arch-s" x="402" y="442">取期望状态、上报状态</text>
+          <path class="arch-line" d="M650 468V394" marker-end="url(#arch-arrow-a)"/>
+          <text x="662" y="424">③ 隧道：agent 拨号 hub</text>
+          <text class="arch-s" x="662" y="442">承载控制台、kubectl、MCP</text>
+
+          <rect class="arch-member" x="16" y="470" width="868" height="154" rx="12"/>
+          <text class="arch-zone" x="32" y="492">成员集群</text>
+          <rect x="36" y="504" width="404" height="100" rx="8"/>
+          <text class="arch-t" x="52" y="528">matr-agent</text>
+          <text class="arch-s" x="52" y="550">拉取并应用期望状态、租户同步、本地查询</text>
+          <text class="arch-s" x="52" y="570">校验断言，以 impersonation 代理到本集群的</text>
+          <text class="arch-s" x="52" y="590">kube-apiserver，由原生 RBAC 裁决</text>
+          <rect x="460" y="504" width="404" height="100" rx="8"/>
+          <text class="arch-t" x="476" y="528">matr-hostagent（主机 agent）</text>
+          <text class="arch-s" x="476" y="550">运行在自建集群的每台主机上（systemd）</text>
+          <text class="arch-s" x="476" y="570">预检、离线安装、kubeadm 操作、升级、清理</text>
+          <text class="arch-s" x="476" y="590">出站连接 hub，只领取本主机的任务</text>
+        </svg>
+      </div>
+      <figcaption>hub 与成员集群之间的三条主要连接。主机任务、引导、制品、备份等辅助连接没有画出。</figcaption>
+    </figure>
+    <p>三条连接的方向与用途：</p>
+    <ol>
+      <li><strong>生命周期</strong>：hub 主动连接自建集群的控制面端点，Cluster API 用它创建与管理集群。只用于自建集群；访问这些集群所需的凭据因此保存在 hub 上。</li>
+      <li><strong>拉取</strong>：agent 拨号 hub，取回属于本集群的期望状态（RBAC 编译结果、租户内容、组件），按 digest 校验后应用，并上报状态。隧道断开不影响下发。</li>
+      <li><strong>隧道</strong>：agent 拨号 hub 建立的长连接，只承载交互式流量：控制台、kubectl、MCP 经平台对集群 API 的访问。隧道断开时，只有交互式访问受影响，已下发的状态继续生效。</li>
+    </ol>
+
+    <h2 id="components">组件清单</h2>
+    <div class="table-wrap" role="region" aria-label="组件清单" tabindex="0">
+      <table>
+        <thead>
+          <tr><th scope="col">组件</th><th scope="col">位置</th><th scope="col">职责</th><th scope="col">本版</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>matr-apiserver</code>（网关）</td>
+            <td>hub</td>
+            <td>唯一入口：内嵌授权服务器与浏览器会话、认证、审计、hub 资源的 impersonation、成员集群断言的签发与代理、查询与过滤 API、可观测访问代理、扩展 API 路由、MCP 端点、控制台静态资源。</td>
+            <td>部署。会话登录、审计、平台资源与集群 API 的代理、控制台；另编入 agent 的请求路径逻辑</td>
+          </tr>
+          <tr>
+            <td><code>matr-controller-manager</code></td>
+            <td>hub</td>
+            <td>IAM、租户与 RBAC 编译、集群注册、扩展生命周期（验签、依赖、兼容校验）、分发编排、CRD 生命周期与存储版本迁移。</td>
+            <td>部署。企业空间、项目与环境命名空间、RBAC 编译、集群探测；另编入下发与租户同步</td>
+          </tr>
+          <tr>
+            <td>控制台</td>
+            <td>hub（静态资源，由网关提供）</td>
+            <td>控制台外壳与扩展的前端运行时。</td>
+            <td>部署</td>
+          </tr>
+          <tr>
+            <td><code>matr-agent</code></td>
+            <td>每个成员集群</td>
+            <td>拉取并应用期望状态、租户同步、本地查询、断言校验与 impersonation、状态上报、隧道客户端。</td>
+            <td>不部署，逻辑编入 hub 侧进程</td>
+          </tr>
+          <tr>
+            <td><code>matr-hostagent</code>（主机 agent）</td>
+            <td>自建集群的每台主机（systemd）</td>
+            <td>预检、离线制品安装、kubeadm 操作、升级、证书轮换、控制面主机上的 etcd 快照、清理。出站连接 hub，只领取本主机的任务。</td>
+            <td>无</td>
+          </tr>
+          <tr>
+            <td>内置仓库（zot）</td>
+            <td>hub</td>
+            <td>镜像、chart、扩展包、主机二进制包、离线软件源包、模型、文档，以及它们的签名。</td>
+            <td>不在本版的能力清单里</td>
+          </tr>
+          <tr>
+            <td>集群生命周期系统扩展</td>
+            <td>hub</td>
+            <td>Cluster API core、kubeadm 的 bootstrap 与 control-plane provider、已有主机 provider。</td>
+            <td>无</td>
+          </tr>
+          <tr>
+            <td><code>matrctl</code></td>
+            <td>用户终端、hub 的控制面主机</td>
+            <td>hub 的引导、备份与恢复、扩容与换节点、升级（在 hub 主机本地执行，不依赖 hub API）；离线包与镜像同步、登录、支持包、扩展脚手架。</td>
+            <td>随离线包提供；本版用它设置本地用户的密码（<code>matrctl user passwd</code>）</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="request-path">一次请求的路径</h2>
+    <p>以“租户用户在控制台查看成员集群 prod-1 上某个项目的 Pod”为例（完整的多集群设计）：</p>
+    <ol>
+      <li>浏览器只持有 HttpOnly 会话 cookie，访问网关的查询路径。浏览器不接触任何令牌。</li>
+      <li>网关认证出用户与所属组（带外部 <code>Impersonate-*</code> 头的请求在认证之前就被拒绝），写审计，然后签发一个短期集群断言：受众是 prod-1 不可变的集群 ID，带通道 <code>console</code>，用户名与组带平台前缀。</li>
+      <li>请求经隧道到达 prod-1 的 agent。agent 校验断言的签名、受众与有效期，用自己的身份读本地缓存完成分页、排序、过滤，再向本集群的 kube-apiserver 为断言里的用户做访问检查，只返回他有权看到的内容。</li>
+      <li>需要直达 kube-apiserver 的请求（写操作、日志流、watch 等）走 <code>/clusters/prod-1/…</code>：agent 用 <code>console</code> 通道的身份 impersonate 该用户，由本集群原生 RBAC 裁决。集群的审计事件同时记下 agent 的身份与被模拟的身份，可以按审计 ID 关联回网关的审计。</li>
+      <li>访问 hub 自己的平台资源（<code>/apis/*.matrspace.com</code>）时，网关按通道用不同身份在 hub 的 kube-apiserver 上 impersonate。网关只持有 hub 这一个集群的 impersonate 权限。</li>
+    </ol>
+
+    <h2 id="single-cluster">单集群模式（本版）</h2>
+    <p>@@VERSION@@ 是“单集群模式的 hub”：一个集群同时是 hub 和唯一承载应用的集群，注册为名为 <code>host</code>、<code>spec.type: Hub</code> 的平台集群。只有一个集群时不部署多余组件：</p>
+    <ul>
+      <li>不部署 <code>matr-agent</code>，也不建隧道。agent 在请求路径上的逻辑（断言校验、impersonation 代理）编入网关，下发与租户同步编入控制器管理器。</li>
+      <li>平台资源（<code>/apis/…</code>）与集群 API（<code>/clusters/host/…</code>）分别用 hub 角色与成员角色的 impersonator，两者都经受限 impersonation。</li>
+      <li>hub 上不下发集群管理员绑定。这个集群的集群管理员等同于平台管理员；管理 hub 本身，用 hub 主机上的 <code>matrctl</code> 与管理员 kubeconfig。</li>
+    </ul>
+    <figure class="figure">
+      <div class="figure-scroll" role="region" aria-label="单集群模式的请求路径图（可左右滚动）" tabindex="0">
+        <svg class="arch" viewBox="0 0 900 470" role="img" aria-labelledby="sc-title sc-desc" xmlns="http://www.w3.org/2000/svg">
+          <title id="sc-title">本版单集群模式的请求路径</title>
+          <desc id="sc-desc">浏览器带会话 cookie 访问 hub 上的网关。/apis 下的平台资源由网关以 hub 角色的受限 impersonation 转给 kube-apiserver；/clusters/host 下的集群 API 由网关签发集群断言，交给编入网关进程的 agent 端点校验，再以成员角色的受限 impersonation 转给同一个 kube-apiserver。控制器管理器负责建环境命名空间、编译 RBAC 与探测集群状态。kube-apiserver 按原生 RBAC 裁决：系统命名空间只读，项目环境命名空间可写。</desc>
+          <defs>
+            <marker id="arch-arrow-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path class="arch-arrowhead" d="M0 0L10 5L0 10z"/>
+            </marker>
+          </defs>
+
+          <rect x="16" y="150" width="184" height="110" rx="8"/>
+          <text class="arch-t" x="108" y="184" text-anchor="middle">浏览器</text>
+          <text class="arch-s" x="108" y="208" text-anchor="middle">HttpOnly 会话 cookie</text>
+          <text class="arch-s" x="108" y="230" text-anchor="middle">写请求带 CSRF 令牌</text>
+          <path class="arch-line" d="M200 205H252" marker-end="url(#arch-arrow-b)"/>
+
+          <rect class="arch-hub" x="236" y="16" width="648" height="438" rx="12"/>
+          <text class="arch-zone" x="252" y="40">hub（单集群模式，平台集群 host）</text>
+
+          <rect x="256" y="56" width="300" height="284" rx="8"/>
+          <text class="arch-t" x="272" y="80">matr-apiserver（网关）</text>
+          <text class="arch-s" x="272" y="100">拒收外部身份头 · 写审计日志</text>
+          <text class="arch-mono" x="272" y="130">/login /logout</text>
+          <text x="440" y="130">登录、登出</text>
+          <text class="arch-mono" x="272" y="154">/console/</text>
+          <text x="440" y="154">控制台</text>
+          <text class="arch-mono" x="272" y="178">/oauth/userinfo</text>
+          <text x="440" y="178">当前用户</text>
+          <text class="arch-mono" x="272" y="202">/apis/&lt;组&gt;/…</text>
+          <text x="440" y="202">平台资源</text>
+          <text class="arch-mono" x="272" y="226">/clusters/host/…</text>
+          <text x="440" y="226">集群 API</text>
+          <path class="arch-line" d="M330 234V258" marker-end="url(#arch-arrow-b)"/>
+          <text class="arch-s" x="340" y="252">集群断言</text>
+          <rect class="arch-inner" x="272" y="262" width="268" height="62" rx="6"/>
+          <text class="arch-t" x="288" y="287">进程内 agent 端点</text>
+          <text class="arch-s" x="288" y="309">校验断言的签名、受众与有效期</text>
+
+          <path class="arch-line" d="M556 198H652" marker-end="url(#arch-arrow-b)"/>
+          <text x="566" y="190">hub 角色</text>
+          <path class="arch-line" d="M540 293H652" marker-end="url(#arch-arrow-b)"/>
+          <text x="566" y="285">成员角色</text>
+
+          <rect x="656" y="120" width="208" height="220" rx="8"/>
+          <text class="arch-t" x="672" y="146">kube-apiserver</text>
+          <text class="arch-s" x="672" y="166">hub 即集群 host</text>
+          <text x="672" y="196">原生 RBAC 裁决</text>
+          <text x="672" y="220">平台资源 *.matrspace.com</text>
+          <text x="672" y="244">系统命名空间：只读</text>
+          <text x="672" y="268">环境命名空间：可写</text>
+
+          <rect x="256" y="360" width="300" height="76" rx="8"/>
+          <text class="arch-t" x="272" y="384">matr-controller-manager</text>
+          <text class="arch-s" x="272" y="405">建环境命名空间、编译并下发 RBAC</text>
+          <text class="arch-s" x="272" y="425">探测集群状态、租户同步</text>
+          <path class="arch-line" d="M556 398H636V344" marker-end="url(#arch-arrow-b)"/>
+          <text class="arch-s" x="572" y="390">调谐</text>
+        </svg>
+      </div>
+      <figcaption>“hub 角色”与“成员角色”是网关使用的两个 impersonator 身份，都经受限 impersonation，只能做各自被授予的动词。</figcaption>
+    </figure>
+
+    <h2 id="gateway-paths">本版网关的路径</h2>
+    <p>控制台与网关同源，控制台页面在 <code>/console/</code> 下。本版网关对外提供：</p>
+    <div class="table-wrap" role="region" aria-label="网关的路径" tabindex="0">
+      <table>
+        <thead>
+          <tr><th scope="col">方法与路径</th><th scope="col">说明</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>GET /login?then=/console/…</code></td><td>网关渲染的登录页。<code>then</code> 只接受以 <code>/console/</code> 开头的相对路径，缺省为 <code>/console/</code>。</td></tr>
+          <tr><td><code>POST /login</code></td><td>表单登录。成功后跳回 <code>then</code>，并设置 HttpOnly 的会话 cookie <code>__Host-matr-session</code> 与脚本可读的 CSRF cookie <code>__Host-matr-csrf</code>。失败时回到登录页并提示。</td></tr>
+          <tr><td><code>POST /logout</code></td><td>登出，清除 cookie。要带请求头 <code>X-CSRF-Token</code>。</td></tr>
+          <tr><td><code>GET /oauth/userinfo</code></td><td>当前用户的名字、显示名、所属组与全局角色；未登录时返回 401。</td></tr>
+          <tr><td><code>/apis/&lt;组&gt;/&lt;版本&gt;/…</code></td><td>hub 上的平台资源，只放行 <code>iam</code>、<code>tenant</code>、<code>cluster</code>、<code>extension</code>、<code>delivery</code>、<code>ops</code> 六个 <code>*.matrspace.com</code> 组，其余组返回 403。语义与 Kubernetes REST 相同（list、get、create、update、patch、delete、watch）。</td></tr>
+          <tr><td><code>/clusters/{name}/…</code></td><td>集群的 Kubernetes API，<code>{name}</code> 是平台集群的名字，本版只有 <code>host</code>。后接标准路径，例如 <code>/clusters/host/api/v1/namespaces</code>。</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <ul>
+      <li>非安全方法（POST、PUT、PATCH、DELETE）必须带 <code>X-CSRF-Token</code> 请求头，值等于 cookie <code>__Host-matr-csrf</code>。</li>
+      <li>错误一律是 Kubernetes 的 <code>Status</code> JSON：401 表示未登录或会话过期，403 表示没有权限。</li>
+      <li>本版只有浏览器会话这一种登录方式；kubectl、CI 等经网关访问所需的访问令牌，随 v0.3 的授权服务器提供。</li>
+    </ul>
+
+    <h2 id="hub-permissions">hub 在集群 API 路径上的权限</h2>
+    <p>hub 上不下发集群管理员。平台管理员经 <code>/clusters/host/…</code> 能做的事如下，其余请求得到 403：</p>
+    <ul>
+      <li><strong>全集群只读</strong>：节点、命名空间，以及 Pod、Service、Deployment 等非敏感资源的 get、list、watch。Secret 不在全集群只读的范围内。</li>
+      <li><strong>只在项目环境命名空间里可写</strong>：创建、修改、删除、扩缩、查看日志、删除 Pod。环境命名空间由项目控制器创建，带标签 <code>matrspace.com/project-environment: "true"</code>。</li>
+      <li><strong>平台资源只走 <code>/apis/…</code></strong>：<code>*.matrspace.com</code> 组在 <code>/clusters/host/…</code> 上一律 403。</li>
+    </ul>
+    <p>所以在 <code>kube-system</code>、<code>matr-platform</code> 等命名空间里创建、编辑、删除、扩缩都会得到 403。要部署应用，先建项目与环境，在环境命名空间里操作，见<a href="../docs/quick-start.html#tenant">快速开始</a>。</p>
+
+    <p class="page-foot-nav"><a href="../docs/concepts.html">← 概念</a> <a href="../docs/user-guide.html">控制台使用 →</a></p>
+  </main>
+</div>
+<footer class="site-footer">
+  <div class="container footer-inner">
+    <p>MatrSpace 以 <a href="../community.html#license">Apache License 2.0</a> 开源 · 版本 @@VERSION@@ · 预览版（alpha）</p>
+    <ul class="footer-links">
+      <li><a href="../releases/v0.3.0-alpha.1.html">发行说明</a></li>
+      <li><a href="../community.html#security">报告安全问题</a></li>
+    </ul>
+  </div>
+</footer>
+</body>
+</html>

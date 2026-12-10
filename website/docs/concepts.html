@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="hub、成员集群、平台集群、企业空间、项目、环境、通道、受限 impersonation 与集群断言。">
+<title>概念 · MatrSpace 文档</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5eff'/%3E%3Cpath d='M9 23V10l7 7.5 7-7.5v13' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="container header-inner">
+    <a class="brand" href="../index.html" aria-label="MatrSpace 首页"><svg viewBox="0 0 152 32" width="152" height="32" aria-hidden="true" focusable="false"><rect class="brand-tile" width="32" height="32" rx="7"/><path class="brand-m" d="M9 23V10l7 7.5 7-7.5v13"/><text class="brand-word" x="41" y="22.5" textLength="110" lengthAdjust="spacingAndGlyphs">MatrSpace</text></svg></a>
+    <nav class="site-nav" aria-label="主导航">
+      <ul>
+        <li><a href="../index.html">首页</a></li>
+        <li><a href="../docs/index.html" aria-current="page">文档</a></li>
+        <li><a href="../download.html">下载</a></li>
+        <li><a href="../roadmap.html">路线图</a></li>
+        <li><a href="../community.html">社区</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+<div class="preview-bar" role="note" aria-label="版本状态">
+  <div class="container">
+    <p><strong>预览版（alpha）</strong>：@@VERSION@@ 只提供 x86_64，不承诺就地升级，不建议承载生产负载。<a href="../releases/v0.3.0-alpha.1.html">发行说明</a></p>
+  </div>
+</div>
+<div class="container docs-layout">
+  <nav class="docs-nav" aria-label="文档目录">
+    <p class="docs-nav-title">文档</p>
+    <ul>
+      <li><a href="../docs/index.html">文档首页</a></li>
+      <li><a href="../docs/quick-start.html">快速开始</a></li>
+      <li><a href="../docs/install.html">安装指南</a></li>
+      <li><a href="../docs/concepts.html" aria-current="page">概念</a></li>
+      <li><a href="../docs/architecture.html">架构</a></li>
+      <li><a href="../docs/user-guide.html">控制台使用</a></li>
+      <li><a href="../releases/v0.3.0-alpha.1.html">@@VERSION@@ 发行说明</a></li>
+    </ul>
+  </nav>
+  <main id="main" class="docs-content" tabindex="-1">
+    <h1>概念</h1>
+    <p class="summary">MatrSpace 文档里的术语按下面的含义使用。每一项先讲设计里的含义，再说明它在 @@VERSION@@ 里的样子。</p>
+
+    <nav class="toc" aria-labelledby="toc-title">
+      <h2 id="toc-title">本页内容</h2>
+      <ul>
+        <li><a href="#hub">hub</a></li>
+        <li><a href="#gateway-agent">网关与 agent</a></li>
+        <li><a href="#member-cluster">成员集群</a></li>
+        <li><a href="#platform-cluster">平台集群</a></li>
+        <li><a href="#workspace">企业空间</a></li>
+        <li><a href="#project">项目</a></li>
+        <li><a href="#environment">环境</a></li>
+        <li><a href="#roles">角色与组</a></li>
+        <li><a href="#channel">通道</a></li>
+        <li><a href="#impersonation">impersonation 与受限 impersonation</a></li>
+        <li><a href="#assertion">集群断言</a></li>
+      </ul>
+    </nav>
+
+    <h2 id="hub">hub</h2>
+    <p>hub 是运行平台内核的管理集群。内核指网关 <code>matr-apiserver</code> 与控制器管理器 <code>matr-controller-manager</code> 两个 Deployment 里的代码，控制台是由网关提供的静态资源。hub 的 etcd 是平台唯一的状态库：集群、租户、扩展与平台配置都以 Kubernetes 自定义资源（CRD）保存期望状态，内核不需要 MySQL、Redis 或 LDAP。</p>
+    <p>在本版里，hub 就是你用离线包装出来的那一个集群，平台组件在它的 <code>matr-platform</code> 命名空间。</p>
+
+    <h2 id="gateway-agent">网关与 agent</h2>
+    <p><strong>网关</strong>专指 <code>matr-apiserver</code>，是 hub 的唯一入口：控制台、kubectl、GitOps 工具与 AI Agent 都经它认证、审计，再路由到平台资源或成员集群。网关拒收客户端自带的 <code>Impersonate-*</code> 身份头，外部请求无法冒用别人的身份。</p>
+    <p><strong>agent</strong> 不带限定时指 <code>matr-agent</code>：运行在每个成员集群里，主动连接 hub，拉取并应用期望状态，同步租户内容，并把经平台来的访问以用户身份代理到本集群。<code>matr-hostagent</code> 称“主机 agent”，运行在自建集群的每台主机上，负责预检、离线安装、kubeadm 操作、升级与清理。</p>
+    <p>本版是单集群模式：不部署 <code>matr-agent</code>，它在请求路径上的逻辑编入网关，下发与租户同步编入控制器管理器。</p>
+
+    <h2 id="member-cluster">成员集群</h2>
+    <p>成员集群是注册到 hub 的集群，分两种：</p>
+    <ul>
+      <li><strong>自建集群</strong>：平台经 Cluster API 在已有主机上创建，并管理其生命周期（扩缩、升级、恢复）。</li>
+      <li><strong>纳管集群</strong>：已经存在，只安装 agent，平台不接管它的生命周期。hub 上不保存纳管集群的任何凭据。</li>
+    </ul>
+    <p>本版没有自建集群与纳管集群；多集群在 v0.3 的其余部分提供，见<a href="../roadmap.html">路线图</a>。</p>
+
+    <h2 id="platform-cluster">平台集群</h2>
+    <p>平台集群指 <code>cluster.matrspace.com</code> 组的 Cluster 资源（集群级，资源名 <code>clusters</code>），它是所有成员集群的清单与事实来源。自建集群另有 Cluster API 的 Cluster（<code>cluster.x-k8s.io</code>）描述生命周期；文档里不带组名的 Cluster 指平台集群。</p>
+    <p>hub 在所有部署里都把自己注册为 <code>spec.type: Hub</code> 的平台集群。在本版的单集群模式里，它的名字是 <code>host</code>，项目的环境都落在它上面。<code>status</code> 里记录 Kubernetes 版本、节点数、就绪节点数、最近一次探测的时间与 <code>Ready</code> 条件；<code>spec.clusterID</code> 是不可变的集群 ID。</p>
+<pre data-copy="平台集群示例"><code>apiVersion: cluster.matrspace.com/v1alpha1
+kind: Cluster
+metadata:
+  name: host
+spec:
+  type: Hub
+  displayName: hub
+  impersonation:
+    mode: Constrained</code></pre>
+
+    <h2 id="workspace">企业空间</h2>
+    <p>企业空间（<code>tenant.matrspace.com</code> 的 Workspace，集群级）是租户边界：它的成员、配额，以及被授权可用的集群都按企业空间划分。每个企业空间在 hub 上有一个命名空间 <code>matr-ws-&lt;名称&gt;</code>，它的项目都放在这个命名空间里。</p>
+    <p>名称是 DNS-1123 标签：小写字母、数字与 <code>-</code>，最长 63 个字符。</p>
+
+    <h2 id="project">项目</h2>
+    <p>项目（Project）是 hub 上的逻辑对象，放在所属企业空间的命名空间里。一个项目映射到一个或多个环境，环境可以在不同集群上，例如 dev 在一个集群、prod 在另一个集群。默认用法仍是一个项目对应一个命名空间。</p>
+    <p>项目的角色由控制器编译成各环境命名空间里的原生 RBAC，见<a href="#roles">角色与组</a>。</p>
+
+    <h2 id="environment">环境</h2>
+    <p>环境是项目在某个集群上的一个命名空间，写在项目的 <code>spec.environments</code> 里：名称、集群，以及可以省略的命名空间。省略时取 <code>&lt;企业空间&gt;-&lt;项目&gt;-&lt;环境&gt;</code>。</p>
+    <p>环境命名空间由项目控制器创建，带三个标签：</p>
+    <ul>
+      <li><code>matrspace.com/project-environment: "true"</code></li>
+      <li><code>matrspace.com/workspace: &lt;企业空间&gt;</code></li>
+      <li><code>matrspace.com/project: &lt;项目&gt;</code></li>
+    </ul>
+    <p>为了防止项目指向别人的命名空间，平台有几条归属约束：一个（集群, 命名空间）在全平台至多属于一个项目；<code>kube-*</code>、<code>matr-*</code>、<code>default</code> 等保留命名空间不能被引用；平台默认只新建命名空间，认领已有的命名空间要平台管理员显式导入。</p>
+    <p>在本版里，环境命名空间是 hub 上唯一能写的地方：创建、修改、删除工作负载，扩缩，看日志，都在这里进行。</p>
+
+    <h2 id="roles">角色与组</h2>
+    <p>角色分平台、集群、企业空间、项目四级作用域。每个（作用域, 角色）编译为一个平台组，成员集群里的 RBAC 绑定只指向这个组；用户加入或退出角色，只改变他所属的组，集群里的 RBAC 对象不变。组名带前缀 <code>matr</code>，例如 <code>matr:global:&lt;角色&gt;</code>、<code>matr:workspace:&lt;企业空间&gt;:&lt;角色&gt;</code>、<code>matr:project:&lt;企业空间&gt;:&lt;项目&gt;:&lt;角色&gt;</code>；所有平台用户都属于 <code>matr:authenticated</code>。</p>
+    <p>本版内置两个全局角色：<code>platform-admin</code>（平台管理员）与 <code>platform-viewer</code>（平台只读），通过 GlobalRoleBinding 绑定到用户。安装时创建的 <code>admin</code> 是平台管理员。</p>
+
+    <h2 id="channel">通道</h2>
+    <p>通道标记请求的来源，写进集群断言与 impersonation 的附加信息，只有两个取值：</p>
+    <ul>
+      <li><code>console</code>：人或其自动化以本人身份发起的请求，包括控制台，以及经网关进来的 kubectl、CI、Terraform。</li>
+      <li><code>mcp</code>：AI Agent 经 MCP 发起的工具调用。<code>mcp</code> 通道默认只有读权限，AI 的权限是用户权限与 MCP 路径权限上限的交集。</li>
+    </ul>
+    <p>hub 与成员集群两侧都按通道使用不同的身份，所以两个通道的权限上限可以分开收窄。本版没有 MCP 端点，只有 <code>console</code> 通道。</p>
+
+    <h2 id="impersonation">impersonation 与受限 impersonation</h2>
+    <p><strong>impersonation</strong> 是 Kubernetes 的用户模拟：一个身份带 <code>Impersonate-*</code> 请求头，以另一个用户与组的名义发请求，由 kube-apiserver 按被模拟者的 RBAC 裁决。平台用它把“谁能做什么”的判断交还给集群自己的授权器，网关与 agent 不保存独立的权限数据。</p>
+    <p><strong>受限 impersonation</strong> 是 Kubernetes 1.36 起 Beta、默认开启的特性：模拟者要同时具备“可以模拟谁”与“模拟时可以做什么”两类权限，因而可以按动词收窄。平台给 impersonator 的权限因此可以按通道与动词收窄，例如 <code>mcp</code> 通道默认只有读。本版在已有集群上安装时要求 Kubernetes 1.36 及以上。</p>
+    <p>集群的审计日志里同时记下平台的身份与被模拟的身份；被模拟的用户名是带平台前缀的占位名，真实的平台用户记在附加信息 <code>matrspace.com/user</code> 里，可按审计 ID 关联回网关的审计日志。</p>
+
+    <h2 id="assertion">集群断言</h2>
+    <p>集群断言是网关签发给 agent 的短期签名令牌，载明用户、组、目标集群与通道。它的受众是目标集群不可变的集群 ID（不是名字），有效期很短。agent 校验签名、受众与有效期之后，才以断言里的用户身份向本集群代理请求。这样，经平台的访问路径上 hub 不需要持有成员集群的凭据。</p>
+    <p>本版的集群 API（<code>/clusters/host/…</code>）同样走集群断言：网关签发断言，交给编入网关进程的 agent 端点校验，再经受限 impersonation 发给 hub 的 kube-apiserver。见<a href="../docs/architecture.html#single-cluster">架构 · 单集群模式</a>。</p>
+
+    <p class="page-foot-nav"><a href="../docs/install.html">← 安装指南</a> <a href="../docs/architecture.html">架构 →</a></p>
+  </main>
+</div>
+<footer class="site-footer">
+  <div class="container footer-inner">
+    <p>MatrSpace 以 <a href="../community.html#license">Apache License 2.0</a> 开源 · 版本 @@VERSION@@ · 预览版（alpha）</p>
+    <ul class="footer-links">
+      <li><a href="../releases/v0.3.0-alpha.1.html">发行说明</a></li>
+      <li><a href="../community.html#security">报告安全问题</a></li>
+    </ul>
+  </div>
+</footer>
+</body>
+</html>

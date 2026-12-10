@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="在一台全新主机上装好 MatrSpace，建企业空间与项目，部署一个 nginx 并查看日志、扩缩。">
+<title>快速开始 · MatrSpace 文档</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5eff'/%3E%3Cpath d='M9 23V10l7 7.5 7-7.5v13' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="container header-inner">
+    <a class="brand" href="../index.html" aria-label="MatrSpace 首页"><svg viewBox="0 0 152 32" width="152" height="32" aria-hidden="true" focusable="false"><rect class="brand-tile" width="32" height="32" rx="7"/><path class="brand-m" d="M9 23V10l7 7.5 7-7.5v13"/><text class="brand-word" x="41" y="22.5" textLength="110" lengthAdjust="spacingAndGlyphs">MatrSpace</text></svg></a>
+    <nav class="site-nav" aria-label="主导航">
+      <ul>
+        <li><a href="../index.html">首页</a></li>
+        <li><a href="../docs/index.html" aria-current="page">文档</a></li>
+        <li><a href="../download.html">下载</a></li>
+        <li><a href="../roadmap.html">路线图</a></li>
+        <li><a href="../community.html">社区</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+<div class="preview-bar" role="note" aria-label="版本状态">
+  <div class="container">
+    <p><strong>预览版（alpha）</strong>：@@VERSION@@ 只提供 x86_64，不承诺就地升级，不建议承载生产负载。<a href="../releases/v0.3.0-alpha.1.html">发行说明</a></p>
+  </div>
+</div>
+<div class="container docs-layout">
+  <nav class="docs-nav" aria-label="文档目录">
+    <p class="docs-nav-title">文档</p>
+    <ul>
+      <li><a href="../docs/index.html">文档首页</a></li>
+      <li><a href="../docs/quick-start.html" aria-current="page">快速开始</a></li>
+      <li><a href="../docs/install.html">安装指南</a></li>
+      <li><a href="../docs/concepts.html">概念</a></li>
+      <li><a href="../docs/architecture.html">架构</a></li>
+      <li><a href="../docs/user-guide.html">控制台使用</a></li>
+      <li><a href="../releases/v0.3.0-alpha.1.html">@@VERSION@@ 发行说明</a></li>
+    </ul>
+  </nav>
+  <main id="main" class="docs-content" tabindex="-1">
+    <h1>快速开始</h1>
+    <p class="summary">在一台全新的 x86_64 主机上用离线包装出单集群模式的 hub，然后建一个企业空间与项目，在项目环境里部署 nginx，查看日志并扩缩。</p>
+
+    <nav class="toc" aria-labelledby="toc-title">
+      <h2 id="toc-title">本页内容</h2>
+      <ul>
+        <li><a href="#before">开始之前</a></li>
+        <li><a href="#unpack">校验并解包</a></li>
+        <li><a href="#install">一键部署</a></li>
+        <li><a href="#login">首次登录</a></li>
+        <li><a href="#tenant">建企业空间与项目</a></li>
+        <li><a href="#deploy">部署 nginx</a></li>
+        <li><a href="#logs">查看日志</a></li>
+        <li><a href="#scale">扩缩</a></li>
+        <li><a href="#next">清理与下一步</a></li>
+      </ul>
+    </nav>
+
+    <h2 id="before">开始之前</h2>
+    <ul>
+      <li>一台满足<a href="../docs/install.html#requirements">主机要求</a>的全新主机：x86_64，Ubuntu 24.04、Rocky Linux 9、AlmaLinux 9 或 Debian 13，至少 2 vCPU、4 GiB 内存（建议 8 GiB）、40 GiB 磁盘，没有装过 Kubernetes。</li>
+      <li>主机上的 root 权限。</li>
+      <li>离线包 <code>matrspace-@@VERSION@@-linux-amd64.tar.gz</code> 与 <code>SHA256SUMS</code>，见<a href="../download.html">下载</a>。</li>
+      <li>一台能访问该主机 30443 端口的电脑，用来打开控制台。</li>
+    </ul>
+
+    <h2 id="unpack">1. 校验并解包</h2>
+    <p>把离线包与 <code>SHA256SUMS</code> 拷到主机的同一个目录，在该目录里运行：</p>
+<pre data-copy="校验并解包的命令"><code>sha256sum -c --ignore-missing SHA256SUMS
+tar -xzf matrspace-@@VERSION@@-linux-amd64.tar.gz
+cd matrspace-@@VERSION@@-linux-amd64</code></pre>
+
+    <h2 id="install">2. 一键部署</h2>
+<pre data-copy="安装命令"><code>sudo ./install.sh</code></pre>
+    <p>安装器先做<a href="../docs/install.html#preflight">预检</a>，有不满足的项就停下并说明原因。预检通过后，它在本机装好 Kubernetes 与 MatrSpace 内核，全程不访问外网。安装过程记在 <code>/var/log/matrspace-install.log</code>。</p>
+    <ul>
+      <li>主机有多个网卡或多个地址时，用 <code>--advertise-address &lt;IP&gt;</code> 指定 hub 使用的地址。</li>
+      <li>不想在安装过程中逐步确认，加 <code>--yes</code>。</li>
+      <li>其余参数见<a href="../docs/install.html#options">安装指南</a>。</li>
+    </ul>
+    <p>完成后，安装器打印控制台地址 <code>https://&lt;主机 IP&gt;:30443/console/</code>、用户名 <code>admin</code>，以及初始密码所在的文件。</p>
+
+    <h2 id="login">3. 首次登录</h2>
+    <ol>
+      <li>在主机上查看初始密码（这个文件只有 root 可读）：
+<pre data-copy="查看初始密码的命令"><code>sudo cat /etc/matrspace/admin-password</code></pre>
+      </li>
+      <li>在浏览器里打开 <code>https://&lt;主机 IP&gt;:30443/console/</code>。未登录时会转到登录页。</li>
+      <li>hub 的证书由安装时生成的自签 CA 签发，浏览器会提示连接不受信任。把 CA 证书导入浏览器或操作系统，见<a href="../docs/install.html#trust-ca">证书信任</a>。</li>
+      <li>用 <code>admin</code> 与初始密码登录，进入控制台的概览页。</li>
+    </ol>
+    <div class="callout">
+      <p>控制台在本版不能改密码。要改 <code>admin</code> 的密码，在 hub 主机上用 <code>matrctl user passwd</code>。</p>
+    </div>
+
+    <h2 id="tenant">4. 建企业空间与项目</h2>
+    <p>企业空间是租户边界；项目属于某个企业空间，映射到一个或多个“环境”，每个环境是某个集群里的一个命名空间。概念见<a href="../docs/concepts.html#workspace">概念</a>。</p>
+    <h3 id="tenant-console">在控制台里</h3>
+    <ol>
+      <li>进入“企业空间”，新建一个企业空间：名称 <code>shop</code>，显示名“商城”。名称只能用小写字母、数字与 <code>-</code>，最长 63 个字符。</li>
+      <li>企业空间就绪后，进入 <code>shop</code>，新建项目：名称 <code>storefront</code>，显示名“店面”。</li>
+      <li>给项目加一个环境：名称 <code>dev</code>，集群选 <code>host</code>。命名空间可以不填，默认取 <code>&lt;企业空间&gt;-&lt;项目&gt;-&lt;环境&gt;</code>，即 <code>shop-storefront-dev</code>。</li>
+      <li>等环境的状态变为 <code>Ready</code>：平台已在 <code>host</code> 上建好命名空间 <code>shop-storefront-dev</code>，并按项目的角色下发了 RBAC。</li>
+    </ol>
+    <h3 id="tenant-kubectl">或者用 kubectl</h3>
+    <p>企业空间与项目都是 hub 上的 Kubernetes 资源，也可以在 hub 主机上用管理员的 kubeconfig 创建（kubectl 的用法见<a href="../docs/install.html#verify">安装后检查</a>）。先建企业空间：</p>
+<pre data-copy="企业空间的 YAML"><code>apiVersion: tenant.matrspace.com/v1alpha1
+kind: Workspace
+metadata:
+  name: shop
+spec:
+  displayName: 商城</code></pre>
+    <p>企业空间就绪后，平台在 hub 上为它建命名空间 <code>matr-ws-shop</code>，它的项目都放在这个命名空间里：</p>
+<pre data-copy="项目的 YAML"><code>apiVersion: tenant.matrspace.com/v1alpha1
+kind: Project
+metadata:
+  name: storefront
+  namespace: matr-ws-shop
+spec:
+  displayName: 店面
+  environments:
+    - name: dev
+      cluster: host</code></pre>
+    <p>分别保存为 <code>workspace.yaml</code> 与 <code>project.yaml</code>，依次应用：</p>
+<pre data-copy="应用命令"><code>kubectl apply -f workspace.yaml
+kubectl wait --for=condition=Ready workspace/shop
+kubectl apply -f project.yaml
+kubectl get namespace shop-storefront-dev --show-labels</code></pre>
+    <p>环境命名空间带有标签 <code>matrspace.com/project-environment=true</code>、<code>matrspace.com/workspace=shop</code> 与 <code>matrspace.com/project=storefront</code>。</p>
+
+    <h2 id="deploy">5. 在项目环境里部署 nginx</h2>
+    <p>在控制台的资源浏览里选择集群 <code>host</code>、命名空间 <code>shop-storefront-dev</code>，进入 Deployment 列表，选择创建，粘贴下面的 YAML：</p>
+<pre data-copy="Deployment 的 YAML"><code>apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nginx
+  namespace: shop-storefront-dev
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: nginx
+  template:
+    metadata:
+      labels:
+        app: nginx
+    spec:
+      containers:
+        - name: nginx
+          image: nginx
+          ports:
+            - containerPort: 80</code></pre>
+    <div class="callout callout-warn">
+      <p class="callout-title">镜像要拉得到</p>
+      <p>离线包只含平台自己的镜像。主机能访问 Docker Hub 时，上面的 <code>image: nginx</code> 可以直接用；主机断网时，先把 nginx 镜像推到主机能访问的内网仓库，再把 <code>image</code> 改成那个地址。</p>
+    </div>
+    <p>Deployment 只能建在项目的环境命名空间里。在 <code>kube-system</code> 等系统命名空间里创建会得到 403：hub 的系统命名空间只读，见<a href="../docs/user-guide.html#permissions">权限说明</a>。</p>
+    <p>稍等片刻，Deployment 的就绪副本数变为 1。Pod 起不来时，查看该命名空间的事件（Event），常见的原因是镜像拉取失败。</p>
+
+    <h2 id="logs">6. 查看日志</h2>
+    <p>在 Pod 列表里打开 nginx 的 Pod，查看日志。可以选择容器，也可以持续跟随新输出。对应的 kubectl 命令：</p>
+<pre data-copy="查看日志的命令"><code>kubectl -n shop-storefront-dev logs deployment/nginx --tail=100 -f</code></pre>
+
+    <h2 id="scale">7. 扩缩</h2>
+    <p>在 Deployment 上选择扩缩，把副本数改为 3。Pod 列表里随后出现 3 个 Pod。对应的 kubectl 命令：</p>
+<pre data-copy="扩缩命令"><code>kubectl -n shop-storefront-dev scale deployment/nginx --replicas=3</code></pre>
+
+    <h2 id="next">清理与下一步</h2>
+    <ul>
+      <li>在控制台删除 Deployment <code>nginx</code>，或者运行 <code>kubectl -n shop-storefront-dev delete deployment nginx</code>。</li>
+      <li>了解控制台的其余功能与权限规则：<a href="../docs/user-guide.html">控制台使用</a>。</li>
+      <li>了解请求怎样经网关到达集群：<a href="../docs/architecture.html">架构</a>。</li>
+      <li>拆除整个平台：<a href="../docs/install.html#uninstall">卸载</a>。</li>
+    </ul>
+
+    <p class="page-foot-nav"><a href="../docs/index.html">← 文档首页</a> <a href="../docs/install.html">安装指南 →</a></p>
+  </main>
+</div>
+<footer class="site-footer">
+  <div class="container footer-inner">
+    <p>MatrSpace 以 <a href="../community.html#license">Apache License 2.0</a> 开源 · 版本 @@VERSION@@ · 预览版（alpha）</p>
+    <ul class="footer-links">
+      <li><a href="../releases/v0.3.0-alpha.1.html">发行说明</a></li>
+      <li><a href="../community.html#security">报告安全问题</a></li>
+    </ul>
+  </div>
+</footer>
+</body>
+</html>

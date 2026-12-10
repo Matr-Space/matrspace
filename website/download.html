@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="MatrSpace @@VERSION@@ 预览版的离线包、校验文件与主机要求。">
+<title>下载 · MatrSpace</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5eff'/%3E%3Cpath d='M9 23V10l7 7.5 7-7.5v13' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/site.css">
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="container header-inner">
+    <a class="brand" href="index.html" aria-label="MatrSpace 首页"><svg viewBox="0 0 152 32" width="152" height="32" aria-hidden="true" focusable="false"><rect class="brand-tile" width="32" height="32" rx="7"/><path class="brand-m" d="M9 23V10l7 7.5 7-7.5v13"/><text class="brand-word" x="41" y="22.5" textLength="110" lengthAdjust="spacingAndGlyphs">MatrSpace</text></svg></a>
+    <nav class="site-nav" aria-label="主导航">
+      <ul>
+        <li><a href="index.html">首页</a></li>
+        <li><a href="docs/index.html">文档</a></li>
+        <li><a href="download.html" aria-current="page">下载</a></li>
+        <li><a href="roadmap.html">路线图</a></li>
+        <li><a href="community.html">社区</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+<div class="preview-bar" role="note" aria-label="版本状态">
+  <div class="container">
+    <p><strong>预览版（alpha）</strong>：@@VERSION@@ 只提供 x86_64，不承诺就地升级，不建议承载生产负载。<a href="releases/v0.3.0-alpha.1.html">发行说明</a></p>
+  </div>
+</div>
+<main id="main" tabindex="-1">
+<div class="container content">
+  <div class="page-head">
+    <h1>下载 @@VERSION@@</h1>
+    <p>第一个预览构建（alpha），只提供 x86_64（linux/amd64）。预览版不承诺就地升级到后续版本，不建议承载生产负载。</p>
+  </div>
+
+  <p><a class="btn btn-primary" href="@@RELEASE_URL@@">前往 @@VERSION@@ 发布页</a></p>
+
+  <h2 id="artifacts">发行物</h2>
+  <div class="table-wrap" role="region" aria-label="发行物" tabindex="0">
+    <table>
+      <thead>
+        <tr><th scope="col">文件</th><th scope="col">内容</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>matrspace-@@VERSION@@-linux-amd64.tar.gz</code></td>
+          <td>离线包。含 Kubernetes、containerd、Cilium，MatrSpace 的全部镜像、Helm chart、CRD，命令行 <code>matrctl</code>，以及 <code>install.sh</code> 与 <code>uninstall.sh</code>。装机全程不联网。</td>
+        </tr>
+        <tr>
+          <td><code>SHA256SUMS</code></td>
+          <td>本版各文件的 SHA-256 校验和。</td>
+        </tr>
+        <tr>
+          <td><code>matrspace-website-@@VERSION@@.tar.gz</code></td>
+          <td>本站的静态文件（含全部文档），解包后用浏览器打开 <code>index.html</code> 即可离线阅读。</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2 id="verify">校验</h2>
+  <p>把要用的文件与 <code>SHA256SUMS</code> 放在同一个目录，在该目录里运行：</p>
+<pre data-copy="校验命令"><code>sha256sum -c SHA256SUMS</code></pre>
+  <p>每个文件都应显示 <code>OK</code>。只下载了其中一部分文件时，用 GNU coreutils 的 <code>--ignore-missing</code> 跳过没下载的：</p>
+<pre data-copy="校验命令"><code>sha256sum -c --ignore-missing SHA256SUMS</code></pre>
+  <div class="callout callout-warn">
+    <p class="callout-title">本版没有签名</p>
+    <p>SHA256SUMS 只能发现传输中的损坏，不能证明文件来自本项目。制品签名在后续版本提供；在那之前，只从你信任的渠道取得文件与 SHA256SUMS。</p>
+  </div>
+
+  <h2 id="requirements">主机要求</h2>
+  <p>全新主机模式（离线包把 Kubernetes 一起装上）对主机的要求如下，安装器的预检会逐项检查。装到已有集群的要求见<a href="docs/install.html#existing-cluster">安装指南</a>。</p>
+  <div class="table-wrap" role="region" aria-label="主机要求" tabindex="0">
+    <table>
+      <thead>
+        <tr><th scope="col">项</th><th scope="col">要求</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>CPU 架构</td><td>x86_64</td></tr>
+        <tr><td>操作系统</td><td>Ubuntu 24.04、Rocky Linux 9、AlmaLinux 9、Debian 13</td></tr>
+        <tr><td>内核</td><td>5.10 及以上</td></tr>
+        <tr><td>cgroup</td><td>v2</td></tr>
+        <tr><td>CPU 与内存</td><td>至少 2 vCPU、4 GiB 内存（建议 8 GiB）</td></tr>
+        <tr><td>磁盘</td><td>至少 40 GiB</td></tr>
+        <tr><td>权限</td><td>root</td></tr>
+        <tr><td>主机名</td><td>可解析</td></tr>
+        <tr><td>已有软件</td><td>没有已装的 Kubernetes</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2 id="components">离线包内含的上游组件</h2>
+  <div class="table-wrap" role="region" aria-label="上游组件" tabindex="0">
+    <table>
+      <thead>
+        <tr><th scope="col">组件</th><th scope="col">版本</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Kubernetes</td><td>1.36 系列</td></tr>
+        <tr><td>containerd</td><td>2.3 系列</td></tr>
+        <tr><td>Cilium（CNI）</td><td>1.20 系列</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>确切的补丁版本以离线包的实际内容为准。</p>
+
+  <h2 id="next">下一步</h2>
+  <ul>
+    <li><a href="docs/quick-start.html">快速开始</a>：在一台全新主机上装好并部署第一个应用。</li>
+    <li><a href="docs/install.html">安装指南</a>：全部参数、已有集群模式、证书信任、卸载与排查。</li>
+    <li><a href="releases/v0.3.0-alpha.1.html">@@VERSION@@ 发行说明</a>：能力、不含的内容与已知限制。</li>
+  </ul>
+</div>
+</main>
+<footer class="site-footer">
+  <div class="container footer-inner">
+    <p>MatrSpace 以 <a href="community.html#license">Apache License 2.0</a> 开源 · 版本 @@VERSION@@ · 预览版（alpha）</p>
+    <ul class="footer-links">
+      <li><a href="releases/v0.3.0-alpha.1.html">发行说明</a></li>
+      <li><a href="community.html#security">报告安全问题</a></li>
+    </ul>
+  </div>
+</footer>
+</body>
+</html>

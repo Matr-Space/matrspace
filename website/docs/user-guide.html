@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="MatrSpace 控制台的登录、集群、企业空间与项目、资源浏览、YAML 编辑、扩缩、日志与权限说明。">
+<title>控制台使用 · MatrSpace 文档</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5eff'/%3E%3Cpath d='M9 23V10l7 7.5 7-7.5v13' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="container header-inner">
+    <a class="brand" href="../index.html" aria-label="MatrSpace 首页"><svg viewBox="0 0 152 32" width="152" height="32" aria-hidden="true" focusable="false"><rect class="brand-tile" width="32" height="32" rx="7"/><path class="brand-m" d="M9 23V10l7 7.5 7-7.5v13"/><text class="brand-word" x="41" y="22.5" textLength="110" lengthAdjust="spacingAndGlyphs">MatrSpace</text></svg></a>
+    <nav class="site-nav" aria-label="主导航">
+      <ul>
+        <li><a href="../index.html">首页</a></li>
+        <li><a href="../docs/index.html" aria-current="page">文档</a></li>
+        <li><a href="../download.html">下载</a></li>
+        <li><a href="../roadmap.html">路线图</a></li>
+        <li><a href="../community.html">社区</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+<div class="preview-bar" role="note" aria-label="版本状态">
+  <div class="container">
+    <p><strong>预览版（alpha）</strong>：@@VERSION@@ 只提供 x86_64，不承诺就地升级，不建议承载生产负载。<a href="../releases/v0.3.0-alpha.1.html">发行说明</a></p>
+  </div>
+</div>
+<div class="container docs-layout">
+  <nav class="docs-nav" aria-label="文档目录">
+    <p class="docs-nav-title">文档</p>
+    <ul>
+      <li><a href="../docs/index.html">文档首页</a></li>
+      <li><a href="../docs/quick-start.html">快速开始</a></li>
+      <li><a href="../docs/install.html">安装指南</a></li>
+      <li><a href="../docs/concepts.html">概念</a></li>
+      <li><a href="../docs/architecture.html">架构</a></li>
+      <li><a href="../docs/user-guide.html" aria-current="page">控制台使用</a></li>
+      <li><a href="../releases/v0.3.0-alpha.1.html">@@VERSION@@ 发行说明</a></li>
+    </ul>
+  </nav>
+  <main id="main" class="docs-content" tabindex="-1">
+    <h1>控制台使用</h1>
+    <p class="summary">控制台在 <code>https://&lt;主机 IP&gt;:30443/console/</code>，与网关同源。本页按功能说明 @@VERSION@@ 控制台能做什么；页面布局与入口在预览版之间可能调整。</p>
+
+    <nav class="toc" aria-labelledby="toc-title">
+      <h2 id="toc-title">本页内容</h2>
+      <ul>
+        <li><a href="#login">登录与登出</a></li>
+        <li><a href="#overview">概览</a></li>
+        <li><a href="#clusters">集群</a></li>
+        <li><a href="#workspaces">企业空间与项目</a></li>
+        <li><a href="#resources">资源浏览</a></li>
+        <li><a href="#yaml">YAML 查看与编辑</a></li>
+        <li><a href="#create-delete">创建与删除</a></li>
+        <li><a href="#scale">扩缩</a></li>
+        <li><a href="#logs">日志</a></li>
+        <li><a href="#permissions">权限说明</a></li>
+        <li><a href="#users">用户与角色</a></li>
+      </ul>
+    </nav>
+
+    <h2 id="login">登录与登出</h2>
+    <ul>
+      <li>打开控制台的任意页面时，如果还没登录，会转到网关的登录页 <code>/login</code>；登录成功后回到原来要去的页面。</li>
+      <li>本版只有本地账号登录。安装时创建的用户是 <code>admin</code>，初始密码在 hub 主机的 <code>/etc/matrspace/admin-password</code>。</li>
+      <li>浏览器只保存一个 HttpOnly 的会话 cookie，页面脚本读不到它。修改类请求另带 CSRF 令牌，防止其他网站冒用你的会话。</li>
+      <li>会话过期后，下一次操作会转到登录页，重新登录后回到当前页面。</li>
+      <li>用控制台里的登出操作退出。登出后会话 cookie 被清除，回到登录页。</li>
+    </ul>
+
+    <h2 id="overview">概览</h2>
+    <p>登录后的首页，显示平台的概况，并提供到各功能的入口。</p>
+
+    <h2 id="clusters">集群</h2>
+    <p>列出平台集群。本版只有一个：<code>host</code>，类型 <code>Hub</code>，也就是 hub 自己。集群的详情来自平台集群的 <code>status</code>：</p>
+    <ul>
+      <li>Kubernetes 版本；</li>
+      <li>节点数与就绪节点数；</li>
+      <li>最近一次探测的时间；</li>
+      <li><code>Ready</code> 条件：<code>True</code> 表示平台能正常访问这个集群。</li>
+    </ul>
+
+    <h2 id="workspaces">企业空间与项目</h2>
+    <ul>
+      <li><strong>企业空间</strong>：新建时填名称与显示名。名称是 DNS-1123 标签（小写字母、数字与 <code>-</code>，最长 63），创建后不能改。企业空间就绪后，平台在 hub 上为它建命名空间 <code>matr-ws-&lt;名称&gt;</code>。</li>
+      <li><strong>项目</strong>：在企业空间里新建，填名称、显示名，并添加环境。名称同样是 DNS-1123 标签，项目与环境的名字建议短一些，因为它们会拼进命名空间名。</li>
+      <li><strong>环境</strong>：每个环境选一个集群（本版只有 <code>host</code>），命名空间可以不填，默认取 <code>&lt;企业空间&gt;-&lt;项目&gt;-&lt;环境&gt;</code>。每个环境有自己的状态，<code>Ready</code> 表示命名空间已建好、RBAC 已下发。</li>
+    </ul>
+    <p>概念见<a href="../docs/concepts.html#workspace">企业空间</a>、<a href="../docs/concepts.html#project">项目</a>与<a href="../docs/concepts.html#environment">环境</a>。</p>
+
+    <h2 id="resources">资源浏览</h2>
+    <p>选定集群与命名空间后，可以浏览下列资源的列表与详情：</p>
+    <div class="table-wrap" role="region" aria-label="可浏览的资源" tabindex="0">
+      <table>
+        <thead>
+          <tr><th scope="col">类别</th><th scope="col">资源</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>集群</td><td>节点（Node）、命名空间（Namespace）</td></tr>
+          <tr><td>工作负载</td><td>Deployment、StatefulSet、DaemonSet、Job、CronJob、Pod</td></tr>
+          <tr><td>网络</td><td>Service</td></tr>
+          <tr><td>配置与存储</td><td>ConfigMap、Secret、PersistentVolumeClaim</td></tr>
+          <tr><td>事件</td><td>Event</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>能看到哪些内容由 hub 上的 RBAC 决定，见<a href="#permissions">权限说明</a>。</p>
+
+    <h2 id="yaml">YAML 查看与编辑</h2>
+    <ul>
+      <li>每个资源都可以查看完整的 YAML。</li>
+      <li>编辑后保存时，控制台把整个对象连同它的 <code>resourceVersion</code> 提交回去。如果在你编辑期间对象已被别人或控制器改过，保存会因版本冲突失败；重新加载最新内容，再改一次。</li>
+      <li>只有项目环境命名空间里的资源能保存修改。</li>
+    </ul>
+
+    <h2 id="create-delete">创建与删除</h2>
+    <ul>
+      <li>在资源列表里选择创建，填写或粘贴 YAML。YAML 里的 <code>metadata.namespace</code> 要是项目的环境命名空间。</li>
+      <li>删除 Pod 后，如果它属于 Deployment 等控制器，控制器会重新创建一个。</li>
+    </ul>
+
+    <h2 id="scale">扩缩</h2>
+    <p>可以直接修改 Deployment 的副本数。改为 0 会停掉它的全部 Pod，但保留 Deployment 本身。</p>
+
+    <h2 id="logs">日志</h2>
+    <ul>
+      <li>可以查看 Pod 的容器日志；Pod 有多个容器时，选择要看的容器。</li>
+      <li>可以持续跟随新输出，适合观察正在运行的服务。</li>
+      <li>只能查看项目环境命名空间里的 Pod 日志。</li>
+    </ul>
+
+    <h2 id="permissions">权限说明</h2>
+    <p>本版是单集群模式，平台在 hub 上不下发集群管理员。即使是平台管理员，经控制台对 <code>host</code> 能做的事也受下表限制：</p>
+    <div class="table-wrap" role="region" aria-label="权限说明" tabindex="0">
+      <table>
+        <thead>
+          <tr><th scope="col">范围</th><th scope="col">能做什么</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>全集群</td><td>只读：节点、命名空间，以及 Pod、Service、Deployment 等非敏感资源的查看与监视。Secret 不在全集群只读的范围内。</td></tr>
+          <tr><td>系统命名空间（<code>kube-system</code>、<code>matr-platform</code> 等）</td><td>只读。创建、编辑、删除、扩缩都会得到 403。</td></tr>
+          <tr><td>项目环境命名空间</td><td>可写：创建、修改、删除、扩缩、查看日志、删除 Pod。</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>看到“没有权限”（403）的提示时，检查你操作的是不是项目的环境命名空间。要在 hub 上部署应用，先建企业空间、项目与环境，再到环境命名空间里操作。管理 hub 本身（例如系统组件），用 hub 主机上的 <code>matrctl</code> 与管理员 kubeconfig，不经控制台。</p>
+
+    <h2 id="users">用户与角色</h2>
+    <ul>
+      <li>本版内置两个全局角色：<code>platform-admin</code>（平台管理员）与 <code>platform-viewer</code>（平台只读）。<code>admin</code> 是平台管理员。</li>
+      <li>本地用户的密码不保存在用户对象里，由 <code>matrctl user passwd</code> 在 hub 主机上设置；控制台在本版不能改密码。</li>
+    </ul>
+
+    <p class="page-foot-nav"><a href="../docs/architecture.html">← 架构</a> <a href="../releases/v0.3.0-alpha.1.html">@@VERSION@@ 发行说明 →</a></p>
+  </main>
+</div>
+<footer class="site-footer">
+  <div class="container footer-inner">
+    <p>MatrSpace 以 <a href="../community.html#license">Apache License 2.0</a> 开源 · 版本 @@VERSION@@ · 预览版（alpha）</p>
+    <ul class="footer-links">
+      <li><a href="../releases/v0.3.0-alpha.1.html">发行说明</a></li>
+      <li><a href="../community.html#security">报告安全问题</a></li>
+    </ul>
+  </div>
+</footer>
+</body>
+</html>

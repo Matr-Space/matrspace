@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="参与 MatrSpace：DCO、RFC 流程、安全问题报告与许可。">
+<title>社区 · MatrSpace</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5eff'/%3E%3Cpath d='M9 23V10l7 7.5 7-7.5v13' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/site.css">
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="container header-inner">
+    <a class="brand" href="index.html" aria-label="MatrSpace 首页"><svg viewBox="0 0 152 32" width="152" height="32" aria-hidden="true" focusable="false"><rect class="brand-tile" width="32" height="32" rx="7"/><path class="brand-m" d="M9 23V10l7 7.5 7-7.5v13"/><text class="brand-word" x="41" y="22.5" textLength="110" lengthAdjust="spacingAndGlyphs">MatrSpace</text></svg></a>
+    <nav class="site-nav" aria-label="主导航">
+      <ul>
+        <li><a href="index.html">首页</a></li>
+        <li><a href="docs/index.html">文档</a></li>
+        <li><a href="download.html">下载</a></li>
+        <li><a href="roadmap.html">路线图</a></li>
+        <li><a href="community.html" aria-current="page">社区</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+<div class="preview-bar" role="note" aria-label="版本状态">
+  <div class="container">
+    <p><strong>预览版（alpha）</strong>：@@VERSION@@ 只提供 x86_64，不承诺就地升级，不建议承载生产负载。<a href="releases/v0.3.0-alpha.1.html">发行说明</a></p>
+  </div>
+</div>
+<main id="main" tabindex="-1">
+<div class="container content">
+  <div class="page-head">
+    <h1>社区</h1>
+    <p>参与贡献的法律前提与设计流程、安全问题的报告方式，以及项目的许可。细节以代码仓库里的 CONTRIBUTING.md 与 SECURITY.md 为准。</p>
+  </div>
+
+  <nav class="toc" aria-labelledby="toc-title">
+    <h2 id="toc-title">本页内容</h2>
+    <ul>
+      <li><a href="#contributing">参与贡献</a></li>
+      <li><a href="#dco">开发者原创声明（DCO）</a></li>
+      <li><a href="#rfc">设计流程（RFC）</a></li>
+      <li><a href="#conventions">代码约定</a></li>
+      <li><a href="#security">报告安全问题</a></li>
+      <li><a href="#license">许可</a></li>
+    </ul>
+  </nav>
+
+  <h2 id="contributing">参与贡献</h2>
+  <p>欢迎试用预览版并反馈问题。提交代码前请先读本页的 DCO 与设计流程；提交前在本地运行 <code>make verify</code>，它与持续集成跑同一份检查清单。</p>
+
+  <h2 id="dco">开发者原创声明（DCO）</h2>
+  <p>贡献采用 <a href="https://developercertificate.org/">Developer Certificate of Origin</a>（DCO），不签 CLA。</p>
+  <ul>
+    <li>每个提交的说明末尾都要有一行签署，声明你有权以本项目的许可（Apache-2.0）提交这段代码：
+<pre><code>Signed-off-by: 你的名字 &lt;你的邮箱&gt;</code></pre>
+    </li>
+    <li>用 <code>git commit -s</code> 自动加上这一行；名字与邮箱取自 git 配置，须是真实身份。</li>
+    <li>漏签的提交可以用 <code>git commit --amend -s</code>（最近一个提交）或 <code>git rebase --signoff</code>（一组提交）补签。</li>
+    <li>没有 DCO 签署的提交不会被合入。</li>
+  </ul>
+
+  <h2 id="rfc">设计流程（RFC）</h2>
+  <ul>
+    <li>重大设计变更先写 RFC，放在仓库的 <code>docs/rfcs/</code>，经评审后再实现。总体设计在 <code>docs/design/00-overall-design.md</code>。</li>
+    <li>RFC 定稿之后，纠错与澄清直接改，并在文首的状态格记下日期；改契约或改设计取舍的，先写决定，再改文档。</li>
+    <li>代码按定稿的 RFC 实现，注释里引用依据的章节或决定编号。还没有实现的地方只写接口与占位，用 <code>TODO</code> 写明依据。</li>
+  </ul>
+
+  <h2 id="conventions">代码约定</h2>
+  <ul>
+    <li><strong>许可头</strong>：源文件以统一的 Apache-2.0 许可头开头，<code>make verify-boilerplate</code> 检查。</li>
+    <li><strong>语言</strong>：注释与文档用中文，标识符用英文。</li>
+    <li><strong>API 类型</strong>：遵循 Kubernetes API 规范（spec 与 status、conditions、finalizer、对 server-side apply 友好），版本为 <code>v1alpha1</code>，组名为 <code>&lt;组&gt;.matrspace.com</code>。</li>
+    <li><strong>依赖</strong>：新增的上游依赖钉到确切版本，许可证限定在 CNCF 允许的范围内。</li>
+  </ul>
+
+  <h2 id="security">报告安全问题</h2>
+  <p><strong>请不要在公开的 issue、讨论区或聊天群里报告安全漏洞。</strong></p>
+  <p>私有报告通道以代码托管平台的私有漏洞报告功能为主，另设一个专用的安全邮箱作备用，供没有平台账号的报告者使用。入口与邮箱地址在开通后公布在代码仓库的 SECURITY.md 里。</p>
+  <p>报告时请尽量提供：</p>
+  <ul>
+    <li>受影响的组件与版本（<code>matr-apiserver</code>、<code>matr-controller-manager</code>、<code>matr-agent</code>、<code>matr-hostagent</code>、<code>matrctl</code>、控制台、chart、离线包或扩展）；</li>
+    <li>复现步骤或概念验证；</li>
+    <li>影响范围的判断，例如能否越权访问其他租户或其他成员集群、能否取得 hub 上保存的凭据；</li>
+    <li>你希望的署名方式。</li>
+  </ul>
+  <p>v0.3 与 v0.6 是预览版。补丁时限、安全通告格式等处理流程在首个正式版本前定稿；每个发布附 SBOM，安全通告与 SBOM 对所有人公开。</p>
+
+  <h2 id="license">许可</h2>
+  <p>MatrSpace 的全部自有代码以 <a href="https://www.apache.org/licenses/LICENSE-2.0">Apache License 2.0</a> 发布，没有附加条款；许可全文见代码仓库根目录的 LICENSE 文件。</p>
+  <p>总体设计里的许可与治理承诺包括下面几条，1.0 之前以书面文件正式发布：</p>
+  <ul>
+    <li>没有企业版专属代码，内核里不埋功能开关与授权校验。</li>
+    <li>没有许可证激活，没有有效期，没有节点、vCPU、集群数上限。</li>
+    <li>已发布的版本不受项目方此后动作的影响：用户把某个版本镜像到自己的仓库后，它的安装、扩容与验签都不依赖项目方。</li>
+  </ul>
+</div>
+</main>
+<footer class="site-footer">
+  <div class="container footer-inner">
+    <p>MatrSpace 以 <a href="community.html#license">Apache License 2.0</a> 开源 · 版本 @@VERSION@@ · 预览版（alpha）</p>
+    <ul class="footer-links">
+      <li><a href="releases/v0.3.0-alpha.1.html">发行说明</a></li>
+      <li><a href="community.html#security">报告安全问题</a></li>
+    </ul>
+  </div>
+</footer>
+</body>
+</html>

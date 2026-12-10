@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="MatrSpace @@VERSION@@ 预览版的能力、不含的内容、已知限制与升级说明。">
+<title>@@VERSION@@ 发行说明 · MatrSpace</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5eff'/%3E%3Cpath d='M9 23V10l7 7.5 7-7.5v13' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">跳到正文</a>
+<header class="site-header">
+  <div class="container header-inner">
+    <a class="brand" href="../index.html" aria-label="MatrSpace 首页"><svg viewBox="0 0 152 32" width="152" height="32" aria-hidden="true" focusable="false"><rect class="brand-tile" width="32" height="32" rx="7"/><path class="brand-m" d="M9 23V10l7 7.5 7-7.5v13"/><text class="brand-word" x="41" y="22.5" textLength="110" lengthAdjust="spacingAndGlyphs">MatrSpace</text></svg></a>
+    <nav class="site-nav" aria-label="主导航">
+      <ul>
+        <li><a href="../index.html">首页</a></li>
+        <li><a href="../docs/index.html" aria-current="page">文档</a></li>
+        <li><a href="../download.html">下载</a></li>
+        <li><a href="../roadmap.html">路线图</a></li>
+        <li><a href="../community.html">社区</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+<div class="preview-bar" role="note" aria-label="版本状态">
+  <div class="container">
+    <p><strong>预览版（alpha）</strong>：@@VERSION@@ 只提供 x86_64，不承诺就地升级，不建议承载生产负载。<a href="../releases/v0.3.0-alpha.1.html">发行说明</a></p>
+  </div>
+</div>
+<div class="container docs-layout">
+  <nav class="docs-nav" aria-label="文档目录">
+    <p class="docs-nav-title">文档</p>
+    <ul>
+      <li><a href="../docs/index.html">文档首页</a></li>
+      <li><a href="../docs/quick-start.html">快速开始</a></li>
+      <li><a href="../docs/install.html">安装指南</a></li>
+      <li><a href="../docs/concepts.html">概念</a></li>
+      <li><a href="../docs/architecture.html">架构</a></li>
+      <li><a href="../docs/user-guide.html">控制台使用</a></li>
+      <li><a href="../releases/v0.3.0-alpha.1.html" aria-current="page">@@VERSION@@ 发行说明</a></li>
+    </ul>
+  </nav>
+  <main id="main" class="docs-content" tabindex="-1">
+    <h1>@@VERSION@@ 发行说明</h1>
+    <p class="summary">日期：@@DATE@@ · 预览版（alpha）</p>
+
+    <div class="callout callout-warn">
+      <p class="callout-title">这是预览版</p>
+      <p>@@VERSION@@ 是 MatrSpace 的第一个预览构建，用于试用与反馈。它不承诺就地升级到后续版本，不建议承载生产负载。</p>
+    </div>
+
+    <nav class="toc" aria-labelledby="toc-title">
+      <h2 id="toc-title">本页内容</h2>
+      <ul>
+        <li><a href="#summary">概述</a></li>
+        <li><a href="#features">能力</a></li>
+        <li><a href="#not-included">不含的内容</a></li>
+        <li><a href="#limitations">已知限制</a></li>
+        <li><a href="#upgrade">升级说明</a></li>
+        <li><a href="#artifacts">发行物</a></li>
+      </ul>
+    </nav>
+
+    <h2 id="summary">概述</h2>
+    <p>本版只发 x86_64（linux/amd64），形态是单集群模式的 hub：在一台全新主机上连同 Kubernetes 一起安装，或者装到一套已有的 Kubernetes（1.36 及以上），hub 自己注册为名为 <code>host</code> 的平台集群（<code>spec.type: Hub</code>）。离线包含 Kubernetes 1.36、containerd 2.3、Cilium 1.20 系列，以及 MatrSpace 的全部镜像、Helm chart、CRD 与 <code>matrctl</code>，装机全程不联网。</p>
+
+    <h2 id="features">能力</h2>
+    <ul>
+      <li><strong>安装</strong>：<code>sudo ./install.sh</code> 一键部署，带预检；可装到已有集群（<code>--kubeconfig</code>，镜像先推到集群可达的仓库）；<code>sudo ./uninstall.sh</code> 卸载。</li>
+      <li><strong>登录</strong>：本地账号；HttpOnly 会话 cookie，CSRF 双重提交；网关自己渲染登录页。</li>
+      <li><strong>网关</strong>：拒收客户端自带的身份头；写审计日志；hub 平台资源（<code>/apis/…</code>，限六个平台 API 组）经受限 impersonation 代理；集群 API（<code>/clusters/host/…</code>）经集群断言、进程内 agent 端点与受限 impersonation 代理。</li>
+      <li><strong>租户</strong>：企业空间与项目；项目控制器按环境建命名空间，并自动编译 RBAC。</li>
+      <li><strong>角色</strong>：内置全局角色 <code>platform-admin</code> 与 <code>platform-viewer</code>；本地用户的密码用 <code>matrctl user passwd</code> 设置。</li>
+      <li><strong>控制台</strong>：概览、集群、企业空间与项目；资源浏览（节点、命名空间、Deployment、StatefulSet、DaemonSet、Job、CronJob、Pod、Service、ConfigMap、Secret、PVC、Event）；YAML 查看与编辑；创建、删除、扩缩；Pod 日志。</li>
+    </ul>
+
+    <h2 id="not-included">不含的内容</h2>
+    <p>下列内容属于 v0.3 的其余部分，不在本版：</p>
+    <ul>
+      <li>多集群：成员集群里的 agent 经隧道注册到 hub；</li>
+      <li>在多台主机上建高可用集群（已有主机 provider）；</li>
+      <li>OIDC 与 LDAP 登录，OAuth 授权服务器（因而还没有供 kubectl 等客户端经网关使用的访问令牌）；</li>
+      <li>MCP 端点；</li>
+      <li>GPU 发现与监控、基础监控；</li>
+      <li>离线制品的镜像命令；</li>
+      <li>制品签名。</li>
+    </ul>
+    <p>扩展框架属于阶段二（v0.6）。各阶段的范围见<a href="../roadmap.html">路线图</a>。</p>
+
+    <h2 id="limitations">已知限制</h2>
+    <ul>
+      <li><strong>只有单集群模式</strong>：唯一的集群是 hub 自己（<code>host</code>），不能注册其他集群。</li>
+      <li><strong>hub 的系统命名空间只读</strong>：hub 上不下发集群管理员，经控制台只能在项目的环境命名空间里写；其他命名空间的写操作返回 403。见<a href="../docs/user-guide.html#permissions">权限说明</a>。</li>
+      <li><strong>自签证书</strong>：hub 的证书由安装时生成的自签 CA 签发（<code>/etc/matrspace/pki/ca.crt</code>），浏览器会提示不受信任，要手动导入 CA。见<a href="../docs/install.html#trust-ca">证书信任</a>。</li>
+      <li><strong>登录页与控制台同源</strong>：设计要求登录、授权与重新认证放在一个独立的认证源（首装时固定的另一个主机名）上，使同源的插件读不到认证页面；本版尚未实现，登录页与控制台在同一个源上。</li>
+      <li><strong>只有校验和，没有签名</strong>：本版只提供 <code>SHA256SUMS</code>，只能发现传输损坏，不能证明来源。</li>
+      <li><strong>只有 x86_64</strong>：没有 ARM64 的离线包。</li>
+      <li><strong>控制台不能改密码</strong>：用 <code>matrctl user passwd</code>。</li>
+    </ul>
+
+    <h2 id="upgrade">升级说明</h2>
+    <ul>
+      <li>预览版不承诺就地升级：从本版换到后续版本可能没有升级路径，需要卸载后重新安装，平台里的数据不保证保留。</li>
+      <li>平台 API 是 <code>v1alpha1</code>，资源的字段在后续版本可能变化。</li>
+      <li>不建议在本版上承载生产负载，也不要在本版里保存不能丢失的数据。</li>
+      <li>项目承诺的第一条升级路径是 v0.6 → 1.0。</li>
+    </ul>
+
+    <h2 id="artifacts">发行物</h2>
+    <ul>
+      <li><code>matrspace-@@VERSION@@-linux-amd64.tar.gz</code>：离线包。</li>
+      <li><code>SHA256SUMS</code>：校验和，用 <code>sha256sum -c SHA256SUMS</code> 校验。</li>
+      <li><code>matrspace-website-@@VERSION@@.tar.gz</code>：本站的静态文件，可离线阅读。</li>
+    </ul>
+    <p>下载与主机要求见<a href="../download.html">下载</a>。</p>
+
+    <p class="page-foot-nav"><a href="../docs/user-guide.html">← 控制台使用</a> <a href="../docs/index.html">文档首页 →</a></p>
+  </main>
+</div>
+<footer class="site-footer">
+  <div class="container footer-inner">
+    <p>MatrSpace 以 <a href="../community.html#license">Apache License 2.0</a> 开源 · 版本 @@VERSION@@ · 预览版（alpha）</p>
+    <ul class="footer-links">
+      <li><a href="../releases/v0.3.0-alpha.1.html">发行说明</a></li>
+      <li><a href="../community.html#security">报告安全问题</a></li>
+    </ul>
+  </div>
+</footer>
+</body>
+</html>

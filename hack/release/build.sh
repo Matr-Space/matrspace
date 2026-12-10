@@ -52,6 +52,14 @@ STAGE_ROOT="${ROOT}/bin/release/stage"
 STAGE="${STAGE_ROOT}/${NAME}"
 F="${CACHE}/files"
 
+# tar_c <输出> <目录名>：在 STAGE_ROOT 下打包。macOS 的 bsdtar 默认带上扩展属性与 AppleDouble 文件，
+# Linux 的 GNU tar 解包时会告警，这里一律去掉；属主统一为 0:0。
+tar_c() {
+  local extra=()
+  if tar --version 2>/dev/null | grep -q bsdtar; then extra=(--no-xattrs --no-mac-metadata --uid 0 --gid 0); else extra=(--owner=0 --group=0 --no-xattrs); fi
+  COPYFILE_DISABLE=1 tar "${extra[@]}" -czf "$1" -C "${STAGE_ROOT}" "$2"
+}
+
 sha256() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else shasum -a 256 "$@"; fi
 }
@@ -131,11 +139,11 @@ echo "== 文档（官网，离线可读）"
 echo "== 打包"
 mkdir -p "${OUT}"
 OUT="$(cd "${OUT}" && pwd)"
-COPYFILE_DISABLE=1 tar -czf "${OUT}/${NAME}.tar.gz" -C "${STAGE_ROOT}" "${NAME}"
+tar_c "${OUT}/${NAME}.tar.gz" "${NAME}"
 WEB_NAME="matrspace-website-${VERSION}"
 rm -rf "${STAGE_ROOT:?}/${WEB_NAME:?}"
 "${ROOT}/hack/build-website.sh" "${STAGE_ROOT}/${WEB_NAME}" "${VERSION}" >/dev/null
-COPYFILE_DISABLE=1 tar -czf "${OUT}/${WEB_NAME}.tar.gz" -C "${STAGE_ROOT}" "${WEB_NAME}"
+tar_c "${OUT}/${WEB_NAME}.tar.gz" "${WEB_NAME}"
 (cd "${OUT}" && sha256 "${NAME}.tar.gz" "${WEB_NAME}.tar.gz" >SHA256SUMS)
 ls -lh "${OUT}"
 echo "完成：${OUT}"

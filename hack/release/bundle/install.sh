@@ -195,12 +195,14 @@ preflight_host() {
   [ "$(uname -m)" = x86_64 ] && pass "架构 x86_64" || fail "只支持 x86_64，本机是 $(uname -m)"
 
   # 一级系统（总体设计 7.2）。
-  local os_ok=0 os_name="unknown"
+  local os_ok=0 os_name="unknown" os_id=""
   if [ -r /etc/os-release ]; then
+    # 在子 shell 里读：os-release 定义的 VERSION 等变量不能覆盖本脚本的变量。
     # shellcheck source=/dev/null
-    . /etc/os-release
-    os_name="${PRETTY_NAME:-${ID:-?}}"
-    case "${ID:-}:${VERSION_ID:-}" in
+    os_name="$(. /etc/os-release && echo "${PRETTY_NAME:-${ID:-?}}")"
+    # shellcheck source=/dev/null
+    os_id="$(. /etc/os-release && echo "${ID:-}:${VERSION_ID:-}")"
+    case "${os_id}" in
       ubuntu:24.04 | debian:13 | rocky:9.* | almalinux:9.* | rocky:9 | almalinux:9) os_ok=1 ;;
     esac
   fi
@@ -404,7 +406,29 @@ install_cilium() {
     --set "devices={${iface}}" --wait --timeout 10m
   retry 120 5 kubectl wait --for=condition=Ready "node/${NODE_NAME}" --timeout=5s || die "节点没有就绪（kubectl describe node ${NODE_NAME}）"
   kubectl taint nodes "${NODE_NAME}" node-role.kubernetes.io/control-plane- >>"${LOG_FILE}" 2>&1 || true
+  fix_offline_dns
   retry 60 5 kubectl -n kube-system rollout status deploy/coredns --timeout=5s || die "CoreDNS 没有就绪"
+}
+
+# fix_offline_dns：断网主机常常没有任何上游 DNS（kubelet 用的 resolv.conf 里没有 nameserver），CoreDNS 的 forward
+# 插件这时启动即退出（plugin/forward: no nameservers found）。去掉 forward 段，只解析集群内的名字。
+fix_offline_dns() {
+  local rc corefile
+  rc="$(awk '$1 == "resolvConf:" {print $2}' /var/lib/kubelet/config.yaml 2>/dev/null)"
+  rc="${rc:-/etc/resolv.conf}"
+  if grep -Eq '^[[:space:]]*nameserver[[:space:]]+[0-9a-fA-F:.]+' "${rc}" 2>/dev/null; then
+    return
+  fi
+  info "主机没有上游 DNS（${rc} 里没有 nameserver），CoreDNS 只解析集群内的名字"
+  corefile="${STATE_DIR}/Corefile"
+  kubectl -n kube-system get configmap coredns -o 'jsonpath={.data.Corefile}' >"${corefile}.orig" 2>>"${LOG_FILE}" ||
+    die "读不到 CoreDNS 的配置"
+  awk 'skip == 1 { if ($0 ~ /}/) skip = 0; next }
+       $1 == "forward" { if ($0 ~ /{[[:space:]]*$/) skip = 1; next }
+       { print }' "${corefile}.orig" >"${corefile}"
+  kubectl -n kube-system create configmap coredns --from-file=Corefile="${corefile}" --dry-run=client -o yaml |
+    kubectl apply -f - >>"${LOG_FILE}" 2>&1 || die "更新 CoreDNS 配置失败"
+  run kubectl -n kube-system rollout restart deploy/coredns
 }
 
 # ---------------------------------------------------------------- MatrSpace 内核

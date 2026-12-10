@@ -516,6 +516,24 @@ helm-lint: ## 对 charts/ 下每个 chart 用 ci/minimal-values.yaml 执行 helm
 verify-charts: ## 对每个 chart 用 ci/*.yaml 执行 helm lint --strict 与 helm template，确认默认取值渲染失败、不含 CRD
 	HELM="$(HELM)" bash "$(ROOT_DIR)/hack/verify-charts.sh"
 
+##@ 发布（x86_64 离线包与官网，决定 R-3）
+
+RELEASE_VERSION ?= $(VERSION)
+RELEASE_CACHE ?= $(LOCALBIN)/release/cache
+RELEASE_OUT ?= $(LOCALBIN)/release/out
+
+.PHONY: release-fetch
+release-fetch: ## 取齐离线包的上游制品到 $(RELEASE_CACHE)（hack/release/fetch-upstream.sh；可设 UPSTREAM_FILE_MIRROR、UPSTREAM_IMAGE_MIRROR）
+	"$(ROOT_DIR)/hack/release/fetch-upstream.sh" "$(RELEASE_CACHE)"
+
+.PHONY: release
+release: ## 构建 x86_64 离线包与官网到 $(RELEASE_OUT)（make release RELEASE_VERSION=v0.3.0-alpha.1；先 make release-fetch）
+	"$(ROOT_DIR)/hack/release/build.sh" --version "$(RELEASE_VERSION)" --cache "$(RELEASE_CACHE)" --out "$(RELEASE_OUT)"
+
+.PHONY: website
+website: ## 构建项目官网到 $(LOCALBIN)/website（hack/build-website.sh）
+	"$(ROOT_DIR)/hack/build-website.sh" "$(LOCALBIN)/website" "$(RELEASE_VERSION)"
+
 ##@ 清理
 
 .PHONY: clean

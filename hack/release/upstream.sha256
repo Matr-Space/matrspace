@@ -1,0 +1,25 @@
+# Copyright 2026 The MatrSpace Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+
+# fetch-upstream.sh 钉住的上游文件校验和（与上游发布的校验和一致后才写入）。换版本时用 --update 重写。
+0c7592eb75179ecf46dd3ec22145916f0164c4401214ea15afb5b230b1d11a21  cilium-1.20.5.tgz
+ce8603d6a1bd448efba5bd6dc44f38dce349f821aa57e1bb354b52628ebf1853  cni-plugins-linux-amd64-v1.10.0.tgz
+71ff9e76ddf3091f3e8a19dac67a13ebdaa2c3c6d1202b582d30321208fe6597  containerd-2.3.8-linux-amd64.tar.gz
+83855e114566a8a8c44c548d515670f51de3a5e1da8b2effb59870e2f10c25a3  crictl-v1.36.0-linux-amd64.tar.gz
+6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656  helm-v4.3.3-linux-amd64.tar.gz
+083e923e5ee688883c842aa71600fc7442aa1a11ded618d4d0b1beb9eb245456  kubeadm-v1.36.8
+ce77dd448bc306a1dee7b5913fa805b2dd1d6039340b8032b17be1b1c0c79f4d  kubectl-v1.36.8
+de833aea4f44b8d855aa240e7d7e66dca7c67a420ea600b213756b35c59935c1  kubelet-v1.36.8
+378e4c545dee19f310bf470fae5b4d1362d740f3f10a5eb6f788ca392c4592de  runc-v1.4.4.amd64

@@ -1,0 +1,26 @@
+# Copyright 2026 The MatrSpace Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# 离线包里的上游镜像（v0.3.0-alpha.1，只取 linux/amd64）。每行：<引用> <多架构索引的 digest> <分组>。
+# fetch-upstream.sh 按 digest 拉取（docker 校验内容），再打回原引用，按分组存成 images/<分组>.tar。
+# Kubernetes 控制面不装 kube-proxy（Cilium 替代 kube-proxy，总体设计 7.5），所以没有 kube-proxy 镜像。
+registry.k8s.io/kube-apiserver:v1.36.8 sha256:53c232344d9313d867f6d85dbc3d777e81afe16d03143e6e300a394b545ef0cf kubernetes
+registry.k8s.io/kube-controller-manager:v1.36.8 sha256:8f920f0c0da7bc5b31e0135a4894aa9e3c57b77a68838499ec2035c11ef8c1f6 kubernetes
+registry.k8s.io/kube-scheduler:v1.36.8 sha256:26efb6e760ab62325e2ae8f85098b1bab0808882e840c0771821deb816f5dc47 kubernetes
+registry.k8s.io/coredns/coredns:v1.14.2 sha256:e7e6440cfd1e919280958f5b5a6ab2b184d385bba774c12ad2a9e1e4183f90d9 kubernetes
+registry.k8s.io/pause:3.10.2 sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4 kubernetes
+registry.k8s.io/etcd:3.6.8-0 sha256:397189418d1a00e500c0605ad18d1baf3b541a1004d768448c367e48071622e5 kubernetes
+quay.io/cilium/cilium:v1.20.5 sha256:aa72499f075ad729947ea91b026218aceba24f1a8e4534bf36b8368c7c561526 cilium
+quay.io/cilium/operator-generic:v1.20.5 sha256:c6e7de6665aa9701db86c4fe46828a75a0d167afe084a9ffb5bce34b2c4fa8c4 cilium
+quay.io/cilium/cilium-envoy:v1.39.6-1794557904-dee711ff0e84b106edd0abcdd71961af1b870359 sha256:bdef13043ebaa7b9dcd8e3a86be41080bb5369e017cd759a12daf89e2b8fafe7 cilium

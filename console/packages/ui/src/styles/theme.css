@@ -40,6 +40,8 @@ limitations under the License.
   --color-primary-fg: var(--matr-color-primary-fg);
   --color-danger: var(--matr-color-danger);
   --color-danger-fg: var(--matr-color-danger-fg);
+  --color-success: var(--matr-color-success);
+  --color-warning: var(--matr-color-warning);
   --color-focus-ring: var(--matr-color-focus-ring);
 
   --radius-sm: var(--matr-radius-sm);

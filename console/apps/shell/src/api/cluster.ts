@@ -17,13 +17,10 @@ limitations under the License.
 import type { Condition, KubeObject, ResourceRef } from '@matrspace/sdk';
 
 /*
- * 外壳内部的平台 Cluster 占位类型，只供集群列表占位页使用，不进 SDK（不属于插件 API，RFC 0003 §9.1）。
+ * 外壳内部的平台 Cluster 类型，不进 SDK（不属于插件 API，RFC 0003 §9.1）。
  *
- * 字段与 Go 一侧的 api/cluster/v1alpha1 一致：ClusterSpec 还是空的，ClusterStatus 只有 observedGeneration
- * 与 conditions。这里不加 Go 类型没有的字段，免得写进去的字段被 apiserver 剪掉、或先于 Go 类型定下字段。
- *
+ * 字段与 Go 一侧的 api/cluster/v1alpha1 及 v0.3.0-alpha.1 的前后端契约一致。
  * TODO(总体设计 4.1“契约”；RFC 0003 §9.3)：平台资源的类型由 CRD 的 OpenAPI 生成后进入 SDK，届时删除本文件。
- * TODO(RFC 0002 §8.1、§8.2)：spec 与 status 的字段随实现写定，以 RFC 定稿文本为准。
  */
 
 /** 平台 Cluster 的资源（cluster.matrspace.com/v1alpha1，集群级）。 */
@@ -33,13 +30,41 @@ export const clusterResource: ResourceRef = {
   resource: 'clusters',
 };
 
+/** hub 自己注册成的平台集群的名字（单集群模式下唯一的集群）。 */
+export const hubClusterName = 'host';
+
+/** 集群类型：hub、自建集群、纳管集群。alpha.1 只有 Hub。 */
+export const clusterTypes = ['Hub', 'SelfBuilt', 'Managed'] as const;
+export type ClusterType = (typeof clusterTypes)[number];
+
 /** 平台 Cluster（cluster.matrspace.com/v1alpha1）。 */
 export interface Cluster extends KubeObject {
   apiVersion: 'cluster.matrspace.com/v1alpha1';
   kind: 'Cluster';
-  spec?: Record<string, never>;
+  spec?: {
+    /** 取值见 clusterTypes；未知的值原样显示。 */
+    type?: string;
+    clusterID?: string;
+    displayName?: string;
+    description?: string;
+    impersonation?: { mode?: string };
+  };
   status?: {
     observedGeneration?: number;
+    kubernetesVersion?: string;
+    nodeCount?: number;
+    readyNodeCount?: number;
+    lastProbeTime?: string;
     conditions?: Condition[];
   };
+}
+
+/** 集群类型的 i18n 键；不认识的类型返回 undefined，由调用方原样显示。 */
+export function clusterTypeKey(type: string | undefined): string | undefined {
+  return type !== undefined && (clusterTypes as readonly string[]).includes(type) ? `shell.cluster.type.${type}` : undefined;
+}
+
+/** 按 type 取条件。 */
+export function findCondition(conditions: readonly Condition[] | undefined, type: string): Condition | undefined {
+  return conditions?.find((c) => c.type === type);
 }

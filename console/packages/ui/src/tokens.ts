@@ -31,6 +31,8 @@ export const designTokens = {
   colorPrimaryFg: '--matr-color-primary-fg',
   colorDanger: '--matr-color-danger',
   colorDangerFg: '--matr-color-danger-fg',
+  colorSuccess: '--matr-color-success',
+  colorWarning: '--matr-color-warning',
   colorFocusRing: '--matr-color-focus-ring',
 
   radiusSm: '--matr-radius-sm',

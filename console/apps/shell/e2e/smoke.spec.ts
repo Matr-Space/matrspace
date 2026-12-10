@@ -18,11 +18,17 @@ import { expect, test } from '@playwright/test';
 
 test.use({ locale: 'zh-CN' });
 
-// baseURL 是 /console/，相对路径都落在控制台的前缀之下。
+// baseURL 是 /console/，相对路径都落在控制台的前缀之下。构建用模拟网关（PUBLIC_MATR_MOCK_API=true）。
 test('深链接直接打开集群列表', async ({ page }) => {
   await page.goto('clusters');
   await expect(page.getByRole('heading', { level: 1, name: '集群' })).toBeVisible();
-  await expect(page.getByRole('cell', { name: 'member-a' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'host' })).toBeVisible();
+});
+
+test('深链接打开某个命名空间里的 Pod 列表', async ({ page }) => {
+  await page.goto('clusters/host/pods?namespace=shop-storefront-dev');
+  await expect(page.getByRole('heading', { level: 1, name: 'Pod' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'redis-0' })).toBeVisible();
 });
 
 test('未知路径显示宿主的“页面不存在”', async ({ page }) => {

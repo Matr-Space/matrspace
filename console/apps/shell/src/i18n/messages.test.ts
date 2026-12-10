@@ -17,6 +17,10 @@ limitations under the License.
 import { supportedLocales } from '@matrspace/sdk';
 import { describe, expect, it } from 'vitest';
 
+import { builtinGlobalRoles } from '../api/iam';
+import { clusterTypes } from '../api/cluster';
+import { builtinNav, builtinNavGroups } from '../builtin';
+import { browsableResources, resourceTitleKey } from '../resources/kinds';
 import { detectLocale } from './locale';
 import { shellMessages } from './messages';
 
@@ -36,6 +40,24 @@ describe('外壳的消息表', () => {
         expect(text.trim()).not.toBe('');
       }
     }
+  });
+});
+
+describe('代码拼出的键都在消息表里', () => {
+  const keys = new Set(Object.keys(shellMessages['zh-CN']));
+  const expected = [
+    ...builtinNav.map((item) => item.title),
+    ...Object.values(builtinNavGroups),
+    ...browsableResources.flatMap((kind) => [resourceTitleKey(kind.resource), ...kind.columns.map((c) => c.title)]),
+    ...clusterTypes.map((type) => `shell.cluster.type.${type}`),
+    ...builtinGlobalRoles.map((role) => `shell.role.${role}`),
+    ...['unauthorized', 'forbidden', 'notFound', 'conflict', 'invalid', 'unavailable', 'network', 'other'].map(
+      (kind) => `shell.error.${kind}`,
+    ),
+  ];
+
+  it.each(expected)('%s', (key) => {
+    expect(keys.has(key)).toBe(true);
   });
 });
 

@@ -18,12 +18,17 @@
 ```
 console/
 ├── apps/shell/        @matrspace/shell：控制台外壳。Rsbuild + React 19 + TanStack Router / Query，
-│                      Module Federation 2.x 宿主；首页、集群列表占位页、中英双语骨架；
-│                      src/api/ 是外壳内部的平台 Cluster 占位类型与模拟客户端（不进 SDK）
+│                      Module Federation 2.x 宿主。v0.3.0-alpha.1 的页面：登录态（/oauth/userinfo，401 整页跳
+│                      /login?then=…）、概览、集群、企业空间与项目、用户、按 GVR 配置驱动的资源浏览（列表、
+│                      详情、YAML 查看与编辑、从 YAML 创建、删除、扩缩、Pod 日志）；中英双语。
+│                      src/api/ 是外壳内部的平台资源类型（Cluster、Workspace、Project、User 等，不进 SDK）与
+│                      内存里的模拟网关；src/resources/ 是资源浏览的配置（kinds.ts）与纯逻辑
 ├── packages/sdk/      @matrspace/sdk：插件面向的入口。同源的网关客户端（credentials、CSRF 头、
-│                      Status 解析成 ApiError、401 交宿主、503 的 Retry-After）与 API 客户端、作用域上下文、
+│                      Status 解析成 ApiError、401 交宿主、503 的 Retry-After、流式响应）与 API 客户端
+│                      （平台资源与成员集群资源的通用增删改查、/scale、Pod 日志的逐行读取）、作用域上下文、
 │                      九类扩展点的类型与登记表、i18n、插件 API 版本常量
-├── packages/ui/       @matrspace/ui：设计系统。底座 Radix 封装在包内；Button、Page、Stack；
+├── packages/ui/       @matrspace/ui：设计系统。底座 Radix 封装在包内；Button、Page、Stack、Card、Badge、
+│                      Callout、Table、Dialog、Tabs、Menu 与表单控件（TextField、TextArea、Select、Checkbox）；
 │                      设计令牌（src/styles/tokens.css 的 --matr-* 变量）与宿主用的 Tailwind v4 主题
 ├── eslint.config.js   全 workspace 一份 flat config（类型感知）
 ├── tsconfig.base.json 各包的 tsconfig 继承它
@@ -41,14 +46,15 @@ console/
 | `pnpm test` | 各包的 vitest 单测（happy-dom） |
 | `pnpm lint` | ESLint，再对各包做 `tsc` 类型检查 |
 | `pnpm dev` | 本机运行外壳（Rsbuild dev server，页面在 `/console/`）；网关路径代理到 `MATR_DEV_HUB`。一般用根目录的 `make console-dev`：它同时设 `NODE_EXTRA_CA_CERTS` 信任开发 CA（`hack/.pki/ca.crt`） |
-| `pnpm --filter @matrspace/shell run e2e` | Playwright 冒烟用例。脚手架阶段不下载浏览器、不进 `pnpm test`；用例自己以模拟客户端（`PUBLIC_MATR_MOCK_API=true`）构建再 preview，运行前自行安装浏览器 |
+| `PUBLIC_MATR_MOCK_API=true pnpm dev` | 不连网关、用内存里的模拟网关看页面（单集群模式的 hub、企业空间 shop、项目 storefront 与它的 dev 环境）。模拟网关按契约模拟 hub 在成员路径上的权限（系统命名空间只读、Secret 全集群不可读） |
+| `pnpm --filter @matrspace/shell run e2e` | Playwright 冒烟用例。脚手架阶段不下载浏览器、不进 `pnpm test`；用例自己以模拟网关（`PUBLIC_MATR_MOCK_API=true`）构建再 preview，运行前自行安装浏览器 |
 
 ## 约定
 
 - **版本**：依赖版本集中写在 `pnpm-workspace.yaml` 的 `catalog`，各包写 `"catalog:"`。TypeScript 用 6.0.3：7.0 不再提供 JS 编译器 API，typescript-eslint 8.72 要求 `<6.1.0`。
 - **包的入口**：sdk 与 ui 在 workspace 内直接以源码（`src/index.ts`）为入口，不必先构建；`publishConfig.exports` 指向 `dist/`，发布时类型随包分发（RFC 0003 §9.3）。
 - **共享模块**：外壳以单例共享 `react`、`react-dom`（含前缀 `react-dom/`）、`react/jsx-runtime`、`@matrspace/sdk`、`@matrspace/ui`（`apps/shell/rsbuild.config.ts`），共享协商取 `shareStrategy: 'loaded-first'`：宿主已加载的单例优先，插件只在首次用到时才加载（RFC 0003 §9.2、§9.5）。路由库不进共享清单，插件只用 SDK 的路由原语（RFC 0003 §9.2、§9.6，决定 H-5）。
-- **API 客户端**：外壳默认用经网关的 HTTP 客户端；模拟客户端只在测试与构建时设了 `PUBLIC_MATR_MOCK_API=true` 时使用。SDK 只导出 Kubernetes 的通用类型与核心类型（Pod）的最小子集；平台资源的类型由 CRD 的 OpenAPI 生成后再进入 SDK（总体设计 4.1“契约”；RFC 0003 §9.3）。
+- **API 客户端**：外壳默认用经网关的 HTTP 客户端；模拟网关（`src/api/mock-gateway.ts`，以 `fetch` 的形式交给同一个 HTTP 客户端）只在测试与构建时设了 `PUBLIC_MATR_MOCK_API=true` 时使用，正式构建里不含它。SDK 只导出 Kubernetes 的通用类型与核心类型（Pod）的最小子集；平台资源的类型由 CRD 的 OpenAPI 生成后再进入 SDK（总体设计 4.1“契约”；RFC 0003 §9.3）。
 - **同源开发**：`make console-dev` 把 `/apis`、`/clusters`、`/query`、`/ext`、`/oauth`、`/.well-known`、`/login`、`/logout`、`/plugins`、`/mcp`、`/registration`、`/ops` 代理到 `MATR_DEV_HUB`（默认 kind 的 hub，`https://127.0.0.1:30443`），开 WebSocket，并把 `Origin` 改写成开发 hub 的源；开发环境也走 TLS。
 - **样式**：Tailwind 只在宿主编译一次，ui 组件的类名经 `@matrspace/ui/theme.css` 的 `@source` 一并生成；插件只用 ui 导出的组件、布局原语与设计令牌（RFC 0003 §9.7 第一条路，已验证 7）。
 - **底座与路由不外泄**：ESLint 禁止 ui 以外的包导入 Radix，禁止 sdk 导入路由库。

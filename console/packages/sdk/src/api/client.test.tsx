@@ -18,18 +18,25 @@ import { renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
 
-import { ApiClientProvider, createApiClient, podsPath, resourcePath, useApiClient } from './client';
+import { ApiClientProvider, createApiClient, objectPath, podsPath, resourcePath, useApiClient } from './client';
 import type { HttpClient, RequestOptions } from './http';
 import { gatewayPaths } from './paths';
 
 /** 记下每次请求的假传输层。 */
-function recordingHttp() {
-  const calls: { path: string; options: RequestOptions | undefined }[] = [];
+function recordingHttp(rawBody = '') {
+  const calls: { method: string; path: string; options: RequestOptions | undefined }[] = [];
   const http: HttpClient = {
-    request: () => Promise.reject(new Error('unexpected')),
+    request: <T,>(method: string, path: string, options?: RequestOptions) => {
+      calls.push({ method, path, options });
+      return Promise.resolve({} as T);
+    },
     get: <T,>(path: string, options?: RequestOptions) => {
-      calls.push({ path, options });
+      calls.push({ method: 'GET', path, options });
       return Promise.resolve({ kind: 'List', apiVersion: 'v1', metadata: {}, items: [] } as T);
+    },
+    raw: (method: string, path: string, options?: RequestOptions) => {
+      calls.push({ method, path, options });
+      return Promise.resolve(new Response(rawBody, { status: 200 }));
     },
   };
   return { http, calls };
@@ -54,6 +61,55 @@ describe('API 客户端', () => {
     expect(
       resourcePath({ group: 'iam.matrspace.com', version: 'v1alpha1', resource: 'accesstokens', namespace: 'a/b' }),
     ).toBe('/apis/iam.matrspace.com/v1alpha1/namespaces/a%2Fb/accesstokens');
+  });
+
+  it('成员集群资源的路径：核心组走 /api/v1，其余走 /apis/<组>/<版本>', () => {
+    expect(resourcePath({ cluster: 'host', group: '', version: 'v1', resource: 'namespaces' })).toBe(
+      '/clusters/host/api/v1/namespaces',
+    );
+    expect(
+      resourcePath({ cluster: 'host', group: 'apps', version: 'v1', resource: 'deployments', namespace: 'shop-dev' }),
+    ).toBe('/clusters/host/apis/apps/v1/namespaces/shop-dev/deployments');
+    expect(
+      objectPath({ cluster: 'host', group: 'apps', version: 'v1', resource: 'deployments', namespace: 'd', name: 'web' }, 'scale'),
+    ).toBe('/clusters/host/apis/apps/v1/namespaces/d/deployments/web/scale');
+    expect(objectPath({ group: 'tenant.matrspace.com', version: 'v1alpha1', resource: 'workspaces', name: 'shop' })).toBe(
+      '/apis/tenant.matrspace.com/v1alpha1/workspaces/shop',
+    );
+  });
+
+  it('增删改与扩缩用对应的方法、路径与 Content-Type', async () => {
+    const { http, calls } = recordingHttp();
+    const client = createApiClient(http);
+    const ref = { cluster: 'host', group: 'apps', version: 'v1', resource: 'deployments', namespace: 'd' };
+    const obj = { apiVersion: 'apps/v1', kind: 'Deployment', metadata: { name: 'web', resourceVersion: '7' } };
+    await client.resources.create(ref, obj);
+    await client.resources.update({ ...ref, name: 'web' }, obj);
+    await client.resources.patch({ ...ref, name: 'web' }, { spec: { replicas: 3 } }, { subresource: 'scale' });
+    await client.resources.delete({ ...ref, name: 'web' });
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([
+      'POST /clusters/host/apis/apps/v1/namespaces/d/deployments',
+      'PUT /clusters/host/apis/apps/v1/namespaces/d/deployments/web',
+      'PATCH /clusters/host/apis/apps/v1/namespaces/d/deployments/web/scale',
+      'DELETE /clusters/host/apis/apps/v1/namespaces/d/deployments/web',
+    ]);
+    expect(calls[0]?.options?.body).toBe(obj);
+    expect(calls[2]?.options?.contentType).toBe('application/merge-patch+json');
+    expect(calls[2]?.options?.body).toEqual({ spec: { replicas: 3 } });
+    expect(calls[3]?.options?.body).toBeUndefined();
+  });
+
+  it('读 Pod 日志：路径、查询参数与逐行回调', async () => {
+    const { http, calls } = recordingHttp('a\nb\nc');
+    const lines: string[] = [];
+    await createApiClient(http).pods.log(
+      { cluster: 'host', namespace: 'ns', name: 'web-0', container: 'app', tailLines: 100, follow: true },
+      (batch) => lines.push(...batch),
+    );
+    expect(calls[0]?.path).toBe('/clusters/host/api/v1/namespaces/ns/pods/web-0/log');
+    expect(calls[0]?.options?.accept).toBe('*/*');
+    expect(calls[0]?.options?.query).toMatchObject({ container: 'app', tailLines: 100, follow: true, previous: undefined });
+    expect(lines).toEqual(['a', 'b', 'c']);
   });
 
   it('useApiClient 返回宿主提供的客户端，提供者之外调用时抛错', () => {

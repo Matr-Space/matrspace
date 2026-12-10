@@ -60,8 +60,10 @@ export interface RequestOptions {
   query?: Record<string, string | number | boolean | undefined>;
   /** 请求体，按 JSON 编码。 */
   body?: unknown;
-  /** Content-Type；有请求体时默认 application/json。 */
+  /** Content-Type；有请求体时默认 application/json。PATCH 按补丁类型填写，例如 application/merge-patch+json。 */
   contentType?: string;
+  /** Accept；默认 application/json。读日志等文本响应时改为通配类型（日志接口不接受 text/plain）。 */
+  accept?: string;
   signal?: AbortSignal;
 }
 
@@ -70,6 +72,11 @@ export interface HttpClient {
   /** 发出请求并把响应体按 JSON 解析；非 2xx 抛 ApiError。 */
   request<T>(method: string, path: string, options?: RequestOptions): Promise<T>;
   get<T>(path: string, options?: RequestOptions): Promise<T>;
+  /**
+   * 发出请求并返回原始响应，不解析响应体，供流式读取（例如 Pod 日志的 follow）。
+   * 与 request 一样带 cookie 与 CSRF 头；非 2xx 同样抛 ApiError，401 同样交给宿主。
+   */
+  raw(method: string, path: string, options?: RequestOptions): Promise<Response>;
 }
 
 export interface HttpClientOptions {
@@ -152,9 +159,9 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
   const csrfHeaderName = options.csrfHeaderName ?? CSRF_HEADER_NAME;
   const csrfToken = options.csrfToken ?? (() => readCookie(CSRF_COOKIE_NAME));
 
-  async function request<T>(method: string, path: string, opts: RequestOptions = {}): Promise<T> {
+  async function raw(method: string, path: string, opts: RequestOptions = {}): Promise<Response> {
     const upper = method.toUpperCase();
-    const headers = new Headers({ Accept: 'application/json' });
+    const headers = new Headers({ Accept: opts.accept ?? 'application/json' });
     let body: string | undefined;
     if (opts.body !== undefined) {
       headers.set('Content-Type', opts.contentType ?? 'application/json');
@@ -180,6 +187,11 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       }
       throw error;
     }
+    return response;
+  }
+
+  async function request<T>(method: string, path: string, opts: RequestOptions = {}): Promise<T> {
+    const response = await raw(method, path, opts);
     if (response.status === 204) {
       return undefined as T;
     }
@@ -189,5 +201,6 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
   return {
     request,
     get: (path, opts) => request('GET', path, opts),
+    raw,
   };
 }

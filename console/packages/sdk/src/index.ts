@@ -51,12 +51,18 @@ export {
 export {
   ApiClientProvider,
   createApiClient,
+  objectPath,
   podsPath,
   resourcePath,
   useApiClient,
   type ApiClient,
   type ApiClientProviderProps,
+  type DeleteOptions,
+  type ObjectRef,
+  type PatchOptions,
+  type PatchType,
   type PodListOptions,
+  type PodLogOptions,
   type ResourceRef,
 } from './api/client';
 export {
@@ -73,11 +79,15 @@ export { gatewayPaths } from './api/paths';
 // （TODO(总体设计 4.1“契约”；RFC 0003 §9.3)，见 api/types.ts）。
 export type {
   Condition,
+  Container,
+  ContainerState,
+  ContainerStatus,
   KubeObject,
   ListMeta,
   ListOptions,
   ObjectList,
   ObjectMeta,
+  OwnerReference,
   Pod,
   PodList,
   Status,

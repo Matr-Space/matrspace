@@ -18,16 +18,26 @@ import { gatewayPaths } from '@matrspace/sdk';
 import { createRootRoute, createRoute, createRouter, type RouterHistory } from '@tanstack/react-router';
 
 import { RootLayout } from './layout/root-layout';
+import { ClusterDetailPage } from './routes/cluster-detail';
 import { ClustersPage } from './routes/clusters';
-import { HomePage } from './routes/home';
 import { NotFoundPage } from './routes/not-found';
+import { OverviewPage } from './routes/overview';
+import { ProjectDetailPage } from './routes/project-detail';
+import { ResourceDetailPage } from './routes/resource/detail';
+import { ResourceListPage } from './routes/resource/list';
+import { UsersPage } from './routes/users';
+import { WorkspaceDetailPage } from './routes/workspace-detail';
+import { WorkspacesPage } from './routes/workspaces';
 
 /*
  * 宿主的路由表（代码定义，不用文件路由生成）。
  *
- * 页面都在 /console 之下（basepath，gatewayPaths.console）：这个前缀不与网关的任何其他路径重合，所以集群
- * 列表 /console/clusters 与将来的集群详情页不会落进成员集群的 API /clusters/{name}/...（RFC 0001 §4.1、
+ * 页面都在 /console 之下（basepath，gatewayPaths.console）：这个前缀不与网关的任何其他路径重合，所以
+ * /console/clusters/host/pods 这样的页面不会落进成员集群的 API /clusters/{name}/...（RFC 0001 §4.1、
  * RFC 0003 §9.6 判定标准第 1 项）。路由表里的路径与导航登记项的 path 都相对于这个前缀。
+ *
+ * 资源浏览按 GVR 配置驱动（resources/kinds.ts）：$resource 是资源的复数名，未知的资源显示“页面不存在”。
+ * 带命名空间的对象的详情页把命名空间放进路径，与 Kubernetes 的 REST 路径同形。
  *
  * 宿主内部用 TanStack Router（RFC 0003 §9.6，已验证 7），路由库不进插件 API；插件只用 SDK 的路由原语
  * （RFC 0003 §9.2、§9.6，决定 H-5）。
@@ -35,15 +45,29 @@ import { NotFoundPage } from './routes/not-found';
  * 停用后移除四项判定标准。
  */
 
+/** 资源列表的查询参数：命名空间筛选与名字搜索。都可省略。 */
+export interface ResourceListSearch {
+  namespace?: string;
+  q?: string;
+}
+
+function optionalString(value: unknown): string | undefined {
+  return typeof value === 'string' && value !== '' ? value : undefined;
+}
+
+export function validateResourceListSearch(search: Record<string, unknown>): ResourceListSearch {
+  return { namespace: optionalString(search.namespace), q: optionalString(search.q) };
+}
+
 const rootRoute = createRootRoute({
   component: RootLayout,
   notFoundComponent: NotFoundPage,
 });
 
-const homeRoute = createRoute({
+const overviewRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
-  component: HomePage,
+  component: OverviewPage,
 });
 
 const clustersRoute = createRoute({
@@ -52,7 +76,67 @@ const clustersRoute = createRoute({
   component: ClustersPage,
 });
 
-export const routeTree = rootRoute.addChildren([homeRoute, clustersRoute]);
+const clusterRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/clusters/$cluster',
+  component: ClusterDetailPage,
+});
+
+const resourceListRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/clusters/$cluster/$resource',
+  validateSearch: validateResourceListSearch,
+  component: ResourceListPage,
+});
+
+const clusterObjectRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/clusters/$cluster/$resource/$name',
+  component: ResourceDetailPage,
+});
+
+const namespacedObjectRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/clusters/$cluster/namespaces/$namespace/$resource/$name',
+  component: ResourceDetailPage,
+});
+
+const workspacesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/workspaces',
+  component: WorkspacesPage,
+});
+
+const workspaceRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/workspaces/$workspace',
+  component: WorkspaceDetailPage,
+});
+
+const projectRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/workspaces/$workspace/projects/$project',
+  component: ProjectDetailPage,
+});
+
+const usersRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/users',
+  component: UsersPage,
+});
+
+export const routeTree = rootRoute.addChildren([
+  overviewRoute,
+  clustersRoute,
+  clusterRoute,
+  resourceListRoute,
+  clusterObjectRoute,
+  namespacedObjectRoute,
+  workspacesRoute,
+  workspaceRoute,
+  projectRoute,
+  usersRoute,
+]);
 
 export interface CreateShellRouterOptions {
   /** 测试时传入内存历史；默认用浏览器历史。 */

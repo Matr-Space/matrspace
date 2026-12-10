@@ -14,60 +14,54 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { supportedLocales, useContributions, useI18n, useScope } from '@matrspace/sdk';
-import { Button, Stack } from '@matrspace/ui';
-import { Link, Outlet, type LinkProps } from '@tanstack/react-router';
+import { ScopeProvider, type ScopeContextValue } from '@matrspace/sdk';
+import { Outlet, useNavigate, useParams } from '@tanstack/react-router';
+import { useMemo, useState } from 'react';
 
-import { navForScope } from '../builtin';
-import { useLocale } from '../i18n/locale';
+import { hubClusterName } from '../api/cluster';
+import { NowProvider } from '../components/now';
+import { scopeFromParams } from './scope';
+import { Sidebar } from './sidebar';
+import { Topbar } from './topbar';
 
 /**
- * 外壳的整体布局：顶栏（产品名、当前作用域的导航、语言切换）加内容区。
- * TODO(总体设计 4.8)：作用域切换器（平台、集群、企业空间、项目）、命令面板（⌘K）、AI 助手侧栏。
+ * 外壳的整体布局：顶栏（产品名、集群切换、作用域、语言、用户菜单）、左侧导航与内容区。
+ * 作用域随路由切换：内容区外层按当前路由重新提供作用域上下文（总体设计 4.8）。
+ * TODO(总体设计 4.8)：命令面板（⌘K）、AI 助手侧栏。
  */
 export function RootLayout() {
-  const { t } = useI18n();
-  const { scope } = useScope();
-  const { locale, setLocale } = useLocale();
-  const nav = navForScope(useContributions('nav'), scope.kind);
+  const params = useParams({ strict: false });
+  const navigate = useNavigate();
+  // 不在集群页面时，侧栏的集群导航沿用上次选的集群；单集群模式下就是 host。
+  const [selectedCluster, setSelectedCluster] = useState(hubClusterName);
+  const cluster = params.cluster ?? selectedCluster;
+  const scopeValue = useMemo<ScopeContextValue>(
+    () => ({ scope: scopeFromParams({ cluster: params.cluster, workspace: params.workspace, project: params.project }) }),
+    [params.cluster, params.workspace, params.project],
+  );
+
+  const onClusterChange = (next: string) => {
+    setSelectedCluster(next);
+    if (params.cluster !== undefined && params.resource !== undefined) {
+      void navigate({ to: '/clusters/$cluster/$resource', params: { cluster: next, resource: params.resource } });
+    } else {
+      void navigate({ to: '/clusters/$cluster', params: { cluster: next } });
+    }
+  };
 
   return (
-    <div className="flex min-h-screen flex-col bg-bg text-fg">
-      <header className="border-b border-border bg-surface px-6 py-3">
-        <Stack direction="row" align="center" justify="between" gap={4}>
-          <Stack direction="row" align="center" gap={6}>
-            <span className="text-lg font-semibold">{t('shell.product')}</span>
-            <Stack as="nav" direction="row" gap={1} aria-label={t('shell.nav.label')}>
-              {nav.map((item) => (
-                <Button key={item.id} asChild variant="ghost" size="sm">
-                  {/* 登记项的 path 是运行时的字符串，不在路由表的类型里。 */}
-                  <Link to={item.path as LinkProps['to']} activeOptions={{ exact: item.path === '/' }}>
-                    {t(item.title)}
-                  </Link>
-                </Button>
-              ))}
-            </Stack>
-          </Stack>
-          <Stack direction="row" align="center" gap={1} aria-label={t('shell.locale.label')}>
-            {supportedLocales.map((option) => (
-              <Button
-                key={option}
-                size="sm"
-                variant={option === locale ? 'secondary' : 'ghost'}
-                aria-pressed={option === locale}
-                onClick={() => {
-                  setLocale(option);
-                }}
-              >
-                {t(`shell.locale.${option}`)}
-              </Button>
-            ))}
-          </Stack>
-        </Stack>
-      </header>
-      <main className="flex-1">
-        <Outlet />
-      </main>
-    </div>
+    <NowProvider>
+      <div className="flex h-screen flex-col bg-bg text-fg">
+        <Topbar cluster={cluster} onClusterChange={onClusterChange} scope={scopeValue.scope} />
+        <div className="flex min-h-0 flex-1">
+          <Sidebar cluster={cluster} />
+          <main className="min-w-0 flex-1 overflow-y-auto">
+            <ScopeProvider value={scopeValue}>
+              <Outlet />
+            </ScopeProvider>
+          </main>
+        </div>
+      </div>
+    </NowProvider>
   );
 }

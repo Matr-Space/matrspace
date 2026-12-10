@@ -40,6 +40,8 @@ limitations under the License.
   --matr-color-primary-fg: #ffffff;
   --matr-color-danger: #d92d20;
   --matr-color-danger-fg: #ffffff;
+  --matr-color-success: #067647;
+  --matr-color-warning: #b54708;
   --matr-color-focus-ring: #7aa2ff;
 
   /* 圆角 */
@@ -82,6 +84,8 @@ limitations under the License.
   --matr-color-primary-fg: #ffffff;
   --matr-color-danger: #f0544a;
   --matr-color-danger-fg: #ffffff;
+  --matr-color-success: #47cd89;
+  --matr-color-warning: #fdb022;
   --matr-color-focus-ring: #4c7dff;
 
   --matr-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
@@ -101,6 +105,8 @@ limitations under the License.
     --matr-color-primary-fg: #ffffff;
     --matr-color-danger: #f0544a;
     --matr-color-danger-fg: #ffffff;
+    --matr-color-success: #47cd89;
+    --matr-color-warning: #fdb022;
     --matr-color-focus-ring: #4c7dff;
 
     --matr-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);

@@ -28,13 +28,29 @@ limitations under the License.
 /** Kubernetes 对象元数据中控制台用到的子集。 */
 export interface ObjectMeta {
   name: string;
+  /** 创建时可以只给 generateName，由服务端生成 name。 */
+  generateName?: string;
   namespace?: string;
   uid?: string;
   resourceVersion?: string;
   generation?: number;
   creationTimestamp?: string;
+  /** 对象正在删除（等待 finalizer）时由服务端设置。 */
+  deletionTimestamp?: string;
   labels?: Record<string, string>;
   annotations?: Record<string, string>;
+  ownerReferences?: OwnerReference[];
+  /** 服务端字段管理记录；控制台展示 YAML 时略去。 */
+  managedFields?: unknown[];
+}
+
+/** 属主引用（metav1.OwnerReference 的子集）。 */
+export interface OwnerReference {
+  apiVersion: string;
+  kind: string;
+  name: string;
+  uid: string;
+  controller?: boolean;
 }
 
 /** 标准条件（与 metav1.Condition 同形）。 */
@@ -86,8 +102,30 @@ export interface Status {
   code?: number;
 }
 
+/** core/v1 的 Container 的最小子集。 */
+export interface Container {
+  name: string;
+  image?: string;
+}
+
+/** core/v1 的 ContainerState：三项至多一项有值。 */
+export interface ContainerState {
+  waiting?: { reason?: string; message?: string };
+  running?: { startedAt?: string };
+  terminated?: { exitCode: number; reason?: string; message?: string; signal?: number };
+}
+
+/** core/v1 的 ContainerStatus 的最小子集。 */
+export interface ContainerStatus {
+  name: string;
+  ready: boolean;
+  restartCount: number;
+  image?: string;
+  state?: ContainerState;
+}
+
 /**
- * core/v1 的 Pod，只有切片要显示的最小子集，字段名与 Kubernetes 一致。
+ * core/v1 的 Pod，只有控制台要显示的最小子集（列表的状态、重启次数、节点，日志的容器），字段名与 Kubernetes 一致。
  * TODO(总体设计 4.1“契约”)：改由 OpenAPI 生成。
  */
 export interface Pod extends KubeObject {
@@ -95,11 +133,17 @@ export interface Pod extends KubeObject {
   kind: 'Pod';
   spec?: {
     nodeName?: string;
+    containers: Container[];
+    initContainers?: Container[];
   };
   status?: {
     phase?: 'Pending' | 'Running' | 'Succeeded' | 'Failed' | 'Unknown';
+    /** 例如 Evicted。 */
+    reason?: string;
     podIP?: string;
     conditions?: { type: string; status: 'True' | 'False' | 'Unknown' }[];
+    containerStatuses?: ContainerStatus[];
+    initContainerStatuses?: ContainerStatus[];
   };
 }
 

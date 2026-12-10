@@ -23,6 +23,8 @@ import { useId, type ReactNode } from 'react';
 export interface PageProps {
   /** 页面标题，渲染为 h1。 */
   title: ReactNode;
+  /** 标题上方的面包屑（上级页面的链接）。 */
+  breadcrumb?: ReactNode;
   /** 标题下的一句说明。 */
   description?: ReactNode;
   /** 标题区右侧的操作，通常是几个 Button。 */
@@ -30,12 +32,13 @@ export interface PageProps {
   children?: ReactNode;
 }
 
-export function Page({ title, description, actions, children }: PageProps) {
+export function Page({ title, breadcrumb, description, actions, children }: PageProps) {
   const titleId = useId();
   return (
     <section aria-labelledby={titleId} className="flex flex-col gap-6 p-6">
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex min-w-0 flex-col gap-1">
+          {breadcrumb !== undefined && <div className="text-sm text-fg-muted">{breadcrumb}</div>}
           <h1 id={titleId} className="text-xl font-semibold text-fg">
             {title}
           </h1>

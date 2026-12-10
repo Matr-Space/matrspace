@@ -17,7 +17,7 @@ limitations under the License.
 import type { NavContribution } from '@matrspace/sdk';
 import { describe, expect, it } from 'vitest';
 
-import { builtinNav, createShellRegistry, navForScope } from './builtin';
+import { builtinNav, clusterNavPath, createShellRegistry, groupNav, navForScope } from './builtin';
 import { shellMessages } from './i18n/messages';
 
 describe('内置导航', () => {
@@ -41,5 +41,24 @@ describe('内置导航', () => {
     expect(navForScope(items, 'platform').map((item) => item.id)).toEqual(['c', 'a', 'b']);
     expect(navForScope(items, 'project').map((item) => item.id)).toEqual(['p']);
     expect(navForScope(items, 'cluster')).toEqual([]);
+  });
+
+  it('相邻的同组导航项归成一段，其余单列', () => {
+    const sections = groupNav(navForScope(builtinNav, 'cluster'));
+    expect(sections.map((s) => [s.group ?? '', s.items.map((i) => i.path)])).toEqual([
+      ['', ['/nodes']],
+      ['', ['/namespaces']],
+      ['shell.navGroup.workloads', ['/deployments', '/statefulsets', '/daemonsets', '/jobs', '/cronjobs']],
+      ['', ['/pods']],
+      ['', ['/services']],
+      ['shell.navGroup.config', ['/configmaps', '/secrets']],
+      ['shell.navGroup.storage', ['/persistentvolumeclaims']],
+      ['', ['/events']],
+    ]);
+  });
+
+  it('集群作用域的 path 挂在 /clusters/<集群> 之下', () => {
+    expect(clusterNavPath('host', '/pods')).toBe('/clusters/host/pods');
+    expect(clusterNavPath('a/b', 'pods')).toBe('/clusters/a%2Fb/pods');
   });
 });

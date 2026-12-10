@@ -21,12 +21,28 @@ limitations under the License.
  * - 本包的导出、设计令牌（tokens.css）与布局原语属于版本化的插件 API；
  *   版本的主.次与 @matrspace/sdk 同步（RFC 0003 §9.1）。
  *
- * TODO(总体设计 4.8)：表格（TanStack Table）、表单、对话框、通知等组件随通用资源浏览器补齐。
+ * TODO(总体设计 4.8)：表格的服务端分页与排序（TanStack Table）、通知等组件随通用资源浏览器补齐。
  * TODO(RFC 0003 §9.3，决定 H-6)：入口加副本标记 matr-module-copy:@matrspace/ui，并把入口列入
  * package.json 的 sideEffects（现只列 CSS）。
  */
 
+export { Badge, type BadgeProps, type Tone } from './components/badge';
 export { Button, type ButtonProps, type ButtonSize, type ButtonVariant } from './components/button';
+export { Callout, type CalloutProps, type CalloutTone } from './components/callout';
+export { Card, type CardProps } from './components/card';
+export { Dialog, type DialogProps, type DialogSize } from './components/dialog';
+export {
+  Checkbox,
+  Select,
+  TextArea,
+  TextField,
+  type CheckboxProps,
+  type SelectOption,
+  type SelectProps,
+  type TextAreaProps,
+  type TextFieldProps,
+} from './components/field';
+export { Menu, MenuItem, MenuLabel, MenuSeparator, type MenuItemProps, type MenuProps } from './components/menu';
 export { Page, type PageProps } from './components/page';
 export {
   Stack,
@@ -37,4 +53,15 @@ export {
   type StackJustify,
   type StackProps,
 } from './components/stack';
+export { Table, type TableColumn, type TableProps } from './components/table';
+export {
+  Tab,
+  TabList,
+  TabPanel,
+  Tabs,
+  type TabListProps,
+  type TabPanelProps,
+  type TabProps,
+  type TabsProps,
+} from './components/tabs';
 export { designTokens, tokenVar, type DesignToken } from './tokens';

@@ -1,0 +1,255 @@
+/*
+Copyright 2026 The MatrSpace Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+import { useApiClient, useI18n, type KubeObject, type ObjectRef, type Pod } from '@matrspace/sdk';
+import { Button, Dialog, Page, Stack, Tab, TabList, TabPanel, Tabs, TextField } from '@matrspace/ui';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate, useParams } from '@tanstack/react-router';
+import { useState } from 'react';
+
+import { kindKey, objectKey, useResource } from '../../api/queries';
+import { ConfirmDialog } from '../../components/confirm-dialog';
+import { ErrorView } from '../../components/error-view';
+import { Loading } from '../../components/states';
+import { findResourceKind, kindObjectRef, resourceTitleKey, type ResourceKind } from '../../resources/kinds';
+import { NotFoundPage } from '../not-found';
+import { LogsTab } from './logs-tab';
+import { OverviewTab } from './overview-tab';
+import { YamlTab } from './yaml-tab';
+
+/** 扩缩：对 /scale 子资源做 merge patch {"spec":{"replicas":N}}。只在打开时挂载。 */
+function ScaleDialog({ objectRef, current, onClose }: { objectRef: ObjectRef; current: number; onClose: () => void }) {
+  const { t } = useI18n();
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+  const [value, setValue] = useState(String(current));
+  const replicas = /^\d+$/.test(value.trim()) ? Number(value.trim()) : undefined;
+  const mutation = useMutation({
+    mutationFn: (n: number) => client.resources.patch(objectRef, { spec: { replicas: n } }, { subresource: 'scale' }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: kindKey(objectRef) });
+      onClose();
+    },
+  });
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) {
+          onClose();
+        }
+      }}
+      size="sm"
+      title={t('shell.scale.title', { name: objectRef.name })}
+      footer={
+        <>
+          <Button onClick={onClose}>{t('shell.action.cancel')}</Button>
+          <Button
+            variant="primary"
+            disabled={replicas === undefined || mutation.isPending}
+            onClick={() => {
+              if (replicas !== undefined) {
+                mutation.mutate(replicas);
+              }
+            }}
+          >
+            {mutation.isPending ? t('shell.action.working') : t('shell.action.confirm')}
+          </Button>
+        </>
+      }
+    >
+      <Stack gap={3}>
+        <TextField
+          label={t('shell.scale.replicas')}
+          type="number"
+          min={0}
+          value={value}
+          autoFocus
+          hint={t('shell.scale.current', { count: current })}
+          error={replicas === undefined ? t('shell.validation.nonNegativeInteger') : undefined}
+          onChange={setValue}
+        />
+        {mutation.error !== null && <ErrorView error={mutation.error} cluster />}
+      </Stack>
+    </Dialog>
+  );
+}
+
+/** 资源详情页：两条路由共用（集群级与带命名空间的对象）。 */
+export function ResourceDetailPage() {
+  const params = useParams({ strict: false });
+  const kind = params.resource === undefined ? undefined : findResourceKind(params.resource);
+  if (
+    kind === undefined ||
+    params.cluster === undefined ||
+    params.name === undefined ||
+    kind.namespaced !== (params.namespace !== undefined)
+  ) {
+    return <NotFoundPage />;
+  }
+  return (
+    <ResourceDetail
+      key={`${params.cluster}/${kind.resource}/${params.namespace ?? ''}/${params.name}`}
+      cluster={params.cluster}
+      kind={kind}
+      namespace={params.namespace}
+      name={params.name}
+    />
+  );
+}
+
+interface ResourceDetailProps {
+  cluster: string;
+  kind: ResourceKind;
+  namespace: string | undefined;
+  name: string;
+}
+
+function ResourceDetail({ cluster, kind, namespace, name }: ResourceDetailProps) {
+  const { t } = useI18n();
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const objectRef = kindObjectRef(kind, cluster, name, namespace);
+  const query = useResource<KubeObject>(objectRef, { refresh: true });
+  const [tab, setTab] = useState('overview');
+  const [deleting, setDeleting] = useState(false);
+  const [scaling, setScaling] = useState(false);
+  const title = t(resourceTitleKey(kind.resource));
+  const replicas = (query.data as { spec?: { replicas?: number } } | undefined)?.spec?.replicas ?? 1;
+
+  const backToList = () =>
+    navigate({
+      to: '/clusters/$cluster/$resource',
+      params: { cluster, resource: kind.resource },
+      search: { namespace },
+    });
+
+  return (
+    <Page
+      title={name}
+      breadcrumb={
+        <span className="flex flex-wrap gap-1">
+          <Link to="/clusters/$cluster" params={{ cluster }} className="hover:underline">
+            {t('shell.nav.cluster', { name: cluster })}
+          </Link>
+          <span aria-hidden="true">/</span>
+          <Link
+            to="/clusters/$cluster/$resource"
+            params={{ cluster, resource: kind.resource }}
+            search={{ namespace }}
+            className="hover:underline"
+          >
+            {title}
+          </Link>
+          {namespace !== undefined && (
+            <>
+              <span aria-hidden="true">/</span>
+              <span>{namespace}</span>
+            </>
+          )}
+        </span>
+      }
+      actions={
+        query.data === undefined ? undefined : (
+          <>
+            {kind.scalable === true && (
+              <Button
+                onClick={() => {
+                  setScaling(true);
+                }}
+              >
+                {t('shell.scale.button')}
+              </Button>
+            )}
+            {!kind.readOnly && (
+              <Button
+                variant="danger"
+                onClick={() => {
+                  setDeleting(true);
+                }}
+              >
+                {kind.kind === 'Pod' ? t('shell.pod.delete') : t('shell.action.delete')}
+              </Button>
+            )}
+          </>
+        )
+      }
+    >
+      {query.isPending ? (
+        <Loading />
+      ) : query.error !== null ? (
+        <ErrorView
+          error={query.error}
+          cluster
+          onRetry={() => {
+            void query.refetch();
+          }}
+        />
+      ) : (
+        <Tabs value={tab} onValueChange={setTab}>
+          <TabList aria-label={t('shell.detail.tabs')}>
+            <Tab value="overview">{t('shell.detail.overview')}</Tab>
+            <Tab value="yaml">YAML</Tab>
+            {kind.logs === true && <Tab value="logs">{t('shell.detail.logs')}</Tab>}
+          </TabList>
+          <TabPanel value="overview">
+            <OverviewTab cluster={cluster} kind={kind} object={query.data} />
+          </TabPanel>
+          <TabPanel value="yaml">
+            <YamlTab
+              kind={kind}
+              objectRef={objectRef}
+              object={query.data}
+              reload={async () => (await query.refetch()).data}
+            />
+          </TabPanel>
+          {kind.logs === true && (
+            <TabPanel value="logs">
+              <LogsTab cluster={cluster} pod={query.data as Pod} />
+            </TabPanel>
+          )}
+        </Tabs>
+      )}
+      {scaling && (
+        <ScaleDialog
+          objectRef={objectRef}
+          current={replicas}
+          onClose={() => {
+            setScaling(false);
+          }}
+        />
+      )}
+      <ConfirmDialog
+        open={deleting}
+        onOpenChange={setDeleting}
+        cluster
+        title={t('shell.delete.title', { kind: kind.kind })}
+        message={
+          namespace === undefined
+            ? t('shell.delete.message', { kind: kind.kind, name })
+            : t('shell.delete.messageNamespaced', { kind: kind.kind, name, namespace })
+        }
+        onConfirm={() => client.resources.delete(objectRef)}
+        onDone={() => {
+          queryClient.removeQueries({ queryKey: objectKey(objectRef) });
+          void queryClient.invalidateQueries({ queryKey: kindKey(objectRef) });
+          void backToList();
+        }}
+      />
+    </Page>
+  );
+}

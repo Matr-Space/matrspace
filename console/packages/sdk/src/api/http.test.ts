@@ -74,6 +74,30 @@ describe('同源的网关客户端', () => {
     await expect(http.get('/clusters/prod-1/api/v1/pods')).rejects.toMatchObject({ status: 503, retryAfter: 5 });
   });
 
+  it('raw 返回原始响应，Accept 可改；非 2xx 同样抛 ApiError', async () => {
+    const fetchMock = vi.fn(() => Promise.resolve(new Response('line\n', { status: 200 })));
+    const http = createHttpClient({ fetch: fetchMock });
+    const response = await http.raw('GET', '/clusters/host/api/v1/namespaces/a/pods/b/log', { accept: 'text/plain' });
+    expect(await response.text()).toBe('line\n');
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(new Headers(init.headers).get('Accept')).toBe('text/plain');
+
+    const failing = createHttpClient({
+      fetch: () => Promise.resolve(jsonResponse(403, { kind: 'Status', apiVersion: 'v1', reason: 'Forbidden', message: 'no' })),
+    });
+    await expect(failing.raw('GET', '/x')).rejects.toMatchObject({ status: 403, reason: 'Forbidden' });
+  });
+
+  it('PATCH 用调用方给的 Content-Type；204 返回 undefined', async () => {
+    const fetchMock = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })));
+    const http = createHttpClient({ fetch: fetchMock, csrfToken: () => 'tok' });
+    await expect(
+      http.request('PATCH', '/x', { body: { spec: { replicas: 1 } }, contentType: 'application/merge-patch+json' }),
+    ).resolves.toBeUndefined();
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(new Headers(init.headers).get('Content-Type')).toBe('application/merge-patch+json');
+  });
+
   it('响应体不是 Status 时保留状态行', async () => {
     const http = createHttpClient({ fetch: () => Promise.resolve(new Response('oops', { status: 502, statusText: 'Bad Gateway' })) });
     await expect(http.get('/x')).rejects.toMatchObject({ status: 502, reason: '', message: '502 Bad Gateway' });

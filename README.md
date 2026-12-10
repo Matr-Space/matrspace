@@ -2,7 +2,20 @@
 
 MatrSpace 是一个微内核、声明式、可完全自托管的 Kubernetes 全生命周期平台：从集群的创建、纳管、升级、治理，到其上的租户、应用、可观测与 AI 工作负载，全部通过同一套 Kubernetes 风格 API 管理。控制台、kubectl、GitOps 与 AI Agent 是平权的客户端。全部自有代码以 Apache-2.0 开源。
 
-> **状态：开工脚手架（M0）。** 总体设计 v0.2（修订 7）已评审；四份 RFC 已于 2026-12-06 定稿（负责人授权编排者代评审）。仓库里目前只有目录骨架、构建系统与接口占位，没有业务逻辑。待实现的地方，代码里以 `TODO(RFC 000N §x)` 标出依据。
+> **状态：首个预览版 v0.3.0-alpha.1（2026-12-10，只有 x86_64）。** 单集群模式的 hub 可以用离线包一键部署：本地账号登录、网关的两条代理路径（受限 impersonation 与集群断言）、企业空间与项目、控制台的资源浏览。它是阶段一（v0.3）之前的预发布，范围、与设计的出入和跟进项见[发行说明](docs/releases/v0.3.0-alpha.1.md)与[决定记录](docs/validations/decisions-2026-12-10.md)。总体设计 v0.2（修订 8）已评审；四份 RFC 已于 2026-12-06 定稿（负责人授权编排者代评审）。尚未实现的地方，代码里以 `TODO(RFC 000N §x)` 标出依据。
+
+## 一键部署（x86_64）
+
+在一台全新的 Ubuntu 24.04、Rocky Linux 9、AlmaLinux 9 或 Debian 13 主机上（≥ 2 核、≥ 4 GiB 内存）：
+
+```sh
+sha256sum -c SHA256SUMS
+tar -xzf matrspace-v0.3.0-alpha.1-linux-amd64.tar.gz
+cd matrspace-v0.3.0-alpha.1-linux-amd64
+sudo ./install.sh
+```
+
+全程不联网，装完打印控制台地址（默认 `https://<主机地址>:30443/console/`）与管理员口令所在的文件。离线包由 `make release-fetch` 与 `make release RELEASE_VERSION=v0.3.0-alpha.1` 构建（`hack/release/`），参数与卸载见离线包里的 `README.md` 与 [`docs/releases/v0.3.0-alpha.1.md`](docs/releases/v0.3.0-alpha.1.md)。项目官网的源码在 [`website/`](website/README.md)，随离线包的 `docs/` 一起交付。
 
 ## 文档
 
@@ -16,6 +29,8 @@ MatrSpace 是一个微内核、声明式、可完全自托管的 Kubernetes 全�
 | [RFC 0003](docs/rfcs/0003-extension-contract.md) | 扩展契约 |
 | [RFC 0004](docs/rfcs/0004-host-provider-cluster-lifecycle.md) | 已有主机 provider 与集群生命周期 |
 | [RFC 索引](docs/rfcs/README.md) | 四份 RFC 的状态与跨 RFC 的裁定 |
+| [发行说明 v0.3.0-alpha.1](docs/releases/v0.3.0-alpha.1.md) | 首个预览版：发行物、安装、能力、不含的内容、已知限制 |
+| [决定记录 2026-12-10](docs/validations/decisions-2026-12-10.md) | 首个可部署预览版的决定 R-1–R-7（负责人授权编排者代定）、验证与跟进项 |
 | [验证索引](docs/validations/README.md) | 限时验证与补测的报告、决定记录 |
 | [RFC 定稿评审记录](docs/validations/review-2026-12-06.md) | 四份 RFC 的定稿评审（2026-12-06，负责人授权编排者代评审）与定稿后的跟进项 |
 
@@ -48,7 +63,8 @@ MatrSpace/
 ├── charts/                     内核 Helm chart
 ├── config/                     kustomize 清单；crd/bases/（内核 CRD）由 make generate 生成
 ├── test/e2e/                   kind 多集群端到端测试
-├── hack/                       构建脚本、许可头样板、工具说明
+├── hack/                       构建脚本、许可头样板、工具说明；release/ 是离线包与一键部署脚本
+├── website/                    项目官网（静态站点）
 ├── docs/                       设计文档与 RFC
 └── bin/                        项目本地工具与构建产物（不提交）
 ```
@@ -108,6 +124,7 @@ controller-gen、setup-envtest、kind、kustomize 不需要预先安装：`make 
 | `make verify-fmt` / `verify-scripts` / `verify-identity-headers` / `verify-binaries` / `verify-gomod` | gofmt 只检查不改写；脚本 `bash -n`；身份类请求头的字面量只在允许的包里；二进制带 `-trimpath` 且不含本机路径；go 命令没有改写 `go.mod` 与 `go.sum` |
 | `make ci-go` / `ci-console` / `ci-helm` | CI 三个 job 各调用一个，检查清单只在 Makefile 里维护一份 |
 | `make verify` | 依次运行 `ci-go`、`ci-console`、`ci-helm`，与 CI 一致 |
+| `make release-fetch` / `make release` / `make website` | 取齐离线包的上游制品（校验和双重核对，镜像按 digest，可设 `UPSTREAM_FILE_MIRROR`、`UPSTREAM_IMAGE_MIRROR` 经镜像站搬运）/ 构建 x86_64 离线包与官网包到 `bin/release/out/`（`RELEASE_VERSION`）/ 只构建官网 |
 | `make clean` / `make clean-tools` | 删除构建产物与覆盖率文件 / 删除整个 `bin/` |
 
 ## 参与贡献

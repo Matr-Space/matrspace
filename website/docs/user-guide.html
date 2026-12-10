@@ -132,7 +132,7 @@
     <ul>
       <li>可以查看 Pod 的容器日志；Pod 有多个容器时，选择要看的容器。</li>
       <li>可以持续跟随新输出，适合观察正在运行的服务。</li>
-      <li>只能查看项目环境命名空间里的 Pod 日志。</li>
+      <li>hub 上全部 Pod 的日志都可以查看（属于全集群只读的范围）；exec 与终端在本版不可用。</li>
     </ul>
 
     <h2 id="permissions">权限说明</h2>
@@ -143,9 +143,9 @@
           <tr><th scope="col">范围</th><th scope="col">能做什么</th></tr>
         </thead>
         <tbody>
-          <tr><td>全集群</td><td>只读：节点、命名空间，以及 Pod、Service、Deployment 等非敏感资源的查看与监视。Secret 不在全集群只读的范围内。</td></tr>
+          <tr><td>全集群</td><td>只读：节点、命名空间，以及 Pod、Service、Deployment 等非敏感资源的查看与监视，Pod 日志也可以看。Secret 不在全集群只读的范围内。</td></tr>
           <tr><td>系统命名空间（<code>kube-system</code>、<code>matr-platform</code> 等）</td><td>只读。创建、编辑、删除、扩缩都会得到 403。</td></tr>
-          <tr><td>项目环境命名空间</td><td>可写：创建、修改、删除、扩缩、查看日志、删除 Pod。</td></tr>
+          <tr><td>项目环境命名空间</td><td>可写：创建、修改、删除、扩缩、删除 Pod；Secret 在这里可读可写。</td></tr>
         </tbody>
       </table>
     </div>

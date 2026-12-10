@@ -63,10 +63,34 @@ if [ -n "${KUBECONFIG_PATH}" ]; then
   HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   HELM="$(command -v helm || echo "${HERE}/bin/helm")"
   confirm "从 ${KUBECONFIG_PATH} 所指的集群卸载 MatrSpace$([ "${PURGE}" = 1 ] && echo '（连同 CRD 与全部平台数据）')？"
+  if [ "${PURGE}" = 1 ]; then
+    # 先趁控制器还在，删掉项目与企业空间：控制器经 finalizer 清理它们建的命名空间。
+    echo "== 删除项目与企业空间（等控制器清理环境命名空间，至多 3 分钟）"
+    kubectl delete projects.tenant.matrspace.com --all -A --wait=false >/dev/null 2>&1 || true
+    kubectl delete workspaces.tenant.matrspace.com --all --wait=false >/dev/null 2>&1 || true
+    for _ in $(seq 1 36); do
+      left="$(kubectl get projects.tenant.matrspace.com -A -o name 2>/dev/null; kubectl get workspaces.tenant.matrspace.com -o name 2>/dev/null)"
+      [ -z "${left}" ] && break
+      sleep 5
+    done
+  fi
   "${HELM}" uninstall matrspace -n matr-platform --wait || true
   kubectl delete namespace matr-platform matr-identity matr-keys --ignore-not-found --wait=false || true
   if [ "${PURGE}" = 1 ]; then
-    kubectl get crd -o name | grep '\.matrspace\.com$' | xargs -r kubectl delete || true
+    crds="$(kubectl get crd -o name | grep '\.matrspace\.com$' || true)"
+    # 控制器已经卸掉：剩下的对象若还带 finalizer，去掉 finalizer，CRD 才删得掉。
+    for crd in ${crds}; do
+      res="${crd#*/}"
+      kubectl get "${res}" -A -o jsonpath='{range .items[?(@.metadata.finalizers)]}{.metadata.namespace}{"/"}{.metadata.name}{"\n"}{end}' 2>/dev/null |
+        while IFS=/ read -r ns name; do
+          [ -n "${name}" ] || continue
+          kubectl patch "${res}" "${name}" ${ns:+-n "${ns}"} --type merge -p '{"metadata":{"finalizers":null}}' >/dev/null 2>&1 || true
+        done
+    done
+    # shellcheck disable=SC2086
+    [ -z "${crds}" ] || kubectl delete ${crds} --wait=true --timeout=120s || true
+    # 控制器建的其余命名空间（集群命名空间 matr-cluster-*，以及没清完的企业空间与环境命名空间）。
+    kubectl delete namespace -l app.kubernetes.io/managed-by=matrspace --wait=false >/dev/null 2>&1 || true
   fi
   echo "已卸载。"
   exit 0

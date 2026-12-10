@@ -501,7 +501,7 @@ ${GREEN}${BOLD}MatrSpace ${VERSION} 已就绪。${RESET}
 
   控制台     ${EXTERNAL_URL}/console/
   用户名     ${ADMIN_USER}
-  初始口令   ${ADMIN_PASSWORD_OUT}（只有 root 可读；登录后请妥善保管）
+  初始口令   ${ADMIN_PASSWORD_OUT}（${PASSWORD_HINT}）
   根证书     ${PKI_DIR}/ca.crt（浏览器提示不受信任时导入它）
   kubectl    ${KUBECONFIG_HINT}
   日志       ${LOG_FILE}
@@ -529,6 +529,7 @@ if [ "${MODE}" = existing ]; then
   kubectl() { "${KUBECTL}" "$@"; }
   PKI_DIR="$(pwd)/matrspace-pki"
   ADMIN_PASSWORD_OUT="$(pwd)/matrspace-admin-password"
+  PASSWORD_HINT="只有当前用户可读；请妥善保管"
   KUBECONFIG_HINT="${KUBECONFIG_PATH}"
   step "检查已有集群"
   ver="$(kubectl version -o json 2>>"${LOG_FILE}" | awk -F'"' '/"serverVersion"/ {s=1} s && /"gitVersion"/ {print $4; exit}')"
@@ -588,6 +589,7 @@ HELM=/usr/local/bin/helm
 MATRCTL=/usr/local/bin/matrctl
 PKI_DIR="${STATE_DIR}/pki"
 ADMIN_PASSWORD_OUT="${STATE_DIR}/admin-password"
+PASSWORD_HINT="只有 root 可读；请妥善保管"
 KUBECONFIG_HINT="sudo kubectl ...（/etc/kubernetes/admin.conf，已复制到 /root/.kube/config）"
 mkdir -p "${STATE_DIR}"
 chmod 0700 "${STATE_DIR}"

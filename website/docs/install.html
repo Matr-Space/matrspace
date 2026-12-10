@@ -125,6 +125,11 @@ sudo ./install.sh</code></pre>
           <tr><td><code>--external-url &lt;URL&gt;</code></td><td>控制台的对外地址，例如 <code>https://hub.example.com:30443</code>。经域名访问控制台时指定。</td></tr>
           <tr><td><code>--admin-password-file &lt;文件&gt;</code></td><td>从文件读取 <code>admin</code> 的初始密码。</td></tr>
           <tr><td><code>--node-port &lt;端口&gt;</code></td><td>控制台与网关对外的 NodePort，默认 <code>30443</code>。</td></tr>
+          <tr><td><code>--extra-sans &lt;名,...&gt;</code></td><td>入口证书额外的主机名或 IP，逗号分隔。经负载均衡或别名访问时指定。</td></tr>
+          <tr><td><code>--node-name &lt;名&gt;</code></td><td>Kubernetes 节点名，默认取小写的主机名。主机名含大写或不合法字符时指定。</td></tr>
+          <tr><td><code>--pod-cidr</code>、<code>--service-cidr</code></td><td>Pod 与 Service 网段，默认 <code>10.244.0.0/16</code> 与 <code>10.96.0.0/12</code>。与主机所在网段冲突时指定。</td></tr>
+          <tr><td><code>--allow-unsupported-os</code></td><td>支持矩阵之外的系统降为尽力支持。不放宽内核与 cgroup 的要求。</td></tr>
+          <tr><td><code>--skip-verify</code></td><td>装完不跑端到端自检（自检会建一个临时企业空间并随后删除）。</td></tr>
           <tr><td><code>--yes</code></td><td>不交互，安装过程中不再询问确认。</td></tr>
           <tr><td><code>--kubeconfig &lt;文件&gt;</code></td><td>装到这个 kubeconfig 指向的已有集群，不装 Kubernetes。见<a href="#existing-cluster">已有集群模式</a>。</td></tr>
           <tr><td><code>--registry &lt;仓库&gt;</code></td><td>已有集群模式下，集群从这个仓库拉取 MatrSpace 的镜像。</td></tr>

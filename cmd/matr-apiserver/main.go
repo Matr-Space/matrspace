@@ -54,6 +54,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	metricsAddr := fs.String("metrics-bind-address", health.Disabled, `指标的监听地址，例如 :8080；"0" 表示不监听`)
 	logOpts := logging.NewOptions()
 	logOpts.BindFlags(fs)
+	sc := singleClusterOptions{}
+	sc.bindFlags(fs)
 	// --kubeconfig：集群外运行时指定 hub 的 kubeconfig；集群内运行时用 in-cluster 配置（ctrl.GetConfig）。
 	config.RegisterFlags(fs)
 	if err := fs.Parse(args); err != nil {
@@ -99,21 +101,28 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 
 	probes := health.New(health.Options{HealthAddr: *healthAddr, MetricsAddr: *metricsAddr, Logger: log})
-	// TODO(总体设计 4.2、4.4)：就绪条件随实现补上：签名密钥环已加载、平台 Cluster 与角色绑定的缓存已同步。
-
-	// TODO(RFC 0001 §4.2)：各类处理器与过滤器链随实现接入；脚手架里除控制台外都返回 501。
-	// TODO(RFC 0002 §13.1)：单集群模式在这里组装：internal/tunnel/local 的本地隧道加 internal/agent 的
-	// agent 端点（agent.Manager 的 Endpoint 交给本地隧道的 Serve），网关的集群代理经同一个本地隧道拨号。
-	// 网关的包不引用 agent 的包，组装只在这里做。
-	srv, err := gateway.NewServer(gwOpts, gateway.NewRouter(gateway.Handlers{Console: consoleHandler}), log)
+	hub, err := newHubRuntime(cfg, sc, log)
 	if err != nil {
-		log.Error(err, "invalid gateway options")
-		return 2
+		log.Error(err, "unable to set up the gateway")
+		return 1
 	}
+	_ = probes.AddReadyzCheck("hub-cache", hub.ready)
 
 	g, gctx := errgroup.WithContext(ctx)
-	g.Go(func() error { return srv.Start(gctx) })
 	g.Go(func() error { return probes.Start(gctx) })
+	g.Go(func() error { return hub.cache.Start(gctx) })
+	g.Go(func() error {
+		if err := hub.init(gctx); err != nil {
+			return err
+		}
+		handlers := hub.handlers(gwOpts, consoleHandler)
+		srv, err := gateway.NewServer(gwOpts, hub.chain(gateway.NewRouter(handlers)), log)
+		if err != nil {
+			return err
+		}
+		g.Go(func() error { return hub.serveLocalAgent(gctx) })
+		return srv.Start(gctx)
+	})
 	if err := g.Wait(); err != nil && !errors.Is(err, context.Canceled) {
 		log.Error(err, "apiserver exited with error")
 		return 1

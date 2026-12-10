@@ -56,6 +56,47 @@ spec:
             type: object
           spec:
             description: Spec 是期望状态。
+            properties:
+              roleRef:
+                description: RoleRef 指向一个 GlobalRole，写入后不可变。
+                properties:
+                  name:
+                    description: Name 是 GlobalRole 的名字。
+                    maxLength: 63
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
+                x-kubernetes-validations:
+                - message: roleRef is immutable
+                  rule: self == oldSelf
+              subjects:
+                description: Subjects 是被绑定的主体。
+                items:
+                  description: Subject 是被绑定的主体。
+                  properties:
+                    kind:
+                      description: Kind 是 User 或 Group。
+                      enum:
+                      - User
+                      - Group
+                      type: string
+                    name:
+                      description: Name 是对象名。
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                  required:
+                  - kind
+                  - name
+                  type: object
+                maxItems: 256
+                minItems: 1
+                type: array
+            required:
+            - roleRef
+            - subjects
             type: object
           status:
             description: Status 是观测状态。

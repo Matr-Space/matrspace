@@ -240,3 +240,26 @@ type Issuer interface {
 type Verifier interface {
 	Verify(ctx context.Context, token string, audience ClusterID, binding RequestBinding) (*Claims, error)
 }
+
+// ProxyUser 是被模拟的占位用户名（决定 D-2 取 (u2)；hub 侧 /apis 同取，决定 H-7）：成员集群与 hub
+// 上 impersonator 可模拟的用户名都由 RBAC 限死在它，真实用户放进附加信息 ExtraUser 与 Impersonate-Uid。
+const ProxyUser = Prefix + "proxy"
+
+// 附加信息的键（RFC 0001 §3.3）。只放低基数的键与真实用户。
+const (
+	ExtraChannel    = "matrspace.com/channel"
+	ExtraCredential = "matrspace.com/credential"
+	ExtraScope      = "matrspace.com/scope"
+	ExtraPath       = "matrspace.com/path"
+	ExtraUser       = "matrspace.com/user"
+)
+
+// 附加信息 ExtraPath 的取值（RFC 0001 §9.2、§9.5）：由 RBAC 钉死，hub 角色的身份只能写 hub，成员
+// 角色的身份只能写 member。
+const (
+	PathHub    = "hub"
+	PathMember = "member"
+)
+
+// PlatformAPIGroupSuffix 是平台 API 组的后缀（RFC 0001 §4.1 的白名单都在它之下）。
+const PlatformAPIGroupSuffix = ".matrspace.com"

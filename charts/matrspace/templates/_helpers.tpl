@@ -80,4 +80,48 @@ matr-apiserver-tls
   valueFrom:
     fieldRef:
       fieldPath: metadata.name
+- name: POD_UID
+  valueFrom:
+    fieldRef:
+      fieldPath: metadata.uid
+{{- end -}}
+
+{{/*
+非敏感资源的读规则（不含 secrets）：Hub 类型集群在成员路径上的全集群只读（RFC 0001 §9.5），impersonator 的上限与
+平台角色的授权共用这一份列表。dict 的 verbs 是动词列表。
+*/}}
+{{- define "matrspace.nonSensitiveRead" -}}
+- apiGroups: [""]
+  resources: ["namespaces", "nodes", "pods", "services", "endpoints", "configmaps", "events", "persistentvolumeclaims", "persistentvolumes", "serviceaccounts", "resourcequotas", "limitranges", "replicationcontrollers"]
+  verbs: {{ toJson .verbs }}
+- apiGroups: ["apps"]
+  resources: ["deployments", "statefulsets", "daemonsets", "replicasets", "controllerrevisions"]
+  verbs: {{ toJson .verbs }}
+- apiGroups: ["batch"]
+  resources: ["jobs", "cronjobs"]
+  verbs: {{ toJson .verbs }}
+- apiGroups: ["autoscaling"]
+  resources: ["horizontalpodautoscalers"]
+  verbs: {{ toJson .verbs }}
+- apiGroups: ["networking.k8s.io"]
+  resources: ["ingresses", "ingressclasses", "networkpolicies"]
+  verbs: {{ toJson .verbs }}
+- apiGroups: ["discovery.k8s.io"]
+  resources: ["endpointslices"]
+  verbs: {{ toJson .verbs }}
+- apiGroups: ["storage.k8s.io"]
+  resources: ["storageclasses", "csidrivers", "csinodes", "volumeattachments"]
+  verbs: {{ toJson .verbs }}
+- apiGroups: ["policy"]
+  resources: ["poddisruptionbudgets"]
+  verbs: {{ toJson .verbs }}
+- apiGroups: ["events.k8s.io"]
+  resources: ["events"]
+  verbs: {{ toJson .verbs }}
+- apiGroups: ["apiextensions.k8s.io"]
+  resources: ["customresourcedefinitions"]
+  verbs: {{ toJson .verbs }}
+- apiGroups: ["metrics.k8s.io"]
+  resources: ["pods", "nodes"]
+  verbs: {{ toJson .verbs }}
 {{- end -}}

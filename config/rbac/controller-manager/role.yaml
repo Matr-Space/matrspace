@@ -5,6 +5,26 @@ metadata:
   name: matr:controller-manager
 rules:
 - apiGroups:
+  - ""
+  resources:
+  - namespaces
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - ""
+  resources:
+  - nodes
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
   - authentication.k8s.io
   resources:
   - tokenreviews
@@ -20,10 +40,12 @@ rules:
   - cluster.matrspace.com
   resources:
   - clusters
-  - enrollments
   verbs:
+  - create
   - get
   - list
+  - patch
+  - update
   - watch
 - apiGroups:
   - cluster.matrspace.com
@@ -34,6 +56,14 @@ rules:
   - get
   - patch
   - update
+- apiGroups:
+  - cluster.matrspace.com
+  resources:
+  - enrollments
+  verbs:
+  - get
+  - list
+  - watch
 - apiGroups:
   - delivery.matrspace.com
   resources:
@@ -102,16 +132,49 @@ rules:
   - patch
   - update
 - apiGroups:
-  - tenant.matrspace.com
+  - rbac.authorization.k8s.io
+  resourceNames:
+  - admin
+  - matr:impersonator:console:environment
+  - view
   resources:
-  - workspaces
+  - clusterroles
   verbs:
+  - bind
+- apiGroups:
+  - rbac.authorization.k8s.io
+  resources:
+  - rolebindings
+  verbs:
+  - create
+  - delete
   - get
   - list
+  - patch
+  - update
   - watch
 - apiGroups:
   - tenant.matrspace.com
   resources:
+  - projects
+  - workspaces
+  verbs:
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - tenant.matrspace.com
+  resources:
+  - projects/finalizers
+  - workspaces/finalizers
+  verbs:
+  - update
+- apiGroups:
+  - tenant.matrspace.com
+  resources:
+  - projects/status
   - workspaces/status
   verbs:
   - get

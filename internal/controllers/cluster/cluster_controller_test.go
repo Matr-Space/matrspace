@@ -18,42 +18,136 @@ package cluster
 
 import (
 	"context"
+	"strings"
 	"testing"
+	"time"
 
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	clusterv1alpha1 "matrspace.com/matrspace/api/cluster/v1alpha1"
 )
 
-func TestReconcileSkeleton(t *testing.T) {
+type fakeProber struct{ p Probe }
+
+func (f fakeProber) Probe(context.Context) (Probe, error) { return f.p, nil }
+
+func newClient(t *testing.T, objs ...client.Object) client.Client {
+	t.Helper()
 	s := runtime.NewScheme()
 	if err := clusterv1alpha1.AddToScheme(s); err != nil {
 		t.Fatal(err)
 	}
-	existing := &clusterv1alpha1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "demo", Generation: 1}}
-	c := fake.NewClientBuilder().WithScheme(s).WithObjects(existing).Build()
-	r := &ClusterReconciler{Client: c}
-
-	for _, name := range []string{"demo", "missing"} {
-		res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: name}})
-		if err != nil {
-			t.Fatalf("Reconcile(%s) 返回错误：%v", name, err)
-		}
-		if !res.IsZero() {
-			t.Fatalf("Reconcile(%s) 不应重新入队，得到 %+v", name, res)
-		}
-	}
-
-	// 骨架不写入：对象保持原样。
-	var got clusterv1alpha1.Cluster
-	if err := c.Get(context.Background(), types.NamespacedName{Name: "demo"}, &got); err != nil {
+	if err := corev1.AddToScheme(s); err != nil {
 		t.Fatal(err)
 	}
-	if got.ResourceVersion != existing.ResourceVersion {
-		t.Fatalf("骨架不应写入对象：resourceVersion 从 %s 变为 %s", existing.ResourceVersion, got.ResourceVersion)
+	return fake.NewClientBuilder().WithScheme(s).WithObjects(objs...).
+		WithStatusSubresource(&clusterv1alpha1.Cluster{}).Build()
+}
+
+func TestHubClusterGetsIDNamespaceAndStatus(t *testing.T) {
+	hub := &clusterv1alpha1.Cluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "host", Generation: 1},
+		Spec:       clusterv1alpha1.ClusterSpec{Type: clusterv1alpha1.ClusterTypeHub},
+	}
+	c := newClient(t, hub)
+	r := &ClusterReconciler{
+		Client: c,
+		Prober: fakeProber{Probe{Version: "v1.36.6", Nodes: 1, Ready: 1, Minor: 36, MinorOkay: true}},
+		Now:    func() time.Time { return time.Unix(1_800_000_000, 0) },
+	}
+	ctx := context.Background()
+	res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: "host"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.RequeueAfter != ProbeInterval {
+		t.Fatalf("hub should be re-probed, got %+v", res)
+	}
+	var got clusterv1alpha1.Cluster
+	if err := c.Get(ctx, types.NamespacedName{Name: "host"}, &got); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(got.Spec.ClusterID, "c-") || len(got.Spec.ClusterID) != 14 {
+		t.Fatalf("unexpected cluster ID %q", got.Spec.ClusterID)
+	}
+	if got.Status.KubernetesVersion != "v1.36.6" || got.Status.ReadyNodeCount != 1 {
+		t.Fatalf("unexpected status %+v", got.Status)
+	}
+	if !meta.IsStatusConditionTrue(got.Status.Conditions, clusterv1alpha1.ClusterReady) ||
+		!meta.IsStatusConditionTrue(got.Status.Conditions, clusterv1alpha1.ClusterImpersonationReady) {
+		t.Fatalf("conditions not true: %+v", got.Status.Conditions)
+	}
+	var ns corev1.Namespace
+	if err := c.Get(ctx, types.NamespacedName{Name: NamespacePrefix + "host"}, &ns); err != nil {
+		t.Fatalf("cluster namespace: %v", err)
+	}
+
+	// 再调谐一次：集群 ID 不变。
+	id := got.Spec.ClusterID
+	if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: "host"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Get(ctx, types.NamespacedName{Name: "host"}, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Spec.ClusterID != id {
+		t.Fatalf("cluster ID changed from %s to %s", id, got.Spec.ClusterID)
+	}
+}
+
+func TestOldVersionAndUnsupportedType(t *testing.T) {
+	ctx := context.Background()
+	hub := &clusterv1alpha1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "host"}, Spec: clusterv1alpha1.ClusterSpec{Type: clusterv1alpha1.ClusterTypeHub}}
+	managed := &clusterv1alpha1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "edge"}, Spec: clusterv1alpha1.ClusterSpec{Type: clusterv1alpha1.ClusterTypeManaged}}
+	c := newClient(t, hub, managed)
+	r := &ClusterReconciler{Client: c, Prober: fakeProber{Probe{Version: "v1.35.2", Nodes: 1, Ready: 1, Minor: 35}}}
+	for _, n := range []string{"host", "edge", "missing"} {
+		if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: n}}); err != nil {
+			t.Fatalf("%s: %v", n, err)
+		}
+	}
+	var got clusterv1alpha1.Cluster
+	_ = c.Get(ctx, types.NamespacedName{Name: "host"}, &got)
+	if cond := meta.FindStatusCondition(got.Status.Conditions, clusterv1alpha1.ClusterImpersonationReady); cond == nil || cond.Reason != "VersionTooOld" {
+		t.Fatalf("want VersionTooOld, got %+v", cond)
+	}
+	_ = c.Get(ctx, types.NamespacedName{Name: "edge"}, &got)
+	if cond := meta.FindStatusCondition(got.Status.Conditions, clusterv1alpha1.ClusterReady); cond == nil || cond.Reason != "NotSupported" {
+		t.Fatalf("want NotSupported, got %+v", cond)
+	}
+}
+
+func TestHubRegistration(t *testing.T) {
+	ctx := context.Background()
+	c := newClient(t)
+	h := &HubRegistration{Client: c, Name: "host"}
+	if err := h.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var got clusterv1alpha1.Cluster
+	if err := c.Get(ctx, types.NamespacedName{Name: "host"}, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Spec.Type != clusterv1alpha1.ClusterTypeHub || got.Spec.Impersonation.Mode != clusterv1alpha1.ImpersonationConstrained {
+		t.Fatalf("unexpected spec %+v", got.Spec)
+	}
+	// 已有时不改。
+	got.Spec.DisplayName = "renamed"
+	if err := c.Update(ctx, &got); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_ = c.Get(ctx, types.NamespacedName{Name: "host"}, &got)
+	if got.Spec.DisplayName != "renamed" {
+		t.Fatal("registration overwrote an existing cluster")
 	}
 }

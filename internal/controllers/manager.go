@@ -20,12 +20,14 @@ import (
 	"flag"
 	"fmt"
 
+	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/metrics/filters"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
+	clusterv1alpha1 "matrspace.com/matrspace/api/cluster/v1alpha1"
 	"matrspace.com/matrspace/internal/controllers/cluster"
 	"matrspace.com/matrspace/internal/controllers/crds"
 	"matrspace.com/matrspace/internal/controllers/delivery"
@@ -60,6 +62,13 @@ type Options struct {
 	LeaderElectionID string
 	// LeaderElectionNamespace 是选主 Lease 所在的命名空间；为空时在集群内取本 Pod 的命名空间。
 	LeaderElectionNamespace string
+
+	// HubClusterName 是 hub 自身的平台 Cluster 的名字；为空时不注册（RFC 0002 §13.3）。
+	HubClusterName string
+	// HubImpersonationMode 是首次注册 hub 时 spec.impersonation.mode 的初值（RFC 0001 §9.3）。
+	HubImpersonationMode string
+	// AgentNamespace 是成员角色的身份所在的命名空间（RFC 0002 §13.2）。
+	AgentNamespace string
 }
 
 // DefaultOptions 返回默认配置。
@@ -68,6 +77,9 @@ func DefaultOptions() Options {
 		MetricsBindAddress:     DefaultMetricsBindAddress,
 		HealthProbeBindAddress: health.DefaultHealthAddr,
 		LeaderElectionID:       DefaultLeaderElectionID,
+		HubClusterName:         clusterv1alpha1.HubClusterName,
+		HubImpersonationMode:   string(clusterv1alpha1.ImpersonationConstrained),
+		AgentNamespace:         "matr-system",
 	}
 }
 
@@ -83,6 +95,12 @@ func (o *Options) BindFlags(fs *flag.FlagSet) {
 		"选主 Lease 的名字")
 	fs.StringVar(&o.LeaderElectionNamespace, "leader-election-namespace", o.LeaderElectionNamespace,
 		"选主 Lease 所在的命名空间；为空时在集群内取本 Pod 的命名空间")
+	fs.StringVar(&o.HubClusterName, "hub-cluster-name", o.HubClusterName,
+		`hub 自身的平台 Cluster 的名字；为空时不注册 hub（RFC 0002 §13.3）`)
+	fs.StringVar(&o.HubImpersonationMode, "hub-impersonation-mode", o.HubImpersonationMode,
+		"首次注册 hub 时 spec.impersonation.mode 的初值：Constrained 或 HubLegacyScoped（RFC 0001 §9.3）")
+	fs.StringVar(&o.AgentNamespace, "agent-namespace", o.AgentNamespace,
+		"成员角色的身份所在的命名空间（RFC 0002 §13.2）")
 }
 
 // 指标端点经 TokenReview 认证、SubjectAccessReview 授权（controller-runtime 的 metrics filters）。
@@ -128,7 +146,7 @@ func NewManager(cfg *rest.Config, opts Options) (ctrl.Manager, error) {
 		return nil, fmt.Errorf("add readyz check: %w", err)
 	}
 
-	if err := SetupReconcilers(mgr); err != nil {
+	if err := SetupReconcilers(mgr, opts); err != nil {
 		return nil, err
 	}
 	return mgr, nil
@@ -138,11 +156,19 @@ func NewManager(cfg *rest.Config, opts Options) (ctrl.Manager, error) {
 //
 // TODO(总体设计 3.2；RFC 0002 §13.1)：单集群模式下 agent 的应用器、租户同步器、状态上报与
 // 支持包采集也编入本进程，届时在这里按部署形态注册。
-func SetupReconcilers(mgr ctrl.Manager) error {
+func SetupReconcilers(mgr ctrl.Manager, opts Options) error {
 	type setup interface {
 		SetupWithManager(ctrl.Manager) error
 	}
 	c := mgr.GetClient()
+	var prober cluster.Prober
+	if mgr.GetConfig() != nil {
+		dc, err := discovery.NewDiscoveryClientForConfig(mgr.GetConfig())
+		if err != nil {
+			return fmt.Errorf("discovery client: %w", err)
+		}
+		prober = &cluster.LocalProber{Discovery: dc, Reader: c}
+	}
 	for _, r := range []struct {
 		name string
 		r    setup
@@ -150,7 +176,8 @@ func SetupReconcilers(mgr ctrl.Manager) error {
 		{iam.ControllerName, &iam.UserReconciler{Client: c}},
 		{iam.MCPAccessPolicyControllerName, &iam.MCPAccessPolicyReconciler{Client: c}},
 		{tenant.ControllerName, &tenant.WorkspaceReconciler{Client: c}},
-		{cluster.ControllerName, &cluster.ClusterReconciler{Client: c}},
+		{tenant.ProjectControllerName, &tenant.ProjectReconciler{Client: c, AgentNamespace: opts.AgentNamespace}},
+		{cluster.ControllerName, &cluster.ClusterReconciler{Client: c, Prober: prober}},
 		{registration.ControllerName, &registration.EnrollmentReconciler{Client: c}},
 		{extension.ControllerName, &extension.InstallationReconciler{Client: c}},
 		{delivery.ControllerName, &delivery.BundleReconciler{Client: c}},
@@ -161,6 +188,12 @@ func SetupReconcilers(mgr ctrl.Manager) error {
 		}
 	}
 	// TODO(总体设计 4.6)：Installer 与 StorageVersionMigrator 的实现，见 internal/controllers/crds。
+	if err := mgr.Add(&cluster.HubRegistration{
+		Client: c, Name: opts.HubClusterName,
+		ImpersonationMode: clusterv1alpha1.ImpersonationMode(opts.HubImpersonationMode),
+	}); err != nil {
+		return fmt.Errorf("add hub registration: %w", err)
+	}
 	if err := mgr.Add(&crds.Runnable{}); err != nil {
 		return fmt.Errorf("add %s: %w", crds.Name, err)
 	}

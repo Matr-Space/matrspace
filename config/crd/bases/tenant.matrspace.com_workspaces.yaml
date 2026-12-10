@@ -17,6 +17,9 @@ spec:
   scope: Cluster
   versions:
   - additionalPrinterColumns:
+    - jsonPath: .spec.displayName
+      name: Display Name
+      type: string
     - jsonPath: .status.conditions[?(@.type=="Ready")].status
       name: Ready
       type: string
@@ -57,6 +60,15 @@ spec:
             type: object
           spec:
             description: Spec 是期望状态。
+            properties:
+              description:
+                description: Description 是说明，只作展示。
+                maxLength: 1024
+                type: string
+              displayName:
+                description: DisplayName 是显示名，只作展示。
+                maxLength: 128
+                type: string
             type: object
           status:
             description: Status 是观测状态。
@@ -121,12 +133,18 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              namespace:
+                description: Namespace 是企业空间在 hub 上的命名空间 matr-ws-<名>，放企业空间级绑定与 Project。
+                type: string
               observedGeneration:
                 description: ObservedGeneration 是控制器最近一次处理的 metadata.generation。
                 format: int64
                 type: integer
             type: object
         type: object
+        x-kubernetes-validations:
+        - message: workspace name must be at most 40 characters
+          rule: size(self.metadata.name) <= 40
     served: true
     storage: true
     subresources:

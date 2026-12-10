@@ -1,0 +1,83 @@
+{{- /*
+Copyright 2026 The MatrSpace Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/ -}}
+{{- /*
+内置全局角色在 hub 上的授权（v0.3.0-alpha.1，决定 R-2）。impersonator 的上限决定“经平台最多能做什么”，这里决定
+“被模拟的平台组实际能做什么”，两者同时满足请求才放行（RFC 0001 §9.2）。
+- matr:global:platform-admin：hub 侧白名单内的平台资源全部动词；成员路径上 hub 的非敏感资源全集群只读（项目环境命名空间
+  里的 admin 由项目控制器绑定）。hub 上不下发经平台的集群管理员绑定（RFC 0001 §9.5）。
+- matr:global:platform-viewer：上述范围的只读。
+TODO(RFC 0001 §10)：GlobalRole 经 RoleTemplate 编译成规则，随 RBAC 编译补上；届时这份静态清单退役。
+*/ -}}
+{{- if .Values.rbac.create -}}
+{{- $labels := include "matrspace.labels" (dict "root" . "name" "matr-platform-roles" "component" "rbac") -}}
+{{- $platformGroups := list "iam.matrspace.com" "tenant.matrspace.com" "cluster.matrspace.com" "extension.matrspace.com" "delivery.matrspace.com" "ops.matrspace.com" -}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: "matr:global:platform-admin"
+  labels:
+    {{- $labels | nindent 4 }}
+rules:
+  - apiGroups: {{ toJson $platformGroups }}
+    resources: ["*"]
+    verbs: ["*"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: "matr:global:platform-viewer"
+  labels:
+    {{- $labels | nindent 4 }}
+rules:
+  - apiGroups: {{ toJson $platformGroups }}
+    resources: ["*"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: "matr:cluster:hub-viewer"
+  labels:
+    {{- $labels | nindent 4 }}
+rules:
+  {{- include "matrspace.nonSensitiveRead" (dict "verbs" (list "get" "list" "watch")) | nindent 2 }}
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+{{- range $b := list
+  (dict "name" "matr:global:platform-admin" "role" "matr:global:platform-admin" "groups" (list "matr:global:platform-admin"))
+  (dict "name" "matr:global:platform-viewer" "role" "matr:global:platform-viewer" "groups" (list "matr:global:platform-viewer"))
+  (dict "name" "matr:cluster:hub-viewer" "role" "matr:cluster:hub-viewer" "groups" (list "matr:global:platform-admin" "matr:global:platform-viewer"))
+}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $b.name | quote }}
+  labels:
+    {{- $labels | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $b.role | quote }}
+subjects:
+  {{- range $g := $b.groups }}
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ $g | quote }}
+  {{- end }}
+{{- end }}
+{{- end }}

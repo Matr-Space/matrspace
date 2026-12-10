@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>登录 · MatrSpace</title>
+<style>
+:root{--bg:#f6f7f9;--surface:#fff;--fg:#14171f;--muted:#5b6474;--border:#d9dee7;--accent:#2f5bea;--accent-fg:#fff;--danger:#b42318;--danger-bg:#fef3f2}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1218;--surface:#171b23;--fg:#e8ebf1;--muted:#9aa3b2;--border:#2a303b;--accent:#6d8cff;--accent-fg:#0b0e14;--danger:#ff8a80;--danger-bg:#2a1414}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;padding:24px}
+main{width:100%;max-width:380px;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:32px}
+.brand{display:flex;align-items:center;gap:10px;margin-bottom:4px}
+.brand svg{flex:none}
+h1{font-size:20px;margin:0}
+.badge{display:inline-block;font-size:12px;color:var(--muted);border:1px solid var(--border);border-radius:999px;padding:0 8px;margin-left:auto}
+p.sub{color:var(--muted);margin:4px 0 24px}
+label{display:block;font-weight:600;margin:16px 0 6px}
+input{width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:transparent;color:inherit;font:inherit}
+input:focus{outline:2px solid var(--accent);outline-offset:1px;border-color:var(--accent)}
+button{margin-top:24px;width:100%;padding:10px 12px;border:0;border-radius:8px;background:var(--accent);color:var(--accent-fg);font:inherit;font-weight:600;cursor:pointer}
+button:focus-visible{outline:2px solid var(--fg);outline-offset:2px}
+.error{background:var(--danger-bg);color:var(--danger);border-radius:8px;padding:10px 12px;margin-bottom:8px}
+footer{margin-top:24px;color:var(--muted);font-size:12px;text-align:center}
+</style>
+</head>
+<body>
+<main>
+  <div class="brand">
+    <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="7" fill="currentColor" opacity=".12"/><path d="M7 20V8l7 7 7-7v12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <h1>MatrSpace</h1>
+    <span class="badge">{{.Version}}</span>
+  </div>
+  <p class="sub">登录到控制台 · Sign in to the console</p>
+  {{if .Error}}<div class="error" role="alert">{{.Error}}</div>{{end}}
+  <form method="post" action="/login" autocomplete="on">
+    <input type="hidden" name="then" value="{{.Then}}">
+    <label for="username">用户名 · Username</label>
+    <input id="username" name="username" value="{{.Username}}" autocomplete="username" autocapitalize="none" spellcheck="false" required {{if not .Username}}autofocus{{end}}>
+    <label for="password">密码 · Password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required {{if .Username}}autofocus{{end}}>
+    <button type="submit">登录 · Sign in</button>
+  </form>
+  <footer>预览版，不建议承载生产负载 · Preview build</footer>
+</main>
+</body>
+</html>

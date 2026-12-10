@@ -17,6 +17,9 @@ spec:
   scope: Namespaced
   versions:
   - additionalPrinterColumns:
+    - jsonPath: .spec.displayName
+      name: Display Name
+      type: string
     - jsonPath: .status.conditions[?(@.type=="Ready")].status
       name: Ready
       type: string
@@ -56,6 +59,48 @@ spec:
             type: object
           spec:
             description: Spec 是期望状态。
+            properties:
+              description:
+                description: Description 是说明，只作展示。
+                maxLength: 1024
+                type: string
+              displayName:
+                description: DisplayName 是显示名，只作展示。
+                maxLength: 128
+                type: string
+              environments:
+                description: |-
+                  Environments 是项目的环境：每个环境是一个（集群, 命名空间）。
+                  v0.3.0-alpha.1 由项目控制器校验并新建命名空间，不导入已有的命名空间。
+                items:
+                  description: ProjectEnvironment 是项目的一个环境。
+                  properties:
+                    cluster:
+                      description: Cluster 是平台 Cluster 的名字。
+                      maxLength: 50
+                      minLength: 1
+                      type: string
+                    name:
+                      description: Name 是环境名，如 dev、prod。
+                      maxLength: 20
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    namespace:
+                      description: |-
+                        Namespace 是环境在该集群上的命名空间。为空时取 <企业空间>-<项目>-<环境名>。不能以 matr-、
+                        kube- 开头，也不能是 default（保留命名空间不能被 Project 引用，总体设计 4.3）。写入后不可变。
+                      maxLength: 63
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                  required:
+                  - cluster
+                  - name
+                  type: object
+                maxItems: 16
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
             type: object
           status:
             description: Status 是观测状态。
@@ -120,12 +165,48 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              environments:
+                description: Environments 是各环境的观测状态。
+                items:
+                  description: ProjectEnvironmentStatus 是一个环境的观测状态。
+                  properties:
+                    cluster:
+                      description: Cluster 是平台 Cluster 的名字。
+                      type: string
+                    clusterUID:
+                      description: ClusterUID 是认领时平台 Cluster 的 metadata.uid（RFC 0001
+                        §10.2“名字不复用”）。
+                      type: string
+                    message:
+                      description: Message 说明 Phase 的原因。
+                      type: string
+                    name:
+                      description: Name 是环境名。
+                      type: string
+                    namespace:
+                      description: Namespace 是实际使用的命名空间。
+                      type: string
+                    phase:
+                      description: Phase 是 Pending、Ready 或 Failed，只供展示。
+                      type: string
+                  required:
+                  - cluster
+                  - name
+                  - namespace
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
               observedGeneration:
                 description: ObservedGeneration 是控制器最近一次处理的 metadata.generation。
                 format: int64
                 type: integer
             type: object
         type: object
+        x-kubernetes-validations:
+        - message: project name must be at most 40 characters
+          rule: size(self.metadata.name) <= 40
     served: true
     storage: true
     subresources:

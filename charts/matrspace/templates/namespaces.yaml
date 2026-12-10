@@ -1,0 +1,34 @@
+{{- /*
+Copyright 2026 The MatrSpace Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/ -}}
+{{- /*
+v0.3.0-alpha.1 内核用到的其他命名空间（RFC 0001 §14 命名空间表的子集）：
+- matr-system：成员角色的身份（单集群模式下 hub 也有，RFC 0002 §13.2）；
+- matr-identity：授权服务器的状态，alpha.1 只有本地用户的口令哈希；
+- matr-keys：签名密钥（RFC 0001 §7.2）。
+内核自己的命名空间（本 release 的命名空间，默认 matr-platform）由安装者创建。
+*/ -}}
+{{- if .Values.namespaces.create }}
+{{- range $ns := list .Values.namespaces.agent "matr-identity" "matr-keys" }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $ns }}
+  labels:
+    {{- include "matrspace.labels" (dict "root" $ "name" $ns "component" "namespace") | nindent 4 }}
+    pod-security.kubernetes.io/enforce: restricted
+{{- end }}
+{{- end }}

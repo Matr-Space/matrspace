@@ -27,8 +27,10 @@ package identity
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"k8s.io/apiserver/pkg/authentication/user"
@@ -132,7 +134,11 @@ func WithAuthentication(next http.Handler, auth Authenticator, channel assertion
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		res, ok, err := auth.Authenticate(r)
 		if err != nil || !ok || res == nil || res.User == nil {
-			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			unauthorized(w)
+			return
+		}
+		if rejectSystem(res.User) {
+			unauthorized(w)
 			return
 		}
 		at := res.AuthTime
@@ -142,4 +148,25 @@ func WithAuthentication(next http.Handler, auth Authenticator, channel assertion
 		id := newIdentity(res.User, channel, res.Credential, at)
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), contextKey{}, id)))
 	})
+}
+
+// rejectSystem 拒绝以 system: 开头的用户名与组名（RFC 0001 §3.1）。
+func rejectSystem(u user.Info) bool {
+	if strings.HasPrefix(u.GetName(), "system:") {
+		return true
+	}
+	for _, g := range u.GetGroups() {
+		if strings.HasPrefix(g, "system:") {
+			return true
+		}
+	}
+	return false
+}
+
+// unauthorized 写 401，响应体是 Kubernetes Status，kubectl 与控制台都能解析。
+func unauthorized(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusUnauthorized)
+	_, _ = io.WriteString(w, `{"kind":"Status","apiVersion":"v1","metadata":{},"status":"Failure","message":"Unauthorized","reason":"Unauthorized","code":401}`+"\n")
 }

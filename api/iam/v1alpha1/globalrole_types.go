@@ -22,9 +22,34 @@ import (
 
 // GlobalRoleSpec 是 GlobalRole 的期望状态。
 type GlobalRoleSpec struct {
-	// TODO(RFC 0001 §10.1)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：聚合哪些
-	// RoleTemplate；编译成平台组 matr:global:<角色> 所需的元数据。
+	// DisplayName 是显示名，只作展示。
+	// +kubebuilder:validation:MaxLength=128
+	// +optional
+	DisplayName string `json:"displayName,omitempty"`
+
+	// Description 是说明，只作展示。
+	// +kubebuilder:validation:MaxLength=1024
+	// +optional
+	Description string `json:"description,omitempty"`
+
+	// TODO(RFC 0001 §10.1)：聚合哪些 RoleTemplate、编译成平台组 matr:global:<角色> 所需的元数据，随
+	// RBAC 编译实现补上。v0.3.0-alpha.1 只有两个内置角色（BuiltinGlobalRoles），它们在 hub 上的规则随
+	// chart 安装，不经编译。
 }
+
+// 内置全局角色（v0.3.0-alpha.1）。角色 r 展开成平台组 matr:global:<r>（RFC 0001 §10.2）。
+const (
+	// GlobalRolePlatformAdmin 是平台管理员。
+	GlobalRolePlatformAdmin = "platform-admin"
+	// GlobalRolePlatformViewer 是平台只读。
+	GlobalRolePlatformViewer = "platform-viewer"
+)
+
+// BuiltinGlobalRoles 是内置全局角色。
+var BuiltinGlobalRoles = []string{GlobalRolePlatformAdmin, GlobalRolePlatformViewer}
+
+// GlobalRoleGroup 返回全局角色 role 展开成的平台组（RFC 0001 §10.2）。
+func GlobalRoleGroup(role string) string { return "matr:global:" + role }
 
 // GlobalRoleStatus 是 GlobalRole 的观测状态，由控制器写。
 type GlobalRoleStatus struct {

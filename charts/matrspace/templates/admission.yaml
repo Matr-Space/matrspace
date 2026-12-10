@@ -1,0 +1,55 @@
+{{- /*
+Copyright 2026 The MatrSpace Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/ -}}
+{{- /*
+hub 内置的准入策略（RFC 0001 §9.5）：hub 与成员是同一个 apiserver，成员路径会落到真实的平台对象上。对白名单内的
+平台 API 组，附加信息 path 为 member 的写请求一律拒绝；读由网关进程里的 agent 拦（准入管不到读）。写法已验证 5。
+*/ -}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: matr-member-path-deny-platform-write
+  labels:
+    {{- include "matrspace.labels" (dict "root" . "name" "matr-admission" "component" "admission") | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups:
+          - iam.matrspace.com
+          - tenant.matrspace.com
+          - cluster.matrspace.com
+          - extension.matrspace.com
+          - delivery.matrspace.com
+          - ops.matrspace.com
+        apiVersions: ["*"]
+        resources: ["*/*"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+  validations:
+    - expression: >-
+        !has(request.userInfo.extra) ||
+        !('matrspace.com/path' in request.userInfo.extra) ||
+        !('member' in request.userInfo.extra['matrspace.com/path'])
+      message: "platform API groups cannot be written through /clusters/{hub}/...; use /apis (RFC 0001 §9.5)"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: matr-member-path-deny-platform-write
+  labels:
+    {{- include "matrspace.labels" (dict "root" . "name" "matr-admission" "component" "admission") | nindent 4 }}
+spec:
+  policyName: matr-member-path-deny-platform-write
+  validationActions: [Deny]

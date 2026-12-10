@@ -1,0 +1,193 @@
+{{- /*
+Copyright 2026 The MatrSpace Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/ -}}
+{{- /*
+两组 impersonator 与受限 impersonation 的规则（RFC 0001 §9.1、§9.2、§9.5；写法已验证 5，见 spike/05-impersonation）。
+v0.3.0-alpha.1 只有 console 通道（MCP 端点尚未实现，决定 R-2），所以只有两个身份：
+- hub 角色：{{ .Release.Namespace }}/matr-hub-impersonator-console，授权范围是白名单内的平台资源，附加信息 path 只能写 hub；
+- 成员角色：matr-system/matr-impersonator-console，Hub 类型按受限档收窄：全集群只读非敏感资源，写只在项目环境命名空间里
+  （项目控制器在每个环境命名空间建 RoleBinding 到 matr:impersonator:console:environment），附加信息 path 只能写 member。
+用户名按决定 D-2 取 (u2)：只能模拟占位名 matr:proxy，真实用户在附加信息 matrspace.com/user 与 Impersonate-Uid 里。
+可模拟的组只列内置全局角色的组（TODO(RFC 0001 §10.2、§10.4)：企业空间与项目级的组按分片编译，随 RBAC 编译补上）。
+*/ -}}
+{{- if .Values.rbac.create -}}
+{{- $labels := include "matrspace.labels" (dict "root" . "name" "matr-impersonators" "component" "impersonation") -}}
+{{- $agentNS := .Values.namespaces.agent -}}
+{{- $platformGroups := list "iam.matrspace.com" "tenant.matrspace.com" "cluster.matrspace.com" "extension.matrspace.com" "delivery.matrspace.com" "ops.matrspace.com" -}}
+{{- $readVerbs := list "impersonate-on:user-info:get" "impersonate-on:user-info:list" "impersonate-on:user-info:watch" -}}
+{{- $allVerbs := concat $readVerbs (list "impersonate-on:user-info:create" "impersonate-on:user-info:update" "impersonate-on:user-info:patch" "impersonate-on:user-info:delete" "impersonate-on:user-info:deletecollection") -}}
+{{- $discovery := list "/api" "/api/*" "/apis" "/apis/*" "/openapi" "/openapi/*" "/version" "/version/" -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: matr-hub-impersonator-console
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- $labels | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: matr-impersonator-console
+  namespace: {{ $agentNS }}
+  labels:
+    {{- $labels | nindent 4 }}
+automountServiceAccountToken: false
+{{- range $side := list (dict "name" "matr:hub-impersonator:console:identity" "path" "hub") (dict "name" "matr:impersonator:console:identity" "path" "member") }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $side.name | quote }}
+  labels:
+    {{- $labels | nindent 4 }}
+rules:
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["users"]
+    verbs: ["impersonate:user-info"]
+    resourceNames: ["matr:proxy"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["uids"]
+    verbs: ["impersonate:user-info"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/channel"]
+    verbs: ["impersonate:user-info"]
+    resourceNames: ["console"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/credential"]
+    verbs: ["impersonate:user-info"]
+    resourceNames: ["session", "oidc", "pat", "serviceaccount"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/scope"]
+    verbs: ["impersonate:user-info"]
+    resourceNames: ["read", "write", "admin"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/path"]
+    verbs: ["impersonate:user-info"]
+    resourceNames: [{{ $side.path | quote }}]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["userextras/matrspace.com/user"]
+    verbs: ["impersonate:user-info"]
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: "matr:impersonator:groups:platform"
+  labels:
+    {{- $labels | nindent 4 }}
+rules:
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["groups"]
+    verbs: ["impersonate:user-info"]
+    resourceNames:
+      - "matr:authenticated"
+      - "matr:global:platform-admin"
+      - "matr:global:platform-viewer"
+---
+# hub 角色的上限：白名单内的平台资源，全部动词。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: "matr:hub-impersonator:console:ceiling"
+  labels:
+    {{- $labels | nindent 4 }}
+rules:
+  - apiGroups: {{ toJson $platformGroups }}
+    resources: ["*"]
+    verbs: {{ toJson $allVerbs }}
+  - nonResourceURLs: {{ toJson $discovery }}
+    verbs: ["impersonate-on:user-info:get"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["selfsubjectreviews"]
+    verbs: ["impersonate-on:user-info:create"]
+  - apiGroups: ["authorization.k8s.io"]
+    resources: ["selfsubjectaccessreviews", "selfsubjectrulesreviews"]
+    verbs: ["impersonate-on:user-info:create"]
+---
+# 成员角色在 Hub 类型集群上的全集群上限：非敏感资源只读（不含 secrets），加发现类与自查类接口（RFC 0001 §9.2、§9.5）。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: "matr:impersonator:console:hub-read"
+  labels:
+    {{- $labels | nindent 4 }}
+rules:
+  {{- include "matrspace.nonSensitiveRead" (dict "verbs" $readVerbs) | nindent 2 }}
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["impersonate-on:user-info:get"]
+  - nonResourceURLs: {{ toJson $discovery }}
+    verbs: ["impersonate-on:user-info:get"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["selfsubjectreviews"]
+    verbs: ["impersonate-on:user-info:create"]
+  - apiGroups: ["authorization.k8s.io"]
+    resources: ["selfsubjectaccessreviews", "selfsubjectrulesreviews"]
+    verbs: ["impersonate-on:user-info:create"]
+---
+# 成员角色在项目环境命名空间里的上限：全部动词。由项目控制器在每个环境命名空间里用 RoleBinding 授予。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: "matr:impersonator:console:environment"
+  labels:
+    {{- $labels | nindent 4 }}
+rules:
+  - apiGroups: ["*"]
+    resources: ["*"]
+    verbs: {{ toJson $allVerbs }}
+{{- range $b := list
+  (dict "name" "matr:hub-impersonator:console:identity" "sa" "matr-hub-impersonator-console" "ns" $.Release.Namespace)
+  (dict "name" "matr:hub-impersonator:console:ceiling" "sa" "matr-hub-impersonator-console" "ns" $.Release.Namespace)
+  (dict "name" "matr:impersonator:console:identity" "sa" "matr-impersonator-console" "ns" $agentNS)
+  (dict "name" "matr:impersonator:console:hub-read" "sa" "matr-impersonator-console" "ns" $agentNS)
+}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $b.name | quote }}
+  labels:
+    {{- $labels | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $b.name | quote }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $b.sa }}
+    namespace: {{ $b.ns }}
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: "matr:impersonator:groups:platform"
+  labels:
+    {{- $labels | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: "matr:impersonator:groups:platform"
+subjects:
+  - kind: ServiceAccount
+    name: matr-hub-impersonator-console
+    namespace: {{ .Release.Namespace }}
+  - kind: ServiceAccount
+    name: matr-impersonator-console
+    namespace: {{ $agentNS }}
+{{- end }}

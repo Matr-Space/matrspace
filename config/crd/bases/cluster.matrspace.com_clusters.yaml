@@ -17,6 +17,15 @@ spec:
   scope: Cluster
   versions:
   - additionalPrinterColumns:
+    - jsonPath: .spec.type
+      name: Type
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .status.kubernetesVersion
+      name: Version
+      type: string
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
@@ -59,7 +68,52 @@ spec:
             type: object
           spec:
             description: Spec 是期望状态。
+            properties:
+              clusterID:
+                description: |-
+                  ClusterID 是平台分配的不可变集群 ID（RFC 0002 §4.1）：拨号与断言受众都用它。为空时由集群控制器
+                  写入，写入后不可变。
+                maxLength: 63
+                type: string
+                x-kubernetes-validations:
+                - message: clusterID is immutable once set
+                  rule: oldSelf == '' || self == oldSelf
+              description:
+                description: Description 是说明，只作展示。
+                maxLength: 1024
+                type: string
+              displayName:
+                description: DisplayName 是显示名，只作展示。
+                maxLength: 128
+                type: string
+              impersonation:
+                description: Impersonation 是 impersonation 的设置（RFC 0001 §9.3）。
+                properties:
+                  mode:
+                    default: Constrained
+                    description: Mode 只对 Hub 类型有效：成员集群上取值只有 Constrained（决定 D-1）。
+                    enum:
+                    - Constrained
+                    - HubLegacyScoped
+                    type: string
+                type: object
+              type:
+                description: Type 是集群类型，创建后不可变。
+                enum:
+                - Hub
+                - SelfBuilt
+                - Managed
+                type: string
+                x-kubernetes-validations:
+                - message: type is immutable
+                  rule: self == oldSelf
+            required:
+            - type
             type: object
+            x-kubernetes-validations:
+            - message: only a Hub cluster may set impersonation.mode to HubLegacyScoped
+              rule: self.type == 'Hub' || !has(self.impersonation) || !has(self.impersonation.mode)
+                || self.impersonation.mode == 'Constrained'
           status:
             description: Status 是观测状态。
             properties:
@@ -123,9 +177,23 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              kubernetesVersion:
+                description: KubernetesVersion 是集群 apiserver 报告的版本（/version 的 gitVersion）。
+                type: string
+              lastProbeTime:
+                description: LastProbeTime 是最近一次探测集群的时间。
+                format: date-time
+                type: string
+              nodeCount:
+                description: NodeCount 与 ReadyNodeCount 是节点总数与 Ready 节点数，只供展示。
+                format: int32
+                type: integer
               observedGeneration:
                 description: ObservedGeneration 是控制器最近一次处理的 metadata.generation。
                 format: int64
+                type: integer
+              readyNodeCount:
+                format: int32
                 type: integer
             type: object
         type: object

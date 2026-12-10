@@ -20,14 +20,74 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
+// ClusterType 是平台 Cluster 的类型，创建后不可变（RFC 0002 §8.1）。
+//
+// +kubebuilder:validation:Enum=Hub;SelfBuilt;Managed
+type ClusterType string
+
+const (
+	// ClusterTypeHub 是 hub 自己（RFC 0002 §13.3）。所有部署里 hub 都注册为这一类型的 Cluster。
+	ClusterTypeHub ClusterType = "Hub"
+	// ClusterTypeSelfBuilt 是平台经 Cluster API 创建并管理生命周期的自建集群。
+	ClusterTypeSelfBuilt ClusterType = "SelfBuilt"
+	// ClusterTypeManaged 是已存在、只安装 agent 的纳管集群。
+	ClusterTypeManaged ClusterType = "Managed"
+)
+
+// ImpersonationMode 是 hub 进入 (h1) 的确认（RFC 0001 §9.3）。
+//
+// +kubebuilder:validation:Enum=Constrained;HubLegacyScoped
+type ImpersonationMode string
+
+const (
+	// ImpersonationConstrained 是主路径：受限 impersonation。
+	ImpersonationConstrained ImpersonationMode = "Constrained"
+	// ImpersonationHubLegacyScoped 只是允许：集群控制器连续判定受限 impersonation 不可用时才切到 (h1)。
+	ImpersonationHubLegacyScoped ImpersonationMode = "HubLegacyScoped"
+)
+
+// ImpersonationSpec 是 impersonation 的设置。
+type ImpersonationSpec struct {
+	// Mode 只对 Hub 类型有效：成员集群上取值只有 Constrained（决定 D-1）。
+	// +kubebuilder:default=Constrained
+	// +optional
+	Mode ImpersonationMode `json:"mode,omitempty"`
+}
+
 // ClusterSpec 是 Cluster 的期望状态。
+//
+// v0.3.0-alpha.1 只实现单集群模式用到的字段。
+// TODO(RFC 0002 §8.1)：其余字段随多集群与自建集群实现补上：capiClusterRef、registry、
+// registration.approval、agent（privilegeProfile、upgradePolicy、certificateValidity、
+// certificatesNotBefore、artifactVerification）、tenancy.allowNewEnvironments（可选字段，CRD 不设
+// 默认值，决定 H-2）、deletionPolicy。
+//
+// +kubebuilder:validation:XValidation:rule="self.type == 'Hub' || !has(self.impersonation) || !has(self.impersonation.mode) || self.impersonation.mode == 'Constrained'",message="only a Hub cluster may set impersonation.mode to HubLegacyScoped"
 type ClusterSpec struct {
-	// TODO(RFC 0002 §8.1)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：clusterID（写入后不
-	// 可变）、type（Hub、SelfBuilt、Managed，创建后不可变）、displayName、capiClusterRef、
-	// registry、registration.approval、agent（privilegeProfile、upgradePolicy、
-	// certificateValidity、certificatesNotBefore、artifactVerification）、impersonation.mode
-	// （RFC 0001 §9.3；只有 spec.type 为 Hub 时可取 HubLegacyScoped，由 CRD 校验，决定 H-7）、
-	// tenancy.allowNewEnvironments（可选字段，CRD 不设默认值，决定 H-2）、deletionPolicy。
+	// Type 是集群类型，创建后不可变。
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="type is immutable"
+	Type ClusterType `json:"type"`
+
+	// ClusterID 是平台分配的不可变集群 ID（RFC 0002 §4.1）：拨号与断言受众都用它。为空时由集群控制器
+	// 写入，写入后不可变。
+	// +kubebuilder:validation:XValidation:rule="oldSelf == '' || self == oldSelf",message="clusterID is immutable once set"
+	// +kubebuilder:validation:MaxLength=63
+	// +optional
+	ClusterID string `json:"clusterID,omitempty"`
+
+	// DisplayName 是显示名，只作展示。
+	// +kubebuilder:validation:MaxLength=128
+	// +optional
+	DisplayName string `json:"displayName,omitempty"`
+
+	// Description 是说明，只作展示。
+	// +kubebuilder:validation:MaxLength=1024
+	// +optional
+	Description string `json:"description,omitempty"`
+
+	// Impersonation 是 impersonation 的设置（RFC 0001 §9.3）。
+	// +optional
+	Impersonation *ImpersonationSpec `json:"impersonation,omitempty"`
 }
 
 // ClusterStatus 是 Cluster 的观测状态，由控制器写。
@@ -42,13 +102,36 @@ type ClusterStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0002 §8.2；RFC 0001 §14)：其余状态字段随实现写定，以 RFC 定稿文本为准。脚手架时的候
-	// 选：phase（从条件派生，只供展示）、agent、profile；条件 Registered、AgentConnected、
-	// TunnelReachable、CertificateExpiring、ImpersonationReady、RoleBindingBudget、
-	// GroupListBudget、MCPPolicyApplied 等。
-	// 打印列：RFC 0002 §8.2 没有 Ready 条件，所以不设 Ready 列；实现时按 §8.2 的条件（如
-	// AgentConnected、TunnelReachable）与只供展示的 phase 补列。
+	// KubernetesVersion 是集群 apiserver 报告的版本（/version 的 gitVersion）。
+	// +optional
+	KubernetesVersion string `json:"kubernetesVersion,omitempty"`
+
+	// NodeCount 与 ReadyNodeCount 是节点总数与 Ready 节点数，只供展示。
+	// +optional
+	NodeCount int32 `json:"nodeCount,omitempty"`
+	// +optional
+	ReadyNodeCount int32 `json:"readyNodeCount,omitempty"`
+
+	// LastProbeTime 是最近一次探测集群的时间。
+	// +optional
+	LastProbeTime *metav1.Time `json:"lastProbeTime,omitempty"`
+
+	// TODO(RFC 0002 §8.2；RFC 0001 §14)：其余状态字段随多集群实现补上：phase（从条件派生，只供展示）、
+	// agent、profile；条件 Registered、AgentConnected、TunnelReachable、CertificateExpiring、
+	// RoleBindingBudget、GroupListBudget、MCPPolicyApplied 等。v0.3.0-alpha.1 的集群控制器写
+	// Ready（hub 自身经 /version 与节点列表探测）与 ImpersonationReady。
 }
+
+// Cluster 条件的类型。
+const (
+	// ClusterReady 表示集群可达且至少有一个 Ready 节点。
+	ClusterReady = "Ready"
+	// ClusterImpersonationReady 表示受限 impersonation 可用（RFC 0001 §9.3）。
+	ClusterImpersonationReady = "ImpersonationReady"
+)
+
+// HubClusterName 是单集群模式下 hub 自身的平台 Cluster 的默认名字（RFC 0002 §13.3）。
+const HubClusterName = "host"
 
 // Cluster 是平台 Cluster：所有成员集群（纳管、自建与 hub 自己）的清单与事实来源。它不是
 // Cluster API 的 Cluster，后者只有自建集群有；代码与文档里不带组名的 Cluster 均指本资源。
@@ -69,6 +152,9 @@ type ClusterStatus struct {
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Cluster,shortName=pcl
+// +kubebuilder:printcolumn:name="Type",type="string",JSONPath=".spec.type"
+// +kubebuilder:printcolumn:name="Ready",type="string",JSONPath=".status.conditions[?(@.type==\"Ready\")].status"
+// +kubebuilder:printcolumn:name="Version",type="string",JSONPath=".status.kubernetesVersion"
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
 type Cluster struct {
 	metav1.TypeMeta   `json:",inline"`

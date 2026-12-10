@@ -29,6 +29,9 @@ package iam
 import (
 	"context"
 
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -39,9 +42,10 @@ import (
 // ControllerName 是本控制器在 Manager 里的名字，也用于日志与指标。
 const ControllerName = "iam-user"
 
-// UserReconciler 调谐 iam.matrspace.com 的 User。
+// UserReconciler 调谐 iam.matrspace.com 的 User：写 Ready 条件（禁用的用户为 False）。
 //
-// 脚手架阶段只读取对象并返回，不做任何写入。
+// v0.3.0-alpha.1 只有本地用户：用户与口令由 hub 本地的 matrctl（管理员 kubeconfig）创建，登录由网关
+// 内嵌的授权服务器校验（决定 R-2）。
 type UserReconciler struct {
 	client.Client
 }
@@ -49,7 +53,7 @@ type UserReconciler struct {
 // +kubebuilder:rbac:groups=iam.matrspace.com,resources=users,verbs=get;list;watch
 // +kubebuilder:rbac:groups=iam.matrspace.com,resources=users/status,verbs=get;update;patch
 
-// Reconcile 读取 User；对象不存在时直接返回。
+// Reconcile 写 User 的 Ready 条件。
 func (r *UserReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 
@@ -57,13 +61,22 @@ func (r *UserReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 	if err := r.Get(ctx, req.NamespacedName, &obj); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
-
 	// TODO(RFC 0001 §8.3)：只回收 matr-identity 里已到期（spec.expiresAt）的 Revocation，不新建；
 	// 新建撤销条目只由网关做（internal/authserver 的 RevocationWriter）。
 	// TODO(RFC 0001 §8.4)：用户或身份源删除时，回收 matr-identity 里对应的上游刷新令牌 Secret。
 	// TODO(RFC 0001 §6.3)：PlatformServiceAccount 的生命周期另起一个 reconciler。
-	log.V(1).Info("reconcile skeleton, nothing to do", "generation", obj.Generation)
-	return ctrl.Result{}, nil
+	cond := metav1.Condition{Type: "Ready", Status: metav1.ConditionTrue, Reason: "Active", ObservedGeneration: obj.Generation}
+	if obj.Spec.Disabled {
+		cond.Status, cond.Reason, cond.Message = metav1.ConditionFalse, "Disabled", "the user is disabled and cannot log in"
+	}
+	old := meta.FindStatusCondition(obj.Status.Conditions, cond.Type)
+	if old != nil && old.Status == cond.Status && old.Reason == cond.Reason && obj.Status.ObservedGeneration == obj.Generation {
+		return ctrl.Result{}, nil
+	}
+	obj.Status.ObservedGeneration = obj.Generation
+	meta.SetStatusCondition(&obj.Status.Conditions, cond)
+	log.V(1).Info("update user status", "ready", cond.Status)
+	return ctrl.Result{}, r.Status().Update(ctx, &obj)
 }
 
 // SetupWithManager 把本控制器注册到 Manager。

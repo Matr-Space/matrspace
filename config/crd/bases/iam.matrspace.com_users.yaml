@@ -56,6 +56,20 @@ spec:
             type: object
           spec:
             description: Spec 是期望状态。
+            properties:
+              disabled:
+                description: |-
+                  Disabled 为 true 时用户不能登录，已有会话在下一个请求被拒绝（RFC 0001 §6.2：用户被禁用直接读
+                  User 对象的缓存）。
+                type: boolean
+              displayName:
+                description: DisplayName 是显示名，只作展示。
+                maxLength: 128
+                type: string
+              email:
+                description: Email 是邮箱，只作展示。
+                maxLength: 254
+                type: string
             type: object
           status:
             description: Status 是观测状态。

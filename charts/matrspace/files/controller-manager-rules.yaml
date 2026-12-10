@@ -1,6 +1,26 @@
 # 由 make generate 从 config/rbac/controller-manager/role.yaml 的 rules 生成，不要手工修改。
 # 规则来自 internal/controllers 里的 +kubebuilder:rbac 标记。
 - apiGroups:
+  - ""
+  resources:
+  - namespaces
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - ""
+  resources:
+  - nodes
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
   - authentication.k8s.io
   resources:
   - tokenreviews
@@ -16,10 +36,12 @@
   - cluster.matrspace.com
   resources:
   - clusters
-  - enrollments
   verbs:
+  - create
   - get
   - list
+  - patch
+  - update
   - watch
 - apiGroups:
   - cluster.matrspace.com
@@ -30,6 +52,14 @@
   - get
   - patch
   - update
+- apiGroups:
+  - cluster.matrspace.com
+  resources:
+  - enrollments
+  verbs:
+  - get
+  - list
+  - watch
 - apiGroups:
   - delivery.matrspace.com
   resources:
@@ -98,16 +128,49 @@
   - patch
   - update
 - apiGroups:
-  - tenant.matrspace.com
+  - rbac.authorization.k8s.io
+  resourceNames:
+  - admin
+  - matr:impersonator:console:environment
+  - view
   resources:
-  - workspaces
+  - clusterroles
   verbs:
+  - bind
+- apiGroups:
+  - rbac.authorization.k8s.io
+  resources:
+  - rolebindings
+  verbs:
+  - create
+  - delete
   - get
   - list
+  - patch
+  - update
   - watch
 - apiGroups:
   - tenant.matrspace.com
   resources:
+  - projects
+  - workspaces
+  verbs:
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - tenant.matrspace.com
+  resources:
+  - projects/finalizers
+  - workspaces/finalizers
+  verbs:
+  - update
+- apiGroups:
+  - tenant.matrspace.com
+  resources:
+  - projects/status
   - workspaces/status
   verbs:
   - get

@@ -20,6 +20,7 @@ import (
 	"context"
 	"testing"
 
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -29,31 +30,28 @@ import (
 	iamv1alpha1 "matrspace.com/matrspace/api/iam/v1alpha1"
 )
 
-func TestReconcileSkeleton(t *testing.T) {
+func TestUserReadyCondition(t *testing.T) {
 	s := runtime.NewScheme()
 	if err := iamv1alpha1.AddToScheme(s); err != nil {
 		t.Fatal(err)
 	}
-	existing := &iamv1alpha1.User{ObjectMeta: metav1.ObjectMeta{Name: "demo", Generation: 1}}
-	c := fake.NewClientBuilder().WithScheme(s).WithObjects(existing).Build()
+	ctx := context.Background()
+	active := &iamv1alpha1.User{ObjectMeta: metav1.ObjectMeta{Name: "alice", Generation: 1}}
+	disabled := &iamv1alpha1.User{ObjectMeta: metav1.ObjectMeta{Name: "bob", Generation: 1}, Spec: iamv1alpha1.UserSpec{Disabled: true}}
+	c := fake.NewClientBuilder().WithScheme(s).WithObjects(active, disabled).WithStatusSubresource(&iamv1alpha1.User{}).Build()
 	r := &UserReconciler{Client: c}
-
-	for _, name := range []string{"demo", "missing"} {
-		res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: name}})
-		if err != nil {
-			t.Fatalf("Reconcile(%s) 返回错误：%v", name, err)
-		}
-		if !res.IsZero() {
-			t.Fatalf("Reconcile(%s) 不应重新入队，得到 %+v", name, res)
+	for _, n := range []string{"alice", "bob", "missing"} {
+		if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: n}}); err != nil {
+			t.Fatalf("%s: %v", n, err)
 		}
 	}
-
-	// 骨架不写入：对象保持原样。
 	var got iamv1alpha1.User
-	if err := c.Get(context.Background(), types.NamespacedName{Name: "demo"}, &got); err != nil {
-		t.Fatal(err)
+	_ = c.Get(ctx, types.NamespacedName{Name: "alice"}, &got)
+	if !meta.IsStatusConditionTrue(got.Status.Conditions, "Ready") {
+		t.Fatalf("alice: %+v", got.Status)
 	}
-	if got.ResourceVersion != existing.ResourceVersion {
-		t.Fatalf("骨架不应写入对象：resourceVersion 从 %s 变为 %s", existing.ResourceVersion, got.ResourceVersion)
+	_ = c.Get(ctx, types.NamespacedName{Name: "bob"}, &got)
+	if c := meta.FindStatusCondition(got.Status.Conditions, "Ready"); c == nil || c.Reason != "Disabled" {
+		t.Fatalf("bob: %+v", got.Status)
 	}
 }

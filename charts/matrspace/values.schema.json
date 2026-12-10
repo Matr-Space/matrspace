@@ -79,6 +79,30 @@
         }
       }
     },
+    "hubClusterName": {
+      "type": "string",
+      "maxLength": 50,
+      "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$"
+    },
+    "namespaces": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "create",
+        "agent"
+      ],
+      "properties": {
+        "create": {
+          "type": "boolean"
+        },
+        "agent": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 63,
+          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+        }
+      }
+    },
     "tmpSizeLimit": {
       "type": "string",
       "pattern": "^[0-9]+(Ki|Mi|Gi)$"

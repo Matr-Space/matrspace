@@ -22,11 +22,41 @@ import (
 
 // UserSpec 是 User 的期望状态。
 type UserSpec struct {
-	// TODO(RFC 0001 §3.1、§8.4)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：登录名、邮
-	// 箱、显示名；spec.identities[]（身份源、签发方、上游主体标识、组快照、同步时间，只有网关能
-	// 写）；本地用户的登录时间；禁用标记。这些放在 spec 而不是 status，因为备份恢复会丢弃 status
-	// （总体设计 4.6）。
+	// DisplayName 是显示名，只作展示。
+	// +kubebuilder:validation:MaxLength=128
+	// +optional
+	DisplayName string `json:"displayName,omitempty"`
+
+	// Email 是邮箱，只作展示。
+	// +kubebuilder:validation:MaxLength=254
+	// +optional
+	Email string `json:"email,omitempty"`
+
+	// Disabled 为 true 时用户不能登录，已有会话在下一个请求被拒绝（RFC 0001 §6.2：用户被禁用直接读
+	// User 对象的缓存）。
+	// +optional
+	Disabled bool `json:"disabled,omitempty"`
+
+	// TODO(RFC 0001 §3.1、§8.4)：spec.identities[]（身份源、签发方、上游主体标识、组快照、同步时间，
+	// 只有网关能写）与本地用户的登录时间随上游身份源实现补上。这些放在 spec 而不是 status，因为备份
+	// 恢复会丢弃 status（总体设计 4.6）。v0.3.0-alpha.1 只有本地用户：登录名就是 metadata.name，
+	// 口令的哈希在 hub 的 matr-identity 命名空间里（见 LocalPasswordSecretName）。
 }
+
+// 本地用户口令的存放（v0.3.0-alpha.1）。
+const (
+	// IdentityNamespace 是授权服务器状态所在的命名空间（RFC 0001 §8）。
+	IdentityNamespace = "matr-identity"
+	// LocalPasswordSecretPrefix 是本地用户口令 Secret 的名字前缀：local-user-<User 名>。
+	LocalPasswordSecretPrefix = "local-user-"
+	// LocalPasswordKey 是 Secret 里口令哈希的键。
+	LocalPasswordKey = "password-hash"
+	// LabelLocalUser 标记本地用户口令 Secret，值是 User 名。
+	LabelLocalUser = "iam.matrspace.com/local-user"
+)
+
+// LocalPasswordSecretName 返回本地用户 user 的口令 Secret 名。
+func LocalPasswordSecretName(user string) string { return LocalPasswordSecretPrefix + user }
 
 // UserStatus 是 User 的观测状态，由控制器写。
 type UserStatus struct {

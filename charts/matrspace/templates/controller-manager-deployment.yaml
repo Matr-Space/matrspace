@@ -65,6 +65,8 @@ spec:
             - {{ printf "--health-probe-bind-address=:%v" $values.ports.health | quote }}
             - {{ printf "--metrics-bind-address=:%v" $values.ports.metrics | quote }}
             - {{ printf "--leader-elect=%t" $values.leaderElection | quote }}
+            - {{ printf "--hub-cluster-name=%s" .Values.hubClusterName | quote }}
+            - {{ printf "--agent-namespace=%s" .Values.namespaces.agent | quote }}
             {{- with $values.extraArgs }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

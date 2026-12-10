@@ -79,6 +79,9 @@ spec:
             {{- with $values.externalURL }}
             - {{ printf "--external-url=%s" . | quote }}
             {{- end }}
+            - {{ printf "--hub-cluster-name=%s" .Values.hubClusterName | quote }}
+            - {{ printf "--platform-namespace=%s" .Release.Namespace | quote }}
+            - {{ printf "--agent-namespace=%s" .Values.namespaces.agent | quote }}
             {{- with $values.extraArgs }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

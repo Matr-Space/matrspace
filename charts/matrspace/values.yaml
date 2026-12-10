@@ -16,9 +16,21 @@ global:
   # 拉取镜像用的 Secret（与本 release 同命名空间），例如 [{name: regcred}]。
   imagePullSecrets: []
 
-# 是否创建两个组件的 ClusterRole、Role 与绑定。目前只是占位，见 templates/*-rbac.yaml 里的 TODO。
+# 是否创建 RBAC：两个组件的权限、两组 impersonator 的受限 impersonation 规则、内置全局角色在 hub 上的授权
+# （templates/*-rbac.yaml、impersonation.yaml、platform-roles.yaml）。关掉时须自备同等的规则。
 rbac:
   create: true
+
+# hub 自身的平台 Cluster 的名字（单集群模式，RFC 0002 §13.3）。controller-manager 启动时注册它，网关在进程内为它提供
+# agent 端点。为空时不注册（多集群部署由 agent 注册成员集群，尚未实现）。
+hubClusterName: host
+
+namespaces:
+  # 是否创建内核用到的其他命名空间：agent（成员角色的身份）、matr-identity、matr-keys。
+  # 本 release 的命名空间（默认 matr-platform）由安装者创建。
+  create: true
+  # 成员角色的身份所在的命名空间（RFC 0002 §13.2）。
+  agent: matr-system
 
 # 两个组件可写的 /tmp（emptyDir）的大小上限：进程出错或被攻破时写不满节点磁盘。
 tmpSizeLimit: 64Mi

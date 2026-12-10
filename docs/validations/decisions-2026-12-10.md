@@ -109,6 +109,13 @@ git push origin v0.3.0-alpha.1
 | `debian13-1`（Debian 13） | 干净快照上首装；`uninstall.sh --yes` 之后不重启直接重装 | 两轮都通过 |
 | kind 集群 `matr-alpha1` | `uninstall.sh --kubeconfig --purge` 后，`install.sh --kubeconfig` 装到已有集群，再跑冒烟 | 通过（32 项）；发现并修了 `--purge` 删 CRD 时被 finalizer 卡住 |
 
+**发版验证**：发行物由提交 `a262e57`（本地标签 `v0.3.0-alpha.1`）构建。之前的一轮用只差文档提交的 `d5d1b6e` 构建，在三台虚拟机的干净快照上全部通过（含自检，解包没有告警）；标签对应的这一份又在断网的 `ubuntu2404-off1` 干净快照上复验通过。发行物的 SHA-256：
+
+```
+47f048ace7b45068320d571a79da695c178cdaefcc1f21c8d9fd26a2a51ccbcd  matrspace-v0.3.0-alpha.1-linux-amd64.tar.gz
+208b44bef2695163f2957e0fe2cc85257360cc3143620707c253e00d6154b13c  matrspace-website-v0.3.0-alpha.1.tar.gz
+```
+
 Alma 9 没有虚拟机（实验室只有三种一级系统的镜像），没有测；按 7.2 它与 Rocky 9 同属 EL9（推断），发版前验证留作跟进项。
 
 ## 跟进项

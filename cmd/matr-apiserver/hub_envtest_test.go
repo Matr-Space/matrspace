@@ -17,7 +17,11 @@ limitations under the License.
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/x509"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -43,6 +47,9 @@ import (
 // TestHubOnEnvtest 在 envtest 上走一遍拆分后的接线：newHubDeps 建缓存、init 同步并生成密钥、各块
 // 挂上处理器，然后经完整的过滤器链与路由登录、取 userinfo、访问 /apis 与 /clusters/host，最后起进程内
 // agent，确认 /clusters 经本地隧道到了 hub apiserver。与拆分之前的行为逐项相同。
+//
+// 起步时 matr-keys 里放一把 v0.3.0-alpha.1 格式的断言密钥（Ed25519 种子）：init 把它换成 P-256 密钥
+// （决定 K-2），之后 ES256 的断言经本地隧道被进程内 agent 收下。
 //
 // envtest 资产只从本地取（envtestutil）：找不到时跳过，设了 MATR_REQUIRE_ENVTEST=1 时失败。
 func TestHubOnEnvtest(t *testing.T) {
@@ -87,6 +94,11 @@ func TestHubOnEnvtest(t *testing.T) {
 			Namespace: testSingleCluster.agentNamespace, Name: testSingleCluster.memberImpersonator}},
 		&iamv1alpha1.User{ObjectMeta: metav1.ObjectMeta{Name: user}},
 		&corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Namespace: authserver.KeysNamespace, Name: "matr-key-assertion",
+				Labels: map[string]string{"matrspace.com/key-use": "assertion"}},
+			Data: map[string][]byte{"key": bytes.Repeat([]byte{2}, 32), "kid": []byte("assertion-0123456789ab")},
+		},
+		&corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{
 				Namespace: iamv1alpha1.IdentityNamespace, Name: iamv1alpha1.LocalPasswordSecretName(user),
 				Labels: map[string]string{iamv1alpha1.LabelLocalUser: user},
@@ -109,6 +121,23 @@ func TestHubOnEnvtest(t *testing.T) {
 	}
 	if err := h.ready(nil); err != nil {
 		t.Fatalf("init 之后应就绪：%v", err)
+	}
+	var keySecret corev1.Secret
+	if err := c.Get(ctx, client.ObjectKey{Namespace: authserver.KeysNamespace, Name: "matr-key-assertion"}, &keySecret); err != nil {
+		t.Fatal(err)
+	}
+	if priv, err := x509.ParsePKCS8PrivateKey(keySecret.Data["key"]); err != nil {
+		t.Fatalf("旧的 Ed25519 断言密钥应换成 PKCS#8 的 P-256 私钥：%v", err)
+	} else if ec, ok := priv.(*ecdsa.PrivateKey); !ok || ec.Curve != elliptic.P256() {
+		t.Fatalf("断言密钥是 %T，不是 P-256", priv)
+	}
+	if _, kid, _ := h.keyring.Assertion.Active(); kid != string(keySecret.Data["kid"]) || kid == "assertion-0123456789ab" {
+		t.Fatalf("在用的断言密钥 %s 与 Secret 里的 %s 不一致", kid, keySecret.Data["kid"])
+	}
+	for _, name := range []string{"matr-key-session", "matr-key-oidc", "matr-key-authstate", "matr-key-authcode"} {
+		if err := c.Get(ctx, client.ObjectKey{Namespace: authserver.KeysNamespace, Name: name}, &corev1.Secret{}); err != nil {
+			t.Fatalf("init 应生成 %s：%v", name, err)
+		}
 	}
 	hs, err := h.handlers(nil)
 	if err != nil {

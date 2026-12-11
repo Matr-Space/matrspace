@@ -408,6 +408,23 @@ func TestDirectoryConsistencyErrors(t *testing.T) {
 			t.Fatal("must not generate a root next to an orphan key")
 		}
 	})
+	t.Run("intermediates without a root", func(t *testing.T) {
+		dir := t.TempDir()
+		if _, err := Init(dir, InitOptions{}, testNow); err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range []string{RootCertFile, RootKeyFile} {
+			if err := os.Remove(filepath.Join(dir, f)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := Init(dir, InitOptions{}, testNow); err == nil {
+			t.Fatal("must not generate a new root next to existing intermediates")
+		}
+		if _, err := os.Stat(filepath.Join(dir, RootCertFile)); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatal("no root may be written")
+		}
+	})
 	t.Run("root key does not match", func(t *testing.T) {
 		dir := t.TempDir()
 		if _, err := Init(dir, InitOptions{}, testNow); err != nil {

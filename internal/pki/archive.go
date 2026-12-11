@@ -26,7 +26,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"time"
 )
 
@@ -79,12 +79,7 @@ func WriteArchive(dir, archiveDir string, now time.Time) (string, error) {
 
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
-	keys := make([]string, 0, len(members))
-	for n := range members {
-		keys = append(keys, n)
-	}
-	sort.Strings(keys)
-	for _, n := range keys {
+	for _, n := range slices.Sorted(maps.Keys(members)) {
 		hdr := &tar.Header{Name: n, Mode: 0o600, Size: int64(len(members[n])), ModTime: now.UTC(), Typeflag: tar.TypeReg}
 		if err := tw.WriteHeader(hdr); err != nil {
 			return "", err

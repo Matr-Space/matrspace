@@ -253,6 +253,13 @@ func loadOrCreateRoot(dir string, now time.Time) (*CA, Change, error) {
 	case keyErr != nil && !errors.Is(keyErr, fs.ErrNotExist):
 		return nil, "", keyErr
 	case certErr != nil && keyErr != nil:
+		// 有中间 CA 却没有根：多半是根被误删或目录拷漏了。生成新根只会让这些中间 CA 全部对不上，先停下。
+		for _, k := range Kinds {
+			if _, err := os.Lstat(filepath.Join(dir, IntermediateCertFile(k))); err == nil {
+				return nil, "", fmt.Errorf("%s has intermediate CAs but no %s; restore the root CA (or its archive) instead of generating a new one",
+					dir, RootCertFile)
+			}
+		}
 		root, err := NewRoot(now)
 		if err != nil {
 			return nil, "", err

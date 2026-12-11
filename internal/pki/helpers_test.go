@@ -175,6 +175,8 @@ func handshake(t *testing.T, dir, certFile, keyFile, serverName string, at time.
 	c := tls.Client(clientConn, &tls.Config{RootCAs: pool, ServerName: serverName, Time: func() time.Time { return at }})
 	err = c.Handshake()
 	_ = c.Close()
-	<-serverErr
+	if serr := <-serverErr; err == nil {
+		return serr
+	}
 	return err
 }

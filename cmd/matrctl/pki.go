@@ -122,16 +122,17 @@ func bindSANs(fs *pflag.FlagSet, prefix, what string) *sanFlags {
 	return f
 }
 
+// names 归类并校验。空值跳过；--<前缀>ip 必须是 IP 地址；--<前缀>dns 给的是 IP 地址时按 IP 收下
+// （install.sh 只按“全是数字和点”区分，IPv6 地址会落到 --dns 里）。
 func (f *sanFlags) names() (pki.Names, error) {
 	for _, s := range f.ips {
 		n, err := pki.ParseNames(s)
-		if err != nil || len(n.IPs) != 1 || len(n.DNS) != 0 {
+		if err != nil || len(n.DNS) != 0 {
 			return pki.Names{}, fmt.Errorf("--%s：%q 不是 IP 地址", f.ipFlag, s)
 		}
 	}
 	for _, s := range f.dns {
-		n, err := pki.ParseNames(s)
-		if err != nil || len(n.DNS) != 1 || len(n.IPs) != 0 {
+		if _, err := pki.ParseNames(s); err != nil {
 			return pki.Names{}, fmt.Errorf("--%s：%q 不是 DNS 名", f.dnsFlag, s)
 		}
 	}
@@ -397,10 +398,15 @@ func newPKIFingerprintCommand() *cobra.Command {
 					cert = certs[0]
 				}
 			default:
+				// 只读 ca.crt：路径长度 0 的 alpha.1 根也能打印，重签不改变指纹。
 				d, _ := dir.value()
-				var m *pki.Material
-				if m, err = pki.Load(d); err == nil {
-					cert = m.Root.Cert
+				var data []byte
+				if data, err = os.ReadFile(filepath.Join(d, pki.RootCertFile)); err != nil {
+					return err
+				}
+				var certs []*x509.Certificate
+				if certs, err = pki.ParseCertsPEM(data); err == nil {
+					cert = certs[0]
 				}
 			}
 			if err != nil {

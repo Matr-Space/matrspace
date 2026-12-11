@@ -70,8 +70,9 @@ func NamesFromURL(raw string) (Names, error) {
 	return ParseNames(u.Hostname())
 }
 
-// checkDNSName 做 DNS 主体备用名的基本检查：总长 ≤ 253，每段 1–63 个字母、数字或连字符，
-// 不以连字符开头或结尾；只允许最左一段是通配符 *。
+// checkDNSName 做 DNS 主体备用名的基本检查：总长 ≤ 253，每段 1–63 个字母、数字、连字符或下划线，
+// 不以连字符开头或结尾；只允许最左一段是通配符 *。下划线不合 DNS 的规范写法，但内网主机名里常见，
+// Go 与浏览器的校验也接受它，这里不拦。
 func checkDNSName(s string) error {
 	name := strings.TrimSuffix(s, ".")
 	if name == "" || len(name) > 253 {
@@ -85,7 +86,7 @@ func checkDNSName(s string) error {
 			return fmt.Errorf("invalid DNS name %q", s)
 		}
 		for _, r := range label {
-			if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '-' {
+			if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '-' && r != '_' {
 				return fmt.Errorf("invalid DNS name %q", s)
 			}
 		}

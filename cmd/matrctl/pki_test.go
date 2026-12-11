@@ -185,6 +185,15 @@ func TestPKIIngressCertInstallShInvocation(t *testing.T) {
 	if msg := runFail(t, "pki", "ingress-cert", "--dir", filepath.Join(t.TempDir(), "empty")); !strings.Contains(msg, "no DNS name or IP") {
 		t.Errorf("空目录又不给名字应报错：%s", msg)
 	}
+	// install.sh 只按“全是数字和点”区分 IP，IPv6 地址落到 --dns 里：按 IP 收下；空值跳过。
+	runOK(t, "pki", "ingress-cert", "--out", dir, "--dns=hub.example.test", "--dns=fd00::5", "--dns=", "--ip=[fd00::6]")
+	m, err := pki.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := pki.NamesOf(m.Ingress.Cert); len(got.DNS) != 1 || len(got.IPs) != 2 {
+		t.Errorf("主体备用名 %s", got)
+	}
 	if msg := runFail(t, "pki", "ingress-cert", "--out", dir, "--ip", "hub.example.test"); !strings.Contains(msg, "不是 IP 地址") {
 		t.Errorf("--ip 给了主机名应报错：%s", msg)
 	}
@@ -198,6 +207,9 @@ func TestPKIIngressCertUpgradesAlphaDirectory(t *testing.T) {
 	dir := t.TempDir()
 	writeAlphaPKI(t, dir, "localhost", "hub.example.test")
 	oldFP := strings.TrimSpace(runOK(t, "pki", "fingerprint", "--cert", filepath.Join(dir, pki.RootCertFile)))
+	if fp := strings.TrimSpace(runOK(t, "pki", "fingerprint", "--dir", dir)); fp != oldFP {
+		t.Fatalf("--dir 与 --cert 的指纹不同：%s、%s", fp, oldFP)
+	}
 	out := runOK(t, "pki", "ingress-cert", "--out", dir, "--dns=localhost", "--dns=hub.example.test")
 	if !strings.Contains(out, "已用同一私钥重签") || !strings.Contains(out, "重新导入") {
 		t.Fatalf("应提示根已重签、要重新导入：%s", out)

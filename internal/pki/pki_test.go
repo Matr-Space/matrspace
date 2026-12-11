@@ -427,7 +427,7 @@ func TestParseNames(t *testing.T) {
 		!n.IPs[1].Equal(net.ParseIP("fd00::1")) {
 		t.Fatalf("got %+v", n)
 	}
-	for _, bad := range []string{"https://hub.example.test", "hub.example.test:30443", "-x.example.test", "a..b", "a.*.b", "under_score.test"} {
+	for _, bad := range []string{"https://hub.example.test", "hub.example.test:30443", "-x.example.test", "a..b", "a.*.b", "sp ace.test", "ümlaut.test"} {
 		if _, err := ParseNames(bad); err == nil {
 			t.Errorf("ParseNames(%q) should fail", bad)
 		}

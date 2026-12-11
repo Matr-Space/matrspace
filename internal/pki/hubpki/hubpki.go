@@ -59,7 +59,9 @@ type Result struct {
 	Action    Action
 }
 
-func (r Result) String() string { return fmt.Sprintf("%s %s/%s: %s", r.Kind, r.Namespace, r.Name, r.Action) }
+func (r Result) String() string {
+	return fmt.Sprintf("%s %s/%s: %s", r.Kind, r.Namespace, r.Name, r.Action)
+}
 
 // ErrConflict 表示 hub 里已有的对象与目录里的不是同一个 CA，拒绝覆盖。
 var ErrConflict = errors.New("conflicts with the object already in the hub")

@@ -20,9 +20,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/opencontainers/go-digest"
@@ -347,6 +350,91 @@ func TestDiscoverMergesAPIAndFallback(t *testing.T) {
 	}
 	if len(rr.All()) != 2 || rr.Source() != "referrers-api+fallback-tag" {
 		t.Fatalf("All()=%d Source()=%s", len(rr.All()), rr.Source())
+	}
+}
+
+// 有 API 的仓库里 sha256-<hex> 只是普通标签，能推送的人都能写：坏的回退索引（超过上限、不是 JSON）只记进
+// FallbackError，API 找到的 referrer 照样返回、复制照样进行。回退索引取的时候出了传输错误仍然报错（回退
+// 索引里可能有 API 里没有的签名）；没有 API 的仓库里回退标签是唯一的来源，读不出来也报错。
+func TestDiscoverBadFallbackIndex(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	subject := f.artifacts["ext/widgets:0.6.0"]
+	tag := oci.FallbackTagFor(subject.Digest)
+	var mode atomic.Value
+	mode.Store("")
+	// 按 mode 替仓库应答回退标签：garbage 是一段不是 JSON 的“index”，forbidden 是 403。
+	wrap := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/manifests/"+tag) {
+				switch mode.Load() {
+				case "garbage":
+					body := []byte("not an index")
+					w.Header().Set("Content-Type", ocispec.MediaTypeImageIndex)
+					w.Header().Set("Docker-Content-Digest", digest.FromBytes(body).String())
+					w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+					w.WriteHeader(http.StatusOK)
+					if r.Method == http.MethodGet {
+						_, _ = w.Write(body)
+					}
+					return
+				case "forbidden":
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+	// pushOversized 把回退标签指向一个超过 MaxMetadataBytes 的 index（推送时不经客户端的大小检查）。
+	pushOversized := func(reg *ocitest.Registry) {
+		t.Helper()
+		raw := ocitest.RawRemote(t, reg, "d/ext/widgets", true)
+		d, err := oci.PushIndex(ctx, raw, ocispec.Index{Annotations: map[string]string{"junk": strings.Repeat("x", oci.MaxMetadataBytes)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := raw.Tag(ctx, d, tag); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	reg := ocitest.NewRegistryWithOptions(t, ocitest.RegistryOptions{ReferrersAPI: true, Wrap: wrap})
+	ep := reg.Endpoint(t, "d")
+	if _, err := oci.CopyArtifact(ctx, f.ep, ep, "ext/widgets", "ext/widgets", subject, "0.6.0", oci.CopyOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	pushOversized(reg)
+	for _, c := range []struct {
+		mode, match string
+	}{{"", "exceeds"}, {"garbage", "decode"}} {
+		mode.Store(c.mode)
+		rr, err := ep.Discover(ctx, "ext/widgets", subject)
+		if err != nil {
+			t.Fatalf("%q: bad fallback index failed discovery although the API answered: %v", c.mode, err)
+		}
+		if !rr.APIAvailable || len(rr.API) != len(f.referrers[subject.Digest]) || len(rr.Fallback) != 0 || !strings.Contains(rr.FallbackError, c.match) {
+			t.Fatalf("%q: report api=%v %d fallback=%d error=%q", c.mode, rr.APIAvailable, len(rr.API), len(rr.Fallback), rr.FallbackError)
+		}
+		dst := ocitest.NewLayout(t)
+		if _, err := oci.CopyArtifact(ctx, ep, dst, "ext/widgets", "ext/widgets", subject, "", oci.CopyOptions{}); err != nil {
+			t.Fatalf("%q: copy: %v", c.mode, err)
+		}
+		f.checkReferrers(t, dst, "ext/widgets", subject, "layout")
+	}
+	mode.Store("forbidden")
+	if _, err := ep.Discover(ctx, "ext/widgets", subject); err == nil || !strings.Contains(err.Error(), "fallback tag") {
+		t.Fatalf("transport error on the fallback tag was ignored: %v", err)
+	}
+
+	noAPIReg := ocitest.NewRegistry(t, false)
+	noAPI := noAPIReg.Endpoint(t, "d")
+	if _, err := oci.CopyArtifact(ctx, f.ep, noAPI, "ext/widgets", "ext/widgets", subject, "0.6.0", oci.CopyOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	pushOversized(noAPIReg)
+	if _, err := noAPI.Discover(ctx, "ext/widgets", subject); err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("bad fallback index without the API: %v", err)
 	}
 }
 

@@ -21,6 +21,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"sort"
 	"strings"
@@ -51,6 +53,9 @@ type ReferrersReport struct {
 	FallbackTag string `json:"fallbackTag,omitempty"`
 	// Fallback 是经回退标签的索引找到的 referrer。
 	Fallback []ocispec.Descriptor `json:"fallback,omitempty"`
+	// FallbackError 是 API 已经应答、回退标签的索引内容不对时的原因（超过上限、不是合法 JSON 等）；
+	// 这时 Fallback 为空。传输错误不记在这里，Discover 直接报错。
+	FallbackError string `json:"fallbackError,omitempty"`
 	// Layout 是 layout 里按前驱找到的 referrer。
 	Layout []ocispec.Descriptor `json:"layout,omitempty"`
 }
@@ -96,6 +101,12 @@ func FallbackTagFor(subject digest.Digest) string {
 // Discover 查找仓库 r 里以 subject 为 subject 的全部 referrer。远端仓库两条路都查、结果合并：
 // 有 Referrers API 的仓库（zot、Harbor）走 API，没有的（distribution）由客户端维护回退标签，
 // 经别的工具复制过来的内容可能只在其中一处（验证 10 §5.2、§5.9）。layout 按前驱查。
+//
+// API 已经应答时，回退标签的索引内容不对（超过上限、不是合法 JSON 等）只记进 FallbackError、照样返回：
+// 在有 API 的仓库里 sha256-<hex> 只是普通标签，能往仓库推送的人都能写，一个坏索引不应让这个制品的验签
+// 与复制都失败。取的过程出了传输错误（连接、认证、限流、5xx）仍然报错，由调用方重试：回退索引里可能有
+// API 里没有的签名（验证 10 §5.9），不能因为一次故障就当作没有。API 不可用时回退标签是唯一的来源，
+// 读不出来就报错。不存在（NOT_FOUND、NAME_UNKNOWN）不算出错。
 func (e Endpoint) Discover(ctx context.Context, r string, subject ocispec.Descriptor) (ReferrersReport, error) {
 	rep := ReferrersReport{Subject: subject.Digest}
 	if e.state == nil {
@@ -149,7 +160,12 @@ func (e Endpoint) Discover(ctx context.Context, r string, subject ocispec.Descri
 		return nil
 	})
 	if err != nil && !errors.Is(err, errdef.ErrNotFound) && !isNameUnknown(err) {
-		return rep, fmt.Errorf("oci: fallback tag %s of %s: %w", rep.FallbackTag, e.RepoRef(r), err)
+		err = fmt.Errorf("oci: fallback tag %s of %s: %w", rep.FallbackTag, e.RepoRef(r), err)
+		if !rep.APIAvailable || transient(err) {
+			return rep, err
+		}
+		rep.Fallback = nil
+		rep.FallbackError = err.Error()
 	}
 	return rep, nil
 }
@@ -206,6 +222,22 @@ func apiUnavailable(err error) bool {
 		return er.StatusCode >= 400 && er.StatusCode < 500
 	}
 	return false
+}
+
+// transient 判断错误是不是取的过程本身出了问题（连接中断、超时、认证、限流、5xx、调用方取消），
+// 而不是取到的内容不对：前者重试可能就好了。
+func transient(err error) bool {
+	var er *errcode.ErrorResponse
+	if errors.As(err, &er) {
+		switch er.StatusCode {
+		case http.StatusUnauthorized, http.StatusForbidden, http.StatusRequestTimeout, http.StatusTooManyRequests:
+			return true
+		}
+		return er.StatusCode >= 500
+	}
+	var ne net.Error
+	return errors.As(err, &ne) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 // isNameUnknown 判断错误是不是“仓库不存在”（NAME_UNKNOWN）。

@@ -122,6 +122,33 @@ if [ -n "${cilium_sum}" ] && [ "$(sha256 "${CACHE}/files/cilium-${CILIUM_VERSION
   exit 1
 fi
 
+# 许可、NOTICE 与随包附带的源码（公开前审计 LIC-1、LIC-4、LIC-5，决定 R-8）。raw 文件没有上游发布的校验和，
+# 首次下载后钉进 upstream.sha256；runc 的源码包对照 runc.sha256sum。
+RAW=https://raw.githubusercontent.com
+RUNC_REL="${GH}/opencontainers/runc/releases/download/${RUNC_VERSION}"
+fetch "runc-${RUNC_VERSION}.tar.xz" "${RUNC_REL}/runc.tar.xz" "${RUNC_REL}/runc.sha256sum" runc.tar.xz
+fetch "runc-${RUNC_VERSION}.tar.xz.asc" "${RUNC_REL}/runc.tar.xz.asc" ""
+fetch "libseccomp-${LIBSECCOMP_VERSION}.tar.gz" "${RUNC_REL}/libseccomp-${LIBSECCOMP_VERSION}.tar.gz" ""
+fetch "libseccomp-${LIBSECCOMP_VERSION}.tar.gz.asc" "${RUNC_REL}/libseccomp-${LIBSECCOMP_VERSION}.tar.gz.asc" ""
+fetch_text() { # fetch_text <组件> <仓库> <标签> <文件>
+  fetch "license-$1-${4##*/}" "${RAW}/$2/$3/$4" ""
+}
+fetch_text kubernetes kubernetes/kubernetes "${KUBERNETES_VERSION}" LICENSE
+fetch_text containerd containerd/containerd "v${CONTAINERD_VERSION}" LICENSE
+fetch_text containerd containerd/containerd "v${CONTAINERD_VERSION}" NOTICE
+fetch_text runc opencontainers/runc "${RUNC_VERSION}" LICENSE
+fetch_text runc opencontainers/runc "${RUNC_VERSION}" NOTICE
+fetch_text libseccomp seccomp/libseccomp "v${LIBSECCOMP_VERSION}" LICENSE
+fetch_text cni-plugins containernetworking/plugins "${CNI_PLUGINS_VERSION}" LICENSE
+fetch_text cri-tools kubernetes-sigs/cri-tools "${CRICTL_VERSION}" LICENSE
+fetch_text cilium cilium/cilium "v${CILIUM_VERSION}" LICENSE
+fetch_text cilium-bpf cilium/cilium "v${CILIUM_VERSION}" bpf/COPYING
+fetch_text etcd etcd-io/etcd "v${ETCD_IMAGE_TAG%-*}" LICENSE
+fetch_text coredns coredns/coredns "${COREDNS_IMAGE_TAG}" LICENSE
+fetch_text envoy envoyproxy/envoy "v${ENVOY_VERSION}" LICENSE
+fetch_text envoy envoyproxy/envoy "v${ENVOY_VERSION}" NOTICE
+fetch_text go golang/go "go${GO_VERSION}" LICENSE
+
 if [ "${UPDATE}" = 1 ]; then
   {
     sed -n '1,14p' "${HERE}/versions.env"

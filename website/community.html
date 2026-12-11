@@ -35,7 +35,7 @@
 <div class="container content">
   <div class="page-head">
     <h1>社区</h1>
-    <p>参与贡献的法律前提与设计流程、安全问题的报告方式，以及项目的许可。细节以代码仓库里的 CONTRIBUTING.md 与 SECURITY.md 为准。</p>
+    <p>参与贡献的法律前提与设计流程、安全问题的报告方式，以及项目的许可。细节以<a href="https://github.com/Matr-Space/matrspace">代码仓库</a>里的 CONTRIBUTING.md 与 SECURITY.md 为准。</p>
   </div>
 
   <nav class="toc" aria-labelledby="toc-title">
@@ -47,6 +47,7 @@
       <li><a href="#conventions">代码约定</a></li>
       <li><a href="#security">报告安全问题</a></li>
       <li><a href="#license">许可</a></li>
+      <li><a href="#third-party">离线包里的第三方许可</a></li>
     </ul>
   </nav>
 
@@ -81,7 +82,8 @@
 
   <h2 id="security">报告安全问题</h2>
   <p><strong>请不要在公开的 issue、讨论区或聊天群里报告安全漏洞。</strong></p>
-  <p>私有报告通道以代码托管平台的私有漏洞报告功能为主，另设一个专用的安全邮箱作备用，供没有平台账号的报告者使用。入口与邮箱地址在开通后公布在代码仓库的 SECURITY.md 里。</p>
+  <p>请用 GitHub 的私有漏洞报告：在代码仓库的 Security 页点 “Report a vulnerability”，或者直接打开<a href="https://github.com/Matr-Space/matrspace/security/advisories/new">新建私有报告</a>。报告只对维护者可见。不要在公开的 issue 里披露漏洞细节。</p>
+  <p>备用的专用安全邮箱（供没有 GitHub 账号的报告者使用）还没有开通，开通后写在代码仓库的 SECURITY.md 里。</p>
   <p>报告时请尽量提供：</p>
   <ul>
     <li>受影响的组件与版本（<code>matr-apiserver</code>、<code>matr-controller-manager</code>、<code>matr-agent</code>、<code>matr-hostagent</code>、<code>matrctl</code>、控制台、chart、离线包或扩展）；</li>
@@ -89,7 +91,7 @@
     <li>影响范围的判断，例如能否越权访问其他租户或其他成员集群、能否取得 hub 上保存的凭据；</li>
     <li>你希望的署名方式。</li>
   </ul>
-  <p>v0.3 与 v0.6 是预览版。补丁时限、安全通告格式等处理流程在首个正式版本前定稿；每个发布附 SBOM，安全通告与 SBOM 对所有人公开。</p>
+  <p>v0.3 与 v0.6 是预览版，安全修复随下一个预览版发布。补丁时限、安全通告格式等处理流程尚未定稿。计划随正式发布附签名与 SBOM，安全通告与 SBOM 对所有人公开；@@VERSION@@ 只有 SHA256SUMS，没有签名与 SBOM。</p>
 
   <h2 id="license">许可</h2>
   <p>MatrSpace 的全部自有代码以 <a href="https://www.apache.org/licenses/LICENSE-2.0">Apache License 2.0</a> 发布，没有附加条款；许可全文见代码仓库根目录的 LICENSE 文件。</p>
@@ -99,6 +101,15 @@
     <li>没有许可证激活，没有有效期，没有节点、vCPU、集群数上限。</li>
     <li>已发布的版本不受项目方此后动作的影响：用户把某个版本镜像到自己的仓库后，它的安装、扩容与验签都不依赖项目方。</li>
   </ul>
+
+  <h2 id="third-party">离线包里的第三方许可</h2>
+  <p>Apache-2.0 只覆盖 MatrSpace 的自有代码。离线包再分发的上游组件各自保留原许可，大多为 Apache-2.0，但不全是：</p>
+  <ul>
+    <li>runc 静态链接了 LGPL-2.1 的 libseccomp 与 GNU C 库，源码随包附带在 <code>sources/runc/</code>；</li>
+    <li>Cilium 的 BPF 程序为 GPL-2.0-only 或 BSD-2-Clause 双许可；</li>
+    <li>Cilium 的镜像以 Ubuntu 为基础，其中的系统软件包各自有许可（含 GPL）。</li>
+  </ul>
+  <p>逐个组件的许可与 NOTICE 原文、编进 MatrSpace 二进制与控制台的第三方依赖声明，以及 GPL 组件的源码获取说明，在离线包的 <code>licenses/</code> 目录，从 <code>licenses/README.md</code> 与 <code>licenses/SOURCES.md</code> 看起。</p>
 </div>
 </main>
 <footer class="site-footer">
@@ -106,7 +117,7 @@
     <p>MatrSpace 以 <a href="community.html#license">Apache License 2.0</a> 开源 · 版本 @@VERSION@@ · 预览版（alpha）</p>
     <ul class="footer-links">
       <li><a href="releases/v0.3.0-alpha.1.html">发行说明</a></li>
-      <li><a href="community.html#security">报告安全问题</a></li>
+      <li><a href="https://github.com/Matr-Space/matrspace/security/advisories/new">私下报告安全问题</a></li>
     </ul>
   </div>
 </footer>

@@ -19,7 +19,7 @@
 #
 #   <版本>       替换 @@VERSION@@，例如 v0.3.0-alpha.1；只允许字母、数字与 . _ + -
 #   [发布地址]   替换 @@RELEASE_URL@@；缺省 https://github.com/Matr-Space/matrspace/releases/tag/<版本>
-#   @@DATE@@     取环境变量 SOURCE_DATE_EPOCH（UTC）；没有就取当天（UTC）；格式 YYYY-MM-DD
+#   @@DATE@@     取环境变量 MATR_SITE_DATE（YYYY-MM-DD）；没有就取 SOURCE_DATE_EPOCH（UTC）；都没有取当天（UTC）
 #
 # 替换之后检查两项，失败就报错退出（输出目录留着，便于排查）：
 #   1. 输出里不再有 @@；
@@ -74,7 +74,13 @@ case "${RELEASE_URL}" in
   *@@* | *'"'* | *"'"* | *'<'* | *'>'* | *' '*) die "发布地址里有不允许的字符：${RELEASE_URL}" ;;
 esac
 
-if [ -n "${SOURCE_DATE_EPOCH:-}" ]; then
+if [ -n "${MATR_SITE_DATE:-}" ]; then
+  # 显式给出的发布日期（发布流程用提交者所在时区的日期，免得 UTC 换算差一天）。
+  case "${MATR_SITE_DATE}" in
+    [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) BUILD_DATE="${MATR_SITE_DATE}" ;;
+    *) die "MATR_SITE_DATE 必须形如 YYYY-MM-DD：${MATR_SITE_DATE}" ;;
+  esac
+elif [ -n "${SOURCE_DATE_EPOCH:-}" ]; then
   case "${SOURCE_DATE_EPOCH}" in
     *[!0-9]*) die "SOURCE_DATE_EPOCH 不是非负整数：${SOURCE_DATE_EPOCH}" ;;
   esac

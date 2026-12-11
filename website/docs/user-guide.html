@@ -68,7 +68,7 @@
     <h2 id="login">登录与登出</h2>
     <ul>
       <li>打开控制台的任意页面时，如果还没登录，会转到网关的登录页 <code>/login</code>；登录成功后回到原来要去的页面。</li>
-      <li>本版只有本地账号登录。安装时创建的用户是 <code>admin</code>，初始密码在 hub 主机的 <code>/etc/matrspace/admin-password</code>。</li>
+      <li>本版只有本地账号登录。安装时创建的用户是 <code>admin</code>，初始密码在 hub 主机的 <code>/etc/matrspace/admin-password</code>（全新主机模式；已有集群模式下在运行 <code>install.sh</code> 的目录的 <code>matrspace-admin-password</code>）。</li>
       <li>浏览器只保存一个 HttpOnly 的会话 cookie，页面脚本读不到它。修改类请求另带 CSRF 令牌，防止其他网站冒用你的会话。</li>
       <li>会话过期后，下一次操作会转到登录页，重新登录后回到当前页面。</li>
       <li>用控制台里的登出操作退出。登出后会话 cookie 被清除，回到登录页。</li>
@@ -90,7 +90,8 @@
     <ul>
       <li><strong>企业空间</strong>：新建时填名称与显示名。名称是 DNS-1123 标签（小写字母、数字与 <code>-</code>，最长 63），创建后不能改。企业空间就绪后，平台在 hub 上为它建命名空间 <code>matr-ws-&lt;名称&gt;</code>。</li>
       <li><strong>项目</strong>：在企业空间里新建，填名称、显示名，并添加环境。名称同样是 DNS-1123 标签，项目与环境的名字建议短一些，因为它们会拼进命名空间名。</li>
-      <li><strong>环境</strong>：每个环境选一个集群（本版只有 <code>host</code>），命名空间可以不填，默认取 <code>&lt;企业空间&gt;-&lt;项目&gt;-&lt;环境&gt;</code>。每个环境有自己的状态，<code>Ready</code> 表示命名空间已建好、RBAC 已下发。</li>
+      <li><strong>环境</strong>：每个环境选一个集群（本版只有 <code>host</code>），命名空间可以不填，默认取 <code>&lt;企业空间&gt;-&lt;项目&gt;-&lt;环境&gt;</code>。每个环境有自己的状态，<code>Ready</code> 表示命名空间已建好，其中固定的 RoleBinding 已写好。</li>
+      <li><strong>成员</strong>：本版的企业空间与项目没有成员管理，权限只来自两个内置全局角色，见<a href="#users">用户与角色</a>。</li>
     </ul>
     <p>概念见<a href="../docs/concepts.html#workspace">企业空间</a>、<a href="../docs/concepts.html#project">项目</a>与<a href="../docs/concepts.html#environment">环境</a>。</p>
 
@@ -154,6 +155,7 @@
     <h2 id="users">用户与角色</h2>
     <ul>
       <li>本版内置两个全局角色：<code>platform-admin</code>（平台管理员）与 <code>platform-viewer</code>（平台只读）。<code>admin</code> 是平台管理员。</li>
+      <li>控制台的用户页只能查看用户。新用户在 hub 主机上用 <code>matrctl user create</code> 创建。</li>
       <li>本地用户的密码不保存在用户对象里，由 <code>matrctl user passwd</code> 在 hub 主机上设置；控制台在本版不能改密码。</li>
     </ul>
 
@@ -165,7 +167,7 @@
     <p>MatrSpace 以 <a href="../community.html#license">Apache License 2.0</a> 开源 · 版本 @@VERSION@@ · 预览版（alpha）</p>
     <ul class="footer-links">
       <li><a href="../releases/v0.3.0-alpha.1.html">发行说明</a></li>
-      <li><a href="../community.html#security">报告安全问题</a></li>
+      <li><a href="https://github.com/Matr-Space/matrspace/security/advisories/new">私下报告安全问题</a></li>
     </ul>
   </div>
 </footer>

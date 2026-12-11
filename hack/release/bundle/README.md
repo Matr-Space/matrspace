@@ -26,12 +26,12 @@ sudo ./install.sh
 
 ## 主机要求
 
-- x86_64；Ubuntu 24.04、Rocky Linux 9、AlmaLinux 9 或 Debian 13
+- x86_64；Ubuntu 24.04、Rocky Linux 9、AlmaLinux 9（本版没有实测）或 Debian 13
 - 内核 ≥ 5.10，cgroup v2
 - ≥ 2 核 CPU、≥ 4 GiB 内存（建议 8 GiB）、`/var/lib` 至少 15 GiB 可用（建议 40 GiB 磁盘）
-- root；主机上没有已装的 Kubernetes、Docker 或 containerd
+- root；主机上没有已装的 Kubernetes、Docker 或 containerd；有 `curl`（Debian 的最小安装可能要先装）
 
-预检不通过时脚本会列出原因并退出，不改动主机。
+预检不通过时脚本会列出原因并退出，不改动主机。预检通过后，全新主机模式会改动主机：关闭 swap（注释 `/etc/fstab` 的 swap 行，原文件备份为 `/etc/fstab.matrspace.bak`）、SELinux 改为 permissive、停用 firewalld、在 `/etc/hosts` 写入节点名。卸载不恢复 swap 与 SELinux 的改动。
 
 ## 已有集群
 
@@ -39,6 +39,8 @@ sudo ./install.sh
 ./install.sh images push --registry harbor.example.com/matrspace   # 用 docker、podman 或 nerdctl 推送镜像
 ./install.sh --kubeconfig ~/.kube/config --registry harbor.example.com/matrspace
 ```
+
+已有集群模式要求 Kubernetes ≥ 1.36；管理员口令写在当前目录的 `matrspace-admin-password`，根 CA 在当前目录的 `matrspace-pki/`；不自动跑端到端自检，可以手动运行 `tools/smoke-hub.sh`。
 
 ## 卸载
 
@@ -59,7 +61,8 @@ sudo ./uninstall.sh            # 全新主机模式：连同 Kubernetes 一起�
 | `manifests/` | MatrSpace 的 CRD、Cilium 的取值 |
 | `tools/smoke-hub.sh` | 端到端自检（安装时自动跑一遍，之后也可以手动再跑） |
 | `docs/` | 项目官网与文档（离线可读，打开 `docs/index.html`） |
+| `licenses/`、`sources/` | 第三方许可、NOTICE、依赖声明、源码获取说明；runc 与 libseccomp 的源码 |
 | `versions.env` | 各组件的版本 |
 | `SHA256SUMS` | 包内每个文件的校验和，安装时自动核对 |
 
-许可：MatrSpace 自有代码以 Apache License 2.0 发布（`LICENSE`）。包内的上游组件各自保留原许可（Kubernetes、containerd、runc、CNI 插件、cri-tools、Helm、Cilium 均为 Apache-2.0；`licenses/` 另附 Helm 的许可原文）。
+许可：MatrSpace 自有代码以 Apache License 2.0 发布（`LICENSE`）。包内的上游组件各自保留原许可，大多为 Apache-2.0，但不全是：runc 静态链接了 LGPL-2.1 的 libseccomp 与 GNU C 库，源码随包附带在 `sources/runc/`；Cilium 的 BPF 程序为 GPL-2.0-only 或 BSD-2-Clause 双许可，Cilium 的镜像以 Ubuntu 为基础，含各自许可（含 GPL）的系统软件包。逐个组件的许可、NOTICE 原文、编进 MatrSpace 二进制与控制台的第三方依赖声明，以及 GPL 组件的源码获取说明，见 `licenses/README.md` 与 `licenses/SOURCES.md`。

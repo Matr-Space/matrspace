@@ -72,7 +72,7 @@
     <h2 id="gateway-agent">网关与 agent</h2>
     <p><strong>网关</strong>专指 <code>matr-apiserver</code>，是 hub 的唯一入口：控制台、kubectl、GitOps 工具与 AI Agent 都经它认证、审计，再路由到平台资源或成员集群。网关拒收客户端自带的 <code>Impersonate-*</code> 身份头，外部请求无法冒用别人的身份。</p>
     <p><strong>agent</strong> 不带限定时指 <code>matr-agent</code>：运行在每个成员集群里，主动连接 hub，拉取并应用期望状态，同步租户内容，并把经平台来的访问以用户身份代理到本集群。<code>matr-hostagent</code> 称“主机 agent”，运行在自建集群的每台主机上，负责预检、离线安装、kubeadm 操作、升级与清理。</p>
-    <p>本版是单集群模式：不部署 <code>matr-agent</code>，它在请求路径上的逻辑编入网关，下发与租户同步编入控制器管理器。</p>
+    <p>本版是单集群模式：不部署 <code>matr-agent</code>，它在请求路径上的逻辑（断言校验、impersonation 代理）编入网关；项目控制器直接在 hub 上建环境命名空间与其中的 RoleBinding。</p>
 
     <h2 id="member-cluster">成员集群</h2>
     <p>成员集群是注册到 hub 的集群，分两种：</p>
@@ -101,7 +101,7 @@ spec:
 
     <h2 id="project">项目</h2>
     <p>项目（Project）是 hub 上的逻辑对象，放在所属企业空间的命名空间里。一个项目映射到一个或多个环境，环境可以在不同集群上，例如 dev 在一个集群、prod 在另一个集群。默认用法仍是一个项目对应一个命名空间。</p>
-    <p>项目的角色由控制器编译成各环境命名空间里的原生 RBAC，见<a href="#roles">角色与组</a>。</p>
+    <p>按设计，项目的角色由控制器编译成各环境命名空间里的原生 RBAC。本版还没有项目角色与成员，见<a href="#roles">角色与组</a>。</p>
 
     <h2 id="environment">环境</h2>
     <p>环境是项目在某个集群上的一个命名空间，写在项目的 <code>spec.environments</code> 里：名称、集群，以及可以省略的命名空间。省略时取 <code>&lt;企业空间&gt;-&lt;项目&gt;-&lt;环境&gt;</code>。</p>
@@ -112,11 +112,11 @@ spec:
       <li><code>matrspace.com/project: &lt;项目&gt;</code></li>
     </ul>
     <p>为了防止项目指向别人的命名空间，平台有几条归属约束：一个（集群, 命名空间）在全平台至多属于一个项目；<code>kube-*</code>、<code>matr-*</code>、<code>default</code> 等保留命名空间不能被引用；平台默认只新建命名空间，认领已有的命名空间要平台管理员显式导入。</p>
-    <p>在本版里，环境命名空间是 hub 上唯一能写的地方：创建、修改、删除工作负载，扩缩，看日志，都在这里进行。</p>
+    <p>在本版里，项目控制器直接在 hub 上建环境命名空间（Pod 安全级别 baseline），并在其中写三条固定的 RoleBinding：平台管理员组（<code>matr:global:platform-admin</code>）绑定 Kubernetes 内置的 <code>admin</code>，平台只读组（<code>matr:global:platform-viewer</code>）绑定内置的 <code>view</code>，成员侧 impersonator 绑定环境的权限上限。环境命名空间是 hub 上唯一能写的地方：创建、修改、删除工作负载与扩缩，都在这里进行。</p>
 
     <h2 id="roles">角色与组</h2>
     <p>角色分平台、集群、企业空间、项目四级作用域。每个（作用域, 角色）编译为一个平台组，成员集群里的 RBAC 绑定只指向这个组；用户加入或退出角色，只改变他所属的组，集群里的 RBAC 对象不变。组名带前缀 <code>matr</code>，例如 <code>matr:global:&lt;角色&gt;</code>、<code>matr:workspace:&lt;企业空间&gt;:&lt;角色&gt;</code>、<code>matr:project:&lt;企业空间&gt;:&lt;项目&gt;:&lt;角色&gt;</code>；所有平台用户都属于 <code>matr:authenticated</code>。</p>
-    <p>本版内置两个全局角色：<code>platform-admin</code>（平台管理员）与 <code>platform-viewer</code>（平台只读），通过 GlobalRoleBinding 绑定到用户。安装时创建的 <code>admin</code> 是平台管理员。</p>
+    <p>以上是设计。<strong>本版没有 RBAC 编译</strong>：只有两个内置全局角色 <code>platform-admin</code>（平台管理员）与 <code>platform-viewer</code>（平台只读），通过 GlobalRoleBinding 绑定到用户，它们在 hub 上的规则随 chart 安装；项目控制器在每个环境命名空间里写三条固定的 RoleBinding（见<a href="#environment">环境</a>）。企业空间与项目成员、用户组、角色模板（RoleTemplate）都还没有实现。安装时创建的 <code>admin</code> 是平台管理员。</p>
 
     <h2 id="channel">通道</h2>
     <p>通道标记请求的来源，写进集群断言与 impersonation 的附加信息，只有两个取值：</p>
@@ -143,7 +143,7 @@ spec:
     <p>MatrSpace 以 <a href="../community.html#license">Apache License 2.0</a> 开源 · 版本 @@VERSION@@ · 预览版（alpha）</p>
     <ul class="footer-links">
       <li><a href="../releases/v0.3.0-alpha.1.html">发行说明</a></li>
-      <li><a href="../community.html#security">报告安全问题</a></li>
+      <li><a href="https://github.com/Matr-Space/matrspace/security/advisories/new">私下报告安全问题</a></li>
     </ul>
   </div>
 </footer>

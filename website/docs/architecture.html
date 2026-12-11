@@ -170,7 +170,7 @@
             <td><code>matr-controller-manager</code></td>
             <td>hub</td>
             <td>IAM、租户与 RBAC 编译、集群注册、扩展生命周期（验签、依赖、兼容校验）、分发编排、CRD 生命周期与存储版本迁移。</td>
-            <td>部署。企业空间、项目与环境命名空间、RBAC 编译、集群探测；另编入下发与租户同步</td>
+            <td>部署。hub 注册与集群探测、企业空间命名空间、项目环境命名空间与其中固定的 RoleBinding、用户状态；没有 RBAC 编译</td>
           </tr>
           <tr>
             <td>控制台</td>
@@ -225,7 +225,7 @@
     <h2 id="single-cluster">单集群模式（本版）</h2>
     <p>@@VERSION@@ 是“单集群模式的 hub”：一个集群同时是 hub 和唯一承载应用的集群，注册为名为 <code>host</code>、<code>spec.type: Hub</code> 的平台集群。只有一个集群时不部署多余组件：</p>
     <ul>
-      <li>不部署 <code>matr-agent</code>，也不建隧道。agent 在请求路径上的逻辑（断言校验、impersonation 代理）编入网关，下发与租户同步编入控制器管理器。</li>
+      <li>不部署 <code>matr-agent</code>，也不建隧道。agent 在请求路径上的逻辑（断言校验、impersonation 代理）编入网关；项目控制器直接在 hub 上建环境命名空间与其中的 RoleBinding。</li>
       <li>平台资源（<code>/apis/…</code>）与集群 API（<code>/clusters/host/…</code>）分别用 hub 角色与成员角色的 impersonator，两者都经受限 impersonation。</li>
       <li>hub 上不下发集群管理员绑定。这个集群的集群管理员等同于平台管理员；管理 hub 本身，用 hub 主机上的 <code>matrctl</code> 与管理员 kubeconfig。</li>
     </ul>
@@ -233,7 +233,7 @@
       <div class="figure-scroll" role="region" aria-label="单集群模式的请求路径图（可左右滚动）" tabindex="0">
         <svg class="arch" viewBox="0 0 900 470" role="img" aria-labelledby="sc-title sc-desc" xmlns="http://www.w3.org/2000/svg">
           <title id="sc-title">本版单集群模式的请求路径</title>
-          <desc id="sc-desc">浏览器带会话 cookie 访问 hub 上的网关。/apis 下的平台资源由网关以 hub 角色的受限 impersonation 转给 kube-apiserver；/clusters/host 下的集群 API 由网关签发集群断言，交给编入网关进程的 agent 端点校验，再以成员角色的受限 impersonation 转给同一个 kube-apiserver。控制器管理器负责建环境命名空间、编译 RBAC 与探测集群状态。kube-apiserver 按原生 RBAC 裁决：系统命名空间只读，项目环境命名空间可写。</desc>
+          <desc id="sc-desc">浏览器带会话 cookie 访问 hub 上的网关。/apis 下的平台资源由网关以 hub 角色的受限 impersonation 转给 kube-apiserver；/clusters/host 下的集群 API 由网关签发集群断言，交给编入网关进程的 agent 端点校验，再以成员角色的受限 impersonation 转给同一个 kube-apiserver。控制器管理器负责 hub 注册与集群探测，以及建环境命名空间与其中固定的 RoleBinding。kube-apiserver 按原生 RBAC 裁决：系统命名空间只读，项目环境命名空间可写。</desc>
           <defs>
             <marker id="arch-arrow-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
               <path class="arch-arrowhead" d="M0 0L10 5L0 10z"/>
@@ -283,8 +283,8 @@
 
           <rect x="256" y="360" width="300" height="76" rx="8"/>
           <text class="arch-t" x="272" y="384">matr-controller-manager</text>
-          <text class="arch-s" x="272" y="405">建环境命名空间、编译并下发 RBAC</text>
-          <text class="arch-s" x="272" y="425">探测集群状态、租户同步</text>
+          <text class="arch-s" x="272" y="405">建环境命名空间与固定的 RoleBinding</text>
+          <text class="arch-s" x="272" y="425">hub 注册与集群探测</text>
           <path class="arch-line" d="M556 398H636V344" marker-end="url(#arch-arrow-b)"/>
           <text class="arch-s" x="572" y="390">调谐</text>
         </svg>
@@ -312,14 +312,15 @@
     <ul>
       <li>非安全方法（POST、PUT、PATCH、DELETE）必须带 <code>X-CSRF-Token</code> 请求头，值等于 cookie <code>__Host-matr-csrf</code>。</li>
       <li>错误一律是 Kubernetes 的 <code>Status</code> JSON：401 表示未登录或会话过期，403 表示没有权限。</li>
+      <li>exec、attach 与端口转发返回 501，本版不支持。</li>
       <li>本版只有浏览器会话这一种登录方式；kubectl、CI 等经网关访问所需的访问令牌，随 v0.3 的授权服务器提供。</li>
     </ul>
 
     <h2 id="hub-permissions">hub 在集群 API 路径上的权限</h2>
     <p>hub 上不下发集群管理员。平台管理员经 <code>/clusters/host/…</code> 能做的事如下，其余请求得到 403：</p>
     <ul>
-      <li><strong>全集群只读</strong>：节点、命名空间，以及 Pod、Service、Deployment 等非敏感资源的 get、list、watch。Secret 不在全集群只读的范围内。</li>
-      <li><strong>只在项目环境命名空间里可写</strong>：创建、修改、删除、扩缩、查看日志、删除 Pod。环境命名空间由项目控制器创建，带标签 <code>matrspace.com/project-environment: "true"</code>。</li>
+      <li><strong>全集群只读</strong>：节点、命名空间，以及 Pod、Service、Deployment 等非敏感资源的 get、list、watch，Pod 日志也可以看。Secret 不在全集群只读的范围内。</li>
+      <li><strong>只在项目环境命名空间里可写</strong>：创建、修改、删除、扩缩、删除 Pod；Secret 在这里可读可写。环境命名空间由项目控制器创建，带标签 <code>matrspace.com/project-environment: "true"</code>。</li>
       <li><strong>平台资源只走 <code>/apis/…</code></strong>：<code>*.matrspace.com</code> 组在 <code>/clusters/host/…</code> 上一律 403。</li>
     </ul>
     <p>所以在 <code>kube-system</code>、<code>matr-platform</code> 等命名空间里创建、编辑、删除、扩缩都会得到 403。要部署应用，先建项目与环境，在环境命名空间里操作，见<a href="../docs/quick-start.html#tenant">快速开始</a>。</p>
@@ -332,7 +333,7 @@
     <p>MatrSpace 以 <a href="../community.html#license">Apache License 2.0</a> 开源 · 版本 @@VERSION@@ · 预览版（alpha）</p>
     <ul class="footer-links">
       <li><a href="../releases/v0.3.0-alpha.1.html">发行说明</a></li>
-      <li><a href="../community.html#security">报告安全问题</a></li>
+      <li><a href="https://github.com/Matr-Space/matrspace/security/advisories/new">私下报告安全问题</a></li>
     </ul>
   </div>
 </footer>

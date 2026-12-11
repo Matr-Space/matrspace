@@ -66,7 +66,7 @@ MatrSpace ${VERSION} 一键部署
   --external-url <URL>           控制台与 API 的入口地址（默认 https://<地址>:<节点端口>）
   --extra-sans <名,...>          入口证书额外的主机名或 IP，逗号分隔
   --node-port <端口>             入口的 NodePort，30000–32767（默认 30443）
-  --node-name <名>               Kubernetes 节点名（默认取小写的主机名）
+  --node-name <名>               Kubernetes 节点名（默认取主机名的第一段并转小写）
   --admin-password-file <文件>   管理员 admin 的初始口令（第一行；至少 10 个字符）。不给时随机生成
   --pod-cidr <CIDR>              Pod 网段（默认 ${POD_CIDR}）
   --service-cidr <CIDR>          Service 网段（默认 ${SERVICE_CIDR}）
@@ -207,7 +207,10 @@ preflight_host() {
     esac
   fi
   if [ "${os_ok}" = 1 ]; then
-    pass "操作系统 ${os_name}（一级）"
+    case "${os_id}" in
+      almalinux:*) pass "操作系统 ${os_name}（一级；本版没有在 AlmaLinux 上实测）" ;;
+      *) pass "操作系统 ${os_name}（一级）" ;;
+    esac
   elif [ "${ALLOW_UNSUPPORTED_OS}" = 1 ]; then
     warn "操作系统 ${os_name} 不在支持矩阵里，按 --allow-unsupported-os 尽力支持"
   else
@@ -230,7 +233,7 @@ preflight_host() {
     fail "/var/lib 至少要 15 GiB 可用空间，现有 $((disk_kb / 1024 / 1024)) GiB"
 
   local t missing=""
-  for t in systemctl mount nsenter ip modprobe sysctl tar ss awk base64 sha256sum; do have "${t}" || missing="${missing} ${t}"; done
+  for t in systemctl mount nsenter ip modprobe sysctl tar ss awk base64 sha256sum curl; do have "${t}" || missing="${missing} ${t}"; done
   [ -z "${missing}" ] && pass "系统工具齐全" || fail "缺少系统工具：${missing}"
 
   if [ -z "${ADVERTISE_ADDRESS}" ]; then ADVERTISE_ADDRESS="$(detect_address)"; fi
@@ -247,9 +250,12 @@ preflight_host() {
     fail "节点名 ${NODE_NAME} 不合法；用 --node-name 指定（小写字母、数字、-）"
   fi
 
-  if [ -f "${STATE_DIR}/install.env" ]; then
+  if [ -f "${STATE_DIR}/install.env" ] && grep -q '^INSTALL_STATE=complete$' "${STATE_DIR}/install.env"; then
     pass "发现本工具之前的安装，只更新 MatrSpace 部分"
     REINSTALL=1
+  elif [ -f "${STATE_DIR}/install.env" ]; then
+    fail "上一次安装没有完成（${STATE_DIR}/install.env）；先运行 sudo ./uninstall.sh --yes 清理，再重新安装"
+    REINSTALL=0
   else
     REINSTALL=0
     if [ -e /etc/kubernetes/admin.conf ] || [ -n "$(ls -A /etc/kubernetes/manifests 2>/dev/null || true)" ]; then
@@ -391,7 +397,7 @@ EOF
   if ! /usr/local/bin/kubeadm init --config "${STATE_DIR}/kubeadm.yaml" \
     --ignore-preflight-errors=FileExisting-conntrack,FileExisting-socat,FileExisting-ethtool,FileExisting-tc,FileExisting-ebtables,FileExisting-iptables \
     >>"${LOG_FILE}" 2>&1; then
-    die "kubeadm init 失败（日志里有 kubeadm 的输出；重试前先 sudo ./uninstall.sh --yes）"
+    die "kubeadm init 失败（日志里有 kubeadm 的输出）；重试前先运行 sudo ./uninstall.sh --yes 清理"
   fi
   mkdir -p /root/.kube
   install -m 0600 /etc/kubernetes/admin.conf /root/.kube/config
@@ -594,7 +600,24 @@ KUBECONFIG_HINT="sudo kubectl ...（/etc/kubernetes/admin.conf，已复制到 /r
 mkdir -p "${STATE_DIR}"
 chmod 0700 "${STATE_DIR}"
 
+write_state() { # write_state <in-progress|complete>：uninstall.sh 据此识别本工具装的主机
+  cat >"${STATE_DIR}/install.env" <<EOF
+# MatrSpace 一键部署的记录（uninstall.sh 读取）。
+MATRSPACE_VERSION=${VERSION}
+MODE=host
+INSTALL_STATE=$1
+ADVERTISE_ADDRESS=${ADVERTISE_ADDRESS}
+NODE_NAME=${NODE_NAME}
+NODE_PORT=${NODE_PORT}
+EXTERNAL_URL=${EXTERNAL_URL}
+KUBERNETES_VERSION=${KUBERNETES_VERSION}
+UPDATED_AT=$(date -Is)
+EOF
+}
+
 if [ "${REINSTALL}" = 0 ]; then
+  # 在改动主机之前写下记录：中途失败时 uninstall.sh 也能清理。
+  write_state in-progress
   step "准备主机"
   prepare_host
   step "安装 containerd ${CONTAINERD_VERSION} 与 Kubernetes ${KUBERNETES_VERSION} 的二进制"
@@ -614,23 +637,12 @@ else
   STEP=6
 fi
 
-cat >"${STATE_DIR}/install.env" <<EOF
-# MatrSpace 一键部署的记录（uninstall.sh 读取）。
-MATRSPACE_VERSION=${VERSION}
-MODE=host
-ADVERTISE_ADDRESS=${ADVERTISE_ADDRESS}
-NODE_NAME=${NODE_NAME}
-NODE_PORT=${NODE_PORT}
-EXTERNAL_URL=${EXTERNAL_URL}
-KUBERNETES_VERSION=${KUBERNETES_VERSION}
-INSTALLED_AT=$(date -Is)
-EOF
-
 step "安装 MatrSpace ${VERSION}"
 install_matrspace
 
 step "检查"
 verify_install
+write_state complete
 
 step "完成"
 echo "结束于 $(date -Is)" >>"${LOG_FILE}"

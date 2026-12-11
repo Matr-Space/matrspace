@@ -56,7 +56,11 @@ F="${CACHE}/files"
 # Linux 的 GNU tar 解包时会告警，这里一律去掉；属主统一为 0:0。
 tar_c() {
   local extra=()
-  if tar --version 2>/dev/null | grep -q bsdtar; then extra=(--no-xattrs --no-mac-metadata --uid 0 --gid 0); else extra=(--owner=0 --group=0 --no-xattrs); fi
+  if tar --version 2>/dev/null | grep -q bsdtar; then
+    extra=(--no-xattrs --no-mac-metadata --uid 0 --gid 0 --uname root --gname root)
+  else
+    extra=(--owner=root:0 --group=root:0 --no-xattrs)
+  fi
   COPYFILE_DISABLE=1 tar "${extra[@]}" -czf "$1" -C "${STAGE_ROOT}" "$2"
 }
 
@@ -82,17 +86,29 @@ cd "${ROOT}"
 COMMIT="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
 if [ -n "$(git status --porcelain 2>/dev/null)" ]; then COMMIT="${COMMIT}-dirty"; fi
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date +%s)}"
+# 官网与声明里的发布日期取提交者所在时区的提交日期（UTC 换算可能差一天）。
+export MATR_SITE_DATE="${MATR_SITE_DATE:-$(git log -1 --format=%cd --date=format:%Y-%m-%d 2>/dev/null || date +%Y-%m-%d)}"
 BUILD_DATE="$(date -u -r "${SOURCE_DATE_EPOCH}" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@${SOURCE_DATE_EPOCH}" +%Y-%m-%dT%H:%M:%SZ)"
 VPKG=matrspace.com/matrspace/internal/version
 LDFLAGS="-s -w -X ${VPKG}.gitVersion=${VERSION} -X ${VPKG}.gitCommit=${COMMIT} -X ${VPKG}.buildDate=${BUILD_DATE}"
 if [ "${SKIP_CONSOLE}" = 0 ]; then make console-build; fi
+# 第三方声明（决定 R-8）：控制台的 npm 依赖与二进制的 Go 依赖，先生成再打进镜像。
+NOTICES="${STAGE_ROOT}/notices"
+rm -rf "${NOTICES:?}"
+mkdir -p "${NOTICES}"
+python3 -I "${HERE}/notices.py" console "${NOTICES}/console-dependencies.txt" "${ROOT}/console"
+install -m 0644 "${NOTICES}/console-dependencies.txt" "${ROOT}/console/apps/shell/dist/THIRD_PARTY_LICENSES.txt"
+make build-linux LINUX_GOARCH=amd64 VERSION="${VERSION}" GIT_COMMIT="${COMMIT}" GO_LDFLAGS="${LDFLAGS}"
+python3 -I "${HERE}/notices.py" go "${NOTICES}/go-dependencies.txt" \
+  "${ROOT}"/bin/linux_amd64/matrctl "${ROOT}"/bin/linux_amd64/matr-apiserver \
+  "${ROOT}"/bin/linux_amd64/matr-controller-manager "${ROOT}"/bin/linux_amd64/matr-agent
 make images LINUX_GOARCH=amd64 VERSION="${VERSION}" GIT_COMMIT="${COMMIT}" GO_LDFLAGS="${LDFLAGS}" \
-  DEV_IMAGE_REGISTRY="${REGISTRY}" BASE_IMAGE_MIRROR="${BASE_IMAGE_MIRROR:-}"
+  DEV_IMAGE_REGISTRY="${REGISTRY}" BASE_IMAGE_MIRROR="${BASE_IMAGE_MIRROR:-}" IMAGE_LICENSES_DIR="${NOTICES}"
 
 echo "== 组装离线包 ${NAME}"
 rm -rf "${STAGE:?}"
 mkdir -p "${STAGE}"/bin "${STAGE}"/k8s "${STAGE}"/systemd "${STAGE}"/images "${STAGE}"/charts \
-  "${STAGE}"/manifests/crds "${STAGE}"/tools "${STAGE}"/licenses
+  "${STAGE}"/manifests/crds "${STAGE}"/tools "${STAGE}"/licenses "${STAGE}"/sources/runc
 install -m 0755 "${HERE}/bundle/install.sh" "${HERE}/bundle/uninstall.sh" "${STAGE}/"
 install -m 0644 "${HERE}/bundle/README.md" "${STAGE}/README.md"
 echo "${VERSION}" >"${STAGE}/VERSION"
@@ -116,6 +132,7 @@ install -m 0644 "${HERE}"/bundle/systemd/* "${STAGE}/systemd/"
 install -m 0644 "${CACHE}/images/kubernetes.tar" "${CACHE}/images/cilium.tar" "${STAGE}/images/"
 docker save --platform linux/amd64 -o "${STAGE}/images/matrspace.tar" \
   "${REGISTRY}/matr-apiserver:${VERSION}" "${REGISTRY}/matr-controller-manager:${VERSION}" "${REGISTRY}/matr-agent:${VERSION}"
+chmod 0644 "${STAGE}/images/matrspace.tar"
 {
   grep -v '^#' "${HERE}/images.lock" | awk 'NF == 3 {print $1}'
   for b in matr-apiserver matr-controller-manager matr-agent; do echo "${REGISTRY}/${b}:${VERSION}"; done
@@ -129,6 +146,38 @@ install -m 0644 "${F}/cilium-${CILIUM_VERSION}.tgz" "${STAGE}/charts/cilium.tgz"
 install -m 0644 "${ROOT}"/config/crd/bases/*.yaml "${STAGE}/manifests/crds/"
 install -m 0644 "${HERE}/bundle/cilium-values.yaml" "${STAGE}/manifests/cilium-values.yaml"
 install -m 0755 "${ROOT}/hack/smoke-hub.sh" "${STAGE}/tools/smoke-hub.sh"
+
+echo "== 许可与源码（决定 R-8）"
+for c in kubernetes containerd runc libseccomp cni-plugins cri-tools cilium etcd coredns envoy; do
+  for f in "${F}"/license-"${c}"-*; do
+    [ -e "${f}" ] || continue
+    install -m 0644 "${f}" "${STAGE}/licenses/${c}-${f##*/license-"${c}"-}"
+  done
+done
+install -m 0644 "${F}/license-cilium-bpf-COPYING" "${STAGE}/licenses/cilium-bpf-COPYING"
+install -m 0644 "${NOTICES}/go-dependencies.txt" "${NOTICES}/console-dependencies.txt" "${STAGE}/licenses/"
+for f in "runc-${RUNC_VERSION}.tar.xz" "runc-${RUNC_VERSION}.tar.xz.asc" \
+  "libseccomp-${LIBSECCOMP_VERSION}.tar.gz" "libseccomp-${LIBSECCOMP_VERSION}.tar.gz.asc"; do
+  install -m 0644 "${F}/${f}" "${STAGE}/sources/runc/${f}"
+done
+RELEASE_DATE="${MATR_SITE_DATE}"
+GO_MODULES="$(grep -c '^[^ ].* v[0-9][^ ]*（用于：' "${NOTICES}/go-dependencies.txt" || true)"
+NPM_PACKAGES="$(grep -cE '^[^ =-][^ ]* [0-9][^ ]*（' "${NOTICES}/console-dependencies.txt" || true)"
+fill() { # fill <模板> <输出>：替换 @@变量@@
+  sed -e "s|@@MATRSPACE_VERSION@@|${VERSION}|g; s|@@DATE@@|${RELEASE_DATE}|g; s|@@GO_MODULES@@|${GO_MODULES}|g" \
+    -e "s|@@NPM_PACKAGES@@|${NPM_PACKAGES}|g; s|@@GO_VERSION@@|${GO_VERSION}|g; s|@@KUBERNETES_VERSION@@|${KUBERNETES_VERSION}|g" \
+    -e "s|@@ETCD_IMAGE_TAG@@|${ETCD_IMAGE_TAG}|g; s|@@COREDNS_IMAGE_TAG@@|${COREDNS_IMAGE_TAG}|g" \
+    -e "s|@@CONTAINERD_VERSION@@|${CONTAINERD_VERSION}|g; s|@@RUNC_VERSION@@|${RUNC_VERSION}|g" \
+    -e "s|@@LIBSECCOMP_VERSION@@|${LIBSECCOMP_VERSION}|g; s|@@CNI_PLUGINS_VERSION@@|${CNI_PLUGINS_VERSION}|g" \
+    -e "s|@@CRICTL_VERSION@@|${CRICTL_VERSION}|g; s|@@HELM_VERSION@@|${HELM_VERSION}|g" \
+    -e "s|@@CILIUM_VERSION@@|${CILIUM_VERSION}|g; s|@@ENVOY_VERSION@@|${ENVOY_VERSION}|g" "$1" >"$2"
+  if grep -q '@@' "$2"; then echo "模板 $1 里还有没替换的占位符" >&2; exit 1; fi
+}
+fill "${HERE}/bundle/licenses-README.md" "${STAGE}/licenses/README.md"
+fill "${HERE}/bundle/STATIC-LINKING.md" "${STAGE}/sources/runc/STATIC-LINKING.md"
+fill "${HERE}/bundle/SOURCES-header.md" "${STAGE}/licenses/SOURCES.md"
+python3 -I "${HERE}/notices.py" images "${NOTICES}/images.md" "${CACHE}/images/kubernetes.tar" "${CACHE}/images/cilium.tar"
+cat "${NOTICES}/images.md" >>"${STAGE}/licenses/SOURCES.md"
 
 echo "== 文档（官网，离线可读）"
 "${ROOT}/hack/build-website.sh" "${STAGE}/docs" "${VERSION}" >/dev/null

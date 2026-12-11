@@ -54,12 +54,14 @@
         <li><a href="#requirements">主机要求</a></li>
         <li><a href="#preflight">预检</a></li>
         <li><a href="#fresh-host">全新主机模式</a></li>
+        <li><a href="#host-changes">安装对主机的改动</a></li>
         <li><a href="#options">参数</a></li>
         <li><a href="#existing-cluster">已有集群模式</a></li>
         <li><a href="#offline">断网安装</a></li>
         <li><a href="#verify">安装后检查</a></li>
         <li><a href="#trust-ca">证书信任</a></li>
         <li><a href="#password">管理员密码</a></li>
+        <li><a href="#reinstall">再次运行与更新</a></li>
         <li><a href="#uninstall">卸载</a></li>
         <li><a href="#troubleshooting">常见问题排查</a></li>
       </ul>
@@ -74,30 +76,37 @@
         </thead>
         <tbody>
           <tr><td>CPU 架构</td><td>x86_64</td><td><code>uname -m</code></td></tr>
-          <tr><td>操作系统</td><td>Ubuntu 24.04、Rocky Linux 9、AlmaLinux 9、Debian 13</td><td><code>cat /etc/os-release</code></td></tr>
+          <tr><td>操作系统</td><td>Ubuntu 24.04、Rocky Linux 9、AlmaLinux 9（本版没有实测）、Debian 13</td><td><code>cat /etc/os-release</code></td></tr>
           <tr><td>内核</td><td>5.10 及以上</td><td><code>uname -r</code></td></tr>
           <tr><td>cgroup</td><td>v2</td><td><code>stat -fc %T /sys/fs/cgroup/</code> 输出 <code>cgroup2fs</code></td></tr>
-          <tr><td>CPU</td><td>至少 2 vCPU</td><td><code>nproc</code></td></tr>
+          <tr><td>CPU</td><td>至少 2 核</td><td><code>nproc</code></td></tr>
           <tr><td>内存</td><td>至少 4 GiB，建议 8 GiB</td><td><code>free -h</code></td></tr>
-          <tr><td>磁盘</td><td>至少 40 GiB</td><td><code>df -h</code></td></tr>
+          <tr><td>磁盘</td><td><code>/var/lib</code> 至少 15 GiB 可用（建议 40 GiB 磁盘）</td><td><code>df -h /var/lib</code></td></tr>
           <tr><td>权限</td><td>root</td><td><code>id -u</code> 输出 <code>0</code></td></tr>
-          <tr><td>主机名</td><td>可解析</td><td><code>getent hosts "$(hostname)"</code> 有输出</td></tr>
-          <tr><td>已有 Kubernetes</td><td>没有</td><td>—</td></tr>
+          <tr><td>系统工具</td><td><code>systemctl</code>、<code>mount</code>、<code>nsenter</code>、<code>ip</code>、<code>modprobe</code>、<code>sysctl</code>、<code>tar</code>、<code>ss</code>、<code>awk</code>、<code>base64</code>、<code>sha256sum</code>、<code>curl</code>（Debian 13 的最小安装可能没有 <code>curl</code>）</td><td><code>command -v curl</code></td></tr>
+          <tr><td>已有软件</td><td>没有已装的 Kubernetes（<code>/etc/kubernetes</code>）；docker、containerd、crio、kubelet、k3s、rke2-server 服务都没有在运行</td><td><code>systemctl is-active docker containerd kubelet</code></td></tr>
+          <tr><td>端口</td><td>6443、2379、2380、10250、10257、10259 与控制台的 NodePort（默认 30443）空闲</td><td><code>ss -ltn</code></td></tr>
         </tbody>
       </table>
     </div>
     <p>另外需要一台能访问主机 30443 端口（或你用 <code>--node-port</code> 指定的端口）的电脑，用来打开控制台。</p>
 
     <h2 id="preflight">预检</h2>
-    <p><code>install.sh</code> 开始安装前先做预检，检查上面的主机要求；有不满足的项就停下，并说明是哪一项、原因是什么。预检会拦下的情形包括：</p>
+    <p><code>install.sh</code> 先核对离线包里每个文件的校验和，再做预检。预检检查下列各项，不通过的项全部列出后退出，这时没有改动主机：</p>
     <ul>
-      <li>不是 x86_64，或者操作系统不在上面四种之内；</li>
-      <li>内核低于 5.10，或者主机运行在 cgroup v1 上；</li>
-      <li>CPU、内存或磁盘低于下限；</li>
-      <li>不是以 root 运行；</li>
-      <li>主机名无法解析；</li>
-      <li>主机上已经装有 Kubernetes。</li>
+      <li>以 root 运行；</li>
+      <li>架构是 x86_64；</li>
+      <li>操作系统在支持矩阵内（Ubuntu 24.04、Rocky 9、Alma 9、Debian 13）。矩阵外的系统可以加 <code>--allow-unsupported-os</code> 降为尽力支持，这个参数不放宽内核与 cgroup 的要求；</li>
+      <li>内核不低于 5.10，cgroup v2；</li>
+      <li>CPU 至少 2 核；内存按 <code>/proc/meminfo</code> 的 MemTotal 判断，不低于 3,500,000 KiB（约 3.3 GiB：标称 4 GiB 的机器报告的值略小于 4 GiB）；</li>
+      <li><code>/var/lib</code> 至少 15 GiB 可用；</li>
+      <li>上表列出的系统工具都在；</li>
+      <li>能找到本机对外的 IPv4 地址（默认取默认路由所在网卡的地址，没有默认路由时取第一个全局地址），否则要用 <code>--advertise-address</code> 指定；</li>
+      <li>节点名合法：小写字母、数字与 <code>-</code>，最长 63 个字符；</li>
+      <li>主机上没有已装的 Kubernetes（<code>/etc/kubernetes</code>），上表列出的容器运行时与 Kubernetes 服务都没有在运行；</li>
+      <li>端口 6443、2379、2380、10250、10257、10259 与 NodePort 空闲。</li>
     </ul>
+    <p>预检<strong>不</strong>检查主机名能否解析：节点名解析不了时，安装器自己往 <code>/etc/hosts</code> 写一行（见<a href="#host-changes">安装对主机的改动</a>）。</p>
     <p>按提示处理后重新运行 <code>sudo ./install.sh</code>。处理方法见<a href="#troubleshooting">常见问题排查</a>。</p>
 
     <h2 id="fresh-host">全新主机模式</h2>
@@ -105,57 +114,80 @@
 <pre data-copy="解包与安装命令"><code>tar -xzf matrspace-@@VERSION@@-linux-amd64.tar.gz
 cd matrspace-@@VERSION@@-linux-amd64
 sudo ./install.sh</code></pre>
-    <p>预检通过后，安装器在本机装好 Kubernetes（含 containerd 与 Cilium）与 MatrSpace 内核，镜像都从离线包导入。完成后打印：</p>
+    <p>预检通过后，安装器先询问是否继续（加 <code>--yes</code> 不询问），然后依次：准备主机，装 containerd 与 Kubernetes 的二进制，从离线包导入镜像，用 kubeadm 初始化单节点 Kubernetes，装 Cilium（替代 kube-proxy），装 MatrSpace 内核（CRD、入口证书、chart），建管理员 <code>admin</code>，最后跑一遍端到端自检（会建一个临时企业空间并随后删除；<code>--skip-verify</code> 可跳过）。完成后打印：</p>
     <ul>
       <li>控制台地址 <code>https://&lt;主机 IP&gt;:30443/console/</code>；</li>
       <li>用户名 <code>admin</code>；</li>
-      <li>初始密码所在的文件 <code>/etc/matrspace/admin-password</code>，只有 root 可读。</li>
+      <li>初始密码所在的文件 <code>/etc/matrspace/admin-password</code>，只有 root 可读；</li>
+      <li>根证书 <code>/etc/matrspace/pki/ca.crt</code>。</li>
     </ul>
     <p>安装过程的完整日志在 <code>/var/log/matrspace-install.log</code>。</p>
 
+    <h2 id="host-changes">安装对主机的改动</h2>
+    <p>全新主机模式会改动下列主机设置。请只在专门用于 hub 的主机上安装。</p>
+    <ul>
+      <li>加载内核模块 <code>overlay</code> 与 <code>br_netfilter</code>，写入内核参数（<code>/etc/modules-load.d/matrspace.conf</code>、<code>/etc/sysctl.d/90-matrspace.conf</code>）；</li>
+      <li>关闭 swap，并注释掉 <code>/etc/fstab</code> 里的 swap 行，原文件备份为 <code>/etc/fstab.matrspace.bak</code>；</li>
+      <li>SELinux 为 enforcing 时改为 permissive（同时改 <code>/etc/selinux/config</code>）；</li>
+      <li>停用 firewalld。需要主机防火墙时，自行放通 6443 与控制台的 NodePort；</li>
+      <li>节点名解析不了时，往 <code>/etc/hosts</code> 写一行，把节点名指向对外地址；</li>
+      <li>把 kubeadm、kubelet、kubectl、containerd、runc、crictl、helm、<code>matrctl</code> 装到 <code>/usr/local/bin</code> 与 <code>/usr/local/sbin</code>，管理员 kubeconfig 复制到 <code>/root/.kube/config</code>。</li>
+    </ul>
+    <p>卸载时 swap 与 SELinux 的改动不会恢复，见<a href="#uninstall">卸载</a>。</p>
+
     <h2 id="options">参数</h2>
-    <p>下表是本版 <code>install.sh</code> 的常用参数，完整列表以离线包里的 <code>install.sh</code> 为准。</p>
+    <p>下表是本版 <code>install.sh</code> 的常用参数，<code>./install.sh --help</code> 列出全部。</p>
     <div class="table-wrap" role="region" aria-label="安装参数" tabindex="0">
       <table>
         <thead>
           <tr><th scope="col">参数</th><th scope="col">作用</th></tr>
         </thead>
         <tbody>
-          <tr><td><code>--advertise-address &lt;IP&gt;</code></td><td>hub 使用的主机地址。主机有多个网卡或多个地址时指定。</td></tr>
-          <tr><td><code>--external-url &lt;URL&gt;</code></td><td>控制台的对外地址，例如 <code>https://hub.example.com:30443</code>。经域名访问控制台时指定。</td></tr>
-          <tr><td><code>--admin-password-file &lt;文件&gt;</code></td><td>从文件读取 <code>admin</code> 的初始密码。</td></tr>
-          <tr><td><code>--node-port &lt;端口&gt;</code></td><td>控制台与网关对外的 NodePort，默认 <code>30443</code>。</td></tr>
+          <tr><td><code>--advertise-address &lt;IP&gt;</code></td><td>本机对外的地址。默认取默认路由所在网卡的地址；主机有多个网卡或多个地址时指定。</td></tr>
+          <tr><td><code>--external-url &lt;URL&gt;</code></td><td>控制台与 API 的入口地址，默认 <code>https://&lt;地址&gt;:30443</code>。经域名访问控制台时指定，例如 <code>https://hub.example.com:30443</code>。</td></tr>
+          <tr><td><code>--admin-password-file &lt;文件&gt;</code></td><td>从文件的第一行读取 <code>admin</code> 的初始密码（至少 10 个字符）。不给时随机生成。</td></tr>
+          <tr><td><code>--node-port &lt;端口&gt;</code></td><td>控制台与网关对外的 NodePort，30000–32767，默认 <code>30443</code>。</td></tr>
           <tr><td><code>--extra-sans &lt;名,...&gt;</code></td><td>入口证书额外的主机名或 IP，逗号分隔。经负载均衡或别名访问时指定。</td></tr>
-          <tr><td><code>--node-name &lt;名&gt;</code></td><td>Kubernetes 节点名，默认取小写的主机名。主机名含大写或不合法字符时指定。</td></tr>
+          <tr><td><code>--node-name &lt;名&gt;</code></td><td>Kubernetes 节点名。默认取主机名的第一段并转成小写，例如 <code>hub1.example.com</code> 得到 <code>hub1</code>。结果不合法时指定。</td></tr>
           <tr><td><code>--pod-cidr</code>、<code>--service-cidr</code></td><td>Pod 与 Service 网段，默认 <code>10.244.0.0/16</code> 与 <code>10.96.0.0/12</code>。与主机所在网段冲突时指定。</td></tr>
           <tr><td><code>--allow-unsupported-os</code></td><td>支持矩阵之外的系统降为尽力支持。不放宽内核与 cgroup 的要求。</td></tr>
           <tr><td><code>--skip-verify</code></td><td>装完不跑端到端自检（自检会建一个临时企业空间并随后删除）。</td></tr>
-          <tr><td><code>--yes</code></td><td>不交互，安装过程中不再询问确认。</td></tr>
+          <tr><td><code>-y</code>、<code>--yes</code></td><td>不交互，安装过程中不再询问确认。</td></tr>
           <tr><td><code>--kubeconfig &lt;文件&gt;</code></td><td>装到这个 kubeconfig 指向的已有集群，不装 Kubernetes。见<a href="#existing-cluster">已有集群模式</a>。</td></tr>
-          <tr><td><code>--registry &lt;仓库&gt;</code></td><td>已有集群模式下，集群从这个仓库拉取 MatrSpace 的镜像。</td></tr>
+          <tr><td><code>--registry &lt;仓库&gt;</code></td><td>已有集群模式下，集群从这个仓库前缀拉取 MatrSpace 的镜像。</td></tr>
         </tbody>
       </table>
     </div>
-    <p>另有子命令 <code>./install.sh images push --registry &lt;仓库&gt;</code>：把离线包里的镜像推到指定仓库，供已有集群模式使用。</p>
+    <p>另有子命令 <code>./install.sh images push --registry &lt;仓库&gt;</code>：把离线包里 MatrSpace 的镜像推到指定仓库，供已有集群模式使用。</p>
 
     <h2 id="existing-cluster">已有集群模式</h2>
     <p>已有一套 Kubernetes 时，可以只装 MatrSpace，不装 Kubernetes。</p>
     <ul>
-      <li>集群的 Kubernetes 版本要在 1.36 及以上：平台经“受限 impersonation”访问集群，这个特性从 1.36 起默认开启（见<a href="../docs/concepts.html#impersonation">概念</a>）。</li>
-      <li>要有一个集群能拉取镜像的仓库，以及对它的推送权限。</li>
-      <li>要有该集群的管理员 kubeconfig。</li>
+      <li>集群的 Kubernetes 版本要在 1.36 及以上，低于 1.36 时安装器直接退出：平台经“受限 impersonation”访问集群，这个特性从 1.36 起默认开启（见<a href="../docs/concepts.html#impersonation">概念</a>）。</li>
+      <li>要有一个集群能拉取镜像的仓库，以及对它的推送权限；推送用 docker、podman 或 nerdctl 之一。不加 <code>--registry</code> 时，镜像要事先已在各节点上。</li>
+      <li>要有该集群的管理员 kubeconfig。不需要 root。</li>
     </ul>
     <p>先把镜像推到仓库，再指定 kubeconfig 与仓库安装：</p>
 <pre data-copy="已有集群模式的命令"><code>./install.sh images push --registry &lt;仓库&gt;
 ./install.sh --kubeconfig &lt;文件&gt; --registry &lt;仓库&gt;</code></pre>
+    <p>与全新主机模式的不同：</p>
+    <ul>
+      <li>文件都写在<strong>运行 <code>install.sh</code> 的当前目录</strong>：管理员的初始密码在 <code>matrspace-admin-password</code>，根 CA 与入口证书在 <code>matrspace-pki/</code>（浏览器要导入的是其中的 <code>ca.crt</code>），日志在 <code>matrspace-install.log</code>。本页其余地方提到的 <code>/etc/matrspace</code> 与 <code>/var/log/matrspace-install.log</code> 只适用于全新主机模式。</li>
+      <li>入口默认是 <code>https://&lt;第一个节点的 InternalIP&gt;:30443</code>，可用 <code>--external-url</code> 改。</li>
+      <li>安装器只检查登录页能否访问，不跑端到端自检。需要时手动运行离线包里的 <code>tools/smoke-hub.sh</code>：
+<pre data-copy="自检命令"><code>bash tools/smoke-hub.sh --url https://&lt;地址&gt;:30443 --user admin \
+  --password-file matrspace-admin-password --cacert matrspace-pki/ca.crt</code></pre>
+        镜像在你自己的仓库里时，另加 <code>--image &lt;仓库&gt;/matr-apiserver:@@VERSION@@</code>（自检用它建测试 Deployment）。
+      </li>
+    </ul>
 
     <h2 id="offline">断网安装</h2>
-    <p>离线包本身就是为断网环境准备的：全新主机模式安装所需的全部内容都在包里，安装全程不访问外网。把离线包与 <code>SHA256SUMS</code> 用移动介质或内网文件服务器拷到目标主机，<a href="../download.html#verify">校验</a>后照常安装即可。</p>
+    <p>离线包本身就是为断网环境准备的：全新主机模式安装所需的全部内容都在包里，安装全程不访问外网。没有默认路由、也没有上游 DNS 的主机同样可以装（这时集群内的 DNS 只解析集群内的名字）。把离线包与 <code>SHA256SUMS</code> 用移动介质或内网文件服务器拷到目标主机，<a href="../download.html#verify">校验</a>后照常安装即可。</p>
     <p>已有集群模式在断网环境里同样可用，前提是集群能访问你推送镜像的那个内网仓库。</p>
     <p>注意：离线包只含平台自己的镜像。在断网的 hub 上部署你自己的应用时，应用镜像要先放进主机能访问的内网仓库。</p>
 
     <h2 id="verify">安装后检查</h2>
-    <p>在 hub 主机上以 root 运行 kubectl（例如先 <code>sudo -i</code>）。如果 kubectl 提示找不到集群配置，先指定 kubeadm 生成的管理员 kubeconfig：<code>export KUBECONFIG=/etc/kubernetes/admin.conf</code>。</p>
+    <p>全新主机模式下，安装器已把管理员 kubeconfig 复制到 <code>/root/.kube/config</code>，在 hub 主机上以 root 直接运行 kubectl 即可（例如先 <code>sudo -i</code>）。</p>
     <ol>
       <li>平台组件都在 <code>matr-platform</code> 命名空间，Pod 都应为 <code>Running</code>：
 <pre data-copy="检查命令"><code>kubectl get pods -n matr-platform</code></pre>
@@ -167,9 +199,9 @@ sudo ./install.sh</code></pre>
     </ol>
 
     <h2 id="trust-ca">证书信任</h2>
-    <p>本版的 hub 证书由安装时生成的自签 CA 签发，CA 证书在 hub 主机的 <code>/etc/matrspace/pki/ca.crt</code>。浏览器提示连接不受信任时，把这个 CA 证书导入访问控制台的那台电脑。</p>
+    <p>本版的 hub 证书由安装时生成的自签根 CA 签发。全新主机模式下 CA 证书在 hub 主机的 <code>/etc/matrspace/pki/ca.crt</code>；已有集群模式下在运行 <code>install.sh</code> 的目录的 <code>matrspace-pki/ca.crt</code>。浏览器提示连接不受信任时，把这个 CA 证书导入访问控制台的那台电脑。</p>
     <ol>
-      <li>从 hub 主机取回 <code>/etc/matrspace/pki/ca.crt</code>（例如用 <code>scp</code>）。</li>
+      <li>取回 <code>ca.crt</code>（例如用 <code>scp</code>）。</li>
       <li>核对指纹：在 hub 主机与你的电脑上分别运行下面的命令，两边输出要相同。
 <pre data-copy="查看指纹的命令"><code>openssl x509 -in ca.crt -noout -fingerprint -sha256</code></pre>
       </li>
@@ -197,25 +229,46 @@ sudo ./install.sh</code></pre>
 
     <h2 id="password">管理员密码</h2>
     <ul>
-      <li>初始密码在 <code>/etc/matrspace/admin-password</code>，只有 root 可读。安装时用 <code>--admin-password-file</code> 可以自己指定。</li>
-      <li>控制台在本版不能改密码。改密码或忘记密码时，在 hub 主机上用 <code>matrctl user passwd</code> 重新设置。</li>
+      <li>全新主机模式下，初始密码在 <code>/etc/matrspace/admin-password</code>，只有 root 可读；已有集群模式下在当前目录的 <code>matrspace-admin-password</code>。安装时用 <code>--admin-password-file</code> 可以自己指定。</li>
+      <li>控制台在本版不能改密码。改密码或忘记密码时，在 hub 主机上用 <code>matrctl user passwd</code> 重新设置；新用户用 <code>matrctl user create</code> 创建。</li>
     </ul>
 
+    <h2 id="reinstall">再次运行与更新</h2>
+    <p>在同一台主机上再次运行 <code>sudo ./install.sh</code>（例如用新的离线包），安装器发现本工具之前的安装后，只更新 MatrSpace 的二进制、镜像、CRD 与 chart，不动 Kubernetes。这条路径在本版测过，但预览版不承诺升级。</p>
+
     <h2 id="uninstall">卸载</h2>
-    <p>在解包目录里运行：</p>
+    <h3 id="uninstall-host">全新主机模式</h3>
+    <p>在解包目录里运行（非交互时加 <code>--yes</code>）：</p>
 <pre data-copy="卸载命令"><code>sudo ./uninstall.sh</code></pre>
-    <p>全新主机模式下，卸载会一并拆除 Kubernetes，集群里的数据（企业空间、项目、你部署的应用）随之丢失，无法恢复。需要保留的内容请先导出。</p>
+    <p>卸载会 <code>kubeadm reset</code>，停掉并删除 kubelet 与 containerd，删除 Kubernetes 与 Cilium 留在主机上的文件、网卡与 iptables 链，删除安装的二进制、systemd 单元、内核模块与内核参数的配置，并删掉它写进 <code>/etc/hosts</code> 的那一行。这台主机上的全部容器与数据（含 etcd，也就是企业空间、项目与你部署的应用）都会删除，不能恢复。</p>
+    <ul>
+      <li><strong>不恢复</strong> swap 与 SELinux 的改动。<code>/etc/fstab</code> 的原文件在 <code>/etc/fstab.matrspace.bak</code>，需要时自行恢复。</li>
+      <li>默认<strong>保留</strong> <code>/etc/matrspace</code>（根 CA 与管理员密码）；加 <code>--purge</code> 一并删除。</li>
+      <li>卸载后建议重启一次，清掉残留的内核网络状态。</li>
+    </ul>
+    <h3 id="uninstall-existing">已有集群模式</h3>
+<pre data-copy="卸载命令"><code>./uninstall.sh --kubeconfig &lt;文件&gt;</code></pre>
+    <p>只删 MatrSpace 的 release 与它的命名空间，CRD 与其中的平台数据默认保留。加 <code>--purge</code> 时，先删企业空间与项目（控制器随之清理环境命名空间），再删 CRD。</p>
 
     <h2 id="troubleshooting">常见问题排查</h2>
-    <p>先看安装日志 <code>/var/log/matrspace-install.log</code>，失败的步骤与原因都记在里面。</p>
+    <p>先看安装日志（全新主机模式在 <code>/var/log/matrspace-install.log</code>，已有集群模式在当前目录的 <code>matrspace-install.log</code>），失败的步骤与原因都记在里面。</p>
+
+    <h3 id="ts-retry">安装中途失败</h3>
+    <p>预检之后的步骤失败时，主机已经被部分改动。安装脚本在改动主机之前就写下了 <code>/etc/matrspace/install.env</code>（标记为“未完成”），所以按日志处理原因后，运行 <code>sudo ./uninstall.sh --yes</code> 清理，再重新安装即可；不先清理就重跑，预检会提示上一次安装没有完成。卸载不恢复 swap 与 SELinux 的改动，建议清理后重启一次。</p>
 
     <h3 id="ts-port">端口被占用</h3>
     <p>列出正在监听的端口与进程：</p>
 <pre data-copy="查看端口的命令"><code>sudo ss -ltnp</code></pre>
     <ul>
-      <li>控制台端口（默认 30443）被占用：停掉占用的服务，或者用 <code>--node-port</code> 换一个端口。NodePort 要落在集群的 NodePort 范围内（Kubernetes 默认 30000–32767）。</li>
-      <li>Kubernetes 自身用的端口（例如 kube-apiserver 的 6443）被占用：通常是主机上残留了别的 Kubernetes 或容器平台，清理后再装，或者换一台全新主机。</li>
+      <li>控制台端口（默认 30443）被占用：停掉占用的服务，或者用 <code>--node-port</code> 换一个 30000–32767 之间的端口。</li>
+      <li>6443、2379、2380、10250、10257、10259 被占用：这些是 Kubernetes 控制面与 kubelet 的端口，通常是主机上残留了别的 Kubernetes 或容器平台。清理后再装，或者换一台全新主机。</li>
     </ul>
+
+    <h3 id="ts-runtime">已有容器运行时或 Kubernetes</h3>
+    <p>预检报 docker、containerd、crio、kubelet、k3s 或 rke2-server 正在运行，或者 <code>/etc/kubernetes</code> 已存在：它们会与安装器装的容器运行时和 Kubernetes 冲突。换一台全新主机，或者用<a href="#existing-cluster">已有集群模式</a>装到那套 Kubernetes 上。</p>
+
+    <h3 id="ts-tools">缺少系统工具</h3>
+    <p>预检会列出缺少的工具。Debian 13 的最小安装可能没有 <code>curl</code>。主机断网时，从系统安装介质或内网软件源安装缺少的包。</p>
 
     <h3 id="ts-kernel">内核或 cgroup 不满足</h3>
     <ul>
@@ -223,15 +276,16 @@ sudo ./install.sh</code></pre>
       <li>cgroup 不是 v2：<code>stat -fc %T /sys/fs/cgroup/</code> 输出的不是 <code>cgroup2fs</code>。四种受支持系统默认都是 cgroup v2，出现 v1 一般是启动参数被改过：检查 <code>/proc/cmdline</code> 里有没有 <code>systemd.unified_cgroup_hierarchy=0</code>，去掉后重启。</li>
     </ul>
 
-    <h3 id="ts-hostname">主机名不可解析</h3>
-    <p><code>getent hosts "$(hostname)"</code> 没有输出时，在 <code>/etc/hosts</code> 里加一行，把主机名指向本机地址：</p>
-<pre data-copy="hosts 示例"><code>&lt;主机 IP&gt;  &lt;主机名&gt;</code></pre>
-
-    <h3 id="ts-images">镜像导入失败</h3>
+    <h3 id="ts-address">找不到对外地址或节点名不合法</h3>
     <ul>
-      <li>看 <code>/var/log/matrspace-install.log</code> 里失败的镜像与报错。</li>
-      <li>磁盘空间不足：用 <code>df -h</code> 检查，镜像解压到 containerd 的数据目录（默认 <code>/var/lib/containerd</code>）。</li>
-      <li>离线包损坏：重新运行 <code>sha256sum -c --ignore-missing SHA256SUMS</code>，校验不通过就重新拷贝离线包。</li>
+      <li>找不到本机地址：用 <code>--advertise-address</code> 指定本机网卡上的 IPv4 地址。</li>
+      <li>节点名不合法：默认的节点名取主机名的第一段转小写，含下划线等字符时不合法。用 <code>--node-name</code> 指定一个只含小写字母、数字与 <code>-</code> 的名字。</li>
+    </ul>
+
+    <h3 id="ts-images">离线包校验或镜像导入失败</h3>
+    <ul>
+      <li>安装器报“离线包内容与 SHA256SUMS 不符”：离线包损坏，重新下载或拷贝，并用 <code>sha256sum -c --ignore-missing SHA256SUMS</code> 校验。</li>
+      <li>镜像导入失败：看日志里失败的镜像与报错；常见原因是磁盘空间不足，用 <code>df -h /var/lib</code> 检查（镜像解压到 <code>/var/lib/containerd</code>）。</li>
     </ul>
 
     <h3 id="ts-cert">浏览器提示证书不受信任</h3>
@@ -248,7 +302,7 @@ sudo ./install.sh</code></pre>
     <p>MatrSpace 以 <a href="../community.html#license">Apache License 2.0</a> 开源 · 版本 @@VERSION@@ · 预览版（alpha）</p>
     <ul class="footer-links">
       <li><a href="../releases/v0.3.0-alpha.1.html">发行说明</a></li>
-      <li><a href="../community.html#security">报告安全问题</a></li>
+      <li><a href="https://github.com/Matr-Space/matrspace/security/advisories/new">私下报告安全问题</a></li>
     </ul>
   </div>
 </footer>

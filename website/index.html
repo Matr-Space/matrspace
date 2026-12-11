@@ -58,7 +58,7 @@
 <section class="section section-alt" aria-labelledby="diff-title">
   <div class="container">
     <h2 id="diff-title">三点差异化</h2>
-    <p class="section-intro">单看每一点都有先例；MatrSpace 要做的是把三者合在一个纯 Apache-2.0 的产品里。以下是设计方向，本预览版已实现的范围见发行说明。</p>
+    <p class="section-intro">单看每一点都有先例；MatrSpace 要做的是把三者合在一个自有代码全部以 Apache-2.0 开源的产品里。以下是设计方向，本预览版已实现的范围见发行说明。</p>
     <ul class="cards">
       <li class="card">
         <h3>已有主机上的离线全生命周期</h3>
@@ -96,7 +96,7 @@
       <li class="card">
         <h3>租户与授权</h3>
         <p>平台、集群、企业空间、项目四级。项目映射到一个或多个（集群, 命名空间），即“环境”；租户角色编译为原生 RBAC，只绑定到组。</p>
-        <p class="phase"><span class="tag tag-now">本版已有</span> 企业空间、项目、环境命名空间与 RBAC 自动编译</p>
+        <p class="phase"><span class="tag tag-now">本版已有</span> 企业空间、项目与环境命名空间（环境里写入固定的 RoleBinding） · <span class="tag">v0.3</span> RBAC 编译与成员管理</p>
       </li>
       <li class="card">
         <h3>多集群</h3>
@@ -236,7 +236,7 @@ cd matrspace-@@VERSION@@-linux-amd64</code></pre>
       </li>
       <li>
         <h3>安装</h3>
-        <p>安装器先做预检，不满足要求时停下并说明原因；通过后装好 Kubernetes 与 MatrSpace 内核。</p>
+        <p>安装器先做预检，不满足要求时列出原因并退出；通过后装好 Kubernetes 与 MatrSpace 内核。安装会改动主机设置（关闭 swap、停用 firewalld 等），见<a href="docs/install.html#host-changes">安装对主机的改动</a>。</p>
 <pre data-copy="安装命令"><code>sudo ./install.sh</code></pre>
       </li>
       <li>
@@ -263,7 +263,7 @@ cd matrspace-@@VERSION@@-linux-amd64</code></pre>
     <p>MatrSpace 以 <a href="community.html#license">Apache License 2.0</a> 开源 · 版本 @@VERSION@@ · 预览版（alpha）</p>
     <ul class="footer-links">
       <li><a href="releases/v0.3.0-alpha.1.html">发行说明</a></li>
-      <li><a href="community.html#security">报告安全问题</a></li>
+      <li><a href="https://github.com/Matr-Space/matrspace/security/advisories/new">私下报告安全问题</a></li>
     </ul>
   </div>
 </footer>

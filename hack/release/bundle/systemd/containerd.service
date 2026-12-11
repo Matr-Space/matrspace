@@ -11,7 +11,8 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-# MatrSpace 一键部署装的 containerd（离线包 v0.3.0-alpha.1）。内容按上游 containerd 仓库的 containerd.service。
+# MatrSpace 一键部署装的 containerd（离线包 v0.3.0-alpha.1）。改编自上游 containerd 仓库的 containerd.service：
+# Copyright The containerd Authors. Licensed under the Apache License, Version 2.0。改动（去掉注释）的版权归 MatrSpace 作者。
 [Unit]
 Description=containerd container runtime
 Documentation=https://containerd.io

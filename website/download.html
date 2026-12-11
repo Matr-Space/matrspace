@@ -49,11 +49,11 @@
       <tbody>
         <tr>
           <td><code>matrspace-@@VERSION@@-linux-amd64.tar.gz</code></td>
-          <td>离线包。含 Kubernetes、containerd、Cilium，MatrSpace 的全部镜像、Helm chart、CRD，命令行 <code>matrctl</code>，以及 <code>install.sh</code> 与 <code>uninstall.sh</code>。装机全程不联网。</td>
+          <td>离线包。含 Kubernetes、containerd、Cilium，MatrSpace 的全部镜像、Helm chart、CRD，命令行 <code>matrctl</code>，<code>install.sh</code> 与 <code>uninstall.sh</code>，以及第三方许可（<code>licenses/</code>、<code>sources/</code>）。装机全程不联网。</td>
         </tr>
         <tr>
           <td><code>SHA256SUMS</code></td>
-          <td>本版各文件的 SHA-256 校验和。</td>
+          <td>上面两个文件的 SHA-256 校验和。</td>
         </tr>
         <tr>
           <td><code>matrspace-website-@@VERSION@@.tar.gz</code></td>
@@ -74,7 +74,7 @@
   </div>
 
   <h2 id="requirements">主机要求</h2>
-  <p>全新主机模式（离线包把 Kubernetes 一起装上）对主机的要求如下，安装器的预检会逐项检查。装到已有集群的要求见<a href="docs/install.html#existing-cluster">安装指南</a>。</p>
+  <p>全新主机模式（离线包把 Kubernetes 一起装上）对主机的要求如下，安装器的预检会检查这些项，预检的完整清单见<a href="docs/install.html#preflight">安装指南</a>。装到已有集群的要求（Kubernetes 1.36 及以上）见<a href="docs/install.html#existing-cluster">已有集群模式</a>。</p>
   <div class="table-wrap" role="region" aria-label="主机要求" tabindex="0">
     <table>
       <thead>
@@ -82,14 +82,15 @@
       </thead>
       <tbody>
         <tr><td>CPU 架构</td><td>x86_64</td></tr>
-        <tr><td>操作系统</td><td>Ubuntu 24.04、Rocky Linux 9、AlmaLinux 9、Debian 13</td></tr>
+        <tr><td>操作系统</td><td>Ubuntu 24.04、Rocky Linux 9、AlmaLinux 9（本版没有实测）、Debian 13</td></tr>
         <tr><td>内核</td><td>5.10 及以上</td></tr>
         <tr><td>cgroup</td><td>v2</td></tr>
-        <tr><td>CPU 与内存</td><td>至少 2 vCPU、4 GiB 内存（建议 8 GiB）</td></tr>
-        <tr><td>磁盘</td><td>至少 40 GiB</td></tr>
+        <tr><td>CPU 与内存</td><td>至少 2 核、4 GiB 内存（建议 8 GiB）</td></tr>
+        <tr><td>磁盘</td><td><code>/var/lib</code> 至少 15 GiB 可用（建议 40 GiB 磁盘）</td></tr>
         <tr><td>权限</td><td>root</td></tr>
-        <tr><td>主机名</td><td>可解析</td></tr>
-        <tr><td>已有软件</td><td>没有已装的 Kubernetes</td></tr>
+        <tr><td>系统工具</td><td>常用系统工具齐全，包括 <code>curl</code>（Debian 13 的最小安装可能没有）</td></tr>
+        <tr><td>已有软件</td><td>没有已装的 Kubernetes；docker、containerd 等容器运行时没有在运行</td></tr>
+        <tr><td>端口</td><td>6443、2379、2380、10250、10257、10259 与控制台的 NodePort（默认 30443）空闲</td></tr>
       </tbody>
     </table>
   </div>
@@ -101,13 +102,15 @@
         <tr><th scope="col">组件</th><th scope="col">版本</th></tr>
       </thead>
       <tbody>
-        <tr><td>Kubernetes</td><td>1.36 系列</td></tr>
-        <tr><td>containerd</td><td>2.3 系列</td></tr>
-        <tr><td>Cilium（CNI）</td><td>1.20 系列</td></tr>
+        <tr><td>Kubernetes（kubeadm、kubelet、kubectl 与控制面镜像）</td><td>v1.36.8</td></tr>
+        <tr><td>containerd / runc</td><td>2.3.8 / v1.4.4</td></tr>
+        <tr><td>CNI 插件 / crictl</td><td>v1.10.0 / v1.36.0</td></tr>
+        <tr><td>Cilium（CNI，替代 kube-proxy）</td><td>1.20.5</td></tr>
+        <tr><td>Helm</td><td>v4.3.3</td></tr>
       </tbody>
     </table>
   </div>
-  <p>确切的补丁版本以离线包的实际内容为准。</p>
+  <p>离线包里的 <code>versions.env</code> 列出各组件的版本。上游组件各自保留原许可，见<a href="community.html#third-party">第三方许可</a>。</p>
 
   <h2 id="next">下一步</h2>
   <ul>
@@ -122,7 +125,7 @@
     <p>MatrSpace 以 <a href="community.html#license">Apache License 2.0</a> 开源 · 版本 @@VERSION@@ · 预览版（alpha）</p>
     <ul class="footer-links">
       <li><a href="releases/v0.3.0-alpha.1.html">发行说明</a></li>
-      <li><a href="community.html#security">报告安全问题</a></li>
+      <li><a href="https://github.com/Matr-Space/matrspace/security/advisories/new">私下报告安全问题</a></li>
     </ul>
   </div>
 </footer>

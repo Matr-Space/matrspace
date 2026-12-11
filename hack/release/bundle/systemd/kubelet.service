@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # MatrSpace 一键部署装的 kubelet（离线包 v0.3.0-alpha.1）。按 Kubernetes 发布仓库的 kubelet.service，路径改为 /usr/local/bin。
+# 改编自 kubernetes/release 仓库的 cmd/krel/templates/latest/kubelet/kubelet.service：Copyright The Kubernetes Authors. Licensed under the Apache License, Version 2.0。
 [Unit]
 Description=kubelet: The Kubernetes Node Agent
 Documentation=https://kubernetes.io/docs/

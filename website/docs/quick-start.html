@@ -65,7 +65,8 @@
 
     <h2 id="before">开始之前</h2>
     <ul>
-      <li>一台满足<a href="../docs/install.html#requirements">主机要求</a>的全新主机：x86_64，Ubuntu 24.04、Rocky Linux 9、AlmaLinux 9 或 Debian 13，至少 2 vCPU、4 GiB 内存（建议 8 GiB）、40 GiB 磁盘，没有装过 Kubernetes。</li>
+      <li>一台满足<a href="../docs/install.html#requirements">主机要求</a>的全新主机：x86_64，Ubuntu 24.04、Rocky Linux 9、AlmaLinux 9（本版没有实测）或 Debian 13，至少 2 核 CPU、4 GiB 内存（建议 8 GiB），<code>/var/lib</code> 至少 15 GiB 可用（建议 40 GiB 磁盘），没有装过 Kubernetes，也没有在运行的 docker、containerd 等容器运行时。</li>
+      <li>主机上有 <code>curl</code> 等常用系统工具（Debian 13 的最小安装可能没有 <code>curl</code>）。</li>
       <li>主机上的 root 权限。</li>
       <li>离线包 <code>matrspace-@@VERSION@@-linux-amd64.tar.gz</code> 与 <code>SHA256SUMS</code>，见<a href="../download.html">下载</a>。</li>
       <li>一台能访问该主机 30443 端口的电脑，用来打开控制台。</li>
@@ -79,7 +80,10 @@ cd matrspace-@@VERSION@@-linux-amd64</code></pre>
 
     <h2 id="install">2. 一键部署</h2>
 <pre data-copy="安装命令"><code>sudo ./install.sh</code></pre>
-    <p>安装器先做<a href="../docs/install.html#preflight">预检</a>，有不满足的项就停下并说明原因。预检通过后，它在本机装好 Kubernetes 与 MatrSpace 内核，全程不访问外网。安装过程记在 <code>/var/log/matrspace-install.log</code>。</p>
+    <p>安装器先核对离线包，再做<a href="../docs/install.html#preflight">预检</a>，有不满足的项就列出原因并退出，这时没有改动主机。预检通过并确认后，它在本机装好 Kubernetes 与 MatrSpace 内核，最后跑一遍端到端自检，全程不访问外网。安装过程记在 <code>/var/log/matrspace-install.log</code>。</p>
+    <div class="callout callout-warn">
+      <p>安装会改动主机：关闭 swap、SELinux 改为 permissive、停用 firewalld、往 <code>/etc/hosts</code> 写节点名等，卸载时 swap 与 SELinux 不会恢复。请用专门的主机，见<a href="../docs/install.html#host-changes">安装对主机的改动</a>。</p>
+    </div>
     <ul>
       <li>主机有多个网卡或多个地址时，用 <code>--advertise-address &lt;IP&gt;</code> 指定 hub 使用的地址。</li>
       <li>不想在安装过程中逐步确认，加 <code>--yes</code>。</li>
@@ -107,7 +111,7 @@ cd matrspace-@@VERSION@@-linux-amd64</code></pre>
       <li>进入“企业空间”，新建一个企业空间：名称 <code>shop</code>，显示名“商城”。名称只能用小写字母、数字与 <code>-</code>，最长 63 个字符。</li>
       <li>企业空间就绪后，进入 <code>shop</code>，新建项目：名称 <code>storefront</code>，显示名“店面”。</li>
       <li>给项目加一个环境：名称 <code>dev</code>，集群选 <code>host</code>。命名空间可以不填，默认取 <code>&lt;企业空间&gt;-&lt;项目&gt;-&lt;环境&gt;</code>，即 <code>shop-storefront-dev</code>。</li>
-      <li>等环境的状态变为 <code>Ready</code>：平台已在 <code>host</code> 上建好命名空间 <code>shop-storefront-dev</code>，并按项目的角色下发了 RBAC。</li>
+      <li>等环境的状态变为 <code>Ready</code>：平台已在 <code>host</code> 上建好命名空间 <code>shop-storefront-dev</code>，并在其中写好了固定的 RoleBinding（平台管理员可写、平台只读可读）。</li>
     </ol>
     <h3 id="tenant-kubectl">或者用 kubectl</h3>
     <p>企业空间与项目都是 hub 上的 Kubernetes 资源，也可以在 hub 主机上用管理员的 kubeconfig 创建（kubectl 的用法见<a href="../docs/install.html#verify">安装后检查</a>）。先建企业空间：</p>
@@ -188,7 +192,7 @@ spec:
     <p>MatrSpace 以 <a href="../community.html#license">Apache License 2.0</a> 开源 · 版本 @@VERSION@@ · 预览版（alpha）</p>
     <ul class="footer-links">
       <li><a href="../releases/v0.3.0-alpha.1.html">发行说明</a></li>
-      <li><a href="../community.html#security">报告安全问题</a></li>
+      <li><a href="https://github.com/Matr-Space/matrspace/security/advisories/new">私下报告安全问题</a></li>
     </ul>
   </div>
 </footer>

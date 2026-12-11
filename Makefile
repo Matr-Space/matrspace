@@ -312,6 +312,8 @@ dev-pki: ## 生成开发 CA 与网关证书到 hack/.pki/（hack/devpki；已有
 # 设 BASE_IMAGE_MIRROR 为镜像站上与 gcr.io 对应的前缀（例如 BASE_IMAGE_MIRROR=gcr.m.daocloud.io）：只替换
 # 仓库地址，tag 与 digest 原样保留，docker 按 digest 校验拉到的内容，核对不上就失败。
 BASE_IMAGE_MIRROR ?=
+# 非空时把这个目录里的文件（第三方声明）复制进每个镜像的 /usr/share/matrspace/licenses/（hack/release/build.sh 设置）。
+IMAGE_LICENSES_DIR ?=
 DEV_DOCKERFILE := $(ROOT_DIR)/hack/images/Dockerfile
 
 .PHONY: images
@@ -334,6 +336,10 @@ images: build-linux ## 构建开发镜像 localhost:5001/<二进制>:<VERSION>�
 		if [ "$$b" = matr-apiserver ]; then \
 			mkdir -p "$$ctx/rootfs/usr/share/matrspace/console"; \
 			cp -R "$(CONSOLE_DIST_DIR)/." "$$ctx/rootfs/usr/share/matrspace/console/"; \
+		fi; \
+		if [ -n "$(IMAGE_LICENSES_DIR)" ]; then \
+			mkdir -p "$$ctx/rootfs/usr/share/matrspace/licenses"; \
+			cp "$(IMAGE_LICENSES_DIR)"/* "$$ctx/rootfs/usr/share/matrspace/licenses/"; \
 		fi; \
 		echo "$(DOCKER) build -t $(DEV_IMAGE_REGISTRY)/$$b:$(VERSION)"; \
 		$(DOCKER) build --platform "linux/$(LINUX_GOARCH)" -f "$(DEV_DOCKERFILE)" $$base_arg \

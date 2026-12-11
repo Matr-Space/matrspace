@@ -2,20 +2,20 @@
 
 MatrSpace 是一个微内核、声明式、可完全自托管的 Kubernetes 全生命周期平台：从集群的创建、纳管、升级、治理，到其上的租户、应用、可观测与 AI 工作负载，全部通过同一套 Kubernetes 风格 API 管理。控制台、kubectl、GitOps 与 AI Agent 是平权的客户端。全部自有代码以 Apache-2.0 开源。
 
-> **状态：首个预览版 v0.3.0-alpha.1（2026-12-10，只有 x86_64）。** 单集群模式的 hub 可以用离线包一键部署：本地账号登录、网关的两条代理路径（受限 impersonation 与集群断言）、企业空间与项目、控制台的资源浏览。它是阶段一（v0.3）之前的预发布，范围、与设计的出入和跟进项见[发行说明](docs/releases/v0.3.0-alpha.1.md)与[决定记录](docs/validations/decisions-2026-12-10.md)。总体设计 v0.2（修订 8）已评审；四份 RFC 已于 2026-12-06 定稿（负责人授权编排者代评审）。尚未实现的地方，代码里以 `TODO(RFC 000N §x)` 标出依据。
+> **状态：首个预览版 [v0.3.0-alpha.1](https://github.com/Matr-Space/matrspace/releases/tag/v0.3.0-alpha.1)（2026-12-10，只有 x86_64）。** 单集群模式的 hub 可以用离线包一键部署：本地账号登录、网关的两条代理路径（受限 impersonation 与集群断言）、企业空间与项目、控制台的资源浏览。它是阶段一（v0.3）之前的预发布，范围、与设计的出入和跟进项见[发行说明](docs/releases/v0.3.0-alpha.1.md)与[决定记录](docs/validations/decisions-2026-12-10.md)。总体设计 v0.2 已评审至修订 7（修订 8 只记首个预览版的决定 R-1–R-8，负责人授权编排者代定，没有经评审）；四份 RFC 已于 2026-12-06 定稿（负责人授权编排者代评审）。尚未实现的地方，代码里以 `TODO(RFC 000N §x)` 标出依据。
 
 ## 一键部署（x86_64）
 
-在一台全新的 Ubuntu 24.04、Rocky Linux 9、AlmaLinux 9 或 Debian 13 主机上（≥ 2 核、≥ 4 GiB 内存）：
+从 [Release 页面](https://github.com/Matr-Space/matrspace/releases/tag/v0.3.0-alpha.1)下载离线包与 `SHA256SUMS`，在一台全新的 Ubuntu 24.04、Rocky Linux 9、AlmaLinux 9（本版没有实测）或 Debian 13 主机上（≥ 2 核、≥ 4 GiB 内存）：
 
 ```sh
-sha256sum -c SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS
 tar -xzf matrspace-v0.3.0-alpha.1-linux-amd64.tar.gz
 cd matrspace-v0.3.0-alpha.1-linux-amd64
 sudo ./install.sh
 ```
 
-全程不联网，装完打印控制台地址（默认 `https://<主机地址>:30443/console/`）与管理员口令所在的文件。离线包由 `make release-fetch` 与 `make release RELEASE_VERSION=v0.3.0-alpha.1` 构建（`hack/release/`），参数与卸载见离线包里的 `README.md` 与 [`docs/releases/v0.3.0-alpha.1.md`](docs/releases/v0.3.0-alpha.1.md)。项目官网的源码在 [`website/`](website/README.md)，随离线包的 `docs/` 一起交付。
+全程不联网，装完打印控制台地址（默认 `https://<主机地址>:30443/console/`）与管理员口令所在的文件。离线包由 `make release-fetch` 与 `make release RELEASE_VERSION=v0.3.0-alpha.1` 构建（`hack/release/`），参数与卸载见离线包里的 `README.md` 与 [`docs/releases/v0.3.0-alpha.1.md`](docs/releases/v0.3.0-alpha.1.md)。项目官网在 <https://matr-space.github.io/matrspace/>，源码在 [`website/`](website/README.md)，也随离线包的 `docs/` 一起交付。
 
 ## 文档
 
@@ -30,7 +30,7 @@ sudo ./install.sh
 | [RFC 0004](docs/rfcs/0004-host-provider-cluster-lifecycle.md) | 已有主机 provider 与集群生命周期 |
 | [RFC 索引](docs/rfcs/README.md) | 四份 RFC 的状态与跨 RFC 的裁定 |
 | [发行说明 v0.3.0-alpha.1](docs/releases/v0.3.0-alpha.1.md) | 首个预览版：发行物、安装、能力、不含的内容、已知限制 |
-| [决定记录 2026-12-10](docs/validations/decisions-2026-12-10.md) | 首个可部署预览版的决定 R-1–R-7（负责人授权编排者代定）、验证与跟进项 |
+| [决定记录 2026-12-10](docs/validations/decisions-2026-12-10.md) | 首个可部署预览版的决定 R-1–R-8（负责人授权编排者代定）与负责人公开发布的决定、验证与跟进项 |
 | [验证索引](docs/validations/README.md) | 限时验证与补测的报告、决定记录 |
 | [RFC 定稿评审记录](docs/validations/review-2026-12-06.md) | 四份 RFC 的定稿评审（2026-12-06，负责人授权编排者代评审）与定稿后的跟进项 |
 
@@ -84,7 +84,7 @@ controller-gen、setup-envtest、kind、kustomize 不需要预先安装：`make 
 
 ## Go module 与网络
 
-- 根 module 是 `matrspace.com/matrspace`，API 类型是独立 module `matrspace.com/matrspace/api`（目录 `api/`）。这两个路径眼下不能从网络解析，商标检索完成前也不对外发布（总体设计第 6 节约定、13.2 第 2 项）。正式商标检索（决定 G-4）完成前，仓库保持私有（决定 G-5，见[决定记录](docs/validations/decisions-2026-11-15.md)）。根 `go.mod` 用 `replace matrspace.com/matrspace/api => ./api` 引用本地的 api module；`go.work` 供编辑器与 gopls 使用。
+- 根 module 是 `matrspace.com/matrspace`，API 类型是独立 module `matrspace.com/matrspace/api`（目录 `api/`）。这两个路径眼下不能从网络解析，商标检索完成前也不对外发布（总体设计第 6 节约定、13.2 第 2 项）。仓库原定在正式商标检索（决定 G-4）完成前保持私有（决定 G-5，见[决定记录](docs/validations/decisions-2026-11-15.md)）；负责人 2026-12-10 决定现在公开发布（[决定记录 2026-12-10](docs/validations/decisions-2026-12-10.md) R-7 的补记），商标检索照旧要做。根 `go.mod` 用 `replace matrspace.com/matrspace/api => ./api` 引用本地的 api module；`go.work` 供编辑器与 gopls 使用。
 - 为了不让 module 路径被拿去做代理或校验和查询，Makefile 统一 export 以下变量。在命令行直接运行 go 命令时也要带上：
 
   ```sh

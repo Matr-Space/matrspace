@@ -61,19 +61,20 @@
     <li>单集群模式的 hub，用离线包一键部署：全新主机（连同 Kubernetes）或已有的 Kubernetes 集群。</li>
     <li>本地账号登录：HttpOnly 会话 cookie，CSRF 双重提交。</li>
     <li>网关：拒收外部身份头，写审计日志；hub 平台资源经受限 impersonation 代理；集群 API 经集群断言、进程内 agent 端点与受限 impersonation 代理。</li>
-    <li>企业空间与项目：环境命名空间，RBAC 自动编译。</li>
-    <li>控制台：概览、集群、企业空间与项目、资源浏览、YAML 查看与编辑、创建、删除、扩缩、Pod 日志。</li>
+    <li>企业空间与项目：项目控制器为每个环境建命名空间，并写入三条固定的 RoleBinding（平台管理员组绑定内置 <code>admin</code>，平台只读组绑定内置 <code>view</code>，成员侧 impersonator 绑定环境上限）；两个内置全局角色的规则随 chart 安装。</li>
+    <li>控制台：概览、集群、企业空间与项目、用户（只读）、资源浏览、YAML 查看与编辑、创建、删除、扩缩、Pod 日志。</li>
   </ul>
   <h3 id="stage-1-rest"><span class="tag">v0.3 其余部分</span></h3>
   <ul>
     <li><strong>身份</strong>：内嵌授权服务器，LDAP 与上游 OIDC 登录；kubectl 等客户端经网关访问所需的访问令牌。</li>
+    <li><strong>租户与授权</strong>：RBAC 编译；企业空间与项目成员、用户组、角色模板（RoleTemplate）。</li>
     <li><strong>网关</strong>：查询与过滤视图（分页、排序、搜索）；可观测访问代理的最小形态（只做指标，只对平台管理员与集群管理员开放）。</li>
     <li><strong>多集群</strong>：agent、注册、拉取下发、隧道，agent 侧的 impersonation 与查询下推。</li>
     <li><strong>集群生命周期</strong>：已有主机 provider 的最小可用形态，在多台主机上离线建出高可用集群、扩缩节点，建成后自动注册为成员集群；GPU 节点预检。</li>
     <li><strong>控制台</strong>：终端、回滚、任意 CRD 的通用资源浏览、集群创建向导。</li>
     <li><strong>AI</strong>：MCP 只读端点与护栏；GPU 发现与监控。</li>
     <li><strong>平台扩展</strong>：基础监控（只对平台管理员与集群管理员开放）。</li>
-    <li><strong>供应链</strong>：离线包与版本清单的签名；一条命令把全部制品镜像到另一个仓库并断网验签；自有二进制与镜像的 ARM64 构建（装机仍只做 x86_64）。</li>
+    <li><strong>供应链</strong>：离线包与版本清单的签名，SBOM；一条命令把全部制品镜像到另一个仓库并断网验签；自有二进制与镜像的 ARM64 构建（装机仍只做 x86_64）。</li>
   </ul>
 
   <h2 id="stage-2">阶段二：可扩展（v0.6）</h2>
@@ -108,7 +109,7 @@
     <p>MatrSpace 以 <a href="community.html#license">Apache License 2.0</a> 开源 · 版本 @@VERSION@@ · 预览版（alpha）</p>
     <ul class="footer-links">
       <li><a href="releases/v0.3.0-alpha.1.html">发行说明</a></li>
-      <li><a href="community.html#security">报告安全问题</a></li>
+      <li><a href="https://github.com/Matr-Space/matrspace/security/advisories/new">私下报告安全问题</a></li>
     </ul>
   </div>
 </footer>

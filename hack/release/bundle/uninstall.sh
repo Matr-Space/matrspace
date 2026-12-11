@@ -62,6 +62,9 @@ if [ -n "${KUBECONFIG_PATH}" ]; then
   export KUBECONFIG="${KUBECONFIG_PATH}"
   HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   HELM="$(command -v helm || echo "${HERE}/bin/helm")"
+  # install.sh 的已有集群模式不要求本机装 kubectl：没有时用离线包里的。
+  KUBECTL="$(command -v kubectl || echo "${HERE}/k8s/kubectl")"
+  kubectl() { "${KUBECTL}" "$@"; }
   confirm "从 ${KUBECONFIG_PATH} 所指的集群卸载 MatrSpace$([ "${PURGE}" = 1 ] && echo '（连同 CRD 与全部平台数据）')？"
   if [ "${PURGE}" = 1 ]; then
     # 先趁控制器还在，删掉项目与企业空间：控制器经 finalizer 清理它们建的命名空间。

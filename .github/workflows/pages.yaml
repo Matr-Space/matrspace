@@ -1,0 +1,81 @@
+# Copyright 2026 The MatrSpace Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# 项目官网：把 website/ 用 hack/build-website.sh 构建成静态站点，发布到 GitHub Pages（负责人 2026-12-10 决定公开，
+# 决定记录 2026-12-10 R-7 的补记）。站点里的版本号取最近的 v* 标签，下载链接指向该标签的 Release 页面。
+#
+# 供应链同 ci.yaml：第三方 action 一律钉到 40 位提交 SHA，注释里写对应的版本 tag。
+name: pages
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - website/**
+      - hack/build-website.sh
+      - .github/workflows/pages.yaml
+  release:
+    types:
+      - published
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 同一时间只发布一次；进行中的发布不取消，免得站点停在半新半旧的状态。
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          # 要取到标签，才能算出站点的版本号。
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build the website
+        run: |
+          version="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || echo v0.0.0-dev)"
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct "${version}" 2>/dev/null || git log -1 --format=%ct)"
+          # 页面上的发布日期取标签所指提交在提交者时区的日期，与发行说明一致。
+          MATR_SITE_DATE="$(git log -1 --format=%cd --date=format:%Y-%m-%d "${version}" 2>/dev/null || git log -1 --format=%cd --date=format:%Y-%m-%d)"
+          export SOURCE_DATE_EPOCH MATR_SITE_DATE
+          hack/build-website.sh _site "${version}" "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${version}"
+      - name: Configure Pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - name: Upload the site
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: _site
+
+  deploy:
+    name: Deploy
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

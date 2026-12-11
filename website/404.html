@@ -6,6 +6,27 @@
 <meta name="color-scheme" content="light dark">
 <meta name="description" content="MatrSpace 官网：页面不存在。">
 <title>页面不存在 · MatrSpace</title>
+<script>
+/* 这一页可能出现在站点下任意深度的路径上，相对链接要按站点根目录解析：
+   GitHub Pages 的项目站点在 /<仓库名>/ 下（例如 https://matr-space.github.io/matrspace/），
+   其他 http(s) 托管按 /；用 file:// 直接打开时相对路径本来就对，不处理。 */
+(function () {
+  if (!/^https?:$/.test(location.protocol)) return;
+  var seg = location.pathname.split('/')[1] || '';
+  var root = /\.github\.io$/i.test(location.hostname) && seg && !/\.html?$/i.test(seg) ? '/' + seg + '/' : '/';
+  var base = document.createElement('base');
+  base.href = root;
+  document.head.appendChild(base);
+  /* 有了 base 之后，页内锚点（跳到正文）要写成本页的完整地址，否则会跳到站点根目录 */
+  document.addEventListener('DOMContentLoaded', function () {
+    var here = location.href.split('#')[0];
+    var links = document.querySelectorAll('a[href^="#"]');
+    for (var i = 0; i < links.length; i++) {
+      links[i].setAttribute('href', here + links[i].getAttribute('href'));
+    }
+  });
+})();
+</script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5eff'/%3E%3Cpath d='M9 23V10l7 7.5 7-7.5v13' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="assets/site.css">
 <script src="assets/site.js" defer></script>
@@ -47,7 +68,7 @@
     <p>MatrSpace 以 <a href="community.html#license">Apache License 2.0</a> 开源 · 版本 @@VERSION@@ · 预览版（alpha）</p>
     <ul class="footer-links">
       <li><a href="releases/v0.3.0-alpha.1.html">发行说明</a></li>
-      <li><a href="community.html#security">报告安全问题</a></li>
+      <li><a href="https://github.com/Matr-Space/matrspace/security/advisories/new">私下报告安全问题</a></li>
     </ul>
   </div>
 </footer>

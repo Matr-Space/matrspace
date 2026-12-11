@@ -39,6 +39,7 @@ func TestScaleWithFactor(t *testing.T) {
 		{"T = V/2", 15 * day, DefaultTestFactor, 5 * time.Minute},
 		{"V/3 告警线", 10 * day, DefaultTestFactor, 200 * time.Second},
 		{"严重告警 2 天", 2 * day, DefaultTestFactor, 40 * time.Second},
+		{"路径一的过期上限 60 天", 60 * day, DefaultTestFactor, 20 * time.Minute},
 		{"旧中间 CA 保留 V+60 天", 90 * day, DefaultTestFactor, 30 * time.Minute},
 		{"续期退避上限 1 小时压到下限", time.Hour, DefaultTestFactor, time.Second},
 		{"续期退避起点 1 分钟压到下限", time.Minute, DefaultTestFactor, time.Second},
@@ -57,6 +58,24 @@ func TestScaleWithFactor(t *testing.T) {
 				t.Errorf("scale(%v, %d) = %v，期望 %v", tc.d, tc.factor, got, tc.want)
 			}
 		})
+	}
+}
+
+// 包文档里各自经过 Scale 的两个时长（续期退避的起点与上限、V 与 2 天的严重告警线等），压缩后大小关系
+// 不能颠倒：Scale 对任何系数都单调不减。
+func TestScaleMonotonic(t *testing.T) {
+	durations := []time.Duration{
+		-day, 0, 500 * time.Millisecond, time.Second, time.Second + 1, time.Minute, time.Hour,
+		2 * day, 7 * day, 15 * day, 30 * day, 60 * day, 90 * day, math.MaxInt64,
+	}
+	for _, factor := range []int64{1, 2, 60, DefaultTestFactor, 1_000_000, math.MaxInt64} {
+		for i, a := range durations {
+			for _, b := range durations[i:] {
+				if sa, sb := scale(a, factor), scale(b, factor); sa > sb {
+					t.Errorf("系数 %d：scale(%v) = %v 大于 scale(%v) = %v", factor, a, sa, b, sb)
+				}
+			}
+		}
 	}
 }
 

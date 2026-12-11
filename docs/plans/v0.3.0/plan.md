@@ -182,7 +182,7 @@ func (t *Transport) For(id *identity.Identity, c ResolvedCluster, mcp *assertion
 ```
 The `/clusters/{name}` handler does the following:
 1. Resolves the cluster once into `clusterctx.Resolved` (T7 `WithClusterResolution`).
-2. Gates on `ImpersonationReady`, `ClusterIDConflict` and a Cluster being deleted (`deletionTimestamp` set), returning 503 (MC-08; the deletion gate added 2026-12-11, so a request is not served in the up-to-10 s window before the machine plane closes the session). `/query` uses the same gates except `ImpersonationReady` (query.md §6).
+2. Gates on `ImpersonationReady` and `ClusterIDConflict`, returning 503 (MC-08), and keeps the existing 503 + `Retry-After: 5` for a Cluster without `spec.clusterID` or being deleted (written down 2026-12-11: none of them may be served in the up-to-10 s window before the machine plane closes the session). `/query` uses the same gates except `ImpersonationReady` (query.md §6).
 3. Classifies the request with `requestinfo.Classify`.
 4. Handles proxy subresources: 403 for session credentials (hard constraint 5).
 5. Admits Stream/Upgrade requests to `longconn`.

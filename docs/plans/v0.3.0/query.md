@@ -16,7 +16,7 @@
 2. **访问检查与 `/clusters` 是同一个判定**。对每个（动词, 组, 资源, 命名空间, 名字, 选择器），agent 以 `matr-agent-cache` 发两次 SubjectAccessReview：一次的主体是 `/clusters` 路径上被模拟的同一个身份（占位名 `matr:proxy`、过滤后的组加 `system:authenticated`、同一组附加信息，决定 D-2），一次的主体是本通道的成员侧 impersonator，动词 `impersonate-on:user-info:<动词>`；两者都允许才算允许。后一次对应 apiserver 在受限 impersonation 里做的上限检查：在非 hub 成员集群上 console 的上限就是用户本人的 RBAC（RFC 0001 §9.2），总是允许；在 `Hub` 类型的集群上上限被收窄（RFC 0002 §13.3），少了这一次 `/query` 就会比 `/clusters/<hub>` 多给。
 3. **结果缓存按 RFC 0001 §5.4 第 3 点**：键含主体、组与附加信息的哈希、动词、组、资源、子资源、命名空间、名字与规范化后的两类选择器；允许 30 秒、拒绝 10 秒；缓存里任何一个 RBAC 对象变化即清空。
 4. **跨命名空间的列表是过滤视图**（RFC 0001 §5.4 第 2 点）：先检查集群范围的 `list`；不允许时，候选命名空间取“带归属标签、且有一个 RoleBinding 的主体含断言里任一组”的那些，逐个检查，返回通过的；候选超过 500 个返回 `409 UseAPIServer`。
-5. **回落只在可证明时给**：单个命名空间（或集群级类型）的无名字 `list` 被拒时，agent 用缓存里的 RBAC 找出这些组被授予的资源名，至多探测 10 个名字的 `get`；任一个允许才返回 `409 UseAPIServer`（原因 `NameOnly`），否则 403。这样“返回回落时 `/clusters` 上至少允许一种带名字的请求”恒成立。
+5. **回落只在可证明时给**：单个命名空间（或集群级类型）的无名字 `list` 被拒时，agent 用缓存里的 RBAC 找出这些组被授予的资源名，至多 10 个，按规则实际授予的动词探测：`get` 这个名字，和（或）带这个名字的 `list`（即 `fieldSelector=metadata.name=<n>`）；任一个允许才返回 `409 UseAPIServer`（原因 `NameOnly`），否则 403。这样“返回回落时 `/clusters` 上至少允许一种带名字的请求”恒成立；反过来，缓存里的 RBAC 能找到的名字只要有一个在 `/clusters` 上可按名字 `get` 或 `list`，就给回落，只有按名字 `list` 权限的用户不会得到 403。
 6. **硬约束 5**：agent 的响应由类型化的结构编码；网关按自己的 schema 严格解析、校验、重新序列化，`Content-Type` 固定为 `application/json`，覆盖写入 `X-Content-Type-Options: nosniff` 与 `Content-Security-Policy: sandbox; default-src 'none'`，不透传 agent 的任何响应头；解析失败 502。
 7. **审计**：agent 为每次查询写一条 `audit.k8s.io/v1` 事件（`auditID` = 请求 ID = 断言 `jti`），它发出的访问检查带同一个 `Audit-ID`；网关照常写自己的审计。
 8. **差分测试**：移植 spike/05 的 `difftest`，分两层：L1 访问检查复刻（`query` 的判定 vs 经 agent impersonation 代理打到 apiserver 的真实请求，100% 一致）；L2 端到端三分判定（`/query` vs `/clusters`，RFC 0001 §5.4 测试一节的三种情况）。envtest 每次 CI，kind 每晚。
@@ -119,14 +119,15 @@ RFC 0002 §7.1 的身份表：查询缓存与访问检查。计划决定 K-13 �
 
 | API 组 | 资源 | 投影（informer 的 `TransformFunc`，进缓存之前做） |
 |---|---|---|
-| 核心 | `pods` | 元数据（去掉 `managedFields` 与注解 `kubectl.kubernetes.io/last-applied-configuration`）；`spec.nodeName`；容器与初始化容器的名字、镜像；`status.phase`、`status.conditions`、容器状态（就绪、重启次数、等待与终止原因）、`status.podIP`、`status.podIPs` |
+| 核心 | `pods` | 元数据；`spec.nodeName`；容器与初始化容器的名字、镜像；`status.phase`、`status.conditions`、容器状态（就绪、重启次数、等待与终止原因）、`status.podIP`、`status.podIPs` |
 | 核心 | `services` | 元数据；`spec.type`、`spec.clusterIP(s)`、`spec.ports`、`spec.selector`；`status.loadBalancer` |
 | 核心 | `configmaps` | 元数据；`data` 与 `binaryData` 只保留键名（值置空） |
 | 核心 | `namespaces` | 元数据；`status.phase` |
 | `apps` | `deployments`、`statefulsets`、`daemonsets`、`replicasets` | 元数据；`spec.replicas`、`spec.selector`、Pod 模板里容器的名字与镜像；`status` 全部 |
 | `batch` | `jobs` | 同上；另 `spec.completions`、`spec.parallelism` |
-| `rbac.authorization.k8s.io` | `roles`、`rolebindings`、`clusterroles`、`clusterrolebindings` | 全量（去掉 `managedFields`）；也用于访问检查缓存的失效与候选索引 |
+| `rbac.authorization.k8s.io` | `roles`、`rolebindings`、`clusterroles`、`clusterrolebindings` | 元数据；其余字段全量；也用于访问检查缓存的失效与候选索引 |
 
+- 表里的“元数据”对每种类型都一样：`metadata` 去掉 `managedFields` 与注解 `kubectl.kubernetes.io/last-applied-configuration`，其余保留。那个注解存着 `kubectl apply` 时的整个对象，ConfigMap 的值也在里面；只对 Pod 去掉的话，用 `kubectl apply` 建的 ConfigMap 会把值经注解带进缓存，“只保留键名”就不成立，内存估算也偏小（2026-12-11 按复核修订）。
 - 投影是内存手段，不是权限边界（RFC 0002 §10.1）：`matr-agent-cache` 对 configmaps 有完整的读权限，只是不把值放进缓存。用户文档写明。
 - informer 用 client-go 的 `SharedInformerFactory`（类型化），`resyncPeriod` 0；watch 断开由 reflector 自己重连。
 - `Cache.Synced()`：13 个 informer 全部 `HasSynced`。之前处理器返回 503 + `Retry-After: 2`。另外遵守 agent 的就绪门：重连后系统类与租户类处理完一轮之前，端点对 `/query` 返回 503（多集群规格 MC-10）。
@@ -173,7 +174,7 @@ RFC 0002 §7.1 的身份表：查询缓存与访问检查。计划决定 K-13 �
 | 集群级类型（`namespaces`、`clusterroles`、`clusterrolebindings`） | `list`，命名空间为空 | 返回全部，`scope: cluster` | 回落判定（第 5 步） |
 | 命名空间级类型，路径不带命名空间 | 先 `list`，命名空间为空 | 返回全部命名空间里的对象，`scope: cluster` | 过滤视图：取候选（§5.2）；超过 500 个 → `409 UseAPIServer`（`TooManyCandidates`）；否则对每个候选检查 `list`，返回通过的命名空间里的对象，`scope: filtered`（可以为空列表，200） |
 
-5. **回落判定**：在缓存里找出“绑定到主体任一组（含 `system:authenticated`）的 Role/ClusterRole 中（命名空间级类型看该命名空间里的 RoleBinding 与全部 ClusterRoleBinding，集群级类型只看 ClusterRoleBinding），`apiGroups`、`resources` 覆盖本资源、动词含 `get` 或 `list`、带 `resourceNames`”的规则，取这些名字（去重、排序），至多 10 个；对每个名字做一次 `get` 的两次检查（§5.3，经结果缓存）。任一允许 → `409 UseAPIServer`（`NameOnly`），否则 403 `Forbidden`。响应里不带名字。
+5. **回落判定**：在缓存里找出“绑定到主体任一组（含 `system:authenticated`）的 Role/ClusterRole 中（命名空间级类型看该命名空间里的 RoleBinding 与全部 ClusterRoleBinding，集群级类型只看 ClusterRoleBinding），`apiGroups`、`resources` 覆盖本资源、动词含 `get` 或 `list`（或 `*`）、带 `resourceNames`”的规则，取这些名字（去重、排序），至多 10 个，每个名字记下给出它的规则授予的动词（`get`、`list` 或两者）。按记下的动词探测，每次都是 §5.3 的两次检查、经结果缓存：`get` → 动词 `get`、名字 n；`list` → 动词 `list`、名字 n，即 `requestinfo` 对 `list?fieldSelector=metadata.name=<n>` 得出的同一组属性（SAR 里带这个字段选择器）。只探测 `get` 不够：只有按名字 `list` 权限的用户在 `/clusters` 上 `list?fieldSelector=metadata.name=<n>` 能成功，`get` 却被拒。任一允许 → `409 UseAPIServer`（`NameOnly`），否则 403 `Forbidden`。响应里不带名字。
 6. **过滤与排序**：在允许的范围内按标签选择器、字段选择器、`q`（不分大小写的名字子串）过滤；按 `sort`（列名，前缀 `-` 为降序；缺省 `name`，带命名空间的类型缺省为 `namespace,name`）排序，同值按（命名空间, 名字, UID）定序。`total` 是过滤后的精确条数。
 7. **分页**：`continue` 是 base64url 编码的 JSON `{"v":1,"k":<最后一项的排序键>,"u":<最后一项的 UID>,"h":<除 limit、continue 外查询参数的哈希>}`；`h` 不符 → 400 `InvalidContinue`。令牌只编码位置，不带任何授权结果：每一页都重新做第 4、5 步（命中结果缓存）。缓存不是一致性快照，翻页期间的变化可能让某个对象出现两次或漏掉（RFC 0002 §10.3），文档写明。
 8. **编码**：从投影后的对象按内置列取值，填进类型化的 `QueryResult`（§7.2），`encoding/json` 编码，`Content-Type: application/json`。
@@ -220,7 +221,7 @@ agent 发出的访问检查带同一个 `Audit-ID`，成员集群开了 apiserve
 
 1. **路由**：`/query/v1/clusters/{c}/...` 归本项（替换 P0.2 的 501 桩）；`/query/v1/filters/...` 归 P2.8（G4）；`/query/` 下其余路径 404。通道 `console`。
 2. **过滤器链**：与 `/clusters` 相同的前段（请求 ID、崩溃恢复、审计、硬约束 1、`authn.Chain{PAT, Session}`、凭据规则、组展开与按目标裁剪、`WithClusterResolution`）。裁剪的目标是（集群 c, 命名空间或空, 资源），与同形的 `/clusters` 请求相同（K-10）。MCP 访问令牌 401（凭据错投矩阵，P3.6）。PAT：`read` 及以上都可；`cluster:<c>` 范围必须与 c 一致；`workspace:<w>` 范围按裁剪后的组生效。
-3. **不按 `ImpersonationReady` 闸门**：受限 impersonation 不可用时 `/query` 照常（RFC 0002 §7.2 候选一），只要求 agent 会话在。拨号错误按 `/clusters` 的映射：没有会话 503 + `Retry-After: 5`，拨号失败 502。
+3. **集群解析的闸门**：沿用 `/clusters` 的闸门（计划 §3.3 第 2 步），只去掉 `ImpersonationReady`：受限 impersonation 不可用时 `/query` 照常（RFC 0002 §7.2 候选一）。其余照旧，都在签断言之前判：Cluster 不存在 → 404；还没有 `spec.clusterID`，或在删除中（`deletionTimestamp` 非空）→ 503 + `Retry-After: 5`（现有 `clusterproxy` 已是这样）；`ClusterIDConflict=True` → 503。不能只看 agent 会话在不在：两个 Cluster 声明同一个 ID 时，机器面最多要 10 秒才关掉会话（多集群规格 MC-06），这段时间里 `/query/v1/clusters/A/...` 可能由占着这个 ID 的另一个集群的会话应答，那个集群的数据就会以 A 的名义返回，`cluster:A` 范围的 PAT 也会对它生效。拨号错误按 `/clusters` 的映射：没有会话 503 + `Retry-After: 5`，拨号失败 502。
 4. **出站请求**：方法 `GET`；路径 `/query/v1/` 加网关解析过的 `[namespaces/<ns>/]<组>/<版本>/<资源>`（每段按 DNS 标签或 Kubernetes 名字规则校验，不合 400）；查询串只放已知参数、按固定顺序重新编码，不转发客户端原始查询串；请求头只经 `proxyhdr.Outbound`（`Accept: application/json`、`User-Agent`），另加断言头。断言由 `clusterproxy.sign()` 签发（console，`rth` 绑定方法、路径与空请求体，不带 `cmax`）；传输取 `AgentTransport.RoundTripper(集群 ID)`（K-9）。
 5. **响应（硬约束 5，RFC 0001 §5.5 第 2、3 点）**：
    - 只读至多 8 MiB，超出 502 `BadAgentResponse`。
@@ -292,6 +293,8 @@ agent 一侧去掉 `clusters/<集群名>`：`GET /query/v1/[namespaces/<命名�
 | 503 | `Unavailable` | `CacheNotSynced`、`AgentNotReady`、`AccessCheckFailed` | 带 `Retry-After` |
 | 502 | `BadAgentResponse`（只由网关产生） | — | agent 的响应不合 schema |
 
+网关在转发之前就拒绝的请求（认证失败 401，集群解析的闸门给的 404、503，§6 第 3 条）照 `/clusters` 的写法返回，不经 agent。
+
 ---
 
 ## 8. 测试
@@ -321,7 +324,7 @@ agent 一侧去掉 `clusters/<集群名>`：`GET /query/v1/[namespaces/<命名�
 | 200，`scope: cluster`（不带命名空间） | `/clusters` 的全命名空间列表 200，UID 集合相同 |
 | 200，`scope: filtered` | 不多给：返回的每一项所在命名空间，`/clusters` 上该命名空间的同一列表 200 且含这一项。不少给：每个带归属标签、`/clusters` 上同一列表 200 的命名空间，其中的项全部在结果里 |
 | 403 | `/clusters` 同一请求 403 |
-| 409 `NameOnly` | `/clusters` 同一请求 403，且存在一个名字 n，`GET /clusters/.../<n>` 为 200 |
+| 409 `NameOnly` | `/clusters` 同一请求 403，且存在一个名字 n，`GET /clusters/.../<n>` 或 `GET /clusters/...?fieldSelector=metadata.name=<n>`（列表）为 200 |
 | 409 `TooManyCandidates` | 候选数确实超过 500（专门的用例，建 501 个平台命名空间） |
 | 409 `NotCached` | 类型不在清单内 |
 
@@ -329,7 +332,8 @@ agent 一侧去掉 `clusters/<集群名>`：`GET /query/v1/[namespaces/<命名�
 
 ### 8.2 固定用例（表驱动，envtest）
 
-- 只有按资源名的权限：`409 NameOnly`，`GET` 那个名字 200；规则里的名字都不可读时 403。
+- 只有按资源名的 `get` 权限：`409 NameOnly`，`GET` 那个名字 200。只有按资源名的 `list` 权限：`409 NameOnly`，`list?fieldSelector=metadata.name=<n>` 200，`GET` 那个名字 403。规则里的名字都不可读时 403。
+- 集群解析的闸门：两个 Cluster 声明同一 ID（`ClusterIDConflict=True`）→ 两者的 `/query` 都 503，不签断言；Cluster 在删除中 → 503；`ImpersonationReady=False` 而会话在 → 照常 200。
 - 只凭选择器授权（webhook）：带那个选择器 200 且与 `/clusters` 相同；不带 403；带另一个选择器 403。
 - RBAC 变化：允许 → 删绑定后下一次查询 403；拒绝 → 加绑定后下一次查询 200（等 informer 收到事件）；聚合 ClusterRole 的成员变化同样生效。
 - 非 RBAC 授权器（webhook 翻转结果）：用可注入的时钟验证允许 30 秒、拒绝 10 秒后失效。
@@ -348,6 +352,7 @@ agent 一侧去掉 `clusters/<集群名>`：`GET /query/v1/[namespaces/<命名�
 ### 8.4 其他
 
 - 解析：`FuzzParseQueryPath`（路径与参数），不 panic，不接受多余段。
+- 投影（单元测试，表驱动）：每种类型投影后都没有 `managedFields` 与 `last-applied-configuration` 注解；一个带这个注解、`data` 与 `binaryData` 的 ConfigMap 投影后序列化，任何一个值都不出现（注解里的也算）。
 - 性能（P4.3 的性能行）：kind 上 5,000 个 Pod、100 个命名空间时，agent 常驻内存与单次过滤视图（冷、热结果缓存）的 P99，记录在验证记录里，作为 RFC 0002 §10.1 两个斜率的第一批数据。
 
 ---

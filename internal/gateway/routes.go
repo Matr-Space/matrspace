@@ -68,6 +68,9 @@ type MCPHandler interface{ http.Handler }
 
 // Handlers 是网关各类路径的处理器。为 nil 的一律返回 501。接口类型的字段为 nil 时，转成 http.Handler
 // 仍是 nil，所以路由能区分“未提供”。
+//
+// 一个字段对应一个子系统，由 cmd/matr-apiserver 里该子系统的 wire_*.go 填上；子系统要的路径都已在
+// Routes 里挂好，接上处理器不用改本文件（v0.3.0 计划 K55）。
 type Handlers struct {
 	APIs          HubProxy
 	Clusters      ClusterProxy
@@ -76,8 +79,27 @@ type Handlers struct {
 	Observability ObservabilityProxy
 	MCP           MCPHandler
 
-	// AuthServer 处理 /oauth/...、/.well-known/...、/login、/logout（internal/authserver）。
+	// FilterViews 处理过滤视图 /query/v1/filters/...：只列出调用者看得到的命名空间与企业空间
+	// （RFC 0001 §4.1、§11.2）。
+	FilterViews http.Handler
+	// ProtectedResource 处理 /.well-known/oauth-protected-resource[/mcp]：MCP 端点的资源服务器元数据
+	// （RFC 9728；RFC 0001 §4.1）。
+	ProtectedResource http.Handler
+
+	// AuthServer 处理 /login、/logout、/oauth/userinfo，以及 /oauth/... 与 /.well-known/... 下没有单独
+	// 挂载的路径（internal/authserver）。
 	AuthServer http.Handler
+	// OAuth 处理 OAuth 2.1 授权服务器的端点 /oauth/{authorize,token,revoke,jwks} 与发现文档
+	// /.well-known/{oauth-authorization-server,openid-configuration}（RFC 0001 §4.1、§6.4、§8.2）。
+	OAuth http.Handler
+	// Reauth 处理高危写操作的重新认证 /oauth/reauth（RFC 0001 §6.10）。
+	Reauth http.Handler
+	// PersonalTokens 处理个人访问令牌的签发、列出与撤销 /oauth/tokens/personal[/<名>]（RFC 0001 §6.3）。
+	PersonalTokens http.Handler
+	// IngressCA 处理 /.well-known/matrspace/ingress-ca.crt：hub 入口的信任锚（PEM），生成 kubeconfig
+	// 时用（RFC 0002 §4.3）。
+	IngressCA http.Handler
+
 	// Machine 处理机器端点 /agent/v1/...、/host/v1/...（RFC 0002 §5.1、§11.6）。
 	Machine http.Handler
 	// Registration 处理 /registration/v1/...（RFC 0002 §5.1）。
@@ -95,7 +117,7 @@ type Handlers struct {
 // clustersPattern 是 /clusters/{name}/... 的模式；{name} 只在过滤器链第 3 步解析一次（硬约束 3）。
 const clustersPattern = "/clusters/{name}/"
 
-// Route 是 URL 空间里的一类路径（RFC 0001 §4.1）。
+// Route 是 URL 空间里的一个挂载点（RFC 0001 §4.1）。
 type Route struct {
 	// Pattern 是 net/http.ServeMux 的模式。
 	Pattern string
@@ -105,32 +127,61 @@ type Route struct {
 	Ref string
 
 	handler func(Handlers) http.Handler
+	// bare 为真时，去掉结尾斜杠的路径（例如 /clusters/{name}）也挂同一个处理器；否则 ServeMux 把它
+	// 重定向到带斜杠的路径。
+	bare bool
 }
 
-// Routes 是网关的 URL 空间（总体设计 4.1；RFC 0001 §4.1）。顺序只影响阅读，匹配按 ServeMux 的
-// 最长前缀规则：/ext/-/observability/ 优先于 /ext/。
+// Routes 是网关的挂载表：业务端口上的全部路径（总体设计 4.1；RFC 0001 §4.1）。顺序只影响阅读，
+// 匹配按 ServeMux 的规则，更具体的模式优先：/ext/-/observability/ 优先于 /ext/，/oauth/token 优先于
+// /oauth/。
+//
+// 后续子系统要的路径（v0.3.0 计划 §3.5 的端点表）都先挂在这里，处理器为 nil 时回 501；子系统在
+// cmd/matr-apiserver 的 wire_*.go 里填上 Handlers 的字段即可，不改这张表。/oauth/ 与 /.well-known/
+// 下没有单独挂载的路径仍交给 AuthServer（RFC 0001 §4.1 表里 /oauth/direct/、/oauth/ext/ 等）。
 //
 // 业务端口上没有 /healthz 与 /readyz：它们不在 RFC 0001 §4.1 的 URL 表里，探针走单独的健康检查
-// 端口（internal/health，8081）。
+// 端口（internal/health，8081）。/api 也不在表里：hub 的核心资源不经网关暴露，它落到控制台（404）。
 //
 // TODO(RFC 0001 §4.1)：只在 hub 集群内可达的内部监听端口（扩展回调、令牌交换）与 peer 端口（副本间
 // 转发隧道流量，包装层自建的 peer 链路，RFC 0002 §9.3，决定 B-2）不在这张表里，各自另起监听。
 var Routes = []Route{
+	// console 通道：hub 平台资源、成员集群、查询与扩展。
 	{Pattern: "/apis/", Channel: assertion.ChannelConsole, Ref: "RFC 0001 §4.1, §9.2", handler: func(h Handlers) http.Handler { return h.APIs }},
-	{Pattern: clustersPattern, Channel: assertion.ChannelConsole, Ref: "RFC 0001 §5.3, §6.6; RFC 0002 §9", handler: func(h Handlers) http.Handler { return h.Clusters }},
+	{Pattern: clustersPattern, Channel: assertion.ChannelConsole, Ref: "RFC 0001 §5.3, §6.6; RFC 0002 §9", handler: func(h Handlers) http.Handler { return h.Clusters }, bare: true},
 	{Pattern: "/query/", Channel: assertion.ChannelConsole, Ref: "RFC 0001 §5.4, §11.2; RFC 0002 §10", handler: func(h Handlers) http.Handler { return h.Query }},
+	{Pattern: "/query/v1/filters/", Channel: assertion.ChannelConsole, Ref: "RFC 0001 §4.1, §11.2", handler: func(h Handlers) http.Handler { return h.FilterViews }, bare: true},
 	{Pattern: "/ext/", Channel: assertion.ChannelConsole, Ref: "RFC 0001 §11.4; RFC 0003 §8", handler: func(h Handlers) http.Handler { return h.Extensions }},
 	{Pattern: "/ext/-/observability/", Channel: assertion.ChannelConsole, Ref: "RFC 0001 §11.3", handler: func(h Handlers) http.Handler { return h.Observability }},
+
+	// mcp 通道与它的资源服务器元数据。
 	{Pattern: "/mcp", Channel: assertion.ChannelMCP, Ref: "design 4.9 A; RFC 0001 §12", handler: func(h Handlers) http.Handler { return h.MCP }},
-	{Pattern: "/oauth/", Ref: "RFC 0001 §4.1, §6", handler: func(h Handlers) http.Handler { return h.AuthServer }},
-	{Pattern: "/.well-known/", Ref: "RFC 0001 §4.1", handler: func(h Handlers) http.Handler { return h.AuthServer }},
+	{Pattern: "/.well-known/oauth-protected-resource/", Ref: "RFC 0001 §4.1, §6.4", handler: func(h Handlers) http.Handler { return h.ProtectedResource }, bare: true},
+
+	// 授权服务器与登录界面：不属于任何通道。
 	{Pattern: "/login", Ref: "RFC 0001 §4.1, §6.2", handler: func(h Handlers) http.Handler { return h.AuthServer }},
 	{Pattern: "/logout", Ref: "RFC 0001 §4.1, §6.2", handler: func(h Handlers) http.Handler { return h.AuthServer }},
+	{Pattern: "/oauth/userinfo", Ref: "RFC 0001 §4.1", handler: func(h Handlers) http.Handler { return h.AuthServer }},
+	{Pattern: "/oauth/", Ref: "RFC 0001 §4.1, §6", handler: func(h Handlers) http.Handler { return h.AuthServer }},
+	{Pattern: "/.well-known/", Ref: "RFC 0001 §4.1", handler: func(h Handlers) http.Handler { return h.AuthServer }},
+	{Pattern: "/oauth/authorize", Ref: "RFC 0001 §4.1, §6.4", handler: func(h Handlers) http.Handler { return h.OAuth }},
+	{Pattern: "/oauth/token", Ref: "RFC 0001 §4.1, §6.4", handler: func(h Handlers) http.Handler { return h.OAuth }},
+	{Pattern: "/oauth/revoke", Ref: "RFC 0001 §4.1, §8.3", handler: func(h Handlers) http.Handler { return h.OAuth }},
+	{Pattern: "/oauth/jwks", Ref: "RFC 0001 §4.1, §7.3", handler: func(h Handlers) http.Handler { return h.OAuth }},
+	{Pattern: "/.well-known/oauth-authorization-server", Ref: "RFC 0001 §4.1", handler: func(h Handlers) http.Handler { return h.OAuth }},
+	{Pattern: "/.well-known/openid-configuration", Ref: "RFC 0001 §4.1", handler: func(h Handlers) http.Handler { return h.OAuth }},
+	{Pattern: "/oauth/reauth", Ref: "RFC 0001 §4.1, §6.10", handler: func(h Handlers) http.Handler { return h.Reauth }},
+	{Pattern: "/oauth/tokens/personal/", Ref: "RFC 0001 §6.3", handler: func(h Handlers) http.Handler { return h.PersonalTokens }, bare: true},
+	{Pattern: "/.well-known/matrspace/ingress-ca.crt", Ref: "RFC 0002 §4.3", handler: func(h Handlers) http.Handler { return h.IngressCA }},
+
+	// 机器端点与平台自身的端点：不属于任何通道。
 	{Pattern: "/agent/v1/", Ref: "RFC 0002 §5.1, §6.1", handler: func(h Handlers) http.Handler { return h.Machine }},
 	{Pattern: "/host/v1/", Ref: "RFC 0002 §11.5, §11.6", handler: func(h Handlers) http.Handler { return h.Machine }},
 	{Pattern: "/registration/v1/", Ref: "RFC 0002 §5.1", handler: func(h Handlers) http.Handler { return h.Registration }},
 	{Pattern: "/ops/v1/", Ref: "RFC 0002 §14", handler: func(h Handlers) http.Handler { return h.Ops }},
 	{Pattern: "/plugins/", Ref: "RFC 0003 §9.5", handler: func(h Handlers) http.Handler { return h.Plugins }},
+
+	// 其余路径：控制台。
 	{Pattern: "/", Ref: "design 4.8; RFC 0001 §4.1", handler: func(h Handlers) http.Handler { return h.Console }},
 }
 
@@ -147,9 +198,8 @@ func NewRouter(h Handlers) http.Handler {
 			handler = notImplemented(r.Pattern, r.Ref)
 		}
 		mux.Handle(r.Pattern, handler)
-		// /clusters/{name} 本身（没有后续路径）与 /clusters/{name}/... 用同一个处理器。
-		if r.Pattern == clustersPattern {
-			mux.Handle(strings.TrimSuffix(clustersPattern, "/"), handler)
+		if r.bare {
+			mux.Handle(strings.TrimSuffix(r.Pattern, "/"), handler)
 		}
 	}
 	return mux

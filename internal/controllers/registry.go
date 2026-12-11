@@ -17,6 +17,7 @@ limitations under the License.
 package controllers
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 
@@ -70,7 +71,13 @@ func (r registry) names() []string {
 
 // setup 按名字顺序逐个调用 SetupFunc，遇到第一个错误就返回。顺序与 init() 的执行顺序无关，
 // 日志与错误因此可复现。
+//
+// 登记表为空时报错：进程入口忘了引入 internal/controllers/all 时，Manager 照样能启动、却一个控制器
+// 也不跑，这种错误到运行时才会被发现。拆成登记表之前 NewManager 总会注册全部控制器，这里保持这一点。
 func (r registry) setup(mgr ctrl.Manager, opts Options) error {
+	if len(r) == 0 {
+		return errors.New("no controllers registered (import matrspace.com/matrspace/internal/controllers/all)")
+	}
 	for _, name := range r.names() {
 		if err := r[name](mgr, opts); err != nil {
 			return fmt.Errorf("setup controller %s: %w", name, err)

@@ -74,3 +74,10 @@ func TestRegistrySetupOrderAndErrors(t *testing.T) {
 		t.Fatalf("调用顺序 = %v，期望 %v", calls, want)
 	}
 }
+
+// 登记表为空（进程入口没有引入 internal/controllers/all）时 setup 报错，而不是让 Manager 空跑。
+func TestRegistrySetupRefusesEmptyRegistry(t *testing.T) {
+	if err := (registry{}).setup(nil, Options{}); err == nil || !strings.Contains(err.Error(), "internal/controllers/all") {
+		t.Fatalf("setup() = %v，期望提示引入 internal/controllers/all", err)
+	}
+}

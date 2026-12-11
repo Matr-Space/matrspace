@@ -18,7 +18,8 @@
 # 两条 CI 门禁写在这里：
 #   - forbidigo：身份类请求头只能由网关的 hub 代理包、agent 的 impersonation 包写入（RFC 0001 §5.1 第 3 点）。
 #     forbidigo 管不到字符串字面量，字面量由 hack/verify-identity-headers.sh 检查。
-#   - depguard：包之间的依赖方向（hub 侧与成员集群侧互不引用、内核不引用系统扩展、测试工具不进产品代码）。
+#   - depguard：包之间的依赖方向（hub 侧与成员集群侧互不引用，只经 internal/assertion、internal/tunnel、
+#     internal/requestinfo、internal/proxyhdr 共用；内核不引用系统扩展；测试工具不进产品代码）。
 version: "2"
 
 run:
@@ -59,7 +60,7 @@ linters:
             - "**/internal/authserver/**"
           deny:
             - pkg: matrspace.com/matrspace/internal/agent
-              desc: 网关与 agent 只共用 internal/assertion 与 internal/tunnel 的接口
+              desc: 网关与 agent 只共用 internal/assertion、internal/tunnel、internal/requestinfo、internal/proxyhdr
             - pkg: matrspace.com/matrspace/internal/controllers
               desc: 网关不引用控制器
         # 成员集群侧不引用 hub 侧。
@@ -69,9 +70,25 @@ linters:
             - "**/internal/agent/**"
           deny:
             - pkg: matrspace.com/matrspace/internal/gateway
-              desc: agent 与网关只共用 internal/assertion 与 internal/tunnel 的接口
+              desc: agent 与网关只共用 internal/assertion、internal/tunnel、internal/requestinfo、internal/proxyhdr
             - pkg: matrspace.com/matrspace/internal/authserver
-              desc: agent 与网关只共用 internal/assertion 与 internal/tunnel 的接口
+              desc: agent 与网关只共用 internal/assertion、internal/tunnel、internal/requestinfo、internal/proxyhdr
+        # 网关与 agent 共用的请求解析与出站请求头（决定 K-7、K-8）：两侧都引用它们，所以它们不引用
+        # 任何一侧，否则 agent 经它们间接带进网关的代码。
+        shared-request:
+          list-mode: lax
+          files:
+            - "**/internal/requestinfo/**"
+            - "**/internal/proxyhdr/**"
+          deny:
+            - pkg: matrspace.com/matrspace/internal/gateway
+              desc: internal/requestinfo 与 internal/proxyhdr 由网关与 agent 共用，不引用任何一侧
+            - pkg: matrspace.com/matrspace/internal/authserver
+              desc: internal/requestinfo 与 internal/proxyhdr 由网关与 agent 共用，不引用任何一侧
+            - pkg: matrspace.com/matrspace/internal/agent
+              desc: internal/requestinfo 与 internal/proxyhdr 由网关与 agent 共用，不引用任何一侧
+            - pkg: matrspace.com/matrspace/internal/controllers
+              desc: internal/requestinfo 与 internal/proxyhdr 由网关与 agent 共用，不引用任何一侧
         # 内核不引用系统扩展（总体设计 3.2；RFC 0004 §17.7）。
         kernel:
           list-mode: lax

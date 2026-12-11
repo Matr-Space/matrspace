@@ -63,5 +63,23 @@ func Next(ctx context.Context) (rid, downstream string) {
 		id := New()
 		return id, id + ".1"
 	}
+	return s.next()
+}
+
+// BindSeq 把入口请求的下游序号绑定成一个函数：每次调用返回下一个 (<入口请求 ID>, <入口请求 ID>.<序号>)，
+// 与 Next(ctx) 共用同一个计数器，所以同一个入口请求经哪条路发出的下游请求，ID 都不重复。
+//
+// 给构造时绑定身份、之后拿不到入口请求 ctx 的传输层用（MCP 规格 13.2：上游的发现客户端用
+// context.TODO() 发请求；hub 代理与集群代理的 Transport.For 收的 seq 就是它）。上下文里没有入口请求
+// ID 时新生成一个，之后每次调用都用它（不像 Next 每次另起一个）。返回的函数可以并发调用。
+func BindSeq(ctx context.Context) func() (rid, downstream string) {
+	s, ok := ctx.Value(key{}).(*state)
+	if !ok {
+		s = &state{id: New()}
+	}
+	return s.next
+}
+
+func (s *state) next() (rid, downstream string) {
 	return s.id, s.id + "." + strconv.FormatInt(s.seq.Add(1), 10)
 }

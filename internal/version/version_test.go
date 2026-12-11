@@ -17,6 +17,7 @@ limitations under the License.
 package version
 
 import (
+	"encoding/json"
 	"runtime"
 	"strings"
 	"testing"
@@ -74,5 +75,97 @@ func TestPrint(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("Print() = %q，缺少 %q", out, want)
 		}
+	}
+}
+
+func withTrust(t *testing.T, f func() TrustInfo) {
+	t.Helper()
+	old := registeredTrust()
+	RegisterTrust(f)
+	t.Cleanup(func() { RegisterTrust(old) })
+}
+
+// 没有引用 internal/supplychain/trust 的二进制：版本信息与以前完全相同。
+func TestNoTrustFieldsWithoutRegistration(t *testing.T) {
+	withVars(t, "v0.3.0", "abc1234", "2026-11-14T00:00:00Z")
+	withTrust(t, nil)
+
+	info := Get()
+	if info.TrustRoots != nil || info.DevTrustRootsAllowed != nil {
+		t.Fatalf("trust fields set without registration: %+v", info)
+	}
+	b, err := json.Marshal(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"trustRoots", "devTrustRootsAllowed", "trustRootsError"} {
+		if strings.Contains(string(b), k) {
+			t.Errorf("JSON %s contains %s", b, k)
+		}
+	}
+	if strings.Contains(info.String(), "trust") {
+		t.Errorf("String() = %q mentions trust roots", info.String())
+	}
+}
+
+func TestTrustFields(t *testing.T) {
+	withVars(t, "v0.3.0", "abc1234", "2026-11-14T00:00:00Z")
+	cases := []struct {
+		name      string
+		info      TrustInfo
+		wantJSON  []string
+		wantText  []string
+		forbidden []string
+	}{
+		{
+			name:      "release build without embedded roots",
+			info:      TrustInfo{},
+			wantJSON:  []string{`"trustRoots":[]`, `"devTrustRootsAllowed":false`},
+			wantText:  []string{"0 trust root(s)"},
+			forbidden: []string{"DEV TRUST ROOTS ALLOWED", "trustRootsError"},
+		},
+		{
+			name:      "release build with a root",
+			info:      TrustInfo{Roots: []string{"sha256:aa"}},
+			wantJSON:  []string{`"trustRoots":["sha256:aa"]`, `"devTrustRootsAllowed":false`},
+			wantText:  []string{"1 trust root(s)"},
+			forbidden: []string{"DEV TRUST ROOTS ALLOWED"},
+		},
+		{
+			name:     "dev build",
+			info:     TrustInfo{Roots: []string{"sha256:aa", "sha256:bb"}, DevRootsAllowed: true},
+			wantJSON: []string{`"devTrustRootsAllowed":true`},
+			wantText: []string{"2 trust root(s)", "DEV TRUST ROOTS ALLOWED"},
+		},
+		{
+			name:     "broken embedded root",
+			info:     TrustInfo{Error: "trust: bad key"},
+			wantJSON: []string{`"trustRootsError":"trust: bad key"`},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			withTrust(t, func() TrustInfo { return tc.info })
+			info := Get()
+			b, err := json.Marshal(info)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, w := range tc.wantJSON {
+				if !strings.Contains(string(b), w) {
+					t.Errorf("JSON %s lacks %s", b, w)
+				}
+			}
+			for _, w := range tc.wantText {
+				if !strings.Contains(info.String(), w) {
+					t.Errorf("String() = %q lacks %q", info.String(), w)
+				}
+			}
+			for _, f := range tc.forbidden {
+				if strings.Contains(string(b)+info.String(), f) {
+					t.Errorf("output mentions %q: %s / %s", f, b, info.String())
+				}
+			}
+		})
 	}
 }

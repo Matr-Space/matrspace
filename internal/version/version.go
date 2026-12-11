@@ -14,7 +14,8 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package version 给出五个二进制共用的构建信息：版本、提交、构建时间。
+// Package version 给出五个二进制共用的构建信息：版本、提交、构建时间；带发布验签的二进制（引用了
+// internal/supplychain/trust 的 matrctl、matr-hostagent）另有编进去的信任根指纹（实现规格 supplychain §3.3）。
 //
 // 构建时用 -ldflags 注入，例如：
 //
@@ -32,6 +33,7 @@ import (
 	"fmt"
 	"runtime"
 	"runtime/debug"
+	"sync"
 )
 
 // Unknown 是取不到的字段的取值，例如没有 git 时的提交。
@@ -60,6 +62,43 @@ type Info struct {
 	GoVersion string `json:"goVersion"`
 	// Platform 是 GOOS/GOARCH。
 	Platform string `json:"platform"`
+	// TrustRoots 是编进二进制的发布根公钥指纹（sha256:<hex>）。只有带发布验签的二进制有这一项；
+	// 没有内置根（密钥仪式之前）时是空列表。
+	TrustRoots []string `json:"trustRoots,omitzero"`
+	// DevTrustRootsAllowed 表示这个二进制是否接受开发根公钥（--dev-trust-root）。只有带发布验签的
+	// 二进制有这一项；发布构建必须为 false，build.sh 核对。
+	DevTrustRootsAllowed *bool `json:"devTrustRootsAllowed,omitzero"`
+	// TrustRootsError 是内置根公钥解析失败的原因；正常构建里不会出现（单元测试守着）。
+	TrustRootsError string `json:"trustRootsError,omitempty"`
+}
+
+// TrustInfo 是带发布验签的二进制登记的信任根信息。
+type TrustInfo struct {
+	// Roots 是内置根公钥的指纹。
+	Roots []string
+	// DevRootsAllowed 表示接受开发根公钥。
+	DevRootsAllowed bool
+	// Error 是内置根公钥解析失败的原因。
+	Error string
+}
+
+var (
+	trustMu sync.Mutex
+	trustFn func() TrustInfo
+)
+
+// RegisterTrust 登记信任根信息的来源，由 internal/supplychain/trust 在 init 里调用：只有链接了它的
+// 二进制在版本信息里有信任根，其余二进制的输出不变。
+func RegisterTrust(f func() TrustInfo) {
+	trustMu.Lock()
+	defer trustMu.Unlock()
+	trustFn = f
+}
+
+func registeredTrust() func() TrustInfo {
+	trustMu.Lock()
+	defer trustMu.Unlock()
+	return trustFn
 }
 
 // Get 返回当前二进制的构建信息。
@@ -79,19 +118,33 @@ func Get() Info {
 		date = Unknown
 	}
 
-	return Info{
+	info := Info{
 		GitVersion: v,
 		GitCommit:  commit,
 		BuildDate:  date,
 		GoVersion:  runtime.Version(),
 		Platform:   runtime.GOOS + "/" + runtime.GOARCH,
 	}
+	if f := registeredTrust(); f != nil {
+		t := f()
+		info.TrustRoots = append([]string{}, t.Roots...)
+		info.DevTrustRootsAllowed = &t.DevRootsAllowed
+		info.TrustRootsError = t.Error
+	}
+	return info
 }
 
-// String 返回一行便于人读的构建信息。
+// String 返回一行便于人读的构建信息。带发布验签的二进制另写信任根个数；接受开发根公钥时醒目标出。
 func (i Info) String() string {
-	return fmt.Sprintf("%s (commit %s, built %s, %s, %s)",
+	s := fmt.Sprintf("%s (commit %s, built %s, %s, %s)",
 		i.GitVersion, i.GitCommit, i.BuildDate, i.GoVersion, i.Platform)
+	if i.DevTrustRootsAllowed != nil {
+		s += fmt.Sprintf(", %d trust root(s)", len(i.TrustRoots))
+		if *i.DevTrustRootsAllowed {
+			s += ", DEV TRUST ROOTS ALLOWED"
+		}
+	}
+	return s
 }
 
 // Print 返回带二进制名的一行构建信息，供各二进制的 --version 与 version 子命令输出。

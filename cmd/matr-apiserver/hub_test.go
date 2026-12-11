@@ -30,6 +30,7 @@ import (
 
 	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -50,6 +51,9 @@ func namespaces(ns ...string) *cache.ByObject {
 
 func TestMergeCacheSpecs(t *testing.T) {
 	secretIn := func(ns ...string) cacheSpec { return cacheSpec{obj: &corev1.Secret{}, by: namespaces(ns...)} }
+	secretWith := func(ns string, c cache.Config) cacheSpec {
+		return cacheSpec{obj: &corev1.Secret{}, by: &cache.ByObject{Namespaces: map[string]cache.Config{ns: c}}}
+	}
 	cases := []struct {
 		name    string
 		specs   [][]cacheSpec // 每个元素是一块接线
@@ -60,8 +64,24 @@ func TestMergeCacheSpecs(t *testing.T) {
 		{name: "两块都不限，合成一项", specs: [][]cacheSpec{{{obj: &corev1.Secret{}}}, {{obj: &corev1.Secret{}}}}},
 		{name: "两块各限一个命名空间，取并集", specs: [][]cacheSpec{{secretIn("matr-identity")}, {secretIn("matr-pki")}},
 			wantNS: []string{"matr-identity", "matr-pki"}},
-		{name: "同一命名空间写了两次", specs: [][]cacheSpec{{secretIn("matr-identity")}, {secretIn("matr-identity")}},
-			wantErr: `namespace "matr-identity" is configured twice`},
+		{name: "同一命名空间两块都要、设置相同，算一项", specs: [][]cacheSpec{{secretIn("matr-identity")}, {secretIn("matr-identity", "matr-pki")}},
+			wantNS: []string{"matr-identity", "matr-pki"}},
+		{name: "同一命名空间两块都要、选择器相同，算一项", specs: [][]cacheSpec{
+			{secretWith("matr-identity", cache.Config{LabelSelector: labels.SelectorFromSet(labels.Set{"app": "x"}), FieldSelector: fields.OneTermEqualSelector("metadata.name", "a")})},
+			{secretWith("matr-identity", cache.Config{LabelSelector: labels.SelectorFromSet(labels.Set{"app": "x"}), FieldSelector: fields.OneTermEqualSelector("metadata.name", "a")})},
+		}, wantNS: []string{"matr-identity"}},
+		{name: "同一命名空间的标签选择器不同", specs: [][]cacheSpec{
+			{secretWith("matr-identity", cache.Config{LabelSelector: labels.SelectorFromSet(labels.Set{"app": "x"})})},
+			{secretWith("matr-identity", cache.Config{LabelSelector: labels.SelectorFromSet(labels.Set{"app": "y"})})},
+		}, wantErr: `namespace "matr-identity" is configured twice with different settings`},
+		{name: "同一命名空间的字段选择器不同", specs: [][]cacheSpec{
+			{secretWith("matr-identity", cache.Config{FieldSelector: fields.OneTermEqualSelector("metadata.name", "a")})},
+			{secretWith("matr-identity", cache.Config{FieldSelector: fields.OneTermEqualSelector("metadata.name", "b")})},
+		}, wantErr: `namespace "matr-identity" is configured twice with different settings`},
+		{name: "同一命名空间一块带选择器、一块不带", specs: [][]cacheSpec{
+			{secretIn("matr-identity")},
+			{secretWith("matr-identity", cache.Config{FieldSelector: fields.OneTermEqualSelector("metadata.name", "a")})},
+		}, wantErr: `namespace "matr-identity" is configured twice with different settings`},
 		{name: "一块限、一块不限", specs: [][]cacheSpec{{secretIn("matr-identity")}, {{obj: &corev1.Secret{}}}},
 			wantErr: "both cluster-wide and per namespace"},
 		{name: "一块不限、一块限", specs: [][]cacheSpec{{{obj: &corev1.Secret{}}}, {secretIn("matr-identity")}},
@@ -213,9 +233,13 @@ func TestHubWiresTheSameHandlers(t *testing.T) {
 		{path: "/apis/iam.matrspace.com/v1alpha1/users", want: http.StatusUnauthorized},
 		{path: "/clusters/host/api/v1/namespaces", want: http.StatusUnauthorized},
 		{path: "/oauth/token", want: http.StatusNotImplemented},
+		{path: "/oauth/jwks", want: http.StatusNotImplemented},
+		{path: "/oauth/reauth", want: http.StatusNotImplemented},
+		{path: "/oauth/tokens/personal", want: http.StatusNotImplemented},
 		{path: "/oauth/direct/jwks", want: http.StatusNotImplemented}, // 仍由授权服务器自己回 501
 		{path: "/.well-known/openid-configuration", want: http.StatusNotImplemented},
 		{path: "/.well-known/oauth-protected-resource/mcp", want: http.StatusNotImplemented},
+		{path: "/.well-known/matrspace/ingress-ca.crt", want: http.StatusNotImplemented},
 		{path: "/agent/v1/bootstrap", want: http.StatusNotImplemented},
 		{path: "/registration/v1/clusters/host/join-tokens", want: http.StatusNotImplemented},
 		{path: "/query/v1/clusters/host/apps/v1/deployments", want: http.StatusNotImplemented},
@@ -237,6 +261,37 @@ func TestHubWiresTheSameHandlers(t *testing.T) {
 		}
 		if rec.Header().Get("X-Request-Id") == "" {
 			t.Errorf("GET %s 没有经过请求 ID 过滤器", tc.path)
+		}
+		// 拆分之前 /oauth/ 与 /.well-known/ 下的路径都由 AuthServer 回答，带 no-store；改挂到各自的
+		// 字段、由路由回 501 之后也不能丢。
+		if strings.HasPrefix(tc.path, "/oauth/") || strings.HasPrefix(tc.path, "/.well-known/") {
+			if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+				t.Errorf("GET %s 的 Cache-Control = %q，期望 no-store", tc.path, cc)
+			}
+		}
+	}
+}
+
+// authserver.Endpoints 与网关的挂载表要对得上：授权服务器的每个端点都落到 AuthServer 或单独挂给授权
+// 服务器的字段（OAuth、Reauth、ProtectedResource），不会漏到控制台或别的子系统。哪些落到 AuthServer、
+// 哪些单独挂载，写在 authserver.Endpoints 的注释里；挂到单独字段的路径，Server.Handler 收不到。
+func TestAuthServerEndpointsAreMounted(t *testing.T) {
+	const tag = "X-Test-Handler"
+	var hs gateway.Handlers
+	v := reflect.ValueOf(&hs).Elem()
+	for i := range v.NumField() {
+		name := v.Type().Field(i).Name
+		v.Field(i).Set(reflect.ValueOf(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set(tag, name)
+		})))
+	}
+	router := gateway.NewRouter(hs)
+	authFields := []string{"AuthServer", "OAuth", "Reauth", "ProtectedResource"}
+	for _, path := range authserver.Endpoints {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if got := rec.Header().Get(tag); !slices.Contains(authFields, got) {
+			t.Errorf("授权服务器的端点 %s 落到了 %q（%d），期望 %v 之一", path, got, rec.Code, authFields)
 		}
 	}
 }

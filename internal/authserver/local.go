@@ -80,7 +80,8 @@ func (l *Local) now() time.Time {
 	return time.Now()
 }
 
-// Handler 处理 /login、/logout 与 /oauth/userinfo；其余授权服务器端点返回 501。
+// Handler 处理 /login、/logout 与 /oauth/userinfo；网关交到这里的其余路径（/oauth/direct/... 等，见
+// Endpoints）返回 501。
 func (l *Local) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/login", l.serveLogin)

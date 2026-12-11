@@ -152,6 +152,10 @@ func TestStubMountsAnswerNotImplemented(t *testing.T) {
 		if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
 			t.Errorf("%s %s 的 Content-Type = %q", tc.method, tc.path, ct)
 		}
+		// 拆分之前这些路径多数由 AuthServer 回 501，带 no-store；拆分后不能丢。
+		if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+			t.Errorf("%s %s 的 Cache-Control = %q，期望 no-store", tc.method, tc.path, cc)
+		}
 		var st metav1.Status
 		if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil || st.Kind != "Status" || st.APIVersion != "v1" ||
 			st.Status != metav1.StatusFailure || st.Reason != "NotImplemented" || st.Code != http.StatusNotImplemented {

@@ -30,8 +30,12 @@ import (
 	"matrspace.com/matrspace/internal/gateway/identity"
 )
 
-// Endpoints 是授权服务器对外提供的路径（RFC 0001 §4.1“授权服务器的端点”），都由网关挂载。
-// 只在内部监听端口上提供的 /oauth/ext/... 不在这里。
+// Endpoints 是授权服务器对外提供的路径（RFC 0001 §4.1“授权服务器的端点”），都由网关挂载，但不都
+// 交给 Server.Handler：/oauth/{authorize,token,revoke,jwks} 与两份发现文档挂在 gateway.Handlers.OAuth，
+// /oauth/reauth 挂在 Handlers.Reauth，/.well-known/oauth-protected-resource/mcp 挂在
+// Handlers.ProtectedResource（gateway.Routes；v0.3.0 计划 K55），由各自的 wire_*.go 接上；其余
+// （/login、/logout、/oauth/userinfo、/oauth/direct/...）交给 Handler。只在内部监听端口上提供的
+// /oauth/ext/... 不在这里。
 var Endpoints = []string{
 	"/.well-known/openid-configuration",
 	"/.well-known/oauth-authorization-server",
@@ -49,13 +53,15 @@ var Endpoints = []string{
 }
 
 // Server 是内嵌授权服务器（总体设计 4.2）：OIDC / OAuth 2.1、浏览器会话（BFF）、令牌与集群断言的
-// 签发。网关把 Endpoints 交给 Handler 处理，并把 Authenticators 挂到过滤器链第 7 步。
+// 签发。网关把 Endpoints 里没有单独挂载的路径交给 Handler 处理（见 Endpoints），并把 Authenticators
+// 挂到过滤器链第 7 步。
 //
 // TODO(RFC 0001 §8、§16 验证 4)：按验证 4 的结论用 authelia.com/provider/oauth2 实现（决定 C-1）：
 // 授权码取候选 B，刷新令牌与同意记录取候选 A（RFC 0001 §8.2，决定 C-2）。明确排除独立的 ory/fosite
 // 与 Zitadel 服务端。
 type Server interface {
-	// Handler 处理 Endpoints 里的路径。
+	// Handler 处理 /login、/logout、/oauth/userinfo、/oauth/direct/...，以及 /oauth/ 与 /.well-known/
+	// 下其他没有单独挂载的路径。单独挂载的那几个（见 Endpoints）到不了这里，在这里实现它们是死代码。
 	Handler() http.Handler
 	// Authenticators 返回各类凭据的验证器：会话、平台签发的访问令牌、个人访问令牌（RFC 0001 §3.2）。
 	Authenticators() []identity.Authenticator

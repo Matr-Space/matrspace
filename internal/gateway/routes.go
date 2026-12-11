@@ -205,7 +205,9 @@ func NewRouter(h Handlers) http.Handler {
 	return mux
 }
 
-// notImplemented 返回 501，响应体是 Kubernetes 的 Status，kubectl 能直接显示。
+// notImplemented 返回 501，响应体是 Kubernetes 的 Status，kubectl 能直接显示。501 按 RFC 9111 §4.2.2
+// 可以被启发式缓存，所以带 no-store（与 authserver 的 writeStatus 相同）：发现文档、令牌端点等的 501
+// 不能在接上处理器之后还留在缓存里。
 func notImplemented(pattern, ref string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		status := metav1.Status{
@@ -217,6 +219,7 @@ func notImplemented(pattern, ref string) http.Handler {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusNotImplemented)
 		_ = json.NewEncoder(w).Encode(status)
 	})

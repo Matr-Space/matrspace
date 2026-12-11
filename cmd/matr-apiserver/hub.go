@@ -160,8 +160,10 @@ func newHubDeps(cfg *rest.Config, gw gateway.Options, opts singleClusterOptions,
 }
 
 // mergeCacheSpecs 合并各块接线要缓存的对象。同一类对象可以由几块共同要：都不限命名空间时照旧缓存
-// 全部；都只列命名空间时取并集。一块限、一块不限，或带了命名空间之外的设置（选择器、变换等），
-// 合并会悄悄放宽或改变别人的缓存范围，所以报错，由两块接线商定后写成一份。
+// 全部；都只列命名空间时取并集，同一命名空间两块都要、且设置（选择器等）完全相同时算一项（例如按
+// v0.3.0 计划，machine 的 P2.1 与 authn 的 P2.8 都要缓存 matr-platform 里的 ConfigMap matr-pki-public，
+// 各写各的 wire_*.go 即可）。一块限、一块不限，同一命名空间的设置不同，或在命名空间之外带了设置
+// （选择器、变换等），合并会悄悄放宽或改变别人的缓存范围，所以报错，由两块接线商定后写成一份。
 func mergeCacheSpecs(ws []wiring) (map[client.Object]cache.ByObject, []client.Object, error) {
 	first := map[reflect.Type]client.Object{}
 	byObject := map[client.Object]cache.ByObject{}
@@ -197,14 +199,18 @@ func mergeCacheSpecs(ws []wiring) (map[client.Object]cache.ByObject, []client.Ob
 	return byObject, objs, nil
 }
 
-// mergeNamespaces 把 b 的命名空间并进 a（a 的 map 归调用方所有，就地改）。
+// mergeNamespaces 把 b 的命名空间并进 a（a 的 map 归调用方所有，就地改）。两边都有的命名空间，
+// 设置必须完全相同（变换函数只有都为空才算相同）。
 func mergeNamespaces(a, b cache.ByObject) (cache.ByObject, error) {
 	if !onlyNamespaces(a) || !onlyNamespaces(b) {
 		return cache.ByObject{}, errors.New("only namespace lists can be merged")
 	}
 	for ns, c := range b.Namespaces {
-		if _, dup := a.Namespaces[ns]; dup {
-			return cache.ByObject{}, fmt.Errorf("namespace %q is configured twice", ns)
+		if cur, dup := a.Namespaces[ns]; dup {
+			if !reflect.DeepEqual(cur, c) {
+				return cache.ByObject{}, fmt.Errorf("namespace %q is configured twice with different settings", ns)
+			}
+			continue
 		}
 		a.Namespaces[ns] = c
 	}

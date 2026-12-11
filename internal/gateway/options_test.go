@@ -45,6 +45,7 @@ func TestOptionsFlagsUnchanged(t *testing.T) {
 		"dev-allowed-origins":      "",
 		"console-assets-dir":       console.DefaultAssetsDir,
 		"shutdown-timeout":         (30 * time.Second).String(),
+		"assertion-max-bytes":      "65536",
 	}
 	if !maps.Equal(got, want) {
 		t.Fatalf("参数与默认值 = %v，期望 %v", got, want)
@@ -54,13 +55,13 @@ func TestOptionsFlagsUnchanged(t *testing.T) {
 	if err := fs.Parse([]string{
 		"--bind-address=:9443", "--tls-cert-file=c.pem", "--tls-private-key-file=k.pem",
 		"--external-url=https://hub.example.internal", "--dev-allowed-origins=https://a.example, https://b.example",
-		"--console-assets-dir=", "--shutdown-timeout=5s",
+		"--console-assets-dir=", "--shutdown-timeout=5s", "--assertion-max-bytes=131072",
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if o.BindAddress != ":9443" || o.TLSCertFile != "c.pem" || o.TLSKeyFile != "k.pem" || o.InsecureServePlaintext ||
 		o.ExternalURL != "https://hub.example.internal" || o.ConsoleAssetsDir != "" || o.ShutdownTimeout != 5*time.Second ||
-		!slices.Equal(o.DevAllowedOrigins, []string{"https://a.example", "https://b.example"}) {
+		!slices.Equal(o.DevAllowedOrigins, []string{"https://a.example", "https://b.example"}) || o.AssertionMaxBytes != 131072 {
 		t.Fatalf("参数没有写进 Options：%+v", o)
 	}
 	if err := o.Validate(); err != nil {
@@ -82,5 +83,18 @@ func TestOptionsValidateOrder(t *testing.T) {
 	o.BindAddress = ""
 	if err := o.Validate(); err == nil || !strings.Contains(err.Error(), "--bind-address") {
 		t.Fatalf("监听地址为空时应最先报它，得到 %v", err)
+	}
+}
+
+// --assertion-max-bytes 的默认值是 64 KiB（决定 K-4），小到签不出普通断言的值拒绝。
+func TestAssertionMaxBytes(t *testing.T) {
+	o := DefaultOptions()
+	o.InsecureServePlaintext = true
+	if o.AssertionMaxBytes != 65536 {
+		t.Fatalf("默认值 = %d，期望 65536", o.AssertionMaxBytes)
+	}
+	o.AssertionMaxBytes = 1024
+	if err := o.Validate(); err == nil || !strings.Contains(err.Error(), "--assertion-max-bytes") {
+		t.Fatalf("过小的上限应报错，得到 %v", err)
 	}
 }

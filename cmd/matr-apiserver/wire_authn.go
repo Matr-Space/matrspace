@@ -53,7 +53,11 @@ func (h *hubDeps) authnWiring() wiring {
 }
 
 func (h *hubDeps) mountAuthn(hs *gateway.Handlers) error {
-	codec, err := authserver.NewSessionCodec(h.keyring.SessionKeyID, h.keyring.SessionKey)
+	key, kid, err := h.keyring.Session.Active()
+	if err != nil {
+		return err
+	}
+	codec, err := authserver.NewSessionCodec(kid, key)
 	if err != nil {
 		return err
 	}

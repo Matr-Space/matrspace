@@ -18,7 +18,9 @@ package main
 
 import (
 	"bytes"
-	"crypto/ed25519"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net/http"
@@ -27,6 +29,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
@@ -36,6 +39,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 
 	iamv1alpha1 "matrspace.com/matrspace/api/iam/v1alpha1"
+	"matrspace.com/matrspace/internal/assertion/jws"
 	"matrspace.com/matrspace/internal/authserver"
 	"matrspace.com/matrspace/internal/gateway"
 	"matrspace.com/matrspace/internal/tokens"
@@ -159,16 +163,35 @@ func newTestHub() *hubDeps {
 	h := &hubDeps{
 		opts: testSingleCluster, gw: testGatewayOptions(), log: logr.Discard(),
 		cfg:    &rest.Config{Host: "https://127.0.0.1:1"},
-		tokens: &tokens.Source{},
-		keyring: &authserver.Keyring{
-			SessionKeyID:   "session-test",
-			SessionKey:     bytes.Repeat([]byte{1}, 32),
-			AssertionKeyID: "assertion-test",
-			AssertionKey:   ed25519.NewKeyFromSeed(bytes.Repeat([]byte{2}, 32)),
-		},
+		tokens:  &tokens.Source{},
+		keyring: testKeyring(),
 	}
 	h.wirings = h.wiringList()
 	return h
+}
+
+func testKeyring() *authserver.Keyring {
+	signing := func(use string) *authserver.StaticSigningRing {
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			panic(err)
+		}
+		kid, err := jws.KeyID(use, key.Public())
+		if err != nil {
+			panic(err)
+		}
+		return &authserver.StaticSigningRing{KeyID: kid, Signer: key, Generated: time.Unix(1_800_000_000, 0)}
+	}
+	symmetric := func(kid string, b byte) *authserver.StaticSymmetricRing {
+		return &authserver.StaticSymmetricRing{KeyID: kid, Key: bytes.Repeat([]byte{b}, 32)}
+	}
+	return &authserver.Keyring{
+		Session:   symmetric("session-test", 1),
+		Assertion: signing("assertion"),
+		OIDC:      signing("oidc"),
+		AuthState: symmetric("authstate-test", 3),
+		AuthCode:  symmetric("authcode-test", 4),
+	}
 }
 
 // 拆成 wire_*.go 之后，网关缓存的对象与 v0.3.0-alpha.1 相同：User、GlobalRoleBinding、Cluster 与只在

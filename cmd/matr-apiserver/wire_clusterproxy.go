@@ -42,8 +42,9 @@ func (h *hubDeps) mountClusterProxy(hs *gateway.Handlers) error {
 	clusters := clusterproxy.New(clusterproxy.Options{
 		Clusters: h.cache,
 		Assertions: &authserver.ClusterAssertions{
-			Issuer: h.gw.ExternalURL,
-			Signer: &jws.Issuer{KeyID: h.keyring.AssertionKeyID, Key: h.keyring.AssertionKey},
+			Issuer:   h.gw.ExternalURL,
+			Signer:   &jws.Issuer{Key: h.keyring.Assertion},
+			MaxBytes: h.gw.AssertionMaxBytes,
 		},
 		Dialer: &h.tunnel,
 		Log:    h.log.WithName("clusterproxy"),

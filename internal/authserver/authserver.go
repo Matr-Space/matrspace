@@ -23,10 +23,12 @@ package authserver
 import (
 	"context"
 	"crypto"
+	"errors"
 	"net/http"
 	"time"
 
 	"matrspace.com/matrspace/internal/assertion"
+	"matrspace.com/matrspace/internal/authz/expand"
 	"matrspace.com/matrspace/internal/gateway/identity"
 )
 
@@ -84,23 +86,40 @@ type SessionManager interface {
 	Revoke(ctx context.Context, sessionID string) error
 }
 
+// IssueOptions 是一次签发里随请求而定的部分（v0.3.0 计划 §3.1；决定 K-4）。
+type IssueOptions struct {
+	// MaxConnectionAge 大于 0 时写进 cmax（向上取整到秒）：只给长连接（requestinfo 判为 Stream 或
+	// Upgrade 的请求），不超过 assertion.MaxConnectionAgeLimit（RFC 0001 §6.9；长连接规格 W6）。
+	MaxConnectionAge time.Duration
+	// MCP 是 mcp 声明：主体的通道是 mcp 时必带，否则不许带（MCP 规格 13.4）。
+	MCP *assertion.MCPClaims
+	// RequestID 与 DownstreamID 是入口请求 ID 与下游请求 ID（jti，即 Audit-ID）。两项要么都给、要么都
+	// 不给；不给时取 requestid.Next(ctx)。MCP 的绑定传输层取不到入口 ctx，在构造时绑定序号后传进来
+	// （MCP 规格 13.2）。
+	RequestID, DownstreamID string
+}
+
+// ErrAssertionTooLarge 表示签出的断言超过 --assertion-max-bytes（决定 K-4）：通常是按目标裁剪之后组仍
+// 太多。调用方以 403 拒绝这个请求，不发出去。
+var ErrAssertionTooLarge = errors.New("cluster assertion too large")
+
 // AssertionIssuer 为每个经隧道转发的下游请求签发一枚新断言，不在网关侧缓存复用（RFC 0001 §6.6）。
 // 断言的头名、声明集、受众格式与 rth 的计算是网关与 agent 共用的契约，在 internal/assertion；
 // binding 的 Hash() 写进声明 rth，结果的 Token 经 assertion.Header 送达。
 //
-// 硬约束 2：主体只接受 *identity.Identity（只能由认证过滤器构造），不接受字符串形式的用户名或组；
-// 由它构造 assertion.Claims 后交给 assertion.Issuer 签名，网关的其他代码不直接调用后者。
+// 硬约束 2：主体只接受 *identity.Identity（只能由认证过滤器构造），不接受字符串形式的用户名或组；组只
+// 接受由同一个主体算出的 expand.TargetGroups（按目标裁剪，RFC 0001 §10.4）。由它们构造
+// assertion.Claims 后交给 assertion.Issuer 签名，网关的其他代码不直接调用后者。
 // 硬约束 3：受众是不可变集群 ID，取自过滤器链第 3 步解析出的 ResolvedCluster，不从 URL 取。
-//
-// TODO(RFC 0001 §6.6、§10.4)：按目标集群裁剪的组与体积上限，按 RFC 定稿文本实现。
 type AssertionIssuer interface {
-	IssueClusterAssertion(ctx context.Context, subject *identity.Identity, audience assertion.ClusterID, binding assertion.RequestBinding) (assertion.Signed, error)
+	IssueClusterAssertion(ctx context.Context, subject *identity.Identity, groups expand.TargetGroups,
+		audience assertion.ClusterID, binding assertion.RequestBinding, o IssueOptions) (assertion.Signed, error)
 }
 
 // KeyUse 是签名密钥的用途（RFC 0001 §7.1）。
 type KeyUse string
 
-// RFC 0001 §7.1 的八种用途。
+// RFC 0001 §7.1 的九种用途（决定 H-6 加了 authcode）。
 const (
 	KeyUseOIDC      KeyUse = "oidc"
 	KeyUseAssertion KeyUse = "assertion"
@@ -112,18 +131,35 @@ const (
 	// KeyUseAuthState 只用于认证加密自包含的刷新令牌：授权记录按决定 C-2 取候选 A，所以这一用途存在
 	// （RFC 0001 §7.1、§8.2）。
 	KeyUseAuthState KeyUse = "authstate"
+	// KeyUseAuthCode 是授权服务器库签授权码用的 HMAC 全局密钥（authelia 的 Config.GlobalSecret；
+	// RFC 0001 §7.1，决定 H-6）。
+	KeyUseAuthCode KeyUse = "authcode"
 )
 
-// SigningKeys 是非对称签名密钥的密钥环（RFC 0001 §7.2）：每种用途一个，存放在 matr-keys 命名空间，
-// 由网关进程内选主的密钥管理器维护。签名做成接口，日后可以接外部密钥管理或硬件模块。
+// SigningRing 是一种非对称用途（oidc、assertion，以后 direct、ext）的密钥环（RFC 0001 §7.2）：存放在
+// matr-keys 命名空间，由网关维护。调用方只经这个接口取在用密钥与公钥，日后接轮换（待用、已退役，
+// §7.4）或外部密钥管理时不用改调用方（MCP 规格 §7）。
 //
-// TODO(RFC 0001 §7.2、§7.4)：密钥环的存放、待用期与轮换，按 RFC 定稿文本实现。对称用途（session、
-// handle、reauth、authstate）另有接口，随授权服务器的实现补上。
-type SigningKeys interface {
-	// Signer 返回该用途当前在用的签名器与密钥标识。
-	Signer(use KeyUse) (signer crypto.Signer, keyID string, err error)
-	// PublicKeys 返回该用途的公钥集（含待用与尚未过期的已退役密钥），由各签发方的 jwks 端点发布。
-	PublicKeys(use KeyUse) (map[string]crypto.PublicKey, error)
+// v0.3.0 每个环只有一把密钥（决定 R-4：首次生成、单副本、不轮换），实现是 StaticSigningRing。
+type SigningRing interface {
+	// Active 返回当前在用的签名器与密钥标识。
+	Active() (signer crypto.Signer, keyID string, err error)
+	// Lookup 按密钥标识找公钥（在用、待用与尚未过期的已退役密钥）。
+	Lookup(keyID string) (crypto.PublicKey, bool)
+	// PublicKeys 返回环里全部公钥（kid → 公钥），由各签发方的 jwks 端点发布。
+	PublicKeys() map[string]crypto.PublicKey
+	// Version 是公钥集的版本（Unix 毫秒）：公钥集最近一次变化的时间，agent 公钥集的 version 取它
+	// （决定 K-2；RFC 0002 §6.1）。
+	Version() int64
+}
+
+// SymmetricRing 是一种对称用途（session、authstate、authcode，以后 handle、reauth）的密钥环。对称密钥
+// 只在网关进程内使用，不出进程（RFC 0001 §7.1）。
+type SymmetricRing interface {
+	// Active 返回当前在用的密钥与密钥标识。
+	Active() (key []byte, keyID string, err error)
+	// Lookup 按密钥标识找密钥（解密旧的密文时用）。
+	Lookup(keyID string) ([]byte, bool)
 }
 
 // RevocationChecker 查询撤销列表（RFC 0001 §8.3）。认证所依赖的缓存落后时，验证器返回错误，

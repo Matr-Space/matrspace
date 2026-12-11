@@ -26,6 +26,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -64,6 +65,9 @@ type Local struct {
 
 	limiter failureLimiter
 	revoked sync.Map // 会话 ID -> 绝对到期
+
+	hooksMu sync.Mutex
+	onRevoke []func(sessionID, userName string)
 }
 
 const (
@@ -269,6 +273,32 @@ func CheckCSRF(r *http.Request) bool {
 	return h != "" && subtle.ConstantTimeCompare([]byte(h), []byte(c.Value)) == 1
 }
 
+// OnRevoke 登记会话撤销的回调：登出时在写进撤销表之后同步调用，参数是会话 ID 与平台主体名
+// （matr:user:<名>，同 identity.Identity.Name）。长连接的登记表用它断开该会话的连接（RFC 0001 §6.9；
+// 长连接规格 W6）。回调要快、不能阻塞，也不能再调 OnRevoke。
+//
+// TODO(RFC 0001 §8.3)：撤销列表（v0.3.0 计划 P1.7）落地后，在它的 informer 回调里调同一组回调，
+// 别的副本与强制下线也就一并覆盖。
+func (l *Local) OnRevoke(fn func(sessionID, userName string)) {
+	if fn == nil {
+		return
+	}
+	l.hooksMu.Lock()
+	defer l.hooksMu.Unlock()
+	l.onRevoke = append(l.onRevoke, fn)
+}
+
+// revoke 把会话记进撤销表，再通知登记的回调。
+func (l *Local) revoke(s *Session) {
+	l.revoked.Store(s.ID, s.Expiry)
+	l.hooksMu.Lock()
+	hooks := slices.Clone(l.onRevoke)
+	l.hooksMu.Unlock()
+	for _, fn := range hooks {
+		fn(s.ID, UserName(s.UserName))
+	}
+}
+
 func (l *Local) serveLogout(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", "POST")
@@ -280,7 +310,7 @@ func (l *Local) serveLogout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s, err := l.sessionFrom(r); err == nil {
-		l.revoked.Store(s.ID, s.Expiry)
+		l.revoke(s)
 		l.Log.Info("logout", "user", s.UserName, "session", s.ID)
 	}
 	l.gcRevoked()
@@ -393,8 +423,10 @@ func (l *Local) Authenticator() identity.Authenticator {
 				UID:    s.UserUID,
 				Groups: groups,
 			},
-			Credential: assertion.CredentialSession,
-			AuthTime:   time.Unix(s.AuthTime, 0),
+			Credential:   assertion.CredentialSession,
+			AuthTime:     time.Unix(s.AuthTime, 0),
+			SessionID:    s.ID,
+			CredentialID: s.ID,
 		}, true, nil
 	})
 }

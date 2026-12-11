@@ -47,6 +47,7 @@ type Options struct {
 	TLSOptions
 	OriginOptions
 	LongConnOptions
+	AssertionOptions
 }
 
 // optionGroup 是 Options 里的一组参数。
@@ -59,7 +60,7 @@ type optionGroup interface {
 
 // groups 按校验顺序列出各组参数：先校验的组的错误先报。
 func (o *Options) groups() []optionGroup {
-	return []optionGroup{&o.TLSOptions, &o.OriginOptions, &o.LongConnOptions}
+	return []optionGroup{&o.TLSOptions, &o.OriginOptions, &o.LongConnOptions, &o.AssertionOptions}
 }
 
 // DefaultOptions 返回默认配置。

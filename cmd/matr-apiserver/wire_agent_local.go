@@ -18,8 +18,6 @@ package main
 
 import (
 	"context"
-	"crypto/ed25519"
-	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -83,15 +81,17 @@ func (h *hubDeps) serveLocalAgent(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	pub, ok := h.keyring.AssertionKey.Public().(ed25519.PublicKey)
-	if !ok {
-		return errors.New("assertion key is not ed25519")
+	// 单集群模式的公钥集直接取自进程内的密钥环，与签发方是同一个 assertion 环（RFC 0001 §7.3：网关
+	// 直接读 Secret）；签发方即本网关的对外入口地址。
+	keys, err := jws.NewStaticKeys(h.keyring.Assertion.PublicKeys())
+	if err != nil {
+		return fmt.Errorf("assertion keys: %w", err)
 	}
 	cid := assertion.ClusterID(hubCluster.Spec.ClusterID)
 	proxy := &impersonation.Proxy{
 		ClusterID: cid,
 		IsHub:     true,
-		Verifier:  &jws.Verifier{Keys: jws.StaticKeys{h.keyring.AssertionKeyID: pub}},
+		Verifier:  &jws.Verifier{Keys: keys, Issuer: h.gw.ExternalURL},
 		APIServer: apiURL,
 		Transports: map[assertion.Channel]http.RoundTripper{
 			assertion.ChannelConsole: h.tokens.Transport(base,

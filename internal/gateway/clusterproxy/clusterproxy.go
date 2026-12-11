@@ -37,6 +37,7 @@ import (
 	clusterv1alpha1 "matrspace.com/matrspace/api/cluster/v1alpha1"
 	"matrspace.com/matrspace/internal/assertion"
 	"matrspace.com/matrspace/internal/authserver"
+	"matrspace.com/matrspace/internal/authz/expand"
 	"matrspace.com/matrspace/internal/gateway/hubproxy"
 	"matrspace.com/matrspace/internal/gateway/identity"
 	"matrspace.com/matrspace/internal/tunnel"
@@ -155,7 +156,14 @@ func New(o Options) http.Handler {
 		if body != nil {
 			binding.BodySHA256 = assertion.BodyDigest(body)
 		}
-		signed, err := o.Assertions.IssueClusterAssertion(r.Context(), id, cid, binding)
+		// 组暂不按目标裁剪：v0.3.0 计划 P2.8 装上 WithGroupExpansion 后改用 expand.FromContext。
+		signed, err := o.Assertions.IssueClusterAssertion(r.Context(), id, expand.Untrimmed(id), cid, binding, authserver.IssueOptions{})
+		if errors.Is(err, authserver.ErrAssertionTooLarge) {
+			o.Log.Info("cluster assertion too large", "cluster", name, "user", id.Name(), "reason", err.Error())
+			hubproxy.WriteStatus(w, http.StatusForbidden, "Forbidden", fmt.Sprintf("request would carry too many platform groups for cluster %q; "+
+				"ask an administrator to grant a workspace- or platform-level role instead of many per-project roles", name))
+			return
+		}
 		if err != nil {
 			o.Log.Error(err, "issue assertion", "cluster", name)
 			hubproxy.WriteStatus(w, http.StatusInternalServerError, "InternalError", "cannot issue cluster assertion")

@@ -27,6 +27,7 @@ package identity
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"slices"
@@ -40,14 +41,17 @@ import (
 
 // Identity 是已认证的请求主体。它只能由 WithAuthentication 构造；零值不代表任何主体。
 type Identity struct {
-	user       *user.DefaultInfo
-	channel    assertion.Channel
-	credential assertion.CredentialKind
-	authTime   time.Time
+	user         *user.DefaultInfo
+	channel      assertion.Channel
+	credential   assertion.CredentialKind
+	authTime     time.Time
+	sessionID    string
+	credentialID string
 }
 
 // newIdentity 是 Identity 唯一的构造函数，只在认证过滤器里调用（RFC 0001 §5.2 第 1 点）。
-func newIdentity(u user.Info, ch assertion.Channel, cred assertion.CredentialKind, authTime time.Time) *Identity {
+func newIdentity(res *Result, ch assertion.Channel, authTime time.Time) *Identity {
+	u := res.User
 	extra := make(map[string][]string, len(u.GetExtra()))
 	for k, v := range u.GetExtra() {
 		extra[k] = slices.Clone(v)
@@ -59,9 +63,11 @@ func newIdentity(u user.Info, ch assertion.Channel, cred assertion.CredentialKin
 			Groups: slices.Clone(u.GetGroups()),
 			Extra:  extra,
 		},
-		channel:    ch,
-		credential: cred,
-		authTime:   authTime,
+		channel:      ch,
+		credential:   res.Credential,
+		authTime:     authTime,
+		sessionID:    res.SessionID,
+		credentialID: res.CredentialID,
 	}
 }
 
@@ -92,6 +98,14 @@ func (i *Identity) Credential() assertion.CredentialKind { return i.credential }
 // AuthTime 返回认证时间，供重新认证的判定（RFC 0001 §6.10）。
 func (i *Identity) AuthTime() time.Time { return i.authTime }
 
+// SessionID 返回凭据所属的浏览器会话的 ID（RFC 0001 §6.2）；不属于会话的凭据（个人访问令牌等）为空。
+// 长连接按它登记，登出或强制下线时断开（RFC 0001 §6.9）。
+func (i *Identity) SessionID() string { return i.sessionID }
+
+// CredentialID 返回这份凭据的标识：会话凭据是会话 ID，个人访问令牌是令牌的标识。撤销一份凭据时按它
+// 找到经它建立的长连接（RFC 0001 §6.9；决定 K-11）。
+func (i *Identity) CredentialID() string { return i.credentialID }
+
 type contextKey struct{}
 
 // From 取出请求上下文里的 Identity；没有经过认证过滤器时返回 false。
@@ -108,12 +122,22 @@ type Result struct {
 	Credential assertion.CredentialKind
 	// AuthTime 是认证时间；为零时取当前时间。
 	AuthTime time.Time
+	// SessionID 是凭据所属会话的 ID；不属于会话时为空。
+	SessionID string
+	// CredentialID 是这份凭据的标识（会话 ID、个人访问令牌的标识等），见 Identity.CredentialID。
+	CredentialID string
 }
+
+// ErrUnavailable 表示认证所依赖的状态暂时不可用：撤销列表或组展开的缓存不新鲜、心跳过期（RFC 0001
+// §8.3）。验证器用 fmt.Errorf("%w: …", ErrUnavailable) 返回它，认证过滤器以 503 加 Retry-After 拒绝，
+// 不当作凭据无效（客户端不该因此丢掉令牌或重新登录）。
+var ErrUnavailable = errors.New("authentication state unavailable")
 
 // Authenticator 是各验证器（会话、JWT、个人访问令牌、mTLS）的共同接口，形状对照
 // k8s.io/apiserver 的 authenticator.Request（RFC 0001 §4.3）。
 type Authenticator interface {
-	// Authenticate 认证一个请求。ok 为 false 表示本验证器不认得这种凭据；err 非空表示认证出错。
+	// Authenticate 认证一个请求。ok 为 false 表示本验证器不认得这种凭据；err 非空表示认证出错，
+	// 其中包着 ErrUnavailable 的是认证状态暂时不可用。
 	Authenticate(r *http.Request) (res *Result, ok bool, err error)
 }
 
@@ -123,29 +147,62 @@ type AuthenticatorFunc func(r *http.Request) (*Result, bool, error)
 // Authenticate 调用 f。
 func (f AuthenticatorFunc) Authenticate(r *http.Request) (*Result, bool, error) { return f(r) }
 
+// ChallengeReason 是 401 的原因，供按通道写挑战（RFC 6750 §3；MCP 规格 11.3）。
+type ChallengeReason int
+
+const (
+	// ChallengeMissing：请求里没有本端点认得的凭据。
+	ChallengeMissing ChallengeReason = iota
+	// ChallengeInvalid：带了凭据，但它无效、已过期、已撤销，或主体被拒绝（system: 前缀）。
+	ChallengeInvalid
+)
+
+// Options 是 WithAuthenticationOptions 的可选项。
+type Options struct {
+	// Challenge 写 401 响应（例如 MCP 的 WWW-Authenticate: Bearer resource_metadata=…）。为空时写
+	// Kubernetes Status 形式的 401，与 WithAuthentication 相同。
+	Challenge func(w http.ResponseWriter, r *http.Request, reason ChallengeReason)
+}
+
 // WithAuthentication 是过滤器链第 7 步（RFC 0001 §4.2）：认证成功时把 Identity 写入请求上下文，
-// 否则以 401 拒绝。channel 由挂载这个过滤器的端点决定（RFC 0001 §3.2）。
+// 否则以 401 拒绝；认证状态暂时不可用（ErrUnavailable）时以 503 拒绝。channel 由挂载这个过滤器的
+// 端点决定（RFC 0001 §3.2）。以 system: 开头的用户名与组名一律拒绝（RFC 0001 §3.1）。cookie 鉴权的
+// CSRF 与 Origin 校验在外层的 filters.WithCSRF。
 //
-// TODO(RFC 0001 §4.2 第 7 步)：按端点选择验证器；cookie 鉴权的 CSRF 与 Origin 校验；认证所依赖的
-// 缓存落后时返回 503（RFC 0001 §8.3）；拒绝以 system: 开头的用户名与组名（RFC 0001 §3.1）。
-// 这些按 RFC 0001 定稿文本实现。
+// TODO(RFC 0001 §4.2 第 7 步)：按端点组合验证器（会话、个人访问令牌、访问令牌；v0.3.0 计划 P2.8 的
+// authn.Chain）。
 // TODO(RFC 0001 §4.3)：认证失败的审计复用 k8s.io/apiserver 的过滤器，经 internal/gateway/filters 适配。
 func WithAuthentication(next http.Handler, auth Authenticator, channel assertion.Channel) http.Handler {
+	return WithAuthenticationOptions(next, auth, channel, Options{})
+}
+
+// WithAuthenticationOptions 同 WithAuthentication，另可按通道定制 401 的挑战（MCP 规格 11.3，C11）。
+func WithAuthenticationOptions(next http.Handler, auth Authenticator, channel assertion.Channel, o Options) http.Handler {
+	challenge := o.Challenge
+	if challenge == nil {
+		challenge = func(w http.ResponseWriter, _ *http.Request, _ ChallengeReason) { unauthorized(w) }
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		res, ok, err := auth.Authenticate(r)
-		if err != nil || !ok || res == nil || res.User == nil {
-			unauthorized(w)
+		switch {
+		case errors.Is(err, ErrUnavailable):
+			unavailable(w)
 			return
-		}
-		if rejectSystem(res.User) {
-			unauthorized(w)
+		case err != nil:
+			challenge(w, r, ChallengeInvalid)
+			return
+		case !ok || res == nil || res.User == nil:
+			challenge(w, r, ChallengeMissing)
+			return
+		case rejectSystem(res.User):
+			challenge(w, r, ChallengeInvalid)
 			return
 		}
 		at := res.AuthTime
 		if at.IsZero() {
 			at = time.Now()
 		}
-		id := newIdentity(res.User, channel, res.Credential, at)
+		id := newIdentity(res, channel, at)
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), contextKey{}, id)))
 	})
 }
@@ -169,4 +226,15 @@ func unauthorized(w http.ResponseWriter) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusUnauthorized)
 	_, _ = io.WriteString(w, `{"kind":"Status","apiVersion":"v1","metadata":{},"status":"Failure","message":"Unauthorized","reason":"Unauthorized","code":401}`+"\n")
+}
+
+// unavailable 写 503 与 Retry-After（RFC 0001 §8.3：认证所依赖的缓存落后时拒绝，而不是放行或当作
+// 凭据无效）。
+func unavailable(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Retry-After", "5")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	_, _ = io.WriteString(w, `{"kind":"Status","apiVersion":"v1","metadata":{},"status":"Failure","message":"authentication is temporarily unavailable","reason":"ServiceUnavailable","code":503}`+"\n")
 }

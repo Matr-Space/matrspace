@@ -242,7 +242,7 @@ func (h *hubDeps) init(ctx context.Context) error {
 	}
 	var err error
 	for {
-		h.keyring, err = authserver.LoadOrCreateKeyring(ctx, h.direct)
+		h.keyring, err = authserver.LoadOrCreateKeyring(ctx, h.direct, h.log.WithName("keys"))
 		if err == nil {
 			break
 		}
@@ -254,7 +254,7 @@ func (h *hubDeps) init(ctx context.Context) error {
 		}
 	}
 	h.synced.Store(true)
-	h.log.Info("gateway initialized", "sessionKey", h.keyring.SessionKeyID, "assertionKey", h.keyring.AssertionKeyID)
+	h.log.Info("gateway initialized", "keys", h.keyring.KeyIDs())
 	return nil
 }
 

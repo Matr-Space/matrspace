@@ -43,7 +43,7 @@
 | K-14 | 自检实现了两次 | 只用 `internal/impcheck`（P2.4，六项访问检查）。远端 agent 以 `matr-agent` 的身份跑（`subjectaccessreviews create` 已在 `matr:agent:self`）；结果写新字段 `ClusterReport.status.capabilities.selfCheck[]`（P0.5a） | RFC 0001 §9.2 自检；多集群 MC-12、MCP W11 | RFC 0002 §8.2 |
 | K-15 | `ImpersonationReady` 的原因与 Hub 的上报 | 原因按 RFC 0001 §14：`Constrained`、`ConstrainedUnavailable`、`FallbackConfirmed`、`Misconfigured`，alpha 的两个原因删去。`Hub` 类型同走上报管线：集群控制器在 `matr-cluster-<hub>` 建脚手架子集（RB `matr:controller-manager`、SA `matr-agent`、RB `matr:agent`、RB `matr:gateway-token:agent`、Lease `agent`、`ClusterReport report`）；网关进程内的 agent 以 `matr-cluster-<hub>/matr-agent` 的 M1 令牌跑 `report.Reporter` 与 `impersonation.Probe`。所有集群类型一条状态路径，MCP 的闸门读到真实原因 | RFC 0001 §9.3、§14；多集群 MC-04/12、MCP C9 | RFC 0002 §13.3 |
 | K-16 | 自身端点（join/恢复令牌、PAT 的 `?owner=`、撤销）的访问检查主体 | 一个辅助函数 `internal/authz/selfsar.Check(ctx, id, tg, attrs)`：`user: matr:proxy`、目标命名空间的裁剪后组、与 impersonation 相同的附加信息；不缓存。与决定 D-2、H-7 一致：hub 的 RBAC 从不绑定真实用户名 | RFC 0001 §15 第 59 行；多集群 MC-06、租户 §12.3 | RFC 0001 §4.2 末 |
-| K-17 | `/registration/v1/` 受理的凭据 | 用 P2.8 的 `authn.Chain{PAT, Session}`；PAT 要 `admin` 范围（§6.10 的操作清单）；MCP 令牌拒绝（错投矩阵，P3.6） | RFC 0001 §4.1、§6.1 | 无 |
+| K-17 | `/registration/v1/` 受理的凭据 | （2026-12-11 修订，见第八节）认证用 P2.8 的 `authn.Chain{PAT, Session}`；MCP 令牌拒绝（错投矩阵，P3.6）。v0.3.0 这条路径上只有 `clusters/{c}/join-tokens` 与 `clusters/{c}/recovery-tokens` 两个处理器，都签出凭据，签出的令牌最终换来该集群 ID 的机器证书，所以两者都是凭据类：只接受 `session` 加有效的 `Matr-Reauth`（K-39），新鲜的 `oidc` 随 `matrctl login` 加入（v0.6）。PAT 不论范围一律 403 `PersonalTokensCannotIssueTokens`（与签发 PAT 同一个原因，租户规格 §12.3）：令牌不能再签出凭据。以后加的非凭据类端点（列出未登记的 agent 等）照 §6.1 的验证方矩阵受理 PAT | RFC 0001 §4.1、§6.1 验证方矩阵、§6.10“网关自有端点”与“各类凭据怎样满足”、§15 第 38 行 | 无（向 RFC 对齐） |
 | K-18 | hub console 上限：alpha 对平台组写 `resources: ["*"]`，暴露身份状态 | 两层都要，出自一张表：`internal/rbac/ceiling.KernelPlatformResources` 与 `IdentityStateResources`（`accesstokens`、`revocations`、`oauthgrants`、`oauthauthorizationcodes`、`oauthpkcechallenges`）。生成 `charts/matrspace/files/hub-console-ceiling-rules.yaml`（不含身份状态）；hub 代理对身份状态 403；准入策略 `matr-identity-state-protect`（MCP 规格 14.5 第 2 条）扩到 `accesstokens`。`internal/mcpceiling` 引用这张表，不留副本 | RFC 0001 §8.3、§12.3；MCP C4 | RFC 0001 §9.2 |
 | K-19 | 准入策略 `matr-scope-read-deny-write` 定义了两次 | 一份，取 MCP 的写法（`!('read' in …)`，含 CONNECT，即升级子资源）；放在 hub 的 `admission-identity.yaml` 与成员的 `system.guards` | 租户 T10、MCP W9 | 无 |
 | K-20 | 读 PAT 与升级请求 | 相容：读 PAT 在第 10 步对升级请求 403；写、管理 PAT 可以升级，不查 Origin（没有 cookie）。两者都在 P3.6 测 | RFC 0001 §5.5 第 5 点；租户 §12.4、长连接 W7 | 无 |
@@ -66,7 +66,7 @@
 | K-32 | 项目控制器被两份规格改 | 单一负责项 P2.6（租户 T4），含多集群 MC-09 的成员路径规则：环境状态取自分片 BD、`ClusterNotAcceptingEnvironments`、`cluster.AllowsNewEnvironments`。放置环境要同时满足企业空间授权（VAP 13.3）与 `AllowsNewEnvironments` | 计划 §2.3 | 无 |
 | K-33 | Cluster 类型的字段分散在三份规格 | 全部在 P0.5a：`ClusterSpec.Tenancy *ClusterTenancy{AllowNewEnvironments *bool}`（不设 CRD 默认值，决定 H-2）；`ClusterStatus.RBAC *ClusterRBACStatus`；条件 `RoleBindingBudget`、`GroupListBudget`、`ContentBudget`、`MCPPolicyApplied` 与多集群规格的条件 | 多集群 MC-01、租户 §3.3、MCP 15.1 | 总体设计第 6 节资源名（P4.4 核对） |
 | K-34 | `BundleDeployment`、`HubEpoch` 谁加 | 归 P0.5a，按多集群 MC-01 的形状；租户规格“谁先做谁加”的条款作废 | 计划 §2.3 | 无 |
-| K-35 | 集群命名空间护栏会挡住编译器与 agent | `matr-cluster-namespace-guard` 加 `matchConditions` 豁免：`system:serviceaccount:matr-platform:matr-rbac-compiler` 写 object 或 oldObject 带 `iam.matrspace.com/compiled: hub` 的 RoleBinding；`'system:serviceaccount:' + request.namespace + ':matr-agent'` 对 bundledeployments 的 UPDATE（更新的内容由 `matr-hub-agent-finalizer` 限定，附录 B.5） | 多集群 MC-03、MC-11，租户 §6.4 | RFC 0002 附录 B.5 |
+| K-35 | 集群命名空间护栏会挡住编译器与 agent | （2026-12-11 修订，见第八节）`matr-cluster-namespace-guard` 加 `matchConditions` 豁免：<br>• `system:serviceaccount:matr-platform:matr-rbac-compiler` 写 RoleBinding，按操作豁免：CREATE 要 object 带 `iam.matrspace.com/compiled: hub`；UPDATE 要 object 与 oldObject 都带；DELETE 要 oldObject 带。不用“object 或 oldObject”：那样编译器能先给 `matr:agent`、`matr:controller-manager`、`matr:gateway-token:agent` 这些不带标签的脚手架 RoleBinding 加上标签，再删掉它（它自己的清理循环也会删），护栏的纵深防御就没了，而删除不经 RBAC 的防提权检查。租户 13.12 那条保护规则用“或”是对的，豁免用“或”就成了放行；<br>• `'system:serviceaccount:' + request.namespace + ':matr-agent'` 对 bundledeployments 的 UPDATE（更新的内容由 `matr-hub-agent-finalizer` 限定，附录 B.5）。<br>VAP 的 envtest 加两行拒绝：编译器给 `matr:agent` RoleBinding 加标签；编译器删一个不带标签的脚手架 RoleBinding。放行的三行（建、改、删带标签的）照常 | 多集群 MC-03、MC-11，租户 §6.4 | RFC 0002 附录 B.5 |
 | K-36 | controller-manager 的 ConfigMap 权限 | 取多集群规格按集群命名空间的 RoleBinding（`matr:controller-manager` → `matr:controller-manager:cluster-ns`），不给集群范围的 ConfigMap 增删改；内容写入器经不缓存的读者（`mgr.GetAPIReader()`）读 ConfigMap | 最小权限；租户 §9、多集群 MC-03 | 无 |
 | K-37 | MCP 上限怎样到成员 | 内容控制器自己调纯函数 `mcpceiling.Compile(...)`（K-24）；MCPAccessPolicy 控制器按 `system.impersonation` 的状态置 `MCPPolicyApplied`：`appliedDigest` 等于 spec 摘要，策略代数记在 BD 注解 `iam.matrspace.com/mcp-policy=<名>@<代数>`。`sink.SetMCPCeiling` 接口不要 | MCP 15.1、多集群 MC-09 | 无 |
 | K-38 | hub 环境命名空间里的 exec 权限 | 相容：内置目录的 `env-edit` 含 `pods/exec`、`pods/attach`、`pods/portforward` 的 `get` 与 `create`（RFC 0001 §9.2、决定 D-5）。冒烟与 e2e 以 `ProjectRole` developer 或 admin 执行 exec，不用平台只读 | 长连接 W5、租户 §5 | 无 |
@@ -75,7 +75,7 @@
 
 | # | 事项 | 决定 | 依据 | 影响的文档 |
 |---|---|---|---|---|
-| K-39 | 重新认证：三份规格依赖它，各自想了退路，没人实现 `/oauth/reauth` | 新计划项 P3.4，§6.10 的最小形态：认证源上 `GET/POST /oauth/reauth?op=<摘要>`，重新输入口令后签 `matr-reauth+jwt`（HMAC，密钥用途 `reauth`，60 秒，一次性，用时写一条 `Token` 撤销）；控制台以请求头 `Matr-Reauth` 带上；网关核对（op 摘要 = 方法、路径与规范化请求体的 SHA-256），只在 hub 一侧加附加信息 `matrspace.com/reauth=true`；hub 的 identity ClusterRole 加 `userextras/matrspace.com/reauth`、`resourceNames: ["true"]`，成员从不给（RFC 0001 §15 第 25 行）。覆盖：join/恢复令牌、Enrollment 的裁决、`certificatesNotBefore`、签发 PAT、`oauthclients` 与 `mcpaccesspolicies` 的写、管理员角色绑定的写。**退路**（P3.4 延误时）：`admission.requireReauth=false`；网关自身端点改用 5 分钟的新鲜登录窗口；MCP 的“只能本地改”规则不变；另写一条决定；v0.6 插件运行时之前必须去掉。租户规格 C13 的 `auth_time ≤ 5 分钟` 只作退路（§6.10 明确否定它作正式做法） | RFC 0001 §6.10、§15 第 38 行；多集群 C15、租户 C13、MCP W4/W9 | RFC 0001 §6.10 |
+| K-39 | 重新认证：三份规格依赖它，各自想了退路，没人实现 `/oauth/reauth` | （2026-12-11 修订，见第八节）新计划项 P3.4，照 RFC 0001 §6.10 `session` 流程的第 1–4 步做，不另设“最小形态”：<br>• **质询**（第 1 步）：网关在 §4.2 第 10 步发现请求命中清单而没有 `Matr-Reauth`，返回 401 与一枚质询（`typ: matr-reauth-challenge+jwt`，`reauth` 密钥 HMAC，60 秒）。质询里是网关算出的操作摘要 `op`（方法、含查询串的路径与请求体原始字节的 SHA-256）、网关从请求生成的操作说明 `desc`，以及当前的会话 ID `sid` 与用户 UID `uid`。质询与重新认证凭据用同一把密钥，靠 `typ` 区分，互相顶替不了。<br>• **认证源**（第 2、3 步）：控制台以顶层跳转把质询带到认证源的 `/oauth/reauth`。认证源核对质询的 MAC 与有效期，只显示其中的 `desc`，请求方给的文字一概不用；然后要 `uid` 这个用户本人输入口令，不沿用认证源上已有的会话，失败计入 §6.10 的失败计数。v0.3.0 只有本地用户、没有第二因素；上游 OIDC 用户随其能力按 §6.10“上游 OIDC 的新鲜度”。成功后签 `matr-reauth+jwt`（§6.1 线格式：`sid`、`uid`、`op` 取自质询，另带 `iat`、`exp`、`jti`，60 秒），经跳转带回控制台源上的固定回调路径，放在 URL 片段里，不进服务端日志；不接受请求方给的回跳地址。<br>• **网关核对**（第 4 步）：控制台把凭据放进请求头 `Matr-Reauth` 重试原请求。网关核对 `typ`、签名与有效期；`sid`、`uid` 等于本次请求的会话与用户；`op` 等于由本次请求重算的摘要；然后以 `jti` 的哈希为名创建一条 `Token` 撤销条目，创建成功才放行，已存在即重放，拒绝。通过后只在这一个下游请求上加附加信息 `matrspace.com/reauth=true`，只在 hub 一侧：hub 的 console identity ClusterRole 加 `userextras/matrspace.com/reauth`、`resourceNames: ["true"]`，mcp 身份与成员集群上的身份从不给（RFC 0001 §15 第 25 行）。<br>• **清单**：一张 Go 表（P3.4）收 §6.10 清单里资源在 v0.3.0 hub 上已有的**全部**行，即所有内核 CRD 的行：iam 的 `oauthclients`、`identityproviders`（凭据类）；`globalroles`、`memberclusterroles`、`workspaceroles`、`projectroles`、`roletemplates`、`globalrolebindings` 的写；`memberclusterrolebindings`、`workspacerolebindings`、`projectrolebindings` 指向管理员类角色的写（参数对象列角色名，P3.4 按角色的模板维护：含 `*-manage` 模板或带 `bindClusterAdmin` 的算管理员类，内置的三个 `admin` 在内）；`groups` 改成员或上游组映射；`users` 改禁用标记；`mcpaccesspolicies`；ops 的 `approvalrequests/status`、`recoveries`、`upgradeplans`、`nodemaintenances`、`etcdbackuppolicies`、`etcdrestores` 各行；extension 的 `trustroots`、`catalogs`、`installations`、`uiplugins`；delivery 的 `bundles`；tenant 的 `workspaces`、`projects` 的删除与带导入标记的 `namespaceclaims` 创建；cluster 的 `enrollments`（打开恢复窗口、写 `spec.decision`，凭据类）、`clusters`（带 `spec.clusterID` 的创建即接管，凭据类；改 `spec.agent.certificatesNotBefore`、`privilegeProfile`、`artifactVerification` 或 `spec.impersonation.mode`；删除）与 `clusterreports` 的 `spec.orphanDecisions[]`。按字段变化判断的行，网关取当前对象（以本次请求的同一身份经 hub 代理 get）比较新旧值，取不到或比较不了（如 apply 补丁）按命中处理。每个内核 CRD 在表里声明风险等级（高危或普通），CI 检查漏声明的，漏了按高危处理。网关第 10 步的判定与 hub 准入策略都出自这张表：`make generate` 生成策略 `matr-reauth-gated-writes`、它的绑定与参数对象（无条件的行进参数对象，凭据类行单独标出；按字段判断的行生成 CEL），`verify-generate` 比对；MCP 规格 14.5 第 3 条的同名策略只是其中两行，并入。<br>• **各类凭据**（§6.10 表）：`session` 走上面的流程。`pat` 权限范围为 `admin` 时可做非凭据类的行，不要重新认证；别的范围的 PAT 做清单内的行，或任何 PAT 做凭据类的行，网关 403，准入策略同样拒绝（只有 `reauth=true`，或凭据类别为 `pat`、`serviceaccount`、范围为 `admin` 且命中的不是凭据类行，才放行）。mcp 通道一律不放行。网关自有端点（签发 PAT、join token、恢复令牌）只接受 `session` 加 `Matr-Reauth`（K-17）。<br>• **v0.3.0 与 §6.10 的出入**（记入第六节 RFC 0001 第 10 条）：① 控制台登录仍在主入口（K-45），认证源看不到控制台的会话，所以质询带 `sid` 与 `uid`，认证源按质询里的用户要口令；② `oidc`（`auth_time` ≤ 5 分钟）与 `serviceaccount` 两类凭据在 v0.3.0 不存在（`matrctl login`、PlatformServiceAccount 都在 v0.6），随之加入；为某个客户端同意 `mcp:write`（v0.3 不签，K-92）与重置他人密码这两个自有端点 v0.3.0 没有；③ Cluster API 与主机 provider 各组的行在 X1 把这些 CRD 装上 hub 时加入（§15 第 38 行“生命周期与恢复部分随对应能力进入”）；④ 批准 ApprovalRequest 时把摘要绑定到“这个对象的这个计划摘要”随 v0.6 的审批流程，v0.3.0 `approvalrequests/status` 一行用通用的操作摘要；⑤ 多集群规格的 `matr-cluster-agent-revocation`、`matr-enrollment-writes` 只放 `session`，比本表严（admin PAT 写不了 `certificatesNotBefore`、`privilegeProfile`），保留。除此之外不收窄。<br>**退路**（P3.4 延误时）：`admission.requireReauth=false`；网关自有端点改用 5 分钟的新鲜登录窗口，仍只收 `session`；MCP 的“只能本地改”规则不变；另写一条决定；v0.6 插件运行时之前必须去掉。租户规格 C13 的 `auth_time ≤ 5 分钟` 只作退路（§6.10 明确否定它作正式做法） | RFC 0001 §6.1、§6.10、§15 第 25、38 行；多集群 C15、租户 C13、MCP W4/W9 | RFC 0001 §6.10 |
 | K-40 | 新鲜度信号两套 | 一个包 `internal/cachefresh`（P1.7）：`Tracker{Synced(), WatchErrorSince(), HeartbeatAge()}`。撤销用心跳（15 秒写、60 秒过期），展开索引用同步与 watch 错误（60 秒）；都映射到 503 `Retry-After: 5` 与指标 `matr_identity_cache_stale{kind}` | RFC 0001 §8.3；租户 §11.1、MCP 10.3 | 无 |
 | K-41 | `Directory.Groups` 被租户规格删掉，MCP 与长连接还在用 | 一律用 `expand.Index.Full(user)`；MCP 的认证器拿到索引 | 租户 §11.2 | 无 |
 | K-42 | 身份对象的配额两套 | 一个 `ResourceQuota matr-identity-objects`，加 `count/accesstokens.iam.matrspace.com: 10000`；chart 键 `identity.quota.{grants,authorizationCodes,pkceChallenges,revocations,accessTokens}`，删 `accessTokens.quota`；模板 `identity-quota.yaml`（P3.C） | RFC 0001 §8.1 | 无 |
@@ -115,7 +115,7 @@
 | # | 缺口 | 决定 | 退路 | 依据 | 影响的文档 |
 |---|---|---|---|---|---|
 | K-59 | G1：`/query` 查询下推与硬约束 4 的差分测试，没有规格 | 新计划项 P3.5，规格 [`query.md`](../plans/v0.3.0/query.md)（本轮补写）。最小形态：控制台通道、只 `list`、13 种缓存类型（RFC 0002 §10.1 的子集，不含 events，含 RBAC 四种）；身份 `matr-agent-cache`（只有清单内的 list、watch 与 `subjectaccessreviews create`）；每个检查发两次访问检查（`/clusters` 上被模拟的同一主体，加本通道 impersonator 的 `impersonate-on` 上限），结果缓存按 RFC 0001 §5.4 第 3 点；过滤视图；只在可证明时给的 `409 UseAPIServer`；网关严格解析并重新序列化（硬约束 5）；每次查询一条审计；差分测试移植 spike/05 的 `difftest`。与 RFC、计划的出入 12 处，列在 `query.md` §2，其中：计划写的缓存清单、缓存键与路由参数按 RFC 改回；mcp 通道在 v0.3.0 不受理，MCP 规格 HC4-02 随之改为“mcp 通道到不了 `/query`”；console 通道也查 impersonator 上限（否则在 `Hub` 类型集群上会比 `/clusters/<hub>` 多给） | 检查点 3 时 P3.5 没有合入、或差分测试不稳定：`/query/v1/clusters/...` 对一切凭据 404，agent 端点的 `/query/` 同样 404；HC4 测试改为断言不存在绕开 apiserver 读成员集群对象的路径；RFC 0001 §15 第 12 行移到 v0.6；出口标准第 3 条记为“满足，HC4 路径缺席”；另写决定 | RFC 0001 §5.4、§11.2、§15 第 12、66 行；RFC 0002 §10；总体设计 4.1 硬约束 4、11.3 B 线 | RFC 0001 §5.4、§15；RFC 0002 §7.1、§10.1、§10.3、§10.5、§10.6 |
-| K-60 | G2：重新认证（RFC 0001 §15 第 38 行） | 即 K-39（P3.4：后端 M，控制台 S，准入策略与测试 S） | 见 K-39 | RFC 0001 §6.10 | 见 K-39 |
+| K-60 | G2：重新认证（RFC 0001 §15 第 38 行） | 即 K-39（P3.4：后端 M+，控制台 S，准入策略与测试 M；2026-12-11 随 K-39 的修订加大） | 见 K-39 | RFC 0001 §6.10 | 见 K-39 |
 | K-61 | G3：控制台路径（`/apis`、`/clusters`）的硬约束测试，没有网关规格 | P3.6：在 MCP W13 的 `test/security` 设施上补 `/apis`、`/clusters` 的 HC1–HC5，凭据错投矩阵里机器证书与 PAT 的行，出站请求头集合的测试 | 无：出口第 3 条要五条硬约束的回归测试（推断：延误则 beta.1 推迟） | 总体设计 11.4 第 3 条；MCP 规格 §1 | 无 |
 | K-62 | G4：过滤视图（只列出我能看到的命名空间、企业空间） | P2.8，基于展开索引，在网关本地处理：`GET /query/v1/filters/namespaces?cluster=<c>` 返回调用者裁剪后的组在其中有绑定的环境命名空间（有全局或集群读角色时返回该集群声明索引里的全部）；`GET /query/v1/filters/workspaces` 按成员关系列企业空间。读的是 hub 上调用者自己的成员关系，与 `/query/v1/clusters/...`（成员集群里的对象）不同。RFC 0001 §15 第 66 行的性能在 P4.3 测 | 无：总体设计 11.6 列为不可裁剪 | 总体设计 11.6；RFC 0001 §15 第 66 行 | RFC 0001 §4.1 |
 | K-63 | G5：断言算法 | 即 K-2（P0.4） | P0.4 来不及时：断言暂留 EdDSA，按 MCP 规格 C1 的另一选项改写 RFC 0001 §6.1，另写决定 | RFC 0001 §6.1 | 见 K-2 |
@@ -156,7 +156,7 @@
 
 | # | 事项 | 决定 | 依据 | 影响的文档 |
 |---|---|---|---|---|
-| K-78 | C4：受限档与按企业空间动态分片不能同时满足 | v0.3.0 纳管集群只支持完整档（Full），受限档推迟。v0.6 的提案：chart 预建 32 个固定分片 `matr:impersonator:groups:h00..h31`，企业空间按哈希落入，受限应用器按 `resourceNames` 更新 | RFC 0002 §7.2；RFC 0001 §10.3 | RFC 0002 §7.2 |
+| K-78 | C4：受限档与按企业空间动态分片不能同时满足 | v0.3.0 纳管集群只支持完整档（Full），受限档推迟。v0.6 的提案：chart 预建 32 个固定分片，名字照 K-25 分通道，即 `matr:impersonator:<ch>:groups:h00..h31`（`ch ∈ {console, mcp}`），企业空间按哈希落入，受限应用器按 `resourceNames` 更新。租户规格 C4 原写的不分通道的 `matr:impersonator:groups:h00..h31` 不采用（2026-12-11 修订，见第八节） | RFC 0002 §7.2；RFC 0001 §10.3 | RFC 0002 §7.2 |
 | K-79 | C12：AccessToken 放在哪个命名空间 | `matr-identity`；受配额（K-42），只有网关写，hub 代理拒绝经 `/apis` 访问（K-18） | RFC 0001 §9.1“所在命名空间”没有写定 | RFC 0001 §6.3、§14 |
 | K-80 | C17：集群代理的内容类型白名单只认 OpenAPI v2 的 protobuf | 白名单加 `application/com.github.proto-openapi.spec.v3@v1.0+protobuf`；kubectl 工作流测试覆盖 `explain` | RFC 0001 §5.5 第 3 点 | RFC 0001 §5.5 |
 | K-81 | NamespaceClaim 的名字 | 集群级，名字 `<集群 ID>.<命名空间>`，spec 不可变；同名而 `spec.project.uid` 不同 → `NamespacesClaimed=False/Conflict`，环境 `Failed` | RFC 0001 §10.5 第 1 条 | RFC 0001 §10.5 |
@@ -235,7 +235,7 @@
 7. §6.3、§14：AccessToken 在 `matr-identity`（K-79）。
 8. §6.6：长连接必带 `cmax`、agent 的宽限（K-85）。
 9. §6.9：空闲的定义（K-84）；到期正常结束响应体（K-86）；寿命用参数，不用设置对象（K-88）。
-10. §6.10：v0.3.0 的最小重新认证与退路（K-39）；控制台登录到 v0.6 仍在主入口（K-45）。
+10. §6.10：v0.3.0 照第 1–4 步做，与 RFC 的出入逐条写明（K-39 的①–⑤）：两个登录面下质询带 `sid` 与 `uid`、认证源按质询里的用户要口令；`oidc`、`serviceaccount` 两类凭据与两个自有端点 v0.3.0 不存在；Cluster API 与主机 provider 各行随 X1；ApprovalRequest 的计划摘要绑定随 v0.6；多集群两条策略只放 `session`（更严）。另记退路（K-39）；控制台登录到 v0.6 仍在主入口（K-45）。
 11. §9.1：hub 侧 impersonator 令牌绑定到锚 Secret，hub 上成员角色的身份仍不绑定，成员集群上的令牌绑定到 `matr-agent-identity`（K-64）。
 12. §9.2 与附录 B.2：mcp 身份的 `credential`、`scope` 收紧（K-91）；hub console 上限逐个列资源、身份状态除外（K-18）。
 13. §10.1：`SubjectKind` 暂不含 PSA（K-47）。
@@ -252,7 +252,7 @@
 2. §4.3：根重签为 `MaxPathLen: 1`（K-70）；网关隧道证书与网关中间 CA 带 ServerAuth（K-75）。
 3. §6.4：规范排序键含 API 组（K-21）。
 4. §7.1：`matr-agent-cache` 随 `/query` 才建，令牌绑定到 `matr-agent-identity`（K-13、K-59、K-64）。
-5. §7.2：v0.3.0 纳管集群只支持完整档（K-78）；护栏 3 在各档位一致，完整档上带写动词或敏感资源的全局、集群角色进 `system.admin`（K-47）。
+5. §7.2：v0.3.0 纳管集群只支持完整档，v0.6 受限档的固定分片提案照 K-25 分通道命名（K-78）；护栏 3 在各档位一致，完整档上带写动词或敏感资源的全局、集群角色进 `system.admin`（K-47）。
 6. §8.2：`TunnelReachable` 取自 `ClusterReport`（K-72）；不加 `status.profile`（K-74）；`status.capabilities.selfCheck[]`（K-14）。
 7. §9.5：升级请求单独的内层 TLS，ALPN 只给 `http/1.1`（K-83）。
 8. §9.6：128 只计长连接（K-87）。
@@ -294,3 +294,19 @@
 - 本文件；[验证索引](README.md)新增“2026-12-10 的决定（K-1–K-103）：v0.3.0 的实施计划”一节。
 - `docs/plans/v0.3.0/`：整合计划与五份子系统规格。收进仓库时去掉了实验室服务器的地址与示例 IP、仓库里没有的虚拟机名与几处工作笔记的引用，计划里改了文件路径与状态行，其余照原文；补写 `query.md`；`README.md` 作索引。
 - RFC、总体设计、RFC 索引与以前的决定记录原文都不改（第六节）。
+
+---
+
+## 八、复核后的修订（2026-12-11）
+
+本记录合入 main 之后的复核找出几处与定稿 RFC 不合或自相矛盾的地方，批次 0 还没结束、共用接口还没冻结（文首“效力”），所以直接改条目原文，条目里注明“2026-12-11 修订”，改动列在这里。计划（[`plan.md`](../plans/v0.3.0/plan.md)）与 [`query.md`](../plans/v0.3.0/query.md) 同步改了。
+
+| 条目 | 原文的问题 | 改成 |
+|---|---|---|
+| K-17 | 让 `admin` 范围的 PAT 用 `/registration/v1/`，所引的 RFC 0001 §4.1、§6.1 恰好相反：签发三种入网令牌只接受 `session`（带本次操作的重新认证）与新鲜的 `oidc`；§6.10 写明令牌不能再签出或延长凭据，§15 第 38 行要求令牌类凭据做凭据类条目被拒。v0.3.0 这条路径上只有 join token 与恢复令牌两个处理器，都是凭据类，原文等于让长期有效的 PAT 签出最终换成机器证书的令牌 | 认证链仍是 `{PAT, Session}`，两个处理器只收 `session` 加 `Matr-Reauth`，PAT 一律 403 `PersonalTokensCannotIssueTokens`；P3.6 的错投矩阵加“admin PAT 签 join token、恢复令牌 → 403”。向 RFC 对齐，不需要注记 |
+| K-39 | “最小形态”只把凭据绑定到操作摘要（RFC 要绑定会话 ID、用户 UID 与摘要，§15 第 38 行要求换会话被拒）；`/oauth/reauth?op=<摘要>` 只带裸摘要，没有经 MAC 的质询与服务端写的操作说明，用户看不到自己批准的是什么，控制台源上的脚本可以为自己挑的操作取得重新认证；覆盖面只是 §6.10 清单的一小部分，也没写 admin 范围的 PAT 可做非凭据类行 | 照 §6.10 第 1–4 步：带 `reauth` 密钥 MAC 的质询（摘要、服务端写的说明、会话与用户），认证源只显示说明；凭据绑定 `sid`、`uid`、`op`，网关核对三者并以撤销条目保证一次性；清单按 v0.3.0 hub 上已有的全部内核 CRD 编译，凭据类行单独标出；与 RFC 的出入逐条列在 K-39 并记入第六节 |
+| K-35 | 编译器的豁免条件是“object 或 oldObject 带标签”，编译器因此能先给不带标签的脚手架 RoleBinding 加标签、再删掉它 | 按操作：CREATE 看 object，UPDATE 要两者都带，DELETE 看 oldObject；envtest 加两行拒绝 |
+| K-78 | v0.6 提案里的固定分片名不分通道，与 K-25 冲突，又排进了 RFC 0002 §7.2 的注记 | 分通道：`matr:impersonator:<ch>:groups:h00..h31` |
+| K-60 | P3.4 的大小 | 随 K-39 加大 |
+
+`query.md` 的三处改动（K-59 的范围内，条目原文不变）：回落判定按规则实际授予的动词探测（`get` 与按名字的 `list`），只有带名字的 `list` 权限的用户也得到 `409 NameOnly`；`/query` 沿用 `/clusters` 的集群解析闸门，只去掉 `ImpersonationReady`（`ClusterIDConflict`、删除中都 503；计划 §3.3 第 2 步同时写明 `/clusters` 对删除中的 Cluster 503）；投影对每种类型都去掉 `managedFields` 与 `kubectl.kubernetes.io/last-applied-configuration` 注解，ConfigMap 的值不再经这个注解进缓存。

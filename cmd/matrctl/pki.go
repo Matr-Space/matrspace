@@ -28,7 +28,6 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"matrspace.com/matrspace/internal/pki"
@@ -115,7 +114,8 @@ type sanFlags struct {
 	dns, ips        []string
 }
 
-func bindSANs(fs *pflag.FlagSet, prefix, what string) *sanFlags {
+func bindSANs(cmd *cobra.Command, prefix, what string) *sanFlags {
+	fs := cmd.Flags()
 	f := &sanFlags{dnsFlag: prefix + "dns", ipFlag: prefix + "ip"}
 	fs.StringSliceVar(&f.dns, f.dnsFlag, nil, what+"的 DNS 主体备用名（可重复或逗号分隔）")
 	fs.StringSliceVar(&f.ips, f.ipFlag, nil, what+"的 IP 主体备用名（可重复或逗号分隔）")
@@ -146,7 +146,8 @@ type dirFlag struct {
 	def      string
 }
 
-func bindDir(fs *pflag.FlagSet, def string, withOut bool) *dirFlag {
+func bindDir(cmd *cobra.Command, def string, withOut bool) *dirFlag {
+	fs := cmd.Flags()
 	d := &dirFlag{def: def, withOut: withOut}
 	fs.StringVar(&d.dir, "dir", "", "PKI 目录（默认 "+def+"）")
 	if withOut {
@@ -210,10 +211,10 @@ v0.3.0-alpha.1 的根 CA（路径长度 0，签不了中间 CA）用同一把私
 			return writeArchive(cmd.OutOrStdout(), d, archiveDir, now)
 		},
 	}
-	dir = bindDir(cmd.Flags(), defaultPKIDir, false)
-	ingress = bindSANs(cmd.Flags(), "ingress-", "入口证书")
-	auth = bindSANs(cmd.Flags(), "auth-", "认证源（进入口证书）")
-	registry = bindSANs(cmd.Flags(), "registry-", "内置仓库证书")
+	dir = bindDir(cmd, defaultPKIDir, false)
+	ingress = bindSANs(cmd, "ingress-", "入口证书")
+	auth = bindSANs(cmd, "auth-", "认证源（进入口证书）")
+	registry = bindSANs(cmd, "registry-", "内置仓库证书")
 	cmd.Flags().StringVar(&archiveDir, "archive-dir", "", "PKI 归档目录（为空时不写归档；v0.3.0 只落盘，不加密）")
 	return cmd
 }
@@ -265,7 +266,7 @@ matr-pki/matr-root-ca。根 CA 的私钥不写进 hub。
 		},
 	}
 	cmd.Flags().StringVar(&kubeconfig, "kubeconfig", "", "hub 的管理员 kubeconfig（必填）")
-	dir = bindDir(cmd.Flags(), defaultPKIDir, false)
+	dir = bindDir(cmd, defaultPKIDir, false)
 	return cmd
 }
 
@@ -345,10 +346,10 @@ func newPKIImportCommand() *cobra.Command {
 	cmd.Flags().StringVar(&rootKey, "root-key", "", "根 CA 私钥（PEM：PKCS#8、SEC 1 或 PKCS#1，不支持加密的私钥；必填）")
 	cmd.Flags().StringVar(&kubeconfig, "kubeconfig", "", "给出时随后把目录写进这个 hub（同 pki publish）")
 	cmd.Flags().StringVar(&archiveDir, "archive-dir", "", "PKI 归档目录（为空时不写归档）")
-	dir = bindDir(cmd.Flags(), defaultImportPKIDir, false)
-	ingress = bindSANs(cmd.Flags(), "ingress-", "入口证书")
-	auth = bindSANs(cmd.Flags(), "auth-", "认证源（进入口证书）")
-	registry = bindSANs(cmd.Flags(), "registry-", "内置仓库证书")
+	dir = bindDir(cmd, defaultImportPKIDir, false)
+	ingress = bindSANs(cmd, "ingress-", "入口证书")
+	auth = bindSANs(cmd, "auth-", "认证源（进入口证书）")
+	registry = bindSANs(cmd, "registry-", "内置仓库证书")
 	return cmd
 }
 
@@ -416,7 +417,7 @@ func newPKIFingerprintCommand() *cobra.Command {
 			return nil
 		},
 	}
-	dir = bindDir(cmd.Flags(), defaultPKIDir, false)
+	dir = bindDir(cmd, defaultPKIDir, false)
 	cmd.Flags().StringVar(&kubeconfig, "kubeconfig", "", "从这个 hub 的 ConfigMap matr-pki/matr-root-ca 取根证书")
 	cmd.Flags().StringVar(&certFile, "cert", "", "取这个 PEM 文件里的第一张证书")
 	return cmd
@@ -462,9 +463,9 @@ func newIngressCertCommand() *cobra.Command {
 			return publishLeafTo(cmd, kubeconfig, res.Material.Ingress, res.Material.Root.Cert, hubpki.PublishIngress)
 		},
 	}
-	dir = bindDir(cmd.Flags(), defaultPKIDir, true)
-	ingress = bindSANs(cmd.Flags(), "", "入口证书")
-	auth = bindSANs(cmd.Flags(), "auth-", "认证源（进入口证书）")
+	dir = bindDir(cmd, defaultPKIDir, true)
+	ingress = bindSANs(cmd, "", "入口证书")
+	auth = bindSANs(cmd, "auth-", "认证源（进入口证书）")
 	cmd.Flags().StringVar(&kubeconfig, "kubeconfig", "", "给出时另把证书写进这个 hub 的 matr-pki-server/matr-ingress-tls")
 	return cmd
 }
@@ -503,8 +504,8 @@ func newRegistryCertCommand() *cobra.Command {
 			return publishLeafTo(cmd, kubeconfig, res.Material.Registry, res.Material.Root.Cert, hubpki.PublishRegistry)
 		},
 	}
-	dir = bindDir(cmd.Flags(), defaultPKIDir, true)
-	names = bindSANs(cmd.Flags(), "", "仓库证书")
+	dir = bindDir(cmd, defaultPKIDir, true)
+	names = bindSANs(cmd, "", "仓库证书")
 	cmd.Flags().StringVar(&kubeconfig, "kubeconfig", "", "给出时另把证书写进这个 hub 的 matr-pki-server/matr-registry-tls")
 	return cmd
 }

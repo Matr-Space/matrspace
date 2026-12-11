@@ -1,0 +1,80 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: oauthpkcechallenges.iam.matrspace.com
+spec:
+  group: iam.matrspace.com
+  names:
+    kind: OAuthPKCEChallenge
+    listKind: OAuthPKCEChallengeList
+    plural: oauthpkcechallenges
+    singular: oauthpkcechallenge
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.clientID
+      name: Client
+      type: string
+    - jsonPath: .spec.expiresAt
+      name: Expires
+      type: date
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          OAuthPKCEChallenge 是同一客户端用过的一个 PKCE code_challenge：授权库要求原子地记录它，以拒绝重用
+          （决定 C-4）。授权端点直接创建它，已存在且未到期即判重用。对象名由 OAuthPKCEChallengeName 从（客户端,
+          挑战）算出。没有 status。
+
+          范围：带命名空间，放在 matr-identity（RFC 0001 §8.1、§14）。
+
+          依据：总体设计 4.2、第 6 节；RFC 0001 §8.1、§14；决定 C-4、H-7，补测 S2。
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: Spec 是重用记录的内容。
+            properties:
+              clientID:
+                description: ClientID 是 OAuthClient 的名字。
+                maxLength: 253
+                minLength: 1
+                type: string
+              expiresAt:
+                description: ExpiresAt 是授权库传入的到期时间（补测 S2：签发后 60 秒）。
+                format: date-time
+                type: string
+            required:
+            - clientID
+            - expiresAt
+            type: object
+            x-kubernetes-validations:
+            - message: spec is immutable
+              rule: self == oldSelf
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources: {}

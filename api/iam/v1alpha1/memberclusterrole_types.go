@@ -22,24 +22,12 @@ import (
 
 // MemberClusterRoleSpec 是 MemberClusterRole 的期望状态。
 type MemberClusterRoleSpec struct {
-	// TODO(RFC 0001 §10.1)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：聚合哪些
-	// RoleTemplate；编译成平台组 matr:cluster:<集群>:<角色> 所需的元数据。
-}
+	RoleSpec `json:",inline"`
 
-// MemberClusterRoleStatus 是 MemberClusterRole 的观测状态，由控制器写。
-type MemberClusterRoleStatus struct {
-	// ObservedGeneration 是控制器最近一次处理的 metadata.generation。
+	// BindClusterAdmin 为 true 时，在完整档的成员集群上另把本角色的组 matr:cluster:<集群>:<角色> 绑到
+	// Kubernetes 的 cluster-admin（经 system.admin 下发），含义同 GlobalRoleSpec.BindClusterAdmin。
 	// +optional
-	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
-
-	// Conditions 是标准条件，按 type 合并。
-	// +listType=map
-	// +listMapKey=type
-	// +optional
-	Conditions []metav1.Condition `json:"conditions,omitempty"`
-
-	// TODO(RFC 0001 §10.3)：其余状态字段随实现写定，以 RFC 定稿文本为准（脚手架时的候选：编译与下发
-	// 结果）。
+	BindClusterAdmin bool `json:"bindClusterAdmin,omitempty"`
 }
 
 // MemberClusterRole 是集群级角色。不叫 ClusterRole，避免与 Kubernetes 的 ClusterRole 重名
@@ -50,12 +38,13 @@ type MemberClusterRoleStatus struct {
 //
 // 依据：总体设计第 6 节、4.3“角色的作用域与组名”；RFC 0001 §10.1、§10.2、§10.3、§14。
 //
-// 名称已按 RFC 定稿（RFC 0001 §10.1、§14，决定 H-2）；字段与短名（mcr）随实现写定，以 RFC 定稿文本
-// 为准。
+// 名字是 DNS 标签（至多 63 个字符），理由同 GlobalRole（RFC 0001 §10.2）。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Cluster,shortName=mcr
+// +kubebuilder:validation:XValidation:rule="size(self.metadata.name) <= 63 && self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')",message="role name must be a DNS label (at most 63 characters)"
+// +kubebuilder:printcolumn:name="Display Name",type="string",JSONPath=".spec.displayName"
 // +kubebuilder:printcolumn:name="Ready",type="string",JSONPath=".status.conditions[?(@.type==\"Ready\")].status"
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
 type MemberClusterRole struct {
@@ -68,7 +57,7 @@ type MemberClusterRole struct {
 
 	// Status 是观测状态。
 	// +optional
-	Status MemberClusterRoleStatus `json:"status,omitempty"`
+	Status RoleStatus `json:"status,omitempty"`
 }
 
 // MemberClusterRoleList 是 MemberClusterRole 的列表。

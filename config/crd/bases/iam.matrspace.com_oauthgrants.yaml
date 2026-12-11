@@ -1,0 +1,140 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: oauthgrants.iam.matrspace.com
+spec:
+  group: iam.matrspace.com
+  names:
+    kind: OAuthGrant
+    listKind: OAuthGrantList
+    plural: oauthgrants
+    singular: oauthgrant
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.clientID
+      name: Client
+      type: string
+    - jsonPath: .spec.generation
+      name: Generation
+      type: integer
+    - jsonPath: .spec.absoluteExpiresAt
+      name: Expires
+      type: date
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          OAuthGrant 是授权记录：刷新令牌族与同意记录。对象名是族 ID，即授权请求 ID（访问令牌里的 gid）。
+          没有 status。
+
+          范围：带命名空间，放在 matr-identity（RFC 0001 §8.1、§14）。
+
+          依据：总体设计 4.2、第 6 节；RFC 0001 §6.4、§8.1、§8.2、§14；决定 C-2、H-7。
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: Spec 是授权记录的内容。
+            properties:
+              absoluteExpiresAt:
+                description: AbsoluteExpiresAt 是绝对到期时间，不顺延。
+                format: date-time
+                type: string
+              clientID:
+                description: ClientID 是 OAuthClient 的名字。
+                maxLength: 253
+                minLength: 1
+                type: string
+              consent:
+                description: Consent 是同意记录。
+                properties:
+                  grantedAt:
+                    description: GrantedAt 是同意的时间。
+                    format: date-time
+                    type: string
+                  resources:
+                    description: Resources 是同意的资源（受众）。
+                    items:
+                      maxLength: 512
+                      type: string
+                    maxItems: 16
+                    type: array
+                    x-kubernetes-list-type: set
+                  scopes:
+                    description: Scopes 是同意的权限范围。
+                    items:
+                      maxLength: 256
+                      type: string
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: set
+                required:
+                - grantedAt
+                type: object
+              generation:
+                description: Generation 是当前一代刷新令牌的代数，从 1 开始，每次轮换加一。
+                format: int64
+                minimum: 1
+                type: integer
+              idleExpiresAt:
+                description: IdleExpiresAt 是空闲到期时间，每次轮换顺延。
+                format: date-time
+                type: string
+              rotatedAt:
+                description: RotatedAt 是签出当前一代的请求到达副本的时刻 t_c，宽限期从它算起。
+                format: date-time
+                type: string
+              subject:
+                description: Subject 是令牌的主体 matr:user:<用户名>。
+                maxLength: 320
+                minLength: 1
+                type: string
+              userUID:
+                description: UserUID 是用户的 metadata.uid。
+                maxLength: 128
+                minLength: 1
+                type: string
+            required:
+            - absoluteExpiresAt
+            - clientID
+            - consent
+            - generation
+            - idleExpiresAt
+            - rotatedAt
+            - subject
+            - userUID
+            type: object
+            x-kubernetes-validations:
+            - message: clientID, subject and userUID are immutable
+              rule: self.clientID == oldSelf.clientID && self.subject == oldSelf.subject
+                && self.userUID == oldSelf.userUID
+            - message: generation must not decrease
+              rule: self.generation >= oldSelf.generation
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources: {}

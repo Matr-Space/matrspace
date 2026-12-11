@@ -22,24 +22,18 @@ import (
 
 // WorkspaceRoleSpec 是 WorkspaceRole 的期望状态。
 type WorkspaceRoleSpec struct {
-	// TODO(RFC 0001 §10.1)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：聚合哪些
-	// RoleTemplate；编译成平台组 matr:workspace:<企业空间>:<角色> 所需的元数据。
-}
+	RoleSpec `json:",inline"`
 
-// WorkspaceRoleStatus 是 WorkspaceRole 的观测状态，由控制器写。
-type WorkspaceRoleStatus struct {
-	// ObservedGeneration 是控制器最近一次处理的 metadata.generation。
+	// GlobalRoleSubjects 是全局角色名：它们的组 matr:global:<角色> 另作为本角色在每个环境命名空间里的
+	// RoleBinding 的主体（只在成员集群一侧）。用于让平台级角色在环境命名空间里得到某个企业空间角色的
+	// 权限，而不必为每个企业空间建绑定。
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=8
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=63
+	// +kubebuilder:validation:items:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
 	// +optional
-	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
-
-	// Conditions 是标准条件，按 type 合并。
-	// +listType=map
-	// +listMapKey=type
-	// +optional
-	Conditions []metav1.Condition `json:"conditions,omitempty"`
-
-	// TODO(RFC 0001 §10.3)：其余状态字段随实现写定，以 RFC 定稿文本为准（脚手架时的候选：编译与下发
-	// 结果）。
+	GlobalRoleSubjects []string `json:"globalRoleSubjects,omitempty"`
 }
 
 // WorkspaceRole 是企业空间级角色。1.0 内四级角色都是集群级的定义，只由平台管理员管理，内置角色随版
@@ -50,11 +44,13 @@ type WorkspaceRoleStatus struct {
 // 依据：总体设计 4.3、4.3“角色的作用域与组名”、第 6 节；RFC 0001 §10.1、§10.2、§10.3、
 // §14。
 //
-// 名称已按 RFC 定稿；字段与短名（wsr）随实现写定，以 RFC 定稿文本为准。
+// 名字是 DNS 标签（至多 63 个字符），理由同 GlobalRole（RFC 0001 §10.2）。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Cluster,shortName=wsr
+// +kubebuilder:validation:XValidation:rule="size(self.metadata.name) <= 63 && self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')",message="role name must be a DNS label (at most 63 characters)"
+// +kubebuilder:printcolumn:name="Display Name",type="string",JSONPath=".spec.displayName"
 // +kubebuilder:printcolumn:name="Ready",type="string",JSONPath=".status.conditions[?(@.type==\"Ready\")].status"
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
 type WorkspaceRole struct {
@@ -67,7 +63,7 @@ type WorkspaceRole struct {
 
 	// Status 是观测状态。
 	// +optional
-	Status WorkspaceRoleStatus `json:"status,omitempty"`
+	Status RoleStatus `json:"status,omitempty"`
 }
 
 // WorkspaceRoleList 是 WorkspaceRole 的列表。

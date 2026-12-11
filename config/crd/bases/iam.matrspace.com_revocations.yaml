@@ -17,6 +17,12 @@ spec:
   scope: Namespaced
   versions:
   - additionalPrinterColumns:
+    - jsonPath: .spec.type
+      name: Type
+      type: string
+    - jsonPath: .spec.expiresAt
+      name: Expires
+      type: date
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
@@ -28,12 +34,12 @@ spec:
           一条授权记录签发的全部令牌，或单个令牌；也用作一次性凭据的“已使用”标记。条目有 TTL，
           对象数由 ResourceQuota 给出硬上限。
 
+          对象名由 RevocationName 算出：同一主体重复撤销即 AlreadyExists，视为成功；一次性标记以“直接创建，
+          创建成功才放行”实现（RFC 0001 §8.3）。
+
           范围：带命名空间，放在 matr-identity（RFC 0001 §8.1、§8.3）。
 
           依据：总体设计 4.2、4.6、第 6 节；RFC 0001 §8.1、§8.3、§14。
-
-          名称已按 RFC 定稿（RFC 0001 §8.3、§14，决定 H-2）；字段与短名（rvk）随实现写定，以 RFC 定稿文本为
-          准。
         properties:
           apiVersion:
             description: |-
@@ -54,7 +60,44 @@ spec:
             type: object
           spec:
             description: Spec 是期望状态。
+            properties:
+              expiresAt:
+                description: ExpiresAt 是条目自己的到期时间，取被撤销对象的自然到期时间；到期由控制器回收。
+                format: date-time
+                type: string
+              notBefore:
+                description: NotBefore 只用于 User：早于这个时刻签发的会话、访问令牌与刷新令牌族一律无效。
+                format: date-time
+                type: string
+              reason:
+                description: Reason 是原因，见 RevocationReason* 常量。
+                maxLength: 64
+                type: string
+              subject:
+                description: |-
+                  Subject 是对应的标识：会话 ID、用户 UID、授权记录标识（族 ID）、令牌的 jti 或一次性凭据的标识。
+                  只存标识，不存令牌。
+                maxLength: 253
+                minLength: 1
+                type: string
+              type:
+                description: Type 是撤销的对象。
+                enum:
+                - Session
+                - User
+                - Grant
+                - Token
+                type: string
+            required:
+            - expiresAt
+            - subject
+            - type
             type: object
+            x-kubernetes-validations:
+            - message: spec is immutable
+              rule: self == oldSelf
+            - message: notBefore is only allowed for type User
+              rule: self.type == 'User' || !has(self.notBefore)
           status:
             description: Status 是观测状态。
             properties:
@@ -123,6 +166,8 @@ spec:
                 format: int64
                 type: integer
             type: object
+        required:
+        - spec
         type: object
     served: true
     storage: true

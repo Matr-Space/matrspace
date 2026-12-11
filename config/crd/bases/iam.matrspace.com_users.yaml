@@ -70,6 +70,13 @@ spec:
                 description: Email 是邮箱，只作展示。
                 maxLength: 254
                 type: string
+              lastInteractiveLoginTime:
+                description: |-
+                  LastInteractiveLoginTime 是最近一次交互登录的时间，只有网关写（hub 准入策略强制），至多一小时写
+                  一次。所有者 30 天没有交互登录时，个人访问令牌暂停使用（RFC 0001 §6.3、§8.4）；为空等同于很久没有
+                  登录。放在 spec 而不是 status，因为备份恢复会丢弃 status（总体设计 4.6）。
+                format: date-time
+                type: string
             type: object
           status:
             description: Status 是观测状态。

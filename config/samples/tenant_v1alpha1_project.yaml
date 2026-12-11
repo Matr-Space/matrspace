@@ -1,9 +1,17 @@
 # Project：项目（带命名空间，在 matr-ws-<企业空间> 里，RFC 0001 §14）。总体设计 4.3。
-# 名称已按 RFC 定稿，字段随实现写定、以 RFC 定稿文本为准；脚手架阶段 spec 只留空骨架。
-# TODO(RFC 0001 §10.1、§10.2)：各环境认领的集群与命名空间；status 里的 hub 命名空间名与认领时的集群 UID。
+# 名字是至多 40 个字符的 DNS 标签。每个环境是一个（集群, 命名空间），写入后不可变：要换，先移除再加回来。
+# namespace 为空时取 <企业空间>-<项目>-<环境名>。environmentDeletionPolicy 默认 Retain（保留命名空间并标为已停用）。
 apiVersion: tenant.matrspace.com/v1alpha1
 kind: Project
 metadata:
   name: project-sample
   namespace: matr-ws-workspace-sample
-spec: {}
+spec:
+  displayName: 示例项目
+  environments:
+  - name: dev
+    cluster: host
+  - name: prod
+    cluster: member-1
+    namespace: workspace-sample-project-sample-prod
+  environmentDeletionPolicy: Retain

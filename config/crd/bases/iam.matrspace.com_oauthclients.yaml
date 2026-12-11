@@ -17,6 +17,15 @@ spec:
   scope: Cluster
   versions:
   - additionalPrinterColumns:
+    - jsonPath: .spec.displayName
+      name: Display Name
+      type: string
+    - jsonPath: .spec.public
+      name: Public
+      type: boolean
+    - jsonPath: .spec.disabled
+      name: Disabled
+      type: boolean
     - jsonPath: .status.conditions[?(@.type=="Ready")].status
       name: Ready
       type: string
@@ -29,15 +38,12 @@ spec:
         description: |-
           OAuthClient 是在内嵌授权服务器登记的 OAuth 客户端：预注册的 MCP 客户端、matrctl
           等第一方客户端、平台服务账号的机密客户端，以及扩展控制器为申明了 identity.oauthClient
-          的扩展创建的 ext-<扩展名>。
+          的扩展创建的 ext-<扩展名>。对象名就是 client_id。
 
-          范围：集群级（RFC 未写明范围，脚手架时取集群级，随实现写定，以 RFC 定稿文本为准；扩展的客户端名
-          ext-<扩展名> 在一个 hub 内唯一，RFC 0003 §3.3）。
+          范围：集群级（扩展的客户端名 ext-<扩展名> 在一个 hub 内唯一，RFC 0003 §3.3）。
 
           依据：总体设计 4.2、4.9 A、第 6 节；RFC 0001 §6.3、§6.4、§6.5、§12.2、§14；RFC 0002
           §9.6；RFC 0003 §3.3。
-
-          名称已按 RFC 定稿；字段与短名（oac）随实现写定，以 RFC 定稿文本为准。
         properties:
           apiVersion:
             description: |-
@@ -58,12 +64,107 @@ spec:
             type: object
           spec:
             description: Spec 是期望状态。
+            properties:
+              allowedResources:
+                description: AllowedResources 是允许申请的资源。
+                items:
+                  description: OAuthResource 是客户端可以申请的资源（令牌的受众）。
+                  enum:
+                  - MCP
+                  - PlatformAPI
+                  type: string
+                maxItems: 2
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: set
+              allowedScopes:
+                description: |-
+                  AllowedScopes 是该客户端最多能得到的范围（RFC 0001 §6.4）。mcp:write 默认不在其中，它就是按客户端
+                  的写开关（RFC 0001 §12.2）。
+                items:
+                  description: OAuthScope 是客户端最多能得到的权限范围（RFC 0001 §6.4）。
+                  enum:
+                  - mcp:read
+                  - mcp:write
+                  - read
+                  - write
+                  - admin
+                  type: string
+                maxItems: 5
+                type: array
+                x-kubernetes-list-type: set
+              description:
+                description: Description 是说明，只作展示。
+                maxLength: 1024
+                type: string
+              disabled:
+                description: Disabled 为 true 时停用：/mcp 立即拒绝它签出的访问令牌，刷新失败，授权端点拒绝。
+                type: boolean
+              displayName:
+                description: DisplayName 是同意页显示的名字：由服务端渲染，不取客户端在请求里给的文字。
+                maxLength: 128
+                minLength: 1
+                type: string
+              firstParty:
+                description: FirstParty 标记平台自己的客户端（如 matrctl）。
+                type: boolean
+              grantTypes:
+                description: GrantTypes 是允许的授权类型。
+                items:
+                  description: OAuthGrantType 是客户端可用的授权类型。
+                  enum:
+                  - authorization_code
+                  - refresh_token
+                  - client_credentials
+                  - urn:ietf:params:oauth:grant-type:token-exchange
+                  type: string
+                maxItems: 4
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: set
+              public:
+                description: Public 为 true 是公开客户端：令牌端点不做客户端认证，强制 PKCE。v0.3.0 只给公开客户端签发。
+                type: boolean
+              redirectURIs:
+                description: |-
+                  RedirectURIs 是登记的重定向地址：https，或 http 的回环地址。回环地址的端口不参与匹配（RFC 8252
+                  §7.3），localhost 与 127.0.0.1 要各登记一条。
+                items:
+                  maxLength: 2048
+                  type: string
+                  x-kubernetes-validations:
+                  - message: redirect URIs must use https, or http on a loopback address
+                    rule: self.startsWith('https://') || self.matches('^http://(localhost|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]{1,5})?/')
+                maxItems: 16
+                minItems: 1
+                type: array
+              usage:
+                default: Interactive
+                description: Usage 是用途。
+                enum:
+                - Interactive
+                - Controller
+                type: string
+            required:
+            - allowedResources
+            - allowedScopes
+            - displayName
+            - grantTypes
+            - public
+            - redirectURIs
             type: object
+            x-kubernetes-validations:
+            - message: clients allowed client_credentials must not have mcp:write
+                (RFC 0001 §6.4)
+              rule: '!self.grantTypes.exists(g, g == ''client_credentials'') || !self.allowedScopes.exists(s,
+                s == ''mcp:write'')'
+            - message: public clients cannot use client_credentials
+              rule: '!self.public || !self.grantTypes.exists(g, g == ''client_credentials'')'
           status:
             description: Status 是观测状态。
             properties:
               conditions:
-                description: Conditions 是标准条件，按 type 合并。
+                description: Conditions 是标准条件，按 type 合并：Ready 由控制器核对重定向地址、范围与资源的组合后写。
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -127,6 +228,8 @@ spec:
                 format: int64
                 type: integer
             type: object
+        required:
+        - spec
         type: object
     served: true
     storage: true

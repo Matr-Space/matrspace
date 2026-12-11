@@ -1,0 +1,115 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: oauthauthorizationcodes.iam.matrspace.com
+spec:
+  group: iam.matrspace.com
+  names:
+    kind: OAuthAuthorizationCode
+    listKind: OAuthAuthorizationCodeList
+    plural: oauthauthorizationcodes
+    singular: oauthauthorizationcode
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.clientID
+      name: Client
+      type: string
+    - jsonPath: .spec.used
+      name: Used
+      type: boolean
+    - jsonPath: .spec.expiresAt
+      name: Expires
+      type: date
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          OAuthAuthorizationCode 是授权码。对象名由 OAuthAuthorizationCodeName 从授权库给的码签名算出，不含码本
+          身。没有 status。
+
+          范围：带命名空间，放在 matr-identity（RFC 0001 §8.1、§14）。
+
+          依据：总体设计 4.2、第 6 节；RFC 0001 §8.1、§8.2、§14；验证 4，决定 H-6、H-7。
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: Spec 是授权码的内容。
+            properties:
+              clientID:
+                description: ClientID 是 OAuthClient 的名字。
+                maxLength: 253
+                minLength: 1
+                type: string
+              expiresAt:
+                description: ExpiresAt 是到期时间（签发后 60 秒，RFC 0001 §8.2）。
+                format: date-time
+                type: string
+              request:
+                description: |-
+                  Request 是授权库对授权请求的序列化（含 PKCE 挑战、授予的范围与会话的附加信息），内容由网关的适配
+                  层决定。
+                maxLength: 16384
+                minLength: 1
+                type: string
+              requestID:
+                description: RequestID 是授权请求 ID，即它兑换出的授权记录的族 ID。
+                maxLength: 253
+                minLength: 1
+                type: string
+              subject:
+                description: Subject 是令牌的主体 matr:user:<用户名>。
+                maxLength: 320
+                minLength: 1
+                type: string
+              used:
+                description: Used 为 true 表示已兑换。
+                type: boolean
+              usedAt:
+                description: UsedAt 是兑换时间。
+                format: date-time
+                type: string
+            required:
+            - clientID
+            - expiresAt
+            - request
+            - requestID
+            - subject
+            type: object
+            x-kubernetes-validations:
+            - message: only used and usedAt may change
+              rule: self.clientID == oldSelf.clientID && self.subject == oldSelf.subject
+                && self.requestID == oldSelf.requestID && self.expiresAt == oldSelf.expiresAt
+                && self.request == oldSelf.request
+            - message: a used authorization code cannot be marked unused
+              rule: '!has(oldSelf.used) || !oldSelf.used || (has(self.used) && self.used)'
+            - message: usedAt is immutable once set
+              rule: '!has(oldSelf.usedAt) || (has(self.usedAt) && self.usedAt == oldSelf.usedAt)'
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources: {}

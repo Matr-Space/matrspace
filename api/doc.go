@@ -30,10 +30,9 @@ limitations under the License.
 // 资源清单以总体设计第 6 节为准，连同四份 RFC 补充的资源名（RFC 0001 第 14 节、RFC 0002 第 15 节、
 // RFC 0003 第 15 节、RFC 0004 第 21 节）；名称已按 RFC 定稿，字段随实现写定、以 RFC 定稿文本为准。
 // 授权服务器的三种状态资源（RFC 0001 §8、§14 的 OAuthGrant、OAuthAuthorizationCode、
-// OAuthPKCEChallenge，名字已定，决定 H-7）脚手架还没有建，见 iam/v1alpha1/doc.go 的 TODO。每个组包的
-// doc.go 列出本组的资源与范围。
+// OAuthPKCEChallenge，名字已定，决定 H-7）在 iam 组。每个组包的 doc.go 列出本组的资源与范围。
 //
-// 脚手架阶段每个类型只有 Spec 与 Status 的骨架：Status 里有 ObservedGeneration 与标准
+// 字段还没写定的类型只有 Spec 与 Status 的骨架：Status 里有 ObservedGeneration 与标准
 // Conditions，其余字段以 TODO 指出该在哪份 RFC 的哪一节定。
 //
 // 已有主机 provider 的 infrastructure.cluster.x-k8s.io 类型不在本 module，

@@ -17,6 +17,18 @@ spec:
   scope: Cluster
   versions:
   - additionalPrinterColumns:
+    - jsonPath: .spec.cluster.name
+      name: Cluster
+      type: string
+    - jsonPath: .spec.namespace
+      name: Namespace
+      type: string
+    - jsonPath: .spec.project.workspace
+      name: Workspace
+      type: string
+    - jsonPath: .spec.project.name
+      name: Project
+      type: string
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
@@ -26,14 +38,11 @@ spec:
         description: |-
           NamespaceClaim 是（集群, 命名空间）归属的唯一性声明，对象名为 <集群 ID>.<命名空间>；由
           etcd 的对象名唯一性保证一个（集群, 命名空间）在全平台至多属于一个 Project。
-          租户控制器先创建声明，创建成功才渲染下发。
+          租户控制器先创建声明，创建成功才渲染下发。对象名必须与 spec 一致，否则唯一性就落空了。
 
           范围：集群级（RFC 0001 §10.5、§14）。
 
           依据：总体设计 4.3“命名空间归属与引用校验”；RFC 0001 §10.5、§14；RFC 0002 §6.5。
-
-          名称已按 RFC 定稿（RFC 0001 §10.5、§14，决定 H-2）；字段与短名（nsc）随实现写定，以 RFC 定稿文本
-          为准。
         properties:
           apiVersion:
             description: |-
@@ -54,7 +63,74 @@ spec:
             type: object
           spec:
             description: Spec 是期望状态。
+            properties:
+              cluster:
+                description: Cluster 是命名空间所在的集群。
+                properties:
+                  clusterID:
+                    description: ClusterID 是平台 Cluster 的 spec.clusterID（RFC 0002 §4.1），也是对象名的前半段。
+                    maxLength: 63
+                    minLength: 1
+                    type: string
+                  name:
+                    description: Name 是平台 Cluster 的名字。
+                    maxLength: 50
+                    minLength: 1
+                    type: string
+                  uid:
+                    description: |-
+                      UID 是认领时平台 Cluster 的 metadata.uid。对象名相同而 UID 与当前 Cluster 不同的声明是接管或重建
+                      留下的残留，由控制器回收后才能重新认领（RFC 0001 §10.2）。
+                    maxLength: 128
+                    minLength: 1
+                    type: string
+                required:
+                - clusterID
+                - name
+                - uid
+                type: object
+              imported:
+                description: |-
+                  Imported 为 true 表示认领的是已存在的命名空间，只有平台管理员能建，且在 RFC 0001 §6.10 的重新
+                  认证清单内（RFC 0001 §10.5 第 4 条）。导入以后加，现在 hub 的准入策略拒绝 true。
+                type: boolean
+              namespace:
+                description: Namespace 是被认领的命名空间。
+                maxLength: 63
+                minLength: 1
+                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                type: string
+              project:
+                description: Project 是认领它的项目。
+                properties:
+                  name:
+                    description: Name 是项目名。
+                    maxLength: 40
+                    minLength: 1
+                    type: string
+                  uid:
+                    description: UID 是项目的 metadata.uid：同名重建的项目不是同一个认领方。
+                    maxLength: 128
+                    minLength: 1
+                    type: string
+                  workspace:
+                    description: Workspace 是企业空间名。
+                    maxLength: 40
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                - uid
+                - workspace
+                type: object
+            required:
+            - cluster
+            - namespace
+            - project
             type: object
+            x-kubernetes-validations:
+            - message: spec is immutable
+              rule: self == oldSelf
           status:
             description: Status 是观测状态。
             properties:
@@ -123,7 +199,12 @@ spec:
                 format: int64
                 type: integer
             type: object
+        required:
+        - spec
         type: object
+        x-kubernetes-validations:
+        - message: name must be <spec.cluster.clusterID>.<spec.namespace>
+          rule: self.metadata.name == self.spec.cluster.clusterID + '.' + self.spec.__namespace__
     served: true
     storage: true
     subresources:

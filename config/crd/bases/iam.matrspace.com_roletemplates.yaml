@@ -17,6 +17,9 @@ spec:
   scope: Cluster
   versions:
   - additionalPrinterColumns:
+    - jsonPath: .spec.levels
+      name: Levels
+      type: string
     - jsonPath: .status.conditions[?(@.type=="Ready")].status
       name: Ready
       type: string
@@ -27,16 +30,15 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          RoleTemplate 是角色内容的组成单元：四级角色的内容都由 RoleTemplate 聚合而成。
+          RoleTemplate 是角色内容的组成单元：四级角色的内容都由 RoleTemplate 组成。
           规则分两部分：对 hub 平台资源的规则，对成员集群 Kubernetes 资源的规则。扩展可以自带
           RoleTemplate，每条扩展路由与每个 MCP 工具都对应一个 RoleTemplate 权限点。
 
-          范围：集群级（RFC 0003 §10.1：声明式资源都是集群级，扩展带的对象名以 <扩展名>. 开头）。
+          范围：集群级（RFC 0003 §10.1：声明式资源都是集群级，扩展带的对象名以 <扩展名>. 开头）。所以模板名
+          不像角色名那样限为 DNS 标签：模板只在 hub 上展平进角色，名字不进组名，也不进成员集群的对象名。
 
           依据：总体设计 4.3“授权”、4.7、4.9 A、第 6 节；RFC 0001 §10.1、§10.3；RFC 0003 §5.4、
           §7.6、§10.1。
-
-          名称已按 RFC 定稿；字段与短名（rtpl）随实现写定，以 RFC 定稿文本为准。
         properties:
           apiVersion:
             description: |-
@@ -57,12 +59,217 @@ spec:
             type: object
           spec:
             description: Spec 是期望状态。
+            properties:
+              aggregateTo:
+                description: |-
+                  AggregateTo 是本模板要并入的角色（RFC 0003 §7.6 的 spec.aggregateTo[]）：效果与在这些角色的
+                  spec.templates 里列出本模板相同。
+                items:
+                  description: RoleTemplateTarget 是 RoleTemplate 要并入的一个角色。
+                  properties:
+                    kind:
+                      description: Kind 是角色的 kind。
+                      enum:
+                      - GlobalRole
+                      - MemberClusterRole
+                      - WorkspaceRole
+                      - ProjectRole
+                      type: string
+                    name:
+                      description: Name 是角色名。
+                      maxLength: 63
+                      minLength: 1
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                  required:
+                  - kind
+                  - name
+                  type: object
+                maxItems: 32
+                type: array
+                x-kubernetes-list-map-keys:
+                - kind
+                - name
+                x-kubernetes-list-type: map
+              description:
+                description: Description 是说明，只作展示。
+                maxLength: 1024
+                type: string
+              displayName:
+                description: DisplayName 是显示名，只作展示。
+                maxLength: 128
+                type: string
+              hubRules:
+                description: HubRules 是对 hub 平台资源的规则（RFC 0001 §10.1）。
+                items:
+                  description: |-
+                    PolicyRule 是一条 RBAC 规则，字段与 JSON 名同 rbac.authorization.k8s.io/v1 的 PolicyRule，编译器原样
+                    转成 rbacv1.PolicyRule。规则的形状照 Kubernetes RBAC 的校验：资源规则必须有 apiGroups 与 resources，
+                    非资源规则只能有 nonResourceURLs。
+                  properties:
+                    apiGroups:
+                      description: APIGroups 是 API 组，"" 为核心组。
+                      items:
+                        maxLength: 253
+                        type: string
+                      maxItems: 32
+                      minItems: 1
+                      type: array
+                    nonResourceURLs:
+                      description: NonResourceURLs 是非资源路径。RoleTemplate 的两部分规则都不允许它（见
+                        RoleTemplateSpec）。
+                      items:
+                        maxLength: 512
+                        minLength: 1
+                        type: string
+                      maxItems: 32
+                      minItems: 1
+                      type: array
+                    resourceNames:
+                      description: ResourceNames 把规则限定到这些对象名。
+                      items:
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                      maxItems: 64
+                      minItems: 1
+                      type: array
+                    resources:
+                      description: Resources 是资源，或“资源/子资源”。
+                      items:
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                      maxItems: 64
+                      minItems: 1
+                      type: array
+                    verbs:
+                      description: Verbs 是动词。
+                      items:
+                        maxLength: 64
+                        minLength: 1
+                        type: string
+                      maxItems: 32
+                      minItems: 1
+                      type: array
+                  required:
+                  - verbs
+                  type: object
+                  x-kubernetes-validations:
+                  - message: a rule either lists apiGroups and resources, or only
+                      nonResourceURLs
+                    rule: 'has(self.nonResourceURLs) ? (!has(self.apiGroups) && !has(self.resources)
+                      && !has(self.resourceNames)) : (has(self.apiGroups) && has(self.resources))'
+                maxItems: 64
+                type: array
+              levels:
+                description: Levels 是允许包含本模板的角色级别。
+                items:
+                  description: RoleLevel 是角色的作用域级别（RFC 0001 §10.1）。
+                  enum:
+                  - Global
+                  - Cluster
+                  - Workspace
+                  - Project
+                  type: string
+                maxItems: 4
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: set
+              memberRules:
+                description: MemberRules 是对成员集群 Kubernetes 资源的规则（RFC 0001 §10.1）。
+                items:
+                  description: |-
+                    PolicyRule 是一条 RBAC 规则，字段与 JSON 名同 rbac.authorization.k8s.io/v1 的 PolicyRule，编译器原样
+                    转成 rbacv1.PolicyRule。规则的形状照 Kubernetes RBAC 的校验：资源规则必须有 apiGroups 与 resources，
+                    非资源规则只能有 nonResourceURLs。
+                  properties:
+                    apiGroups:
+                      description: APIGroups 是 API 组，"" 为核心组。
+                      items:
+                        maxLength: 253
+                        type: string
+                      maxItems: 32
+                      minItems: 1
+                      type: array
+                    nonResourceURLs:
+                      description: NonResourceURLs 是非资源路径。RoleTemplate 的两部分规则都不允许它（见
+                        RoleTemplateSpec）。
+                      items:
+                        maxLength: 512
+                        minLength: 1
+                        type: string
+                      maxItems: 32
+                      minItems: 1
+                      type: array
+                    resourceNames:
+                      description: ResourceNames 把规则限定到这些对象名。
+                      items:
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                      maxItems: 64
+                      minItems: 1
+                      type: array
+                    resources:
+                      description: Resources 是资源，或“资源/子资源”。
+                      items:
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                      maxItems: 64
+                      minItems: 1
+                      type: array
+                    verbs:
+                      description: Verbs 是动词。
+                      items:
+                        maxLength: 64
+                        minLength: 1
+                        type: string
+                      maxItems: 32
+                      minItems: 1
+                      type: array
+                  required:
+                  - verbs
+                  type: object
+                  x-kubernetes-validations:
+                  - message: a rule either lists apiGroups and resources, or only
+                      nonResourceURLs
+                    rule: 'has(self.nonResourceURLs) ? (!has(self.apiGroups) && !has(self.resources)
+                      && !has(self.resourceNames)) : (has(self.apiGroups) && has(self.resources))'
+                maxItems: 64
+                type: array
+            required:
+            - levels
             type: object
+            x-kubernetes-validations:
+            - message: memberRules must not use nonResourceURLs, wildcard apiGroups/resources,
+                or the verbs *, escalate, bind, impersonate, impersonate:*, impersonate-on:*
+              rule: '!has(self.memberRules) || self.memberRules.all(r, !has(r.nonResourceURLs)
+                && (!has(r.apiGroups) || r.apiGroups.all(g, g != ''*'')) && (!has(r.resources)
+                || r.resources.all(x, x != ''*'' && !x.startsWith(''*/''))) && r.verbs.all(v,
+                v != ''*'' && v != ''escalate'' && v != ''bind'' && v != ''impersonate''
+                && !v.startsWith(''impersonate:'') && !v.startsWith(''impersonate-on:'')))'
+            - message: hubRules may only grant platform API groups and must not use
+                nonResourceURLs or impersonate verbs
+              rule: '!has(self.hubRules) || self.hubRules.all(r, !has(r.nonResourceURLs)
+                && has(r.apiGroups) && r.apiGroups.all(g, g in [''iam.matrspace.com'',
+                ''tenant.matrspace.com'', ''cluster.matrspace.com'', ''extension.matrspace.com'',
+                ''delivery.matrspace.com'', ''ops.matrspace.com'', ''observability.matrspace.com''])
+                && r.verbs.all(v, v != ''impersonate'' && !v.startsWith(''impersonate:'')
+                && !v.startsWith(''impersonate-on:'')))'
+            - message: every aggregateTo target must be a role of a level listed in
+                levels
+              rule: '!has(self.aggregateTo) || self.aggregateTo.all(t, (t.kind ==
+                ''GlobalRole'' && ''Global'' in self.levels) || (t.kind == ''MemberClusterRole''
+                && ''Cluster'' in self.levels) || (t.kind == ''WorkspaceRole'' &&
+                ''Workspace'' in self.levels) || (t.kind == ''ProjectRole'' && ''Project''
+                in self.levels))'
           status:
             description: Status 是观测状态。
             properties:
               conditions:
-                description: Conditions 是标准条件，按 type 合并。
+                description: Conditions 是标准条件，按 type 合并：Ready 的原因是 Valid 或 Invalid。
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -126,6 +333,8 @@ spec:
                 format: int64
                 type: integer
             type: object
+        required:
+        - spec
         type: object
     served: true
     storage: true

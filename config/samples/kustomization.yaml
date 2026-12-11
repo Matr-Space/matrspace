@@ -1,4 +1,4 @@
-# 示例对象（字段留空骨架），按 API 组与资源命名：<组>_<版本>_<资源>.yaml。
+# 示例对象，按 API 组与资源命名：<组>_<版本>_<资源>.yaml。字段还没写定的类型只有空骨架。
 # 用法：bin/kustomize build config/samples | kubectl apply -f -（先装好 CRD，见 config/README.md）。
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization

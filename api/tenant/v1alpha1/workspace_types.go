@@ -32,10 +32,48 @@ type WorkspaceSpec struct {
 	// +optional
 	Description string `json:"description,omitempty"`
 
-	// TODO(RFC 0001 §10；RFC 0002 §6.6)：被授权可用的集群（标签选择器、ClusterSet、按名字列出，与
-	// Bundle 的 targets 共用一套求值规则）随多集群实现补上。v0.3.0-alpha.1 只有 hub 一个集群，
-	// 企业空间默认可用它。
+	// Clusters 是被授权给本企业空间放环境的平台 Cluster 的名字（总体设计 4.3 约束 3，RFC 0001 §10.5
+	// 第 3 条）。为空时只有 hub（在 hub 接受新环境期间，RFC 0002 §13.3）。只有对 workspaces 有 update
+	// 权限的人（平台管理员）能改，租户角色没有这个权限。收回授权时，控制器撤销该集群上属于本企业空间
+	// 的绑定，命名空间与工作负载保留、环境标为已停用（RFC 0001 §10.5）。
+	//
+	// 按标签选择器、ClusterSet 授权（RFC 0002 §6.6）以后加。
+	//
+	// TODO(RFC 0001 §10.5)：企业空间控制器解析它、写 status.clusters 与 matr-ws-<名> 上的授权标签，准入
+	// 策略按标签校验 Project 引用的集群；在那之前项目仍只能放在 hub 上（v0.3.0-alpha.1 的行为）。
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=256
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=50
+	// +kubebuilder:validation:items:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +optional
+	Clusters []string `json:"clusters,omitempty"`
 }
+
+// WorkspaceClusterStatus 是一个集群对本企业空间的授权结果。
+type WorkspaceClusterStatus struct {
+	// Name 是平台 Cluster 的名字。
+	Name string `json:"name"`
+
+	// UID 是解析时平台 Cluster 的 metadata.uid：授权按 UID 记，同名重建的集群不继承（RFC 0001 §10.2）。
+	// +optional
+	UID string `json:"uid,omitempty"`
+
+	// Authorized 为 true 时本企业空间可以在该集群上放新环境。
+	Authorized bool `json:"authorized"`
+
+	// Reason 说明没有授权的原因，见 WorkspaceClusterReason* 常量。
+	// +optional
+	Reason string `json:"reason,omitempty"`
+}
+
+// 集群授权结果的原因。
+const (
+	// WorkspaceClusterReasonNotFound：spec.clusters 里的名字没有对应的平台 Cluster。
+	WorkspaceClusterReasonNotFound = "NotFound"
+	// WorkspaceClusterReasonNotAcceptingEnvironments：集群不接受新环境（RFC 0002 §13.3）。
+	WorkspaceClusterReasonNotAcceptingEnvironments = "NotAcceptingEnvironments"
+)
 
 // WorkspaceStatus 是 Workspace 的观测状态，由控制器写。
 type WorkspaceStatus struct {
@@ -53,7 +91,11 @@ type WorkspaceStatus struct {
 	// +optional
 	Namespace string `json:"namespace,omitempty"`
 
-	// TODO(RFC 0001 §14)：其余状态字段随实现写定，以 RFC 定稿文本为准。
+	// Clusters 是 spec.clusters（为空时是 hub）逐个解析的授权结果。
+	// +listType=map
+	// +listMapKey=name
+	// +optional
+	Clusters []WorkspaceClusterStatus `json:"clusters,omitempty"`
 }
 
 // WorkspaceNamespacePrefix 是企业空间在 hub 上的命名空间前缀（总体设计 4.3）。
@@ -71,12 +113,14 @@ func WorkspaceNamespace(ws string) string { return WorkspaceNamespacePrefix + ws
 //
 // 依据：总体设计 4.3、第 6 节；RFC 0001 §10.1、§10.2、§14；RFC 0002 §6.5、§6.6。
 //
-// 名称已按 RFC 定稿；字段与短名（ws）随实现写定，以 RFC 定稿文本为准。
+// 名字是至多 40 个字符的 DNS 标签：它进命名空间名 matr-ws-<名>、组名 matr:workspace:<名>:<角色> 与环境
+// 命名空间的默认名 <企业空间>-<项目>-<环境>（RFC 0001 §10.2）。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Cluster,shortName=ws
 // +kubebuilder:validation:XValidation:rule="size(self.metadata.name) <= 40",message="workspace name must be at most 40 characters"
+// +kubebuilder:validation:XValidation:rule="self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')",message="workspace name must be a DNS label"
 // +kubebuilder:printcolumn:name="Display Name",type="string",JSONPath=".spec.displayName"
 // +kubebuilder:printcolumn:name="Ready",type="string",JSONPath=".status.conditions[?(@.type==\"Ready\")].status"
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"

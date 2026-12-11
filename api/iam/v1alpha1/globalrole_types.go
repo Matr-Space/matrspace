@@ -22,22 +22,16 @@ import (
 
 // GlobalRoleSpec 是 GlobalRole 的期望状态。
 type GlobalRoleSpec struct {
-	// DisplayName 是显示名，只作展示。
-	// +kubebuilder:validation:MaxLength=128
-	// +optional
-	DisplayName string `json:"displayName,omitempty"`
+	RoleSpec `json:",inline"`
 
-	// Description 是说明，只作展示。
-	// +kubebuilder:validation:MaxLength=1024
+	// BindClusterAdmin 为 true 时，在完整档的成员集群上另把本角色的组绑到 Kubernetes 的 cluster-admin
+	// （经 system.admin 下发）。这是“成员集群规则不得含动词通配”的唯一例外（RFC 0001 §10.3）；Hub 类型
+	// 与受限档的集群不下发（RFC 0001 §9.5，RFC 0002 §13.3），角色状态里报 ClusterAdminNotOnHub。
 	// +optional
-	Description string `json:"description,omitempty"`
-
-	// TODO(RFC 0001 §10.1)：聚合哪些 RoleTemplate、编译成平台组 matr:global:<角色> 所需的元数据，随
-	// RBAC 编译实现补上。v0.3.0-alpha.1 只有两个内置角色（BuiltinGlobalRoles），它们在 hub 上的规则随
-	// chart 安装，不经编译。
+	BindClusterAdmin bool `json:"bindClusterAdmin,omitempty"`
 }
 
-// 内置全局角色（v0.3.0-alpha.1）。角色 r 展开成平台组 matr:global:<r>（RFC 0001 §10.2）。
+// 内置全局角色。角色 r 展开成平台组 matr:global:<r>（RFC 0001 §10.2）。
 const (
 	// GlobalRolePlatformAdmin 是平台管理员。
 	GlobalRolePlatformAdmin = "platform-admin"
@@ -45,27 +39,12 @@ const (
 	GlobalRolePlatformViewer = "platform-viewer"
 )
 
-// BuiltinGlobalRoles 是内置全局角色。
+// BuiltinGlobalRoles 是 v0.3.0-alpha.1 的两个内置全局角色：alpha 的组展开（internal/authserver）只认它们，
+// 随新的组展开一起退役。
 var BuiltinGlobalRoles = []string{GlobalRolePlatformAdmin, GlobalRolePlatformViewer}
 
 // GlobalRoleGroup 返回全局角色 role 展开成的平台组（RFC 0001 §10.2）。
 func GlobalRoleGroup(role string) string { return "matr:global:" + role }
-
-// GlobalRoleStatus 是 GlobalRole 的观测状态，由控制器写。
-type GlobalRoleStatus struct {
-	// ObservedGeneration 是控制器最近一次处理的 metadata.generation。
-	// +optional
-	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
-
-	// Conditions 是标准条件，按 type 合并。
-	// +listType=map
-	// +listMapKey=type
-	// +optional
-	Conditions []metav1.Condition `json:"conditions,omitempty"`
-
-	// TODO(RFC 0001 §10.3)：其余状态字段随实现写定，以 RFC 定稿文本为准（脚手架时的候选：编译与下发
-	// 结果）。
-}
 
 // GlobalRole 是平台级角色。1.0 内四级角色都是集群级的定义，只由平台管理员管理，内置角色随版本发布；
 // 租户只能创建绑定，不能自定义角色（RFC 0001 §10.1、§17 第 2 条，决定 H-2）。
@@ -75,11 +54,14 @@ type GlobalRoleStatus struct {
 // 依据：总体设计 4.3 租户层级表、4.3“角色的作用域与组名”、第 6 节；RFC 0001 §10.1、§10.2、
 // §10.3、§14。
 //
-// 名称已按 RFC 定稿；字段与短名（gr）随实现写定，以 RFC 定稿文本为准。
+// 名字是 DNS 标签（至多 63 个字符）：它是组名 matr:global:<角色> 的一段，组名的长度上限靠它
+// （RFC 0001 §10.2）。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Cluster,shortName=gr
+// +kubebuilder:validation:XValidation:rule="size(self.metadata.name) <= 63 && self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')",message="role name must be a DNS label (at most 63 characters)"
+// +kubebuilder:printcolumn:name="Display Name",type="string",JSONPath=".spec.displayName"
 // +kubebuilder:printcolumn:name="Ready",type="string",JSONPath=".status.conditions[?(@.type==\"Ready\")].status"
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
 type GlobalRole struct {
@@ -92,7 +74,7 @@ type GlobalRole struct {
 
 	// Status 是观测状态。
 	// +optional
-	Status GlobalRoleStatus `json:"status,omitempty"`
+	Status RoleStatus `json:"status,omitempty"`
 }
 
 // GlobalRoleList 是 GlobalRole 的列表。

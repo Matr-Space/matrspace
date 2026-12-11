@@ -17,6 +17,12 @@ spec:
   scope: Cluster
   versions:
   - additionalPrinterColumns:
+    - jsonPath: .spec.priority
+      name: Priority
+      type: integer
+    - jsonPath: .spec.write.enabled
+      name: Write
+      type: boolean
     - jsonPath: .status.conditions[?(@.type=="Ready")].status
       name: Ready
       type: string
@@ -34,9 +40,6 @@ spec:
           范围：集群级（RFC 0001 §12.1、§14）。
 
           依据：总体设计 4.9 A、第 6 节；RFC 0001 §12.1、§12.2、§14。
-
-          名称已按 RFC 定稿（RFC 0001 §12.1、§14，决定 H-2）；字段与短名（mcpap）随实现写定，以 RFC 定稿文
-          本为准。
         properties:
           apiVersion:
             description: |-
@@ -57,12 +60,167 @@ spec:
             type: object
           spec:
             description: Spec 是期望状态。
+            properties:
+              priority:
+                description: Priority 是优先级：多条策略匹配同一目标时取最大的；相同则按名字字典序取第一条。
+                format: int32
+                minimum: 0
+                type: integer
+              read:
+                description: Read 是读方向的允许清单。
+                properties:
+                  allow:
+                    description: Allow 是允许读的资源。
+                    items:
+                      description: MCPResourceRule 是允许清单的一行：一个 API 组里的若干资源。
+                      properties:
+                        apiGroup:
+                          description: APIGroup 是 API 组，"" 为核心组；不允许 "*"。
+                          maxLength: 253
+                          type: string
+                          x-kubernetes-validations:
+                          - message: apiGroup must not be a wildcard
+                            rule: self != '*'
+                        resources:
+                          description: Resources 是资源，或“资源/子资源”；不允许任何通配。
+                          items:
+                            maxLength: 253
+                            minLength: 1
+                            type: string
+                            x-kubernetes-validations:
+                            - message: resources must not contain wildcards
+                              rule: self != '*' && !self.startsWith('*/') && !self.endsWith('/*')
+                          maxItems: 128
+                          minItems: 1
+                          type: array
+                          x-kubernetes-list-type: set
+                      required:
+                      - apiGroup
+                      - resources
+                      type: object
+                    maxItems: 128
+                    type: array
+                type: object
+              targets:
+                description: Targets 是策略适用的目标。
+                properties:
+                  clusters:
+                    description: |-
+                      Clusters 选中平台 Cluster（含 Hub 类型的 Cluster 的成员路径）。为空不选；{} 选全部。选择器只对
+                      平台管理员在 hub 上设置的标签求值（RFC 0001 §12.1）。
+                    properties:
+                      matchExpressions:
+                        description: matchExpressions is a list of label selector
+                          requirements. The requirements are ANDed.
+                        items:
+                          description: |-
+                            A label selector requirement is a selector that contains values, a key, and an operator that
+                            relates the key and values.
+                          properties:
+                            key:
+                              description: key is the label key that the selector
+                                applies to.
+                              type: string
+                            operator:
+                              description: |-
+                                operator represents a key's relationship to a set of values.
+                                Valid operators are In, NotIn, Exists and DoesNotExist.
+                              type: string
+                            values:
+                              description: |-
+                                values is an array of string values. If the operator is In or NotIn,
+                                the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                                the values array must be empty. This array is replaced during a strategic
+                                merge patch.
+                              items:
+                                type: string
+                              type: array
+                              x-kubernetes-list-type: atomic
+                          required:
+                          - key
+                          - operator
+                          type: object
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      matchLabels:
+                        additionalProperties:
+                          type: string
+                        description: |-
+                          matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                          map is equivalent to an element of matchExpressions, whose key field is "key", the
+                          operator is "In", and the values array contains only "value". The requirements are ANDed.
+                        type: object
+                    type: object
+                    x-kubernetes-map-type: atomic
+                  hub:
+                    description: Hub 为 true 时适用于平台 API（hub 路径，MCP 目标名 _platform）。
+                    type: boolean
+                type: object
+              write:
+                description: |-
+                  Write 是写方向：按集群的写开关与允许清单（RFC 0001 §12.2）。v0.3.0 不开放 MCP 写：编译出的上限
+                  不含任何写动词（产物的不变量校验拒绝写动词），这里的取值要到 MCP 写落地后才起作用。
+                properties:
+                  allow:
+                    description: Allow 是允许写的资源与动词。
+                    items:
+                      description: MCPWriteRule 是写方向允许清单的一行。
+                      properties:
+                        apiGroup:
+                          description: APIGroup 是 API 组，"" 为核心组；不允许 "*"。
+                          maxLength: 253
+                          type: string
+                          x-kubernetes-validations:
+                          - message: apiGroup must not be a wildcard
+                            rule: self != '*'
+                        resources:
+                          description: Resources 是资源，或“资源/子资源”；不允许任何通配。
+                          items:
+                            maxLength: 253
+                            minLength: 1
+                            type: string
+                            x-kubernetes-validations:
+                            - message: resources must not contain wildcards
+                              rule: self != '*' && !self.startsWith('*/') && !self.endsWith('/*')
+                          maxItems: 128
+                          minItems: 1
+                          type: array
+                          x-kubernetes-list-type: set
+                        verbs:
+                          description: Verbs 是允许的写动词。
+                          items:
+                            description: MCPWriteVerb 是写方向的动词。
+                            enum:
+                            - create
+                            - update
+                            - patch
+                            - delete
+                            - deletecollection
+                            type: string
+                          maxItems: 5
+                          minItems: 1
+                          type: array
+                          x-kubernetes-list-type: set
+                      required:
+                      - apiGroup
+                      - resources
+                      - verbs
+                      type: object
+                    maxItems: 128
+                    type: array
+                  enabled:
+                    description: Enabled 是按集群的写开关（RFC 0001 §12.2）。
+                    type: boolean
+                type: object
+            required:
+            - read
+            - targets
             type: object
           status:
             description: Status 是观测状态。
             properties:
               conditions:
-                description: Conditions 是标准条件，按 type 合并。
+                description: Conditions 是标准条件，按 type 合并：Ready。
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -121,11 +279,21 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              matchedClusters:
+                description: MatchedClusters 是本策略生效的集群数。
+                format: int32
+                type: integer
               observedGeneration:
                 description: ObservedGeneration 是控制器最近一次处理的 metadata.generation。
                 format: int64
                 type: integer
+              pendingClusters:
+                description: PendingClusters 是本策略生效、但还没有下发确认的集群数。
+                format: int32
+                type: integer
             type: object
+        required:
+        - spec
         type: object
     served: true
     storage: true

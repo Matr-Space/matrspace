@@ -184,7 +184,7 @@ func ensureBuiltinRoles(ctx context.Context, c client.Client) error {
 	for _, name := range iamv1alpha1.BuiltinGlobalRoles {
 		r := &iamv1alpha1.GlobalRole{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{"iam.matrspace.com/builtin": "true"}},
-			Spec:       iamv1alpha1.GlobalRoleSpec{DisplayName: desc[name][0], Description: desc[name][1]},
+			Spec:       iamv1alpha1.GlobalRoleSpec{RoleSpec: iamv1alpha1.RoleSpec{DisplayName: desc[name][0], Description: desc[name][1]}},
 		}
 		if err := c.Create(ctx, r); err != nil && !apierrors.IsAlreadyExists(err) {
 			return fmt.Errorf("创建内置全局角色 %s：%w", name, err)
@@ -229,8 +229,8 @@ func ensureGlobalRole(ctx context.Context, c client.Client, user, role string) e
 	}
 	b := &iamv1alpha1.GlobalRoleBinding{
 		ObjectMeta: metav1.ObjectMeta{Name: user + "-" + role},
-		Spec: iamv1alpha1.GlobalRoleBindingSpec{
-			RoleRef:  iamv1alpha1.GlobalRoleRef{Name: role},
+		Spec: iamv1alpha1.RoleBindingSpec{
+			RoleRef:  iamv1alpha1.RoleRef{Name: role},
 			Subjects: []iamv1alpha1.Subject{{Kind: iamv1alpha1.SubjectUser, Name: user}},
 		},
 	}

@@ -37,11 +37,20 @@ type UserSpec struct {
 	// +optional
 	Disabled bool `json:"disabled,omitempty"`
 
+	// LastInteractiveLoginTime 是最近一次交互登录的时间，只有网关写（hub 准入策略强制），至多一小时写
+	// 一次。所有者 30 天没有交互登录时，个人访问令牌暂停使用（RFC 0001 §6.3、§8.4）；为空等同于很久没有
+	// 登录。放在 spec 而不是 status，因为备份恢复会丢弃 status（总体设计 4.6）。
+	// +optional
+	LastInteractiveLoginTime *metav1.Time `json:"lastInteractiveLoginTime,omitempty"`
+
 	// TODO(RFC 0001 §3.1、§8.4)：spec.identities[]（身份源、签发方、上游主体标识、组快照、同步时间，
-	// 只有网关能写）与本地用户的登录时间随上游身份源实现补上。这些放在 spec 而不是 status，因为备份
-	// 恢复会丢弃 status（总体设计 4.6）。v0.3.0-alpha.1 只有本地用户：登录名就是 metadata.name，
-	// 口令的哈希在 hub 的 matr-identity 命名空间里（见 LocalPasswordSecretName）。
+	// 只有网关能写）随上游身份源实现补上，同样放在 spec。v0.3.0 只有本地用户：登录名就是
+	// metadata.name，口令的哈希在 hub 的 matr-identity 命名空间里（见 LocalPasswordSecretName）。
 }
+
+// UserCleanupFinalizer 是 User 删除时的清理：从各绑定的主体与 Group 的成员里去掉该用户，删除它的
+// AccessToken 与本地口令 Secret，做完才放行删除，免得同名重建的用户继承这些授权（RFC 0001 §10.2）。
+const UserCleanupFinalizer = "iam.matrspace.com/user-cleanup"
 
 // 本地用户口令的存放（v0.3.0-alpha.1）。
 const (

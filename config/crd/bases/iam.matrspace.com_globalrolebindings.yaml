@@ -17,6 +17,9 @@ spec:
   scope: Cluster
   versions:
   - additionalPrinterColumns:
+    - jsonPath: .spec.roleRef.name
+      name: Role
+      type: string
     - jsonPath: .status.conditions[?(@.type=="Ready")].status
       name: Ready
       type: string
@@ -27,15 +30,12 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          GlobalRoleBinding 把平台级角色绑定到主体（User、Group、PlatformServiceAccount）。
-          成员集群里的绑定只指向平台组 matr:global:<角色>，
-          用户加入或退出角色只改变断言里的组声明。
+          GlobalRoleBinding 把平台级角色绑定到主体（User、Group；PlatformServiceAccount 在 v0.6）。
+          成员集群里的绑定只指向平台组 matr:global:<角色>，用户加入或退出角色只改变断言里的组声明。
 
           范围：集群级（RFC 0001 §10.1）。
 
           依据：总体设计 4.3 租户层级表、4.3、第 6 节；RFC 0001 §10.1、§10.2、§10.3、§14。
-
-          名称已按 RFC 定稿；字段与短名（grb）随实现写定，以 RFC 定稿文本为准。
         properties:
           apiVersion:
             description: |-
@@ -55,15 +55,16 @@ spec:
           metadata:
             type: object
           spec:
-            description: Spec 是期望状态。
+            description: Spec 是期望状态，roleRef 指向一个 GlobalRole。
             properties:
               roleRef:
-                description: RoleRef 指向一个 GlobalRole，写入后不可变。
+                description: RoleRef 指向同一级别的角色，写入后不可变。
                 properties:
                   name:
-                    description: Name 是 GlobalRole 的名字。
+                    description: Name 是角色名，DNS 标签。
                     maxLength: 63
                     minLength: 1
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                     type: string
                 required:
                 - name
@@ -72,7 +73,7 @@ spec:
                 - message: roleRef is immutable
                   rule: self == oldSelf
               subjects:
-                description: Subjects 是被绑定的主体。
+                description: Subjects 是被绑定的主体，按（kind, name）去重。
                 items:
                   description: Subject 是被绑定的主体。
                   properties:
@@ -94,6 +95,10 @@ spec:
                 maxItems: 256
                 minItems: 1
                 type: array
+                x-kubernetes-list-map-keys:
+                - kind
+                - name
+                x-kubernetes-list-type: map
             required:
             - roleRef
             - subjects
@@ -102,7 +107,9 @@ spec:
             description: Status 是观测状态。
             properties:
               conditions:
-                description: Conditions 是标准条件，按 type 合并。
+                description: |-
+                  Conditions 是标准条件，按 type 合并：Ready；SubjectsResolved（主体都存在；不存在时原因
+                  UnknownSubjects，消息列出至多 10 个）。
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -166,6 +173,8 @@ spec:
                 format: int64
                 type: integer
             type: object
+        required:
+        - spec
         type: object
     served: true
     storage: true

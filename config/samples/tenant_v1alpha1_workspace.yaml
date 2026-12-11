@@ -1,8 +1,12 @@
 # Workspace：企业空间（集群级）；它的绑定、Project 与 WorkspaceQuota 在命名空间 matr-ws-<企业空间> 里（RFC 0001 §14）。
-# 名称已按 RFC 定稿，字段随实现写定、以 RFC 定稿文本为准；脚手架阶段 spec 只留空骨架。
-# TODO(RFC 0001 §10)：字段随实现写定，以 RFC 定稿文本为准。
+# 名字是至多 40 个字符的 DNS 标签（RFC 0001 §10.2）。spec.clusters 是授权给它放环境的平台 Cluster；为空时只有 hub
+# （在 hub 接受新环境期间，RFC 0002 §13.3）。
 apiVersion: tenant.matrspace.com/v1alpha1
 kind: Workspace
 metadata:
   name: workspace-sample
-spec: {}
+spec:
+  displayName: 示例企业空间
+  clusters:
+  - host
+  - member-1

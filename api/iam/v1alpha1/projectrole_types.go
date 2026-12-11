@@ -22,24 +22,7 @@ import (
 
 // ProjectRoleSpec 是 ProjectRole 的期望状态。
 type ProjectRoleSpec struct {
-	// TODO(RFC 0001 §10.1)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：聚合哪些
-	// RoleTemplate；编译成平台组 matr:project:<企业空间>:<项目>:<角色> 所需的元数据。
-}
-
-// ProjectRoleStatus 是 ProjectRole 的观测状态，由控制器写。
-type ProjectRoleStatus struct {
-	// ObservedGeneration 是控制器最近一次处理的 metadata.generation。
-	// +optional
-	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
-
-	// Conditions 是标准条件，按 type 合并。
-	// +listType=map
-	// +listMapKey=type
-	// +optional
-	Conditions []metav1.Condition `json:"conditions,omitempty"`
-
-	// TODO(RFC 0001 §10.3)：其余状态字段随实现写定，以 RFC 定稿文本为准（脚手架时的候选：编译与下发
-	// 结果）。
+	RoleSpec `json:",inline"`
 }
 
 // ProjectRole 是项目级角色。1.0 内四级角色都是集群级的定义，只由平台管理员管理，内置角色随版本发
@@ -49,12 +32,13 @@ type ProjectRoleStatus struct {
 //
 // 依据：总体设计第 6 节、4.3“角色的作用域与组名”；RFC 0001 §10.1、§10.2、§10.3、§14。
 //
-// 名称已按 RFC 定稿（RFC 0001 §10.1、§14，决定 H-2）；字段与短名（projr）随实现写定，以 RFC 定稿文
-// 本为准。
+// 名字是 DNS 标签（至多 63 个字符），理由同 GlobalRole（RFC 0001 §10.2）。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Cluster,shortName=projr
+// +kubebuilder:validation:XValidation:rule="size(self.metadata.name) <= 63 && self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')",message="role name must be a DNS label (at most 63 characters)"
+// +kubebuilder:printcolumn:name="Display Name",type="string",JSONPath=".spec.displayName"
 // +kubebuilder:printcolumn:name="Ready",type="string",JSONPath=".status.conditions[?(@.type==\"Ready\")].status"
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
 type ProjectRole struct {
@@ -67,7 +51,7 @@ type ProjectRole struct {
 
 	// Status 是观测状态。
 	// +optional
-	Status ProjectRoleStatus `json:"status,omitempty"`
+	Status RoleStatus `json:"status,omitempty"`
 }
 
 // ProjectRoleList 是 ProjectRole 的列表。

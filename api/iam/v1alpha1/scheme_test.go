@@ -70,6 +70,12 @@ func TestAddToScheme(t *testing.T) {
 		"MCPAccessPolicyList":          &MCPAccessPolicyList{},
 		"PlatformServiceAccount":       &PlatformServiceAccount{},
 		"PlatformServiceAccountList":   &PlatformServiceAccountList{},
+		"OAuthGrant":                   &OAuthGrant{},
+		"OAuthGrantList":               &OAuthGrantList{},
+		"OAuthAuthorizationCode":       &OAuthAuthorizationCode{},
+		"OAuthAuthorizationCodeList":   &OAuthAuthorizationCodeList{},
+		"OAuthPKCEChallenge":           &OAuthPKCEChallenge{},
+		"OAuthPKCEChallengeList":       &OAuthPKCEChallengeList{},
 	}
 
 	for kind, obj := range objects {

@@ -20,50 +20,38 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// MemberClusterRoleBindingSpec 是 MemberClusterRoleBinding 的期望状态。
-type MemberClusterRoleBindingSpec struct {
-	// TODO(RFC 0001 §10.1)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：roleRef、
-	// subjects[]。防提权按 Kubernetes RBAC 的 bind 语义由准入策略执行，不靠本对象的字段。
-}
-
 // MemberClusterRoleBindingStatus 是 MemberClusterRoleBinding 的观测状态，由控制器写。
 type MemberClusterRoleBindingStatus struct {
-	// ObservedGeneration 是控制器最近一次处理的 metadata.generation。
-	// +optional
-	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+	RoleBindingStatus `json:",inline"`
 
-	// Conditions 是标准条件，按 type 合并。
-	// +listType=map
-	// +listMapKey=type
+	// ClusterUID 是控制器第一次调谐时所在集群（matr-cluster-<集群> 对应的平台 Cluster）的 metadata.uid，
+	// 写入后不再改。组展开只在它等于当前 Cluster 的 UID 时采信这条绑定：同名重建的集群不继承旧集群上的
+	// 绑定（RFC 0001 §10.2“名字不复用”）。
 	// +optional
-	Conditions []metav1.Condition `json:"conditions,omitempty"`
-
-	// TODO(RFC 0001 §10.3)：其余状态字段随实现写定，以 RFC 定稿文本为准。
+	ClusterUID string `json:"clusterUID,omitempty"`
 }
 
-// MemberClusterRoleBinding 把集群级角色绑定到主体（User、Group、PlatformServiceAccount）。
-// 成员集群里的绑定只指向平台组 matr:cluster:<集群>:<角色>，
-// 用户加入或退出角色只改变断言里的组声明。
+// MemberClusterRoleBinding 把集群级角色绑定到主体（User、Group；PlatformServiceAccount 在 v0.6）。
+// 成员集群里的绑定只指向平台组 matr:cluster:<集群>:<角色>，用户加入或退出角色只改变断言里的组声明。
 //
 // 范围：带命名空间，放在 matr-cluster-<集群>（RFC 0001 §10.1）。
 //
 // 依据：总体设计第 6 节、4.3；RFC 0001 §10.1、§10.2、§10.3、§14。
 //
-// 名称已按 RFC 定稿（RFC 0001 §10.1、§14，决定 H-2）；字段与短名（mcrb）随实现写定，以 RFC 定稿文本
-// 为准。
-//
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Namespaced,shortName=mcrb
+// +kubebuilder:printcolumn:name="Role",type="string",JSONPath=".spec.roleRef.name"
 // +kubebuilder:printcolumn:name="Ready",type="string",JSONPath=".status.conditions[?(@.type==\"Ready\")].status"
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
 type MemberClusterRoleBinding struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
-	// Spec 是期望状态。
-	// +optional
-	Spec MemberClusterRoleBindingSpec `json:"spec,omitempty"`
+	// spec 必填（不带 omitempty）：roleRef 的不可变规则写在 spec.roleRef 上，spec 能整个删掉的话就能绕过它。
+
+	// Spec 是期望状态，roleRef 指向一个 MemberClusterRole。
+	Spec RoleBindingSpec `json:"spec"`
 
 	// Status 是观测状态。
 	// +optional

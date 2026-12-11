@@ -20,29 +20,121 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// MCPAccessPolicySpec 是 MCPAccessPolicy 的期望状态。
+// MCPAccessPolicySpec 是 MCPAccessPolicy 的期望状态（RFC 0001 §12.1）。
+//
+// 读方向取允许清单（决定 D-5）：清单外的资源 mcp 身份读不到，新装的 CRD 默认也读不到。内核不变量
+// （Secret、连接类与 proxy 子资源、ServiceAccount 的令牌子资源等，RFC 0001 §12.3）不能被策略放开：编译器
+// 不为它们生成规则并对产物再校验，hub 另有准入策略拒绝试图放开它们的对象。这里的 CEL 只挡通配。
+//
+// 按客户端再收窄（spec.clients[]）与审批设置（spec.approval）只对写生效，随 MCP 写在 v0.6 加入。
 type MCPAccessPolicySpec struct {
-	// TODO(RFC 0001 §12.1)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：spec.targets、
-	// spec.priority、spec.read.allow、spec.write.enabled（按集群的写开关，§12.2）、
-	// spec.write.allow、spec.clients[]、spec.approval.requireDistinctApprover。读方向的排除取允许清
-	// 单（RFC 0001 §12.1，决定 D-5）。
+	// Targets 是策略适用的目标。
+	Targets MCPPolicyTargets `json:"targets"`
+
+	// Priority 是优先级：多条策略匹配同一目标时取最大的；相同则按名字字典序取第一条。
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	Priority int32 `json:"priority,omitempty"`
+
+	// Read 是读方向的允许清单。
+	Read MCPReadRules `json:"read"`
+
+	// Write 是写方向：按集群的写开关与允许清单（RFC 0001 §12.2）。v0.3.0 不开放 MCP 写：编译出的上限
+	// 不含任何写动词（产物的不变量校验拒绝写动词），这里的取值要到 MCP 写落地后才起作用。
+	// +optional
+	Write MCPWriteRules `json:"write,omitempty"`
 }
 
-// MCPAccessPolicyStatus 是 MCPAccessPolicy 的观测状态，由控制器写。
+// MCPPolicyTargets 是策略适用的目标。
+type MCPPolicyTargets struct {
+	// Hub 为 true 时适用于平台 API（hub 路径，MCP 目标名 _platform）。
+	// +optional
+	Hub bool `json:"hub,omitempty"`
+
+	// Clusters 选中平台 Cluster（含 Hub 类型的 Cluster 的成员路径）。为空不选；{} 选全部。选择器只对
+	// 平台管理员在 hub 上设置的标签求值（RFC 0001 §12.1）。
+	// +optional
+	Clusters *metav1.LabelSelector `json:"clusters,omitempty"`
+}
+
+// MCPResourceRule 是允许清单的一行：一个 API 组里的若干资源。
+type MCPResourceRule struct {
+	// APIGroup 是 API 组，"" 为核心组；不允许 "*"。
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:XValidation:rule="self != '*'",message="apiGroup must not be a wildcard"
+	APIGroup string `json:"apiGroup"`
+
+	// Resources 是资源，或“资源/子资源”；不允许任何通配。
+	// +listType=set
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=128
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=253
+	// +kubebuilder:validation:items:XValidation:rule="self != '*' && !self.startsWith('*/') && !self.endsWith('/*')",message="resources must not contain wildcards"
+	Resources []string `json:"resources"`
+}
+
+// MCPReadRules 是读方向的允许清单。
+type MCPReadRules struct {
+	// Allow 是允许读的资源。
+	// +kubebuilder:validation:MaxItems=128
+	// +optional
+	Allow []MCPResourceRule `json:"allow,omitempty"`
+}
+
+// MCPWriteVerb 是写方向的动词。
+//
+// +kubebuilder:validation:Enum=create;update;patch;delete;deletecollection
+type MCPWriteVerb string
+
+// MCPWriteRule 是写方向允许清单的一行。
+type MCPWriteRule struct {
+	MCPResourceRule `json:",inline"`
+
+	// Verbs 是允许的写动词。
+	// +listType=set
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=5
+	Verbs []MCPWriteVerb `json:"verbs"`
+}
+
+// MCPWriteRules 是写方向。
+type MCPWriteRules struct {
+	// Enabled 是按集群的写开关（RFC 0001 §12.2）。
+	// +optional
+	Enabled bool `json:"enabled,omitempty"`
+
+	// Allow 是允许写的资源与动词。
+	// +kubebuilder:validation:MaxItems=128
+	// +optional
+	Allow []MCPWriteRule `json:"allow,omitempty"`
+}
+
+// MCPAccessPolicyStatus 是 MCPAccessPolicy 的观测状态，由控制器写。逐集群的结果写进平台 Cluster 的
+// MCPPolicyApplied 条件，免得几百个集群的下发确认都去更新同一个对象（RFC 0001 §12.1）。
 type MCPAccessPolicyStatus struct {
 	// ObservedGeneration 是控制器最近一次处理的 metadata.generation。
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 
-	// Conditions 是标准条件，按 type 合并。
+	// MatchedClusters 是本策略生效的集群数。
+	// +optional
+	MatchedClusters int32 `json:"matchedClusters,omitempty"`
+
+	// PendingClusters 是本策略生效、但还没有下发确认的集群数。
+	// +optional
+	PendingClusters int32 `json:"pendingClusters,omitempty"`
+
+	// Conditions 是标准条件，按 type 合并：Ready。
 	// +listType=map
 	// +listMapKey=type
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
-
-	// TODO(RFC 0001 §12.1)：status 只留 observedGeneration、匹配的集群数、未下发的集群数与
-	// Ready 条件；逐集群的结果写进平台 Cluster 的 MCPPolicyApplied 条件。
 }
+
+// MCPAccessPolicyDefault 是内核默认策略的名字：匹配全部集群与 hub，随内核发布，平台管理员可改
+// （RFC 0001 §12.1）。
+const MCPAccessPolicyDefault = "default"
 
 // MCPAccessPolicy 是 MCP 路径的权限上限的承载对象，含按集群的写开关。只有平台管理员能写，
 // 修改要求重新认证，也不可经 mcp 通道修改。它编译成 mcp impersonator
@@ -52,12 +144,11 @@ type MCPAccessPolicyStatus struct {
 //
 // 依据：总体设计 4.9 A、第 6 节；RFC 0001 §12.1、§12.2、§14。
 //
-// 名称已按 RFC 定稿（RFC 0001 §12.1、§14，决定 H-2）；字段与短名（mcpap）随实现写定，以 RFC 定稿文
-// 本为准。
-//
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Cluster,shortName=mcpap
+// +kubebuilder:printcolumn:name="Priority",type="integer",JSONPath=".spec.priority"
+// +kubebuilder:printcolumn:name="Write",type="boolean",JSONPath=".spec.write.enabled"
 // +kubebuilder:printcolumn:name="Ready",type="string",JSONPath=".status.conditions[?(@.type==\"Ready\")].status"
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
 type MCPAccessPolicy struct {
@@ -65,8 +156,7 @@ type MCPAccessPolicy struct {
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
 	// Spec 是期望状态。
-	// +optional
-	Spec MCPAccessPolicySpec `json:"spec,omitempty"`
+	Spec MCPAccessPolicySpec `json:"spec"`
 
 	// Status 是观测状态。
 	// +optional

@@ -20,14 +20,109 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// AccessTokenSpec 是 AccessToken 的期望状态。
+// AccessTokenSpec 是 AccessToken 的期望状态，创建后不可变（RFC 0001 §14）。
+//
+// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec is immutable"
 type AccessTokenSpec struct {
-	// TODO(RFC 0001 §6.3、§14)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：密文哈希、所有
-	// 者、权限范围（操作与作用域）、到期时间、签发时的 HubEpoch.spec.sequence（RFC 0001 §7.4）；
-	// spec 不可变，用 x-kubernetes-validations 强制。
+	// Owner 是令牌的所有者。
+	Owner AccessTokenOwner `json:"owner"`
+
+	// SecretHash 是密文的哈希 sha256:<64 位十六进制>，算法见网关的个人访问令牌实现。明文只在签发响应里
+	// 出现一次，不进 etcd。
+	// +kubebuilder:validation:Pattern=`^sha256:[0-9a-f]{64}$`
+	SecretHash string `json:"secretHash"`
+
+	// Scope 是权限范围，签发时必须显式选择，没有“全部”这个默认值（RFC 0001 §6.3）。
+	Scope AccessTokenScope `json:"scope"`
+
+	// ExpiresAt 是到期时间。
+	ExpiresAt metav1.Time `json:"expiresAt"`
+
+	// HubEpochSequence 是签发时 HubEpoch/current 的 spec.sequence（RFC 0001 §7.4）：hub 从旧备份恢复后
+	// 纪元前进，早于新纪元签发的令牌一律失效。签发时还没有 HubEpoch 则为 0。
+	// +kubebuilder:validation:Minimum=0
+	HubEpochSequence int64 `json:"hubEpochSequence"`
+
+	// Description 是所有者写的说明，只作展示。
+	// +kubebuilder:validation:MaxLength=256
+	// +optional
+	Description string `json:"description,omitempty"`
 }
 
-// AccessTokenStatus 是 AccessToken 的观测状态，由控制器写。
+// AccessTokenOwnerKind 是令牌所有者的类型。PlatformServiceAccount 随客户端凭据在 v0.6 加入。
+//
+// +kubebuilder:validation:Enum=User
+type AccessTokenOwnerKind string
+
+// AccessTokenOwnerUser 是平台用户。
+const AccessTokenOwnerUser AccessTokenOwnerKind = "User"
+
+// AccessTokenOwner 是令牌的所有者。
+type AccessTokenOwner struct {
+	// Kind 是所有者类型。
+	Kind AccessTokenOwnerKind `json:"kind"`
+
+	// Name 是所有者的对象名。
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	Name string `json:"name"`
+
+	// UID 是签发时所有者的 metadata.uid：同名重建的用户拿不到旧用户的令牌（RFC 0001 §10.2）。
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	UID string `json:"uid"`
+}
+
+// AccessTokenOperation 是令牌的操作范围（RFC 0001 §6.3）。
+//
+// +kubebuilder:validation:Enum=read;write;admin
+type AccessTokenOperation string
+
+const (
+	// AccessTokenRead 只读：网关只放行读请求，hub 与成员集群的准入策略另拒绝写请求。
+	AccessTokenRead AccessTokenOperation = "read"
+	// AccessTokenWrite 可读写，不能做 RFC 0001 §6.10 清单内的非凭据类操作。
+	AccessTokenWrite AccessTokenOperation = "write"
+	// AccessTokenAdmin 另可做 RFC 0001 §6.10 清单内的非凭据类操作。
+	AccessTokenAdmin AccessTokenOperation = "admin"
+)
+
+// AccessTokenScope 是令牌的权限范围：操作与作用域两个维度（RFC 0001 §6.3）。
+type AccessTokenScope struct {
+	// Operation 是操作范围。
+	Operation AccessTokenOperation `json:"operation"`
+
+	// Workspaces 与 Clusters 是作用域，可以组合；都为空表示不限。限定作用域时组展开只保留所选作用域
+	// 的组与 matr:authenticated，不带平台级组。
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=40
+	// +kubebuilder:validation:items:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +optional
+	Workspaces []string `json:"workspaces,omitempty"`
+
+	// Clusters 是平台 Cluster 的名字。
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=50
+	// +kubebuilder:validation:items:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +optional
+	Clusters []string `json:"clusters,omitempty"`
+}
+
+// AccessToken 的对象名与标签（网关签发时写）。
+const (
+	// AccessTokenNamePrefix 是对象名前缀：pat-<令牌标识>，令牌标识是明文 matr_pat_<标识>_<密文> 的中段。
+	AccessTokenNamePrefix = "pat-"
+	// LabelAccessTokenOwner 是所有者的对象名。
+	LabelAccessTokenOwner = "iam.matrspace.com/owner"
+	// LabelAccessTokenOwnerUID 是所有者的 metadata.uid，用户清理按它找令牌。
+	LabelAccessTokenOwnerUID = "iam.matrspace.com/owner-uid"
+)
+
+// AccessTokenStatus 是 AccessToken 的观测状态。
 type AccessTokenStatus struct {
 	// ObservedGeneration 是控制器最近一次处理的 metadata.generation。
 	// +optional
@@ -39,33 +134,32 @@ type AccessTokenStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// TODO(RFC 0001 §6.3)：其余状态字段随实现写定，以 RFC 定稿文本为准。“最近使用时间”只进审计，不
-	// 写回对象。
-	// 打印列：记录类对象，没有控制器写条件，所以不设 Ready 列；所有者与到期时间定下后补列
-	// （RFC 0001 §6.3）。
+	// “最近使用时间”是流水型数据，只进审计，不写回对象（RFC 0001 §6.3）。
 }
 
 // AccessToken 是个人访问令牌在 hub 上的记录：只存哈希，明文只在签发响应里出现一次。
 // 它经网关的自有端点签发，不能用“创建一个 CR”的方式签发，因为明文不能进 etcd。
 //
-// 范围：带命名空间（RFC 0001 §9.1 网关权限表写“所在命名空间”）；放在哪个命名空间 RFC 0001 没有写
-// 明，随实现写定，以 RFC 定稿文本为准。
+// 范围：带命名空间，一律放在 matr-identity（IdentityNamespace）：只有网关写，经 /apis 不可访问，对象数
+// 由 ResourceQuota 封顶。
 //
 // 依据：总体设计 4.2“密钥与令牌状态”、第 6 节；RFC 0001 §6.3、§7.4、§9.1、§14。
-//
-// 名称已按 RFC 定稿；字段与短名（at）随实现写定，以 RFC 定稿文本为准。
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Namespaced,shortName=at
+// +kubebuilder:printcolumn:name="Owner",type="string",JSONPath=".spec.owner.name"
+// +kubebuilder:printcolumn:name="Operation",type="string",JSONPath=".spec.scope.operation"
+// +kubebuilder:printcolumn:name="Expires",type="date",JSONPath=".spec.expiresAt"
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
 type AccessToken struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
+	// spec 必填（不带 omitempty）：不可变规则写在 spec 上，spec 能整个删掉的话就能绕过它。
+
 	// Spec 是期望状态。
-	// +optional
-	Spec AccessTokenSpec `json:"spec,omitempty"`
+	Spec AccessTokenSpec `json:"spec"`
 
 	// Status 是观测状态。
 	// +optional

@@ -20,14 +20,66 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// NamespaceClaimSpec 是 NamespaceClaim 的期望状态。
+// NamespaceClaimSpec 是 NamespaceClaim 的期望状态，创建后不可变（RFC 0001 §10.5 第 1 条）。
+//
+// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec is immutable"
 type NamespaceClaimSpec struct {
-	// TODO(RFC 0001 §10.5)：字段随实现写定，以 RFC 定稿文本为准。脚手架时的候选：cluster（名字、
-	// clusterID、平台 Cluster 的 metadata.uid）、namespace、project（企业空间与名字）、imported；
-	// spec 不可变。
+	// Cluster 是命名空间所在的集群。
+	Cluster ClaimCluster `json:"cluster"`
+
+	// Namespace 是被认领的命名空间。
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	Namespace string `json:"namespace"`
+
+	// Project 是认领它的项目。
+	Project ClaimProject `json:"project"`
+
+	// Imported 为 true 表示认领的是已存在的命名空间，只有平台管理员能建，且在 RFC 0001 §6.10 的重新
+	// 认证清单内（RFC 0001 §10.5 第 4 条）。导入以后加，现在 hub 的准入策略拒绝 true。
+	// +optional
+	Imported bool `json:"imported,omitempty"`
 }
 
-// NamespaceClaimStatus 是 NamespaceClaim 的观测状态，由控制器写。
+// ClaimCluster 是认领时的集群。
+type ClaimCluster struct {
+	// Name 是平台 Cluster 的名字。
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=50
+	Name string `json:"name"`
+
+	// ClusterID 是平台 Cluster 的 spec.clusterID（RFC 0002 §4.1），也是对象名的前半段。
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	ClusterID string `json:"clusterID"`
+
+	// UID 是认领时平台 Cluster 的 metadata.uid。对象名相同而 UID 与当前 Cluster 不同的声明是接管或重建
+	// 留下的残留，由控制器回收后才能重新认领（RFC 0001 §10.2）。
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	UID string `json:"uid"`
+}
+
+// ClaimProject 是认领命名空间的项目。
+type ClaimProject struct {
+	// Workspace 是企业空间名。
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=40
+	Workspace string `json:"workspace"`
+
+	// Name 是项目名。
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=40
+	Name string `json:"name"`
+
+	// UID 是项目的 metadata.uid：同名重建的项目不是同一个认领方。
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	UID string `json:"uid"`
+}
+
+// NamespaceClaimStatus 是 NamespaceClaim 的观测状态。
 type NamespaceClaimStatus struct {
 	// ObservedGeneration 是控制器最近一次处理的 metadata.generation。
 	// +optional
@@ -38,34 +90,36 @@ type NamespaceClaimStatus struct {
 	// +listMapKey=type
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
-
-	// TODO(RFC 0001 §10.5)：其余状态字段随实现写定，以 RFC 定稿文本为准。
-	// 打印列：记录类对象，没有控制器写条件，所以不设 Ready 列；认领方字段定下后补列
-	// （RFC 0001 §10.5）。
 }
+
+// NamespaceClaimName 返回（集群 ID, 命名空间）的声明名：<集群 ID>.<命名空间>。
+func NamespaceClaimName(clusterID, namespace string) string { return clusterID + "." + namespace }
 
 // NamespaceClaim 是（集群, 命名空间）归属的唯一性声明，对象名为 <集群 ID>.<命名空间>；由
 // etcd 的对象名唯一性保证一个（集群, 命名空间）在全平台至多属于一个 Project。
-// 租户控制器先创建声明，创建成功才渲染下发。
+// 租户控制器先创建声明，创建成功才渲染下发。对象名必须与 spec 一致，否则唯一性就落空了。
 //
 // 范围：集群级（RFC 0001 §10.5、§14）。
 //
 // 依据：总体设计 4.3“命名空间归属与引用校验”；RFC 0001 §10.5、§14；RFC 0002 §6.5。
 //
-// 名称已按 RFC 定稿（RFC 0001 §10.5、§14，决定 H-2）；字段与短名（nsc）随实现写定，以 RFC 定稿文本
-// 为准。
-//
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Cluster,shortName=nsc
+// +kubebuilder:validation:XValidation:rule="self.metadata.name == self.spec.cluster.clusterID + '.' + self.spec.__namespace__",message="name must be <spec.cluster.clusterID>.<spec.namespace>"
+// +kubebuilder:printcolumn:name="Cluster",type="string",JSONPath=".spec.cluster.name"
+// +kubebuilder:printcolumn:name="Namespace",type="string",JSONPath=".spec.namespace"
+// +kubebuilder:printcolumn:name="Workspace",type="string",JSONPath=".spec.project.workspace"
+// +kubebuilder:printcolumn:name="Project",type="string",JSONPath=".spec.project.name"
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
 type NamespaceClaim struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
+	// spec 必填（不带 omitempty）：不可变规则写在 spec 上，spec 能整个删掉的话就能绕过它。
+
 	// Spec 是期望状态。
-	// +optional
-	Spec NamespaceClaimSpec `json:"spec,omitempty"`
+	Spec NamespaceClaimSpec `json:"spec"`
 
 	// Status 是观测状态。
 	// +optional

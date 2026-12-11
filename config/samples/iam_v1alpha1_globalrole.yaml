@@ -1,8 +1,13 @@
-# GlobalRole：平台级角色（集群级），由 GlobalRoleBinding 绑定。总体设计 4.3、第 6 节。
-# 名称已按 RFC 定稿，字段随实现写定、以 RFC 定稿文本为准；脚手架阶段 spec 只留空骨架。
-# TODO(RFC 0001 §10.1)：角色的规则如何由 RoleTemplate 组成、编译到成员集群的分类。
+# GlobalRole：平台级角色（集群级），由 GlobalRoleBinding 绑定，展开成平台组 matr:global:<角色>（RFC 0001 §10.1、§10.2）。
+# 名字是 DNS 标签（至多 63 个字符）。角色的内容 = spec.templates 列出的 RoleTemplate，加上 aggregateTo 指向它的 RoleTemplate，
+# 由 RBAC 编译控制器展平后编译（RFC 0001 §10.3）；这里引用的模板不存在时，角色的 Ready 条件报 TemplateNotFound。
 apiVersion: iam.matrspace.com/v1alpha1
 kind: GlobalRole
 metadata:
   name: globalrole-sample
-spec: {}
+spec:
+  displayName: 平台审计员
+  description: 只读查看平台资源与各集群的工作负载。
+  templates:
+  - platform-read
+  - workloads-read

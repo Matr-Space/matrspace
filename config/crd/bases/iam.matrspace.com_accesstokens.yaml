@@ -17,6 +17,15 @@ spec:
   scope: Namespaced
   versions:
   - additionalPrinterColumns:
+    - jsonPath: .spec.owner.name
+      name: Owner
+      type: string
+    - jsonPath: .spec.scope.operation
+      name: Operation
+      type: string
+    - jsonPath: .spec.expiresAt
+      name: Expires
+      type: date
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
@@ -27,12 +36,10 @@ spec:
           AccessToken 是个人访问令牌在 hub 上的记录：只存哈希，明文只在签发响应里出现一次。
           它经网关的自有端点签发，不能用“创建一个 CR”的方式签发，因为明文不能进 etcd。
 
-          范围：带命名空间（RFC 0001 §9.1 网关权限表写“所在命名空间”）；放在哪个命名空间 RFC 0001 没有写
-          明，随实现写定，以 RFC 定稿文本为准。
+          范围：带命名空间，一律放在 matr-identity（IdentityNamespace）：只有网关写，经 /apis 不可访问，对象数
+          由 ResourceQuota 封顶。
 
           依据：总体设计 4.2“密钥与令牌状态”、第 6 节；RFC 0001 §6.3、§7.4、§9.1、§14。
-
-          名称已按 RFC 定稿；字段与短名（at）随实现写定，以 RFC 定稿文本为准。
         properties:
           apiVersion:
             description: |-
@@ -53,7 +60,97 @@ spec:
             type: object
           spec:
             description: Spec 是期望状态。
+            properties:
+              description:
+                description: Description 是所有者写的说明，只作展示。
+                maxLength: 256
+                type: string
+              expiresAt:
+                description: ExpiresAt 是到期时间。
+                format: date-time
+                type: string
+              hubEpochSequence:
+                description: |-
+                  HubEpochSequence 是签发时 HubEpoch/current 的 spec.sequence（RFC 0001 §7.4）：hub 从旧备份恢复后
+                  纪元前进，早于新纪元签发的令牌一律失效。签发时还没有 HubEpoch 则为 0。
+                format: int64
+                minimum: 0
+                type: integer
+              owner:
+                description: Owner 是令牌的所有者。
+                properties:
+                  kind:
+                    description: Kind 是所有者类型。
+                    enum:
+                    - User
+                    type: string
+                  name:
+                    description: Name 是所有者的对象名。
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                  uid:
+                    description: UID 是签发时所有者的 metadata.uid：同名重建的用户拿不到旧用户的令牌（RFC 0001
+                      §10.2）。
+                    maxLength: 128
+                    minLength: 1
+                    type: string
+                required:
+                - kind
+                - name
+                - uid
+                type: object
+              scope:
+                description: Scope 是权限范围，签发时必须显式选择，没有“全部”这个默认值（RFC 0001 §6.3）。
+                properties:
+                  clusters:
+                    description: Clusters 是平台 Cluster 的名字。
+                    items:
+                      maxLength: 50
+                      minLength: 1
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    maxItems: 16
+                    type: array
+                    x-kubernetes-list-type: set
+                  operation:
+                    description: Operation 是操作范围。
+                    enum:
+                    - read
+                    - write
+                    - admin
+                    type: string
+                  workspaces:
+                    description: |-
+                      Workspaces 与 Clusters 是作用域，可以组合；都为空表示不限。限定作用域时组展开只保留所选作用域
+                      的组与 matr:authenticated，不带平台级组。
+                    items:
+                      maxLength: 40
+                      minLength: 1
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    maxItems: 16
+                    type: array
+                    x-kubernetes-list-type: set
+                required:
+                - operation
+                type: object
+              secretHash:
+                description: |-
+                  SecretHash 是密文的哈希 sha256:<64 位十六进制>，算法见网关的个人访问令牌实现。明文只在签发响应里
+                  出现一次，不进 etcd。
+                pattern: ^sha256:[0-9a-f]{64}$
+                type: string
+            required:
+            - expiresAt
+            - hubEpochSequence
+            - owner
+            - scope
+            - secretHash
             type: object
+            x-kubernetes-validations:
+            - message: spec is immutable
+              rule: self == oldSelf
           status:
             description: Status 是观测状态。
             properties:
@@ -122,6 +219,8 @@ spec:
                 format: int64
                 type: integer
             type: object
+        required:
+        - spec
         type: object
     served: true
     storage: true

@@ -17,6 +17,9 @@ spec:
   scope: Cluster
   versions:
   - additionalPrinterColumns:
+    - jsonPath: .spec.displayName
+      name: Display Name
+      type: string
     - jsonPath: .status.conditions[?(@.type=="Ready")].status
       name: Ready
       type: string
@@ -35,7 +38,7 @@ spec:
           依据：总体设计 4.3、4.3“角色的作用域与组名”、第 6 节；RFC 0001 §10.1、§10.2、§10.3、
           §14。
 
-          名称已按 RFC 定稿；字段与短名（wsr）随实现写定，以 RFC 定稿文本为准。
+          名字是 DNS 标签（至多 63 个字符），理由同 GlobalRole（RFC 0001 §10.2）。
         properties:
           apiVersion:
             description: |-
@@ -56,12 +59,45 @@ spec:
             type: object
           spec:
             description: Spec 是期望状态。
+            properties:
+              description:
+                description: Description 是说明，只作展示。
+                maxLength: 1024
+                type: string
+              displayName:
+                description: DisplayName 是显示名，只作展示。
+                maxLength: 128
+                type: string
+              globalRoleSubjects:
+                description: |-
+                  GlobalRoleSubjects 是全局角色名：它们的组 matr:global:<角色> 另作为本角色在每个环境命名空间里的
+                  RoleBinding 的主体（只在成员集群一侧）。用于让平台级角色在环境命名空间里得到某个企业空间角色的
+                  权限，而不必为每个企业空间建绑定。
+                items:
+                  maxLength: 63
+                  minLength: 1
+                  pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                  type: string
+                maxItems: 8
+                type: array
+                x-kubernetes-list-type: set
+              templates:
+                description: |-
+                  Templates 是本角色包含的 RoleTemplate 的名字。级别不含本角色级别的模板不参与编译，角色的 Ready
+                  条件报 TemplateLevelMismatch。
+                items:
+                  maxLength: 253
+                  minLength: 1
+                  type: string
+                maxItems: 64
+                type: array
+                x-kubernetes-list-type: set
             type: object
           status:
             description: Status 是观测状态。
             properties:
               conditions:
-                description: Conditions 是标准条件，按 type 合并。
+                description: Conditions 是标准条件，按 type 合并。Ready 的原因见 RoleReason* 常量。
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -120,12 +156,49 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              effectiveTemplates:
+                description: EffectiveTemplates 是实际参与编译的 RoleTemplate 名，已排序。
+                items:
+                  type: string
+                type: array
+              hubRuleCount:
+                description: HubRuleCount 与 MemberRuleCount 是展平后 hub 规则与成员集群规则的条数，只供展示。
+                format: int32
+                type: integer
+              memberRuleCount:
+                format: int32
+                type: integer
               observedGeneration:
                 description: ObservedGeneration 是控制器最近一次处理的 metadata.generation。
                 format: int64
                 type: integer
+              undeliveredClusters:
+                description: |-
+                  UndeliveredClusters 是本角色没有下发到的集群（超出租户上限、Hub 类型只下发只读等，RFC 0002 §7.1、
+                  §13.3），至多 50 个，多出的截断。
+                items:
+                  description: UndeliveredCluster 是一个没有下发某角色的集群。
+                  properties:
+                    name:
+                      description: Name 是平台 Cluster 的名字。
+                      type: string
+                    reason:
+                      description: Reason 是原因，见 UndeliveredReason* 常量。
+                      type: string
+                  required:
+                  - name
+                  - reason
+                  type: object
+                maxItems: 50
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
             type: object
         type: object
+        x-kubernetes-validations:
+        - message: role name must be a DNS label (at most 63 characters)
+          rule: size(self.metadata.name) <= 63 && self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')
     served: true
     storage: true
     subresources:

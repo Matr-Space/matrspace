@@ -38,11 +38,15 @@ limitations under the License.
 //   - Revocation（带命名空间）
 //   - MCPAccessPolicy（集群级）
 //   - PlatformServiceAccount（带命名空间）
+//   - OAuthGrant（带命名空间，matr-identity）
+//   - OAuthAuthorizationCode（带命名空间，matr-identity）
+//   - OAuthPKCEChallenge（带命名空间，matr-identity）
 //
-// TODO(RFC 0001 §8.1、§8.2、§14)：授权服务器的三种状态资源随授权服务器的实现在本组补上，都带命名空间、
-// 放在 matr-identity：授权记录 OAuthGrant（刷新令牌族的状态加同意记录，候选 A，决定 C-2）、授权码
-// OAuthAuthorizationCode（候选 B，已验证 4）、PKCE 重用记录 OAuthPKCEChallenge（决定 C-4）。名字已定
-// （决定 H-7）。
+// 最后三种是授权服务器的状态（RFC 0001 §8.1、§8.2、§14，名字已定，决定 H-7）：授权记录（刷新令牌族的
+// 状态加同意记录，候选 A，决定 C-2）、授权码（候选 B，验证 4）、PKCE 重用记录（决定 C-4）。它们与
+// AccessToken、Revocation 一起只由网关写，不经 /apis 暴露。
+//
+// 四级角色、四种绑定与 RoleTemplate 共用的类型在 rbac_types.go；授权服务器状态对象的命名在 names.go。
 //
 // +kubebuilder:object:generate=true
 // +groupName=iam.matrspace.com

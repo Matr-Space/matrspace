@@ -11,7 +11,7 @@
 | `lib/kind.sh` | 上面两个脚本共用的定义：集群清单、预建的命名空间、运行时与命令检查。Linux 宿主机上另检查 `fs.inotify.max_user_instances` 不低于 512（Ubuntu 默认 128，第三个集群的 kube-proxy 会因 too many open files 反复重启），不够时打印 `sysctl` 调整方法并退出；`MATR_KIND_SKIP_INOTIFY_CHECK=1` 跳过。macOS 上不检查 |
 | `verify-boilerplate.sh` | `make verify-boilerplate`（`make ci-go` 的一步）调用。按文件类型检查许可头：`.go`（`/* */`，许可头之前只允许构建约束与空行）；`.sh`、`Makefile`、`mk/*.mk`、`Dockerfile`、`.golangci.yml`、`.github/workflows/*.yaml`（`#`，允许 shebang）；控制台的 TS、JS、CSS（`/* */`）与 HTML（`<!-- -->`，允许 `<!doctype html>`）；Helm 模板（`{{- /* */ -}}`，不进渲染结果）。年份不限。另检查两个 chart 与 `console/packages/{sdk,ui}` 里的 `LICENSE` 与根目录逐字相同。不依赖 Go 工具链 |
 | `verify-charts.sh` | `make verify-charts` 调用。对 `charts/` 下每个 chart：断言默认取值渲染失败（镜像仓库地址与网关证书必须显式给出）；用 `ci/*.yaml` 的各组取值（至少有 `ci/minimal-values.yaml`）执行 `helm lint --strict` 与 `helm template`（输出到临时目录，设 `MATR_CHART_OUT_DIR` 可保留）；检查没有 `crds/` 目录、渲染结果里没有 CRD（总体设计 4.6） |
-| `verify-binaries.sh` | `make verify-binaries`（`make ci-go` 的一步）与发行流水线（`hack/release/build.sh` 构建 linux 二进制之后）调用：`hack/verify-binaries.sh <目录> <二进制名> ...`。逐个检查：带 `-trimpath`（`go version -m`）；不含本机的项目路径与主目录；不是测试时间构建，即构建信息的 `-tags` 里没有 `matrtesttime`、符号表里没有 `timescale.testScale`（见下文“测试时间构建”）。报告全部问题后以非零状态退出。`internal/timescale` 的测试用探针程序真实构建五种二进制核对它的判定 |
+| `verify-binaries.sh` | `make verify-binaries`（`make ci-go` 的一步）与发行流水线（`hack/release/build.sh` 构建镜像之后，此时 `bin/linux_amd64/` 里正是装进镜像与离线包的二进制）调用：`hack/verify-binaries.sh <目录> <二进制名> ...`。逐个检查：带 `-trimpath`（`go version -m`）；不含本机的项目路径与主目录；不是测试时间构建，即构建信息的 `-tags` 里没有 `matrtesttime`、符号表里没有 `timescale.testScale`（见下文“测试时间构建”）。报告全部问题后以非零状态退出。`internal/timescale` 的测试用探针程序真实构建五种二进制核对它的判定 |
 | `verify-identity-headers.sh` | `make verify-identity-headers` 调用。身份类请求头（`Impersonate-User/Group/Uid/Extra-*`、`X-Remote-*`）的字符串字面量只能出现在 `internal/gateway/filters`、`internal/gateway/hubproxy`、`internal/agent/impersonation` 里（RFC 0001 §5.1 第 3 点）；标识符一侧由 `.golangci.yml` 的 forbidigo 检查 |
 | `devpki/` | `make dev-pki` 运行的小 Go 程序（只用 `crypto/x509`）：生成开发 CA 与网关证书到 `hack/.pki/`（已在 `.gitignore`），已有 CA 时复用；SAN 含 `127.0.0.1`、`::1`、`localhost`、hub 节点在 kind 网络里的地址与 `matr-apiserver.matr-platform.svc`。开发环境同样走 TLS |
 | `lab/` | 验证服务器上的 libvirt 虚拟机实验室（总体设计 7.2 的一级系统、10.2 的装机矩阵 e2e、11.1 第 1 项）：`lab.sh` 在本机拼命令，经 ssh 把 `remote.sh` 交给服务器执行；下载并核对 Ubuntu 24.04、Rocky 9、Debian 13 的云镜像，建 NAT 与隔离两个网络，用后备文件方式建虚拟机、打快照、经服务器跳板登录。服务器的地址与用户名从环境变量 `MATR_LAB_SSH`、`MATR_LAB_KEY` 读取，不写进仓库。用法见 [lab/README.md](lab/README.md) |
@@ -49,7 +49,7 @@
 
 ## 构建参数
 
-- `go build` 一律带 `-trimpath`（`GO_BUILD_FLAGS`）：二进制里不带本机的项目路径与 module 缓存路径（其中有本机用户名），构建也才可复现（总体设计 4.10、10.2）。`make verify-binaries`（`hack/verify-binaries.sh`）用 `go version -m` 核对，并检查二进制里没有项目路径与主目录；默认检查 `bin/`，发行流水线以 `VERIFY_BINARIES_DIR=bin/linux_amd64` 检查交叉编译的二进制。
+- `go build` 一律带 `-trimpath`（`GO_BUILD_FLAGS`）：二进制里不带本机的项目路径与 module 缓存路径（其中有本机用户名），构建也才可复现（总体设计 4.10、10.2）。`make verify-binaries`（`hack/verify-binaries.sh`）用 `go version -m` 核对，并检查二进制里没有项目路径与主目录；默认检查 `bin/`，发行流水线在 `make images` 之后以 `VERIFY_BINARIES_DIR=bin/linux_amd64` 检查交叉编译的二进制（`images` 依赖 `build-linux`，会重新构建一遍，镜像与离线包取的是这一遍）。
 - 构建时间（`BUILD_DATE`）优先取 `SOURCE_DATE_EPOCH`（CI 取提交时间），兼容 GNU 与 BSD 的 `date`。
 - 版本信息只经 `-X matrspace.com/matrspace/internal/version.<名>=<值>` 注入，main 包里没有版本变量。
 

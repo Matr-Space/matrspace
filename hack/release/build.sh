@@ -99,13 +99,15 @@ mkdir -p "${NOTICES}"
 python3 -I "${HERE}/notices.py" console "${NOTICES}/console-dependencies.txt" "${ROOT}/console"
 install -m 0644 "${NOTICES}/console-dependencies.txt" "${ROOT}/console/apps/shell/dist/THIRD_PARTY_LICENSES.txt"
 make build-linux LINUX_GOARCH=amd64 VERSION="${VERSION}" GIT_COMMIT="${COMMIT}" GO_LDFLAGS="${LDFLAGS}"
-# 要分发的二进制：带 -trimpath、不含本机路径、不是测试时间构建（构建标签 matrtesttime，hack/verify-binaries.sh）。
-make verify-binaries VERIFY_BINARIES_DIR="${ROOT}/bin/linux_amd64"
 MATR_GO_LICENSE="${F}/license-go-LICENSE" python3 -I "${HERE}/notices.py" go "${NOTICES}/go-dependencies.txt" \
   "${ROOT}"/bin/linux_amd64/matrctl "${ROOT}"/bin/linux_amd64/matr-apiserver \
   "${ROOT}"/bin/linux_amd64/matr-controller-manager "${ROOT}"/bin/linux_amd64/matr-agent
 make images LINUX_GOARCH=amd64 VERSION="${VERSION}" GIT_COMMIT="${COMMIT}" GO_LDFLAGS="${LDFLAGS}" \
   DEV_IMAGE_REGISTRY="${REGISTRY}" BASE_IMAGE_MIRROR="${BASE_IMAGE_MIRROR:-}" IMAGE_LICENSES_DIR="${NOTICES}"
+# 要分发的二进制：带 -trimpath、不含本机路径、不是测试时间构建（构建标签 matrtesttime，hack/verify-binaries.sh）。
+# 放在 make images 之后：images 依赖 build-linux，会把 bin/linux_amd64 重新构建一遍；镜像里的三个二进制与
+# 下面装进离线包的 matrctl 都取自这一遍，在这里检查的正是要分发的文件。
+make verify-binaries VERIFY_BINARIES_DIR="${ROOT}/bin/linux_amd64"
 
 echo "== 组装离线包 ${NAME}"
 rm -rf "${STAGE:?}"

@@ -495,7 +495,8 @@ verify-boilerplate: ## 检查源文件的许可头（Go、shell、Makefile 与 m
 
 # 本机路径与用户名不得随二进制分发（-trimpath）；测试时间构建（internal/timescale，构建标签 matrtesttime）
 # 不得分发。逐项见 hack/verify-binaries.sh：构建参数写进二进制，用 go version -m 核对，符号用 go tool nm 核对。
-# 发行流水线（hack/release/build.sh）以 VERIFY_BINARIES_DIR=bin/linux_amd64 检查交叉编译的二进制。
+# 发行流水线（hack/release/build.sh）在 make images 之后以 VERIFY_BINARIES_DIR=bin/linux_amd64 检查交叉编译的
+# 二进制：images 依赖 build-linux 会再构建一遍，镜像与离线包里的二进制都取自这一遍。
 VERIFY_BINARIES_DIR ?= $(LOCALBIN)
 
 .PHONY: verify-binaries

@@ -19,12 +19,15 @@ package v1alpha1
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // 授权服务器状态对象（matr-identity 里的 Revocation、OAuthAuthorizationCode、OAuthPKCEChallenge）的对象名
-// 由内容的哈希算出，不由调用方取名：同一内容只能有一个对象，“直接创建，已存在即判重”的原子语义靠 etcd
-// 的对象名唯一性（RFC 0001 §8.2、§8.3）。对象名与标签里都不出现令牌、码或挑战本身。
+// 由内容的哈希算出（User 撤销另带时刻），不由调用方取名：同一内容只能有一个对象，“直接创建，已存在即
+// 判重”的原子语义靠 etcd 的对象名唯一性（RFC 0001 §8.2、§8.3）。对象名与标签里都不出现令牌、码或挑战
+// 本身。
 
 // nameHashLen 是对象名里哈希的十六进制位数（160 位）。
 const nameHashLen = 40
@@ -37,10 +40,27 @@ func hexSHA256(parts ...string) string {
 	return hex.EncodeToString(h[:])
 }
 
-// RevocationName 返回撤销条目的对象名：<小写类型>-<sha256(subject) 的前 40 位十六进制>。同一主体重复
-// 撤销得到同一个名字，创建返回 AlreadyExists 即视为成功。
+// RevocationName 返回 Session、Grant、Token 撤销条目的对象名：<小写类型>-<sha256(subject) 的前 40 位
+// 十六进制>。这三类撤销只有“撤了”与“没撤”两种状态，同一主体重复撤销得到同一个名字，创建返回
+// AlreadyExists 即视为成功。
+//
+// User 条目用 UserRevocationName：按这里算出的 user-<哈希> CRD 不接受。
 func RevocationName(t RevocationType, subject string) string {
 	return strings.ToLower(string(t)) + "-" + hexSHA256(subject)[:nameHashLen]
+}
+
+// UserRevocationName 返回 User 撤销条目的对象名：user-<sha256(uid) 的前 40 位十六进制>-<notBefore 的
+// Unix 秒>，至多 56 个字符（决定 K-104）。
+//
+// 时刻放进名字，是因为 User 条目要能往后续：同一用户再次被强制下线、改密码，或到达配额时把单点撤销合并
+// 成 User 条目，都要把 notBefore 移到现在。名字只由 UID 算出的话，第二次创建得到 AlreadyExists、按成功
+// 处理，notBefore 却停在第一次，其间重新登录得到的会话与刷新令牌族照样有效；spec 不可变，也不能改旧条目。
+// 所以每次撤销建一个新对象，读者对同一 UID 取各条目 notBefore 的最大值，旧条目到期由控制器回收。
+//
+// 同一秒内重复撤销得到同一个名字，notBefore 也相同（metav1.Time 只存到秒），AlreadyExists 照旧视为成功。
+// CRD 校验名字的形状（user-<40 位十六进制>-<至多 10 位数字>），并核对后缀与 spec.notBefore 一致。
+func UserRevocationName(uid string, notBefore time.Time) string {
+	return "user-" + hexSHA256(uid)[:nameHashLen] + "-" + strconv.FormatInt(notBefore.Unix(), 10)
 }
 
 // OAuthAuthorizationCodeName 返回授权码的对象名：c-<sha256(码签名) 的前 40 位十六进制>。signature 是授权

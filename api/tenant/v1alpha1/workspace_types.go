@@ -32,6 +32,10 @@ type WorkspaceSpec struct {
 	// +optional
 	Description string `json:"description,omitempty"`
 
+	// TODO(RFC 0001 §10.5)：企业空间控制器解析 Clusters、写 status.clusters 与 matr-ws-<名> 上的授权标签
+	// （计划 P2.6），准入策略 matr-tenant-project-references 按标签校验 Project 引用的集群（租户规格
+	// §13.3，计划 P3.C）。
+
 	// Clusters 是被授权给本企业空间放环境的平台 Cluster 的名字（总体设计 4.3 约束 3，RFC 0001 §10.5
 	// 第 3 条）。为空时只有 hub（在 hub 接受新环境期间，RFC 0002 §13.3）。只有对 workspaces 有 update
 	// 权限的人（平台管理员）能改，租户角色没有这个权限。收回授权时，控制器撤销该集群上属于本企业空间
@@ -39,8 +43,7 @@ type WorkspaceSpec struct {
 	//
 	// 按标签选择器、ClusterSet 授权（RFC 0002 §6.6）以后加。
 	//
-	// TODO(RFC 0001 §10.5)：企业空间控制器解析它、写 status.clusters 与 matr-ws-<名> 上的授权标签，准入
-	// 策略按标签校验 Project 引用的集群；在那之前项目仍只能放在 hub 上（v0.3.0-alpha.1 的行为）。
+	// 当前企业空间控制器还不解析它，项目只能放在 hub 上，这里列出的集群不起作用。
 	// +listType=set
 	// +kubebuilder:validation:MaxItems=256
 	// +kubebuilder:validation:items:MinLength=1

@@ -236,10 +236,11 @@ type Subject struct {
 	Name string `json:"name"`
 }
 
-// RoleBindingSpec 是四种绑定共用的期望状态。
-//
-// 谁能建绑定靠 hub 的原生 RBAC；防提权按 Kubernetes RBAC 的 bind 语义由准入策略执行，不靠本对象的
-// 字段（RFC 0001 §10.1）。
+// TODO(RFC 0001 §10.1)：防提权按 Kubernetes RBAC 的 bind 语义由准入策略 matr-iam-bind-escalation 执行
+// （租户规格 §13.1，计划 P3.C），不靠本对象的字段。在那之前只有 hub 的原生 RBAC 决定谁能建、改绑定，不
+// 检查绑定的角色是否超出写绑定的人自己的权限。
+
+// RoleBindingSpec 是四种绑定共用的期望状态。谁能建、改绑定由 hub 的原生 RBAC 决定。
 type RoleBindingSpec struct {
 	// RoleRef 指向同一级别的角色，写入后不可变。
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="roleRef is immutable"

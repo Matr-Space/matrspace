@@ -71,7 +71,7 @@ spec:
 
                   按标签选择器、ClusterSet 授权（RFC 0002 §6.6）以后加。
 
-                  策略按标签校验 Project 引用的集群；在那之前项目仍只能放在 hub 上（v0.3.0-alpha.1 的行为）。
+                  当前企业空间控制器还不解析它，项目只能放在 hub 上，这里列出的集群不起作用。
                 items:
                   maxLength: 50
                   minLength: 1

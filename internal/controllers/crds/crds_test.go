@@ -140,14 +140,16 @@ func TestKernelCRDsMatchAPITypes(t *testing.T) {
 	}
 }
 
-// validationCase 是一条 CRD 校验用例：先创建 obj；mutate 或 patch 非空时创建必须成功，再改它并更新（patch
-// 用于 typed 对象表达不了的改动，例如整个删掉 spec）。wantErr 为空表示最后一步成功，否则最后一步必须是
-// Invalid 错误且错误信息含 wantErr。check 在成功时检查读回的对象。
+// validationCase 是一条 CRD 校验用例：先创建 obj；mutate、patch 或 run 非空时创建必须成功，再改它并更新
+// （patch 用于 typed 对象表达不了的改动，例如整个删掉 spec；run 用于多步的操作，例如经 status 子资源连续
+// 更新、再建一个对象，返回最后一步的错误）。wantErr 为空表示最后一步成功，否则最后一步必须是 Invalid 错误
+// 且错误信息含 wantErr。check 在成功时检查读回的对象。
 type validationCase struct {
 	name    string
 	obj     client.Object
 	mutate  func(client.Object)
 	patch   client.Patch
+	run     func(ctx context.Context, c client.Client, obj client.Object) error
 	wantErr string
 	check   func(t *testing.T, got client.Object)
 }
@@ -237,6 +239,11 @@ func runValidationCase(ctx context.Context, t *testing.T, c client.Client, tc va
 			t.Fatalf("创建失败：%v", err)
 		}
 		err = c.Patch(ctx, obj, tc.patch)
+	case tc.run != nil:
+		if err != nil {
+			t.Fatalf("创建失败：%v", err)
+		}
+		err = tc.run(ctx, c, obj)
 	}
 	if tc.wantErr == "" {
 		if err != nil {
@@ -437,10 +444,36 @@ func bindingCases() []validationCase {
 		{name: "主体超过 256 个", obj: grb("many-subjects", "platform-viewer", subjects(257)...), wantErr: "must have at most 256 items"},
 		{name: "主体类型不在枚举内", obj: grb("bad-kind", "platform-viewer", iamv1alpha1.Subject{Kind: "PlatformServiceAccount", Name: "bot"}), wantErr: "Unsupported value"},
 		{name: "roleRef 不是 DNS 标签", obj: grb("bad-role", "a.b", user), wantErr: "spec.roleRef.name"},
-		{name: "MemberClusterRoleBinding 合法", obj: &iamv1alpha1.MemberClusterRoleBinding{
-			ObjectMeta: metav1.ObjectMeta{Name: "ops-admin", Namespace: testClusterNS},
-			Spec:       iamv1alpha1.RoleBindingSpec{RoleRef: iamv1alpha1.RoleRef{Name: "cluster-admin"}, Subjects: []iamv1alpha1.Subject{user}},
+		{name: "MemberClusterRoleBinding 合法", obj: mcrb("ops-admin")},
+		// status.clusterUID 写入后不可改（RFC 0001 §10.2“名字不复用”）：经 status 子资源也不能把旧绑定指到
+		// 同名重建的集群。
+		{name: "clusterUID 第一次写入、再写同一个值", obj: mcrb("uid-set"), run: func(ctx context.Context, c client.Client, o client.Object) error {
+			if err := setClusterUID(ctx, c, o, clusterUIDA); err != nil {
+				return fmt.Errorf("第一次写入：%w", err)
+			}
+			b := o.(*iamv1alpha1.MemberClusterRoleBinding)
+			b.Status.ObservedGeneration = b.Generation
+			return c.Status().Update(ctx, b)
 		}},
+		{name: "clusterUID 不能改成别的", obj: mcrb("uid-change"), run: func(ctx context.Context, c client.Client, o client.Object) error {
+			if err := setClusterUID(ctx, c, o, clusterUIDA); err != nil {
+				return fmt.Errorf("第一次写入：%w", err)
+			}
+			return setClusterUID(ctx, c, o, clusterUIDB)
+		}, wantErr: "status.clusterUID is immutable once set"},
+		{name: "clusterUID 不能清空", obj: mcrb("uid-clear"), run: func(ctx context.Context, c client.Client, o client.Object) error {
+			if err := setClusterUID(ctx, c, o, clusterUIDA); err != nil {
+				return fmt.Errorf("第一次写入：%w", err)
+			}
+			return setClusterUID(ctx, c, o, "")
+		}, wantErr: "status.clusterUID is immutable once set"},
+		// 规则写在对象的根上：写在 status 上的话，status 整个删掉时不求值，删掉之后就能写别的 UID。
+		{name: "status 不能整个删掉", obj: mcrb("uid-drop-status"), run: func(ctx context.Context, c client.Client, o client.Object) error {
+			if err := setClusterUID(ctx, c, o, clusterUIDA); err != nil {
+				return fmt.Errorf("第一次写入：%w", err)
+			}
+			return c.Status().Patch(ctx, o, client.RawPatch(types.MergePatchType, []byte(`{"status":null}`)))
+		}, wantErr: "status.clusterUID is immutable once set"},
 		{name: "WorkspaceRoleBinding 的 roleRef 不可改", obj: &iamv1alpha1.WorkspaceRoleBinding{
 			ObjectMeta: metav1.ObjectMeta{Name: "alice-member", Namespace: testWorkspaceNS},
 			Spec:       iamv1alpha1.RoleBindingSpec{RoleRef: iamv1alpha1.RoleRef{Name: "member"}, Subjects: []iamv1alpha1.Subject{user}},
@@ -452,6 +485,26 @@ func bindingCases() []validationCase {
 			Spec:       iamv1alpha1.RoleBindingSpec{RoleRef: iamv1alpha1.RoleRef{Name: "developer"}, Subjects: []iamv1alpha1.Subject{user}},
 		}},
 	}
+}
+
+// clusterUIDA、clusterUIDB 是同名集群先后两次创建得到的 metadata.uid。
+const (
+	clusterUIDA = "3f2a9c1e-0b1d-4c5e-8f70-a1b2c3d4e5f6"
+	clusterUIDB = "9e8d7c6b-5a49-4382-9170-f1e2d3c4b5a6"
+)
+
+func mcrb(name string) *iamv1alpha1.MemberClusterRoleBinding {
+	return &iamv1alpha1.MemberClusterRoleBinding{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: testClusterNS},
+		Spec:       iamv1alpha1.RoleBindingSpec{RoleRef: iamv1alpha1.RoleRef{Name: "cluster-admin"}, Subjects: []iamv1alpha1.Subject{user}},
+	}
+}
+
+// setClusterUID 经 status 子资源把 status.clusterUID 写成 uid（空串即去掉这个字段）。
+func setClusterUID(ctx context.Context, c client.Client, o client.Object, uid string) error {
+	b := o.(*iamv1alpha1.MemberClusterRoleBinding)
+	b.Status.ClusterUID = uid
+	return c.Status().Update(ctx, b)
 }
 
 func userGroupCases() []validationCase {
@@ -663,6 +716,22 @@ func identityStateCases() []validationCase {
 			Spec:       iamv1alpha1.RevocationSpec{Type: typ, Subject: "jti-1", NotBefore: notBefore, ExpiresAt: future, Reason: iamv1alpha1.RevocationReasonLogout},
 		}
 	}
+	// userRevocation 是用户 uid 在 notBefore 时刻的 User 撤销，名字由 UserRevocationName 算出。
+	t1 := metav1.NewTime(time.Date(2029, 6, 1, 8, 0, 0, 0, time.UTC))
+	t2 := metav1.NewTime(t1.Add(90 * time.Minute))
+	userRevocation := func(uid string, notBefore metav1.Time) *iamv1alpha1.Revocation {
+		return &iamv1alpha1.Revocation{
+			ObjectMeta: metav1.ObjectMeta{Name: iamv1alpha1.UserRevocationName(uid, notBefore.Time), Namespace: ns},
+			Spec: iamv1alpha1.RevocationSpec{
+				Type: iamv1alpha1.RevocationUser, Subject: uid, NotBefore: &notBefore, ExpiresAt: future,
+				Reason: iamv1alpha1.RevocationReasonAdminRevoke,
+			},
+		}
+	}
+	withName := func(r *iamv1alpha1.Revocation, name string) *iamv1alpha1.Revocation {
+		r.Name = name
+		return r
+	}
 	grant := func(name string) *iamv1alpha1.OAuthGrant {
 		return &iamv1alpha1.OAuthGrant{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
@@ -689,7 +758,41 @@ func identityStateCases() []validationCase {
 	}
 	return []validationCase{
 		{name: "Revocation 合法", obj: revocation(iamv1alpha1.RevocationName(iamv1alpha1.RevocationToken, "jti-1"), iamv1alpha1.RevocationToken, nil)},
-		{name: "User 撤销带 notBefore", obj: revocation("user-with-not-before", iamv1alpha1.RevocationUser, &future)},
+		{name: "User 撤销", obj: userRevocation("uid-alice", t1)},
+		{name: "User 撤销没有 notBefore", obj: func() client.Object {
+			r := userRevocation("uid-no-not-before", t1)
+			r.Spec.NotBefore = nil
+			return r
+		}(), wantErr: "notBefore is required for type User"},
+		// 名字不带时刻的话，同一用户的第二次撤销得到 AlreadyExists，notBefore 停在第一次（决定 K-104）。
+		{name: "User 撤销的名字不带时刻", obj: withName(userRevocation("uid-bare", t1), iamv1alpha1.RevocationName(iamv1alpha1.RevocationUser, "uid-bare")), wantErr: "the name of a User revocation must be user-"},
+		{name: "User 撤销的名字里哈希不是 40 位十六进制", obj: withName(userRevocation("uid-short", t1), fmt.Sprintf("user-abc-%d", t1.Unix())), wantErr: "the name of a User revocation must be user-"},
+		{name: "User 撤销的名字与 notBefore 不符", obj: withName(userRevocation("uid-mismatch", t2), iamv1alpha1.UserRevocationName("uid-mismatch", t1.Time)), wantErr: "the name of a User revocation must be user-"},
+		{name: "同一用户较晚的撤销另建一条", obj: userRevocation("uid-bob", t1), run: func(ctx context.Context, c client.Client, _ client.Object) error {
+			// 同一时刻重复撤销：同名，AlreadyExists，写入方视为成功。
+			if err := c.Create(ctx, userRevocation("uid-bob", t1)); !apierrors.IsAlreadyExists(err) {
+				return fmt.Errorf("同一时刻重复撤销：期望 AlreadyExists，得到 %v", err)
+			}
+			// 较晚的撤销是新对象：两条都在，uid-bob 名下最晚的 notBefore 是 t2（读者取最大值，计划 P1.7）。
+			later := userRevocation("uid-bob", t2)
+			if err := c.Create(ctx, later); err != nil {
+				return err
+			}
+			var list iamv1alpha1.RevocationList
+			if err := c.List(ctx, &list, client.InNamespace(ns)); err != nil {
+				return err
+			}
+			var latest time.Time
+			for _, r := range list.Items {
+				if r.Spec.Type == iamv1alpha1.RevocationUser && r.Spec.Subject == "uid-bob" && r.Spec.NotBefore.After(latest) {
+					latest = r.Spec.NotBefore.Time
+				}
+			}
+			if !latest.Equal(t2.Time) {
+				return fmt.Errorf("uid-bob 的最晚 notBefore 是 %v，期望 %v", latest, t2.Time)
+			}
+			return nil
+		}},
 		{name: "非 User 撤销不能带 notBefore", obj: revocation("token-with-not-before", iamv1alpha1.RevocationToken, &future), wantErr: "notBefore is only allowed for type User"},
 		{name: "Revocation 的 spec 不可改", obj: revocation("immutable", iamv1alpha1.RevocationSession, nil), mutate: func(o client.Object) {
 			o.(*iamv1alpha1.Revocation).Spec.ExpiresAt = metav1.NewTime(future.Add(time.Hour))
@@ -703,7 +806,16 @@ func identityStateCases() []validationCase {
 			g := o.(*iamv1alpha1.OAuthGrant)
 			g.Spec.Generation++
 			g.Spec.RotatedAt = metav1.NewMicroTime(futureMicro.Add(time.Minute))
+			g.Spec.IdleExpiresAt = metav1.NewTime(future.Add(time.Hour))
 		}},
+		{name: "OAuthGrant 的绝对到期时间不能顺延", obj: grant("f-extend"), mutate: func(o client.Object) {
+			g := o.(*iamv1alpha1.OAuthGrant)
+			g.Spec.Generation++
+			g.Spec.AbsoluteExpiresAt = metav1.NewTime(future.Add(24 * time.Hour))
+		}, wantErr: "absoluteExpiresAt is immutable"},
+		{name: "OAuthGrant 的绝对到期时间不能提前", obj: grant("f-shorten"), mutate: func(o client.Object) {
+			o.(*iamv1alpha1.OAuthGrant).Spec.AbsoluteExpiresAt = metav1.NewTime(future.Add(-time.Hour))
+		}, wantErr: "absoluteExpiresAt is immutable"},
 		{name: "OAuthGrant 的代数不能回退", obj: grant("f-rollback"), mutate: func(o client.Object) {
 			o.(*iamv1alpha1.OAuthGrant).Spec.Generation = 1
 		}, wantErr: "generation must not decrease"},

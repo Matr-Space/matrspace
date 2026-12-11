@@ -59,7 +59,9 @@ spec:
             description: Spec 是授权记录的内容。
             properties:
               absoluteExpiresAt:
-                description: AbsoluteExpiresAt 是绝对到期时间，不顺延。
+                description: |-
+                  AbsoluteExpiresAt 是绝对到期时间，写入后不可改：不顺延，也不提前（要提前结束一个族，写 Grant
+                  撤销条目）。
                 format: date-time
                 type: string
               clientID:
@@ -132,6 +134,8 @@ spec:
                 && self.userUID == oldSelf.userUID
             - message: generation must not decrease
               rule: self.generation >= oldSelf.generation
+            - message: absoluteExpiresAt is immutable
+              rule: self.absoluteExpiresAt == oldSelf.absoluteExpiresAt
         required:
         - spec
         type: object

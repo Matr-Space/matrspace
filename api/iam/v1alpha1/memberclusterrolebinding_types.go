@@ -25,11 +25,16 @@ type MemberClusterRoleBindingStatus struct {
 	RoleBindingStatus `json:",inline"`
 
 	// ClusterUID 是控制器第一次调谐时所在集群（matr-cluster-<集群> 对应的平台 Cluster）的 metadata.uid，
-	// 写入后不再改。组展开只在它等于当前 Cluster 的 UID 时采信这条绑定：同名重建的集群不继承旧集群上的
-	// 绑定（RFC 0001 §10.2“名字不复用”）。
+	// 写入后不可改（CRD 校验）。组展开只在它等于当前 Cluster 的 UID 时采信这条绑定：同名重建的集群不继承
+	// 旧集群上的绑定（RFC 0001 §10.2“名字不复用”）。
+	// +kubebuilder:validation:MaxLength=128
 	// +optional
 	ClusterUID string `json:"clusterUID,omitempty"`
 }
+
+// status.clusterUID 的不可变规则写在对象的根上，不写在 status 上：status 是可选的，写在 status 上的转换规则
+// 在 status 整个删掉时不求值，“先清空 status、再写别的 UID”两步就绕过了。绑定的防提权检查（租户规格
+// §13.1）只看 spec 的写入，经 status 子资源把旧绑定指到同名重建的集群不过它，所以由 CRD 自己挡。
 
 // MemberClusterRoleBinding 把集群级角色绑定到主体（User、Group；PlatformServiceAccount 在 v0.6）。
 // 成员集群里的绑定只指向平台组 matr:cluster:<集群>:<角色>，用户加入或退出角色只改变断言里的组声明。
@@ -41,6 +46,7 @@ type MemberClusterRoleBindingStatus struct {
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Namespaced,shortName=mcrb
+// +kubebuilder:validation:XValidation:rule="!has(oldSelf.status) || !has(oldSelf.status.clusterUID) || (has(self.status) && has(self.status.clusterUID) && self.status.clusterUID == oldSelf.status.clusterUID)",message="status.clusterUID is immutable once set"
 // +kubebuilder:printcolumn:name="Role",type="string",JSONPath=".spec.roleRef.name"
 // +kubebuilder:printcolumn:name="Ready",type="string",JSONPath=".status.conditions[?(@.type==\"Ready\")].status"
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"

@@ -36,8 +36,12 @@ type NamespaceClaimSpec struct {
 	// Project 是认领它的项目。
 	Project ClaimProject `json:"project"`
 
+	// TODO(RFC 0001 §10.5 第 4 条)：导入以后加；hub 的准入策略 matr-tenant-claims 拒绝 imported 为 true 的
+	// 创建、只放行控制器写 NamespaceClaim（租户规格 §13.4，计划 P3.C）。在那之前 CRD 接受 true，也没有
+	// 控制器处理它。
+
 	// Imported 为 true 表示认领的是已存在的命名空间，只有平台管理员能建，且在 RFC 0001 §6.10 的重新
-	// 认证清单内（RFC 0001 §10.5 第 4 条）。导入以后加，现在 hub 的准入策略拒绝 true。
+	// 认证清单内（RFC 0001 §10.5 第 4 条）。当前还不支持导入。
 	// +optional
 	Imported bool `json:"imported,omitempty"`
 }

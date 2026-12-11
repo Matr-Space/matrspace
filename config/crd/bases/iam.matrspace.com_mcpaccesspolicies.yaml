@@ -33,8 +33,8 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          MCPAccessPolicy 是 MCP 路径的权限上限的承载对象，含按集群的写开关。只有平台管理员能写，
-          修改要求重新认证，也不可经 mcp 通道修改。它编译成 mcp impersonator
+          MCPAccessPolicy 是 MCP 路径的权限上限的承载对象，含按集群的写开关。只有平台管理员能写。修改要求
+          重新认证、不可经 mcp 通道修改，这两条由 hub 的准入策略执行，当前还没有。它编译成 mcp impersonator
           的授权与按客户端匹配的准入策略。
 
           范围：集群级（RFC 0001 §12.1、§14）。

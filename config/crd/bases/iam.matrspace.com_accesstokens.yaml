@@ -36,8 +36,7 @@ spec:
           AccessToken 是个人访问令牌在 hub 上的记录：只存哈希，明文只在签发响应里出现一次。
           它经网关的自有端点签发，不能用“创建一个 CR”的方式签发，因为明文不能进 etcd。
 
-          范围：带命名空间，一律放在 matr-identity（IdentityNamespace）：只有网关写，经 /apis 不可访问，对象数
-          由 ResourceQuota 封顶。
+          范围：带命名空间，一律放在 matr-identity（IdentityNamespace，决定 K-79）。
 
           依据：总体设计 4.2“密钥与令牌状态”、第 6 节；RFC 0001 §6.3、§7.4、§9.1、§14。
         properties:

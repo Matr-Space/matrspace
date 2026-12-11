@@ -79,7 +79,8 @@ type AccessTokenOwner struct {
 type AccessTokenOperation string
 
 const (
-	// AccessTokenRead 只读：网关只放行读请求，hub 与成员集群的准入策略另拒绝写请求。
+	// AccessTokenRead 只读：网关只放行读请求（计划 P2.8），hub 与成员集群的准入策略
+	// matr-scope-read-deny-write 另拒绝写请求（决定 K-19，计划 P3.C）。
 	AccessTokenRead AccessTokenOperation = "read"
 	// AccessTokenWrite 可读写，不能做 RFC 0001 §6.10 清单内的非凭据类操作。
 	AccessTokenWrite AccessTokenOperation = "write"
@@ -137,11 +138,16 @@ type AccessTokenStatus struct {
 	// “最近使用时间”是流水型数据，只进审计，不写回对象（RFC 0001 §6.3）。
 }
 
+// TODO(RFC 0001 §6.3、§9.1；决定 K-18、K-42、K-79)：AccessToken 只该由网关写，经 /apis 不可访问——hub
+// 代理对 accesstokens 回 403（计划 P2.3），准入策略 matr-identity-state-protect 扩到 accesstokens（计划
+// P3.C）；对象数由 ResourceQuota matr-identity-objects 封顶（计划 P3.C）。这些都还没有：现在 chart 的
+// platform-admin 对 iam 组有 *、platform-viewer 能读，hub 代理也放行整个 iam 组，经 /apis 能读到
+// secretHash，有 create 权限的人能直接建一个任意所有者的令牌。
+
 // AccessToken 是个人访问令牌在 hub 上的记录：只存哈希，明文只在签发响应里出现一次。
 // 它经网关的自有端点签发，不能用“创建一个 CR”的方式签发，因为明文不能进 etcd。
 //
-// 范围：带命名空间，一律放在 matr-identity（IdentityNamespace）：只有网关写，经 /apis 不可访问，对象数
-// 由 ResourceQuota 封顶。
+// 范围：带命名空间，一律放在 matr-identity（IdentityNamespace，决定 K-79）。
 //
 // 依据：总体设计 4.2“密钥与令牌状态”、第 6 节；RFC 0001 §6.3、§7.4、§9.1、§14。
 //

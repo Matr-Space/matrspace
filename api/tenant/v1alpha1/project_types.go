@@ -32,21 +32,28 @@ type ProjectSpec struct {
 	// +optional
 	Description string `json:"description,omitempty"`
 
-	// Environments 是项目的环境：每个环境是一个（集群, 命名空间）。保留命名空间与集群授权由 hub 的准入
-	// 策略校验，（集群, 命名空间）的唯一归属由 NamespaceClaim 保证（RFC 0001 §10.5）。导入已有命名空间
-	// 以后加；现在只新建命名空间。
+	// TODO(RFC 0001 §10.5；租户规格 §13.3、§7.4)：保留命名空间与集群授权改由 hub 的准入策略
+	// matr-tenant-project-references 在写入时校验（计划 P3.C），（集群, 命名空间）的唯一归属改由
+	// NamespaceClaim 保证（计划 P2.6）。导入已有命名空间以后加。
+
+	// Environments 是项目的环境：每个环境是一个（集群, 命名空间）。当前由项目控制器校验：命名空间是
+	// 保留的、集群不是 Hub 类型、或同名命名空间已属于别的项目时，该环境报 Failed；只新建命名空间，不导入
+	// 已有的。
 	// +listType=map
 	// +listMapKey=name
 	// +kubebuilder:validation:MaxItems=16
 	// +optional
 	Environments []ProjectEnvironment `json:"environments,omitempty"`
 
+	// TODO(RFC 0002 §6.5)：项目控制器改为经 NamespaceClaim 与租户分片下发（计划 P2.6）之后才按
+	// EnvironmentDeletionPolicy 处理。
+
 	// EnvironmentDeletionPolicy 决定环境被移除或项目被删除时环境命名空间怎样处理。Retain（默认）保留
 	// 命名空间与其中的工作负载，标为已停用（matrspace.com/state=disabled），由平台管理员决定清理；
 	// Delete 让 agent 删除命名空间（RFC 0002 §6.5 的显式删除）。
 	//
-	// TODO(RFC 0002 §6.5)：项目控制器改为经 NamespaceClaim 与租户分片下发之后才按它处理；在那之前删除
-	// 项目仍直接删除 hub 上的环境命名空间（v0.3.0-alpha.1 的行为）。
+	// 当前项目控制器还不读这个字段：移除环境或删除项目仍直接删除 hub 上的环境命名空间，取值是什么都
+	// 一样。
 	// +kubebuilder:default=Retain
 	// +optional
 	EnvironmentDeletionPolicy EnvironmentDeletionPolicy `json:"environmentDeletionPolicy,omitempty"`

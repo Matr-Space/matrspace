@@ -37,9 +37,13 @@ type UserSpec struct {
 	// +optional
 	Disabled bool `json:"disabled,omitempty"`
 
-	// LastInteractiveLoginTime 是最近一次交互登录的时间，只有网关写（hub 准入策略强制），至多一小时写
-	// 一次。所有者 30 天没有交互登录时，个人访问令牌暂停使用（RFC 0001 §6.3、§8.4）；为空等同于很久没有
-	// 登录。放在 spec 而不是 status，因为备份恢复会丢弃 status（总体设计 4.6）。
+	// TODO(RFC 0001 §8.4)：只有网关能写 LastInteractiveLoginTime，由准入策略
+	// matr-iam-user-gateway-fields 强制（租户规格 §13.5，计划 P3.C）；在那之前，对 users 有 update 权限的人
+	// 也能改它，让长期不登录的用户的个人访问令牌免于暂停。
+
+	// LastInteractiveLoginTime 是最近一次交互登录的时间，由网关写，至多一小时写一次。所有者 30 天没有
+	// 交互登录时，个人访问令牌暂停使用（RFC 0001 §6.3、§8.4）；为空等同于很久没有登录。放在 spec 而不是
+	// status，因为备份恢复会丢弃 status（总体设计 4.6）。
 	// +optional
 	LastInteractiveLoginTime *metav1.Time `json:"lastInteractiveLoginTime,omitempty"`
 

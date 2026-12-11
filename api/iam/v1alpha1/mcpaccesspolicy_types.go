@@ -24,7 +24,8 @@ import (
 //
 // 读方向取允许清单（决定 D-5）：清单外的资源 mcp 身份读不到，新装的 CRD 默认也读不到。内核不变量
 // （Secret、连接类与 proxy 子资源、ServiceAccount 的令牌子资源等，RFC 0001 §12.3）不能被策略放开：编译器
-// 不为它们生成规则并对产物再校验，hub 另有准入策略拒绝试图放开它们的对象。这里的 CEL 只挡通配。
+// 不为它们生成规则并对产物再校验（计划 P3.2），hub 的准入策略另拒绝试图放开它们的对象（当前还没有，见
+// MCPAccessPolicy 前的 TODO）。这里的 CEL 只挡通配。
 //
 // 按客户端再收窄（spec.clients[]）与审批设置（spec.approval）只对写生效，随 MCP 写在 v0.6 加入。
 type MCPAccessPolicySpec struct {
@@ -136,8 +137,13 @@ type MCPAccessPolicyStatus struct {
 // （RFC 0001 §12.1）。
 const MCPAccessPolicyDefault = "default"
 
-// MCPAccessPolicy 是 MCP 路径的权限上限的承载对象，含按集群的写开关。只有平台管理员能写，
-// 修改要求重新认证，也不可经 mcp 通道修改。它编译成 mcp impersonator
+// TODO(RFC 0001 §6.10、§12.1、§12.3)：hub 的准入策略 matr-mcpaccesspolicy-invariants 拒绝试图放开内核
+// 不变量的对象，matr-reauth-gated-writes 让这类对象只能在本地或带重新认证时写（MCP 规格 14.5 第 3、4 条，
+// 计划 P3.C）。两条都还没有：现在对 mcpaccesspolicies 有写权限的人经 /apis 写什么都过 CRD 校验，不要求
+// 重新认证，只靠编译器挡内核不变量。
+
+// MCPAccessPolicy 是 MCP 路径的权限上限的承载对象，含按集群的写开关。只有平台管理员能写。修改要求
+// 重新认证、不可经 mcp 通道修改，这两条由 hub 的准入策略执行，当前还没有。它编译成 mcp impersonator
 // 的授权与按客户端匹配的准入策略。
 //
 // 范围：集群级（RFC 0001 §12.1、§14）。

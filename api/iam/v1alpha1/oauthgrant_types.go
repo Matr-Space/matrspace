@@ -23,10 +23,12 @@ import (
 // OAuthGrantSpec 是一条授权记录：一个刷新令牌族的状态加同意记录（候选 A，决定 C-2，补测 S2）。
 //
 // 不存令牌、不存令牌哈希、不存库的请求序列化：刷新令牌是自包含的密封串，族的状态只要当前代数与轮换
-// 时刻（RFC 0001 §8.2）。族属于哪个客户端与用户不会变；代数只增不减，否则重放检测会被绕过。
+// 时刻（RFC 0001 §8.2）。族属于哪个客户端与用户不会变；代数只增不减，否则重放检测会被绕过；绝对到期
+// 时间是族寿命的硬上限，写入后不可改，否则轮换时顺延就能让一个族永远有效。
 //
 // +kubebuilder:validation:XValidation:rule="self.clientID == oldSelf.clientID && self.subject == oldSelf.subject && self.userUID == oldSelf.userUID",message="clientID, subject and userUID are immutable"
 // +kubebuilder:validation:XValidation:rule="self.generation >= oldSelf.generation",message="generation must not decrease"
+// +kubebuilder:validation:XValidation:rule="self.absoluteExpiresAt == oldSelf.absoluteExpiresAt",message="absoluteExpiresAt is immutable"
 type OAuthGrantSpec struct {
 	// ClientID 是 OAuthClient 的名字。
 	// +kubebuilder:validation:MinLength=1
@@ -53,7 +55,8 @@ type OAuthGrantSpec struct {
 	// IdleExpiresAt 是空闲到期时间，每次轮换顺延。
 	IdleExpiresAt metav1.Time `json:"idleExpiresAt"`
 
-	// AbsoluteExpiresAt 是绝对到期时间，不顺延。
+	// AbsoluteExpiresAt 是绝对到期时间，写入后不可改：不顺延，也不提前（要提前结束一个族，写 Grant
+	// 撤销条目）。
 	AbsoluteExpiresAt metav1.Time `json:"absoluteExpiresAt"`
 
 	// Consent 是同意记录。

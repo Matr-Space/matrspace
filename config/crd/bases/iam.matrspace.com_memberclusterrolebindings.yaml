@@ -109,8 +109,9 @@ spec:
               clusterUID:
                 description: |-
                   ClusterUID 是控制器第一次调谐时所在集群（matr-cluster-<集群> 对应的平台 Cluster）的 metadata.uid，
-                  写入后不再改。组展开只在它等于当前 Cluster 的 UID 时采信这条绑定：同名重建的集群不继承旧集群上的
-                  绑定（RFC 0001 §10.2“名字不复用”）。
+                  写入后不可改（CRD 校验）。组展开只在它等于当前 Cluster 的 UID 时采信这条绑定：同名重建的集群不继承
+                  旧集群上的绑定（RFC 0001 §10.2“名字不复用”）。
+                maxLength: 128
                 type: string
               conditions:
                 description: |-
@@ -182,6 +183,10 @@ spec:
         required:
         - spec
         type: object
+        x-kubernetes-validations:
+        - message: status.clusterUID is immutable once set
+          rule: '!has(oldSelf.status) || !has(oldSelf.status.clusterUID) || (has(self.status)
+            && has(self.status.clusterUID) && self.status.clusterUID == oldSelf.status.clusterUID)'
     served: true
     storage: true
     subresources:

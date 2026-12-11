@@ -76,16 +76,17 @@ spec:
                   命名空间与其中的工作负载，标为已停用（matrspace.com/state=disabled），由平台管理员决定清理；
                   Delete 让 agent 删除命名空间（RFC 0002 §6.5 的显式删除）。
 
-                  项目仍直接删除 hub 上的环境命名空间（v0.3.0-alpha.1 的行为）。
+                  当前项目控制器还不读这个字段：移除环境或删除项目仍直接删除 hub 上的环境命名空间，取值是什么都
+                  一样。
                 enum:
                 - Retain
                 - Delete
                 type: string
               environments:
                 description: |-
-                  Environments 是项目的环境：每个环境是一个（集群, 命名空间）。保留命名空间与集群授权由 hub 的准入
-                  策略校验，（集群, 命名空间）的唯一归属由 NamespaceClaim 保证（RFC 0001 §10.5）。导入已有命名空间
-                  以后加；现在只新建命名空间。
+                  Environments 是项目的环境：每个环境是一个（集群, 命名空间）。当前由项目控制器校验：命名空间是
+                  保留的、集群不是 Hub 类型、或同名命名空间已属于别的项目时，该环境报 Failed；只新建命名空间，不导入
+                  已有的。
                 items:
                   description: |-
                     ProjectEnvironment 是项目的一个环境。

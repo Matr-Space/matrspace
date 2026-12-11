@@ -44,7 +44,11 @@ limitations under the License.
 //
 // 最后三种是授权服务器的状态（RFC 0001 §8.1、§8.2、§14，名字已定，决定 H-7）：授权记录（刷新令牌族的
 // 状态加同意记录，候选 A，决定 C-2）、授权码（候选 B，验证 4）、PKCE 重用记录（决定 C-4）。它们与
-// AccessToken、Revocation 一起只由网关写，不经 /apis 暴露。
+// AccessToken、Revocation 合称身份状态，只该由网关（与回收它们的控制器）写，不经 /apis 暴露。
+//
+// TODO(决定 K-18)：身份状态的两层保护——hub 代理对这五类资源回 403（计划 P2.3）、准入策略
+// matr-identity-state-protect（MCP 规格 14.5 第 2 条，扩到 accesstokens，计划 P3.C）——都还没有：现在
+// chart 的 platform-admin 对 iam 组有 *、platform-viewer 能读，hub 代理也放行整个 iam 组。
 //
 // 四级角色、四种绑定与 RoleTemplate 共用的类型在 rbac_types.go；授权服务器状态对象的命名在 names.go。
 //

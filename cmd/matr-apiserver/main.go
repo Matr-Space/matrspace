@@ -101,7 +101,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 
 	probes := health.New(health.Options{HealthAddr: *healthAddr, MetricsAddr: *metricsAddr, Logger: log})
-	hub, err := newHubRuntime(cfg, sc, log)
+	hub, err := newHubDeps(cfg, gwOpts, sc, log)
 	if err != nil {
 		log.Error(err, "unable to set up the gateway")
 		return 1
@@ -115,12 +115,17 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		if err := hub.init(gctx); err != nil {
 			return err
 		}
-		handlers := hub.handlers(gwOpts, consoleHandler)
+		handlers, err := hub.handlers(consoleHandler)
+		if err != nil {
+			return err
+		}
 		srv, err := gateway.NewServer(gwOpts, hub.chain(gateway.NewRouter(handlers)), log)
 		if err != nil {
 			return err
 		}
-		g.Go(func() error { return hub.serveLocalAgent(gctx) })
+		for _, run := range hub.runners() {
+			g.Go(func() error { return run(gctx) })
+		}
 		return srv.Start(gctx)
 	})
 	if err := g.Wait(); err != nil && !errors.Is(err, context.Canceled) {

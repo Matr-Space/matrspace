@@ -18,42 +18,31 @@ package main
 
 import (
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"flag"
 	"fmt"
-	"net"
+	"maps"
 	"net/http"
-	"net/url"
-	"sync"
+	"reflect"
 	"sync/atomic"
 	"time"
 
 	"github.com/go-logr/logr"
-	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	clusterv1alpha1 "matrspace.com/matrspace/api/cluster/v1alpha1"
-	iamv1alpha1 "matrspace.com/matrspace/api/iam/v1alpha1"
-	"matrspace.com/matrspace/internal/agent/endpoint"
-	"matrspace.com/matrspace/internal/agent/impersonation"
-	"matrspace.com/matrspace/internal/assertion"
-	"matrspace.com/matrspace/internal/assertion/jws"
 	"matrspace.com/matrspace/internal/authserver"
 	"matrspace.com/matrspace/internal/gateway"
-	"matrspace.com/matrspace/internal/gateway/clusterproxy"
 	"matrspace.com/matrspace/internal/gateway/filters"
-	"matrspace.com/matrspace/internal/gateway/hubproxy"
-	"matrspace.com/matrspace/internal/gateway/identity"
 	"matrspace.com/matrspace/internal/scheme"
 	"matrspace.com/matrspace/internal/tokens"
-	"matrspace.com/matrspace/internal/tunnel"
-	localtunnel "matrspace.com/matrspace/internal/tunnel/local"
-	matrversion "matrspace.com/matrspace/internal/version"
 )
+
+// 本文件只放网关进程的共用部分：hubDeps、共用缓存与启动顺序。各子系统的接线各在一个 wire_*.go 里，
+// 文件之间只经 hubDeps 交换东西；后续各项只改自己那一个 wire_*.go（v0.3.0 计划 K55）。
 
 // singleClusterOptions 是单集群模式的参数（RFC 0002 §13.1）：hub 自己注册为 Hub 类型的平台 Cluster，
 // agent 的 impersonation 代理跑在网关进程里，经本地隧道接到集群代理。
@@ -74,8 +63,10 @@ func (o *singleClusterOptions) bindFlags(fs *flag.FlagSet) {
 	fs.StringVar(&o.memberImpersonator, "member-impersonator", "matr-impersonator-console", "成员侧 console 通道 impersonator 的 ServiceAccount")
 }
 
-type hubRuntime struct {
+// hubDeps 是各块接线共用的依赖。
+type hubDeps struct {
 	opts   singleClusterOptions
+	gw     gateway.Options
 	cfg    *rest.Config
 	log    logr.Logger
 	direct client.Client
@@ -83,13 +74,58 @@ type hubRuntime struct {
 	cs     kubernetes.Interface
 	tokens *tokens.Source
 
+	// wirings 是各块接线，顺序见 wiringList。
+	wirings []wiring
+	// cached 是各块要预热的对象类型（去重后），init 等它们同步。
+	cached []client.Object
+
 	synced  atomic.Bool
 	keyring *authserver.Keyring
-	local   *authserver.Local
-	tunnel  lazyDialer
+
+	// 以下由排在前面的接线在 mount 时填上，供后面的接线使用。
+	local  *authserver.Local               // wire_authn.go
+	authed func(http.Handler) http.Handler // wire_authn.go：浏览器会话的认证链
+	tunnel lazyDialer                      // wire_agent_local.go：本地隧道，就绪前拨号返回 ErrNoSession
 }
 
-func newHubRuntime(cfg *rest.Config, opts singleClusterOptions, log logr.Logger) (*hubRuntime, error) {
+// wiring 是一块接线（一个 wire_*.go）。各部分都可以为空。
+type wiring struct {
+	// name 出现在错误信息里。
+	name string
+	// cache 是这块要网关缓存、并在开业务端口之前同步好的对象。
+	cache []cacheSpec
+	// mount 把这块的处理器填进 Handlers（各块只填自己的字段）；在缓存同步、密钥载入之后按顺序调用。
+	mount func(hs *gateway.Handlers) error
+	// wrap 包在路由外面、身份类请求头检查之内（RFC 0001 §4.2）。
+	wrap func(next http.Handler) http.Handler
+	// run 是随业务端口一起运行的后台任务：ctx 取消时返回；返回错误则网关退出。
+	run []func(ctx context.Context) error
+}
+
+// cacheSpec 是一种要缓存的对象。by 为空时缓存全部命名空间；不为空时只缓存其中列出的命名空间
+// （网关的 RBAC 只给到这些命名空间）。
+type cacheSpec struct {
+	obj client.Object
+	by  *cache.ByObject
+}
+
+// wiringList 是网关的全部接线，顺序就是挂载顺序：认证在前，其余处理器都包在它给的认证链里。
+func (h *hubDeps) wiringList() []wiring {
+	return []wiring{
+		h.authnWiring(),        // wire_authn.go
+		h.oauthWiring(),        // wire_oauth.go
+		h.reauthWiring(),       // wire_reauth.go
+		h.longConnWiring(),     // wire_longconn.go
+		h.hubProxyWiring(),     // wire_hubproxy.go
+		h.clusterProxyWiring(), // wire_clusterproxy.go
+		h.agentLocalWiring(),   // wire_agent_local.go
+		h.machineWiring(),      // wire_machine.go
+		h.mcpWiring(),          // wire_mcp.go
+		h.queryWiring(),        // wire_query.go
+	}
+}
+
+func newHubDeps(cfg *rest.Config, gw gateway.Options, opts singleClusterOptions, log logr.Logger) (*hubDeps, error) {
 	s, err := scheme.New()
 	if err != nil {
 		return nil, err
@@ -98,31 +134,90 @@ func newHubRuntime(cfg *rest.Config, opts singleClusterOptions, log logr.Logger)
 	if err != nil {
 		return nil, fmt.Errorf("hub client: %w", err)
 	}
-	c, err := cache.New(cfg, cache.Options{
-		Scheme: s,
-		ByObject: map[client.Object]cache.ByObject{
-			// 口令哈希只缓存 matr-identity 里的 Secret（网关只在这个命名空间有 Secret 的读权限）。
-			&corev1.Secret{}: {Namespaces: map[string]cache.Config{iamv1alpha1.IdentityNamespace: {}}},
-		},
-	})
-	if err != nil {
-		return nil, fmt.Errorf("hub cache: %w", err)
-	}
 	cs, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
 		return nil, err
 	}
-	return &hubRuntime{
-		opts: opts, cfg: cfg, log: log, direct: direct, cache: c, cs: cs,
+	h := &hubDeps{
+		opts: opts, gw: gw, cfg: cfg, log: log, direct: direct, cs: cs,
 		// 令牌不带绑定对象：kube-apiserver 只允许把令牌绑定到以同一个 ServiceAccount 运行、且在同一命名空间
 		// 的 Pod 上（TokenRequest 返回 “cannot bind token for serviceaccount ... to pod running with different
 		// serviceaccount name”），而 impersonator 的令牌由网关 Pod 代取。RFC 0001 §9.1 “一律带绑定对象（发起
 		// 请求的 Pod）”的做法因此不成立，v0.3.0-alpha.1 只用最短有效期 600 秒（决定 R-5，跟进项交 A 线）。
 		tokens: &tokens.Source{Client: cs},
-	}, nil
+	}
+	h.wirings = h.wiringList()
+	byObject, cached, err := mergeCacheSpecs(h.wirings)
+	if err != nil {
+		return nil, err
+	}
+	c, err := cache.New(cfg, cache.Options{Scheme: s, ByObject: byObject})
+	if err != nil {
+		return nil, fmt.Errorf("hub cache: %w", err)
+	}
+	h.cache, h.cached = c, cached
+	return h, nil
 }
 
-func (h *hubRuntime) ready(_ *http.Request) error {
+// mergeCacheSpecs 合并各块接线要缓存的对象。同一类对象可以由几块共同要：都不限命名空间时照旧缓存
+// 全部；都只列命名空间时取并集。一块限、一块不限，或带了命名空间之外的设置（选择器、变换等），
+// 合并会悄悄放宽或改变别人的缓存范围，所以报错，由两块接线商定后写成一份。
+func mergeCacheSpecs(ws []wiring) (map[client.Object]cache.ByObject, []client.Object, error) {
+	first := map[reflect.Type]client.Object{}
+	byObject := map[client.Object]cache.ByObject{}
+	var objs []client.Object
+	for _, w := range ws {
+		for _, s := range w.cache {
+			obj, seen := first[reflect.TypeOf(s.obj)]
+			if !seen {
+				first[reflect.TypeOf(s.obj)] = s.obj
+				objs = append(objs, s.obj)
+				if s.by != nil {
+					b := *s.by
+					b.Namespaces = maps.Clone(b.Namespaces) // 合并时就地改，不碰调用方的 map
+					byObject[s.obj] = b
+				}
+				continue
+			}
+			cur, restricted := byObject[obj]
+			switch {
+			case s.by == nil && !restricted:
+				// 两块都缓存全部命名空间。
+			case s.by == nil || !restricted:
+				return nil, nil, fmt.Errorf("wire %s: %T is cached both cluster-wide and per namespace", w.name, s.obj)
+			default:
+				merged, err := mergeNamespaces(cur, *s.by)
+				if err != nil {
+					return nil, nil, fmt.Errorf("wire %s: %T: %w", w.name, s.obj, err)
+				}
+				byObject[obj] = merged
+			}
+		}
+	}
+	return byObject, objs, nil
+}
+
+// mergeNamespaces 把 b 的命名空间并进 a（a 的 map 归调用方所有，就地改）。
+func mergeNamespaces(a, b cache.ByObject) (cache.ByObject, error) {
+	if !onlyNamespaces(a) || !onlyNamespaces(b) {
+		return cache.ByObject{}, errors.New("only namespace lists can be merged")
+	}
+	for ns, c := range b.Namespaces {
+		if _, dup := a.Namespaces[ns]; dup {
+			return cache.ByObject{}, fmt.Errorf("namespace %q is configured twice", ns)
+		}
+		a.Namespaces[ns] = c
+	}
+	return a, nil
+}
+
+func onlyNamespaces(b cache.ByObject) bool {
+	ns := b.Namespaces
+	b.Namespaces = nil
+	return len(ns) > 0 && reflect.ValueOf(b).IsZero()
+}
+
+func (h *hubDeps) ready(_ *http.Request) error {
 	if !h.synced.Load() {
 		return errors.New("caches not synced or keys not loaded")
 	}
@@ -130,8 +225,8 @@ func (h *hubRuntime) ready(_ *http.Request) error {
 }
 
 // init 等缓存同步、读取（或首次生成）密钥。都完成之前不开业务端口。
-func (h *hubRuntime) init(ctx context.Context) error {
-	for _, obj := range []client.Object{&iamv1alpha1.User{}, &iamv1alpha1.GlobalRoleBinding{}, &clusterv1alpha1.Cluster{}, &corev1.Secret{}} {
+func (h *hubDeps) init(ctx context.Context) error {
+	for _, obj := range h.cached {
 		if _, err := h.cache.GetInformer(ctx, obj); err != nil {
 			return fmt.Errorf("informer for %T: %w", obj, err)
 		}
@@ -157,130 +252,37 @@ func (h *hubRuntime) init(ctx context.Context) error {
 	return nil
 }
 
-func (h *hubRuntime) handlers(gw gateway.Options, consoleHandler http.Handler) gateway.Handlers {
-	codec, err := authserver.NewSessionCodec(h.keyring.SessionKeyID, h.keyring.SessionKey)
-	if err != nil {
-		panic(err)
+// handlers 按 wiringList 的顺序让各块接线填 Handlers。console 是控制台的静态资源（可以为 nil）。
+func (h *hubDeps) handlers(console http.Handler) (gateway.Handlers, error) {
+	hs := gateway.Handlers{Console: console}
+	for _, w := range h.wirings {
+		if w.mount == nil {
+			continue
+		}
+		if err := w.mount(&hs); err != nil {
+			return gateway.Handlers{}, fmt.Errorf("wire %s: %w", w.name, err)
+		}
 	}
-	allowed := filters.OriginMatcher(gw.AllowedOrigins())
-	h.local = &authserver.Local{
-		Directory:     &authserver.Directory{Reader: h.cache},
-		Codec:         codec,
-		Version:       matrversion.Get().GitVersion,
-		OriginAllowed: allowed,
-		Log:           h.log.WithName("authserver"),
-	}
-	hubProxy, err := hubproxy.New(hubproxy.Options{
-		HubConfig:    h.cfg,
-		Tokens:       h.tokens,
-		Impersonator: tokens.Identity{Namespace: h.opts.platformNamespace, Name: h.opts.hubImpersonator},
-		Log:          h.log.WithName("hubproxy"),
-	})
-	if err != nil {
-		panic(err)
-	}
-	clusters := clusterproxy.New(clusterproxy.Options{
-		Clusters: h.cache,
-		Assertions: &authserver.ClusterAssertions{
-			Issuer: gw.ExternalURL,
-			Signer: &jws.Issuer{KeyID: h.keyring.AssertionKeyID, Key: h.keyring.AssertionKey},
-		},
-		Dialer: &h.tunnel,
-		Log:    h.log.WithName("clusterproxy"),
-	})
-	authed := func(next http.Handler) http.Handler {
-		withRenewal := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			h.local.RenewSession(w, r)
-			next.ServeHTTP(w, r)
-		})
-		return filters.WithCSRF(
-			identity.WithAuthentication(filters.TrackIdentity(withRenewal), h.local.Authenticator(), assertion.ChannelConsole),
-			allowed)
-	}
-	return gateway.Handlers{
-		APIs:       authed(hubProxy),
-		Clusters:   authed(clusters),
-		AuthServer: h.local.Handler(),
-		Console:    consoleHandler,
-	}
+	return hs, nil
 }
 
-func (h *hubRuntime) chain(router http.Handler) http.Handler {
+// chain 是路由外面的过滤器链（RFC 0001 §4.2 的子集）。各块接线的 wrap 按 wiringList 的顺序由外到内
+// 包在路由外面。
+func (h *hubDeps) chain(router http.Handler) http.Handler {
+	for i := len(h.wirings) - 1; i >= 0; i-- {
+		if wrap := h.wirings[i].wrap; wrap != nil {
+			router = wrap(router)
+		}
+	}
 	audit := h.log.WithName("audit")
 	return filters.WithRequestID(filters.WithRecovery(filters.WithAudit(filters.RejectIdentityHeaders(router), audit), h.log))
 }
 
-// serveLocalAgent 等集群控制器给 hub 的平台 Cluster 分配好集群 ID，再在进程内起 agent 端点并接到本地
-// 隧道（RFC 0002 §13.1）。
-func (h *hubRuntime) serveLocalAgent(ctx context.Context) error {
-	var hubCluster clusterv1alpha1.Cluster
-	for {
-		err := h.cache.Get(ctx, client.ObjectKey{Name: h.opts.hubClusterName}, &hubCluster)
-		if err == nil && hubCluster.Spec.ClusterID != "" {
-			break
-		}
-		h.log.V(1).Info("waiting for the hub cluster to be registered", "cluster", h.opts.hubClusterName)
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-time.After(2 * time.Second):
-		}
+// runners 是各块接线的后台任务，在业务端口建好之后启动。
+func (h *hubDeps) runners() []func(ctx context.Context) error {
+	var out []func(ctx context.Context) error
+	for _, w := range h.wirings {
+		out = append(out, w.run...)
 	}
-	if hubCluster.Spec.Type != clusterv1alpha1.ClusterTypeHub {
-		return fmt.Errorf("cluster %q is %s, not Hub", hubCluster.Name, hubCluster.Spec.Type)
-	}
-	apiURL, err := url.Parse(h.cfg.Host)
-	if err != nil {
-		return err
-	}
-	if apiURL.Scheme == "" {
-		apiURL.Scheme = "https"
-	}
-	base, err := hubproxy.AnonymousTransport(h.cfg)
-	if err != nil {
-		return err
-	}
-	pub, ok := h.keyring.AssertionKey.Public().(ed25519.PublicKey)
-	if !ok {
-		return errors.New("assertion key is not ed25519")
-	}
-	cid := assertion.ClusterID(hubCluster.Spec.ClusterID)
-	proxy := &impersonation.Proxy{
-		ClusterID: cid,
-		IsHub:     true,
-		Verifier:  &jws.Verifier{Keys: jws.StaticKeys{h.keyring.AssertionKeyID: pub}},
-		APIServer: apiURL,
-		Transports: map[assertion.Channel]http.RoundTripper{
-			assertion.ChannelConsole: h.tokens.Transport(base,
-				tokens.Identity{Namespace: h.opts.agentNamespace, Name: h.opts.memberImpersonator}),
-		},
-		Log: h.log.WithName("agent"),
-	}
-	t := localtunnel.New(cid)
-	h.tunnel.set(cid, t)
-	h.log.Info("single-cluster mode: local agent endpoint is serving", "cluster", hubCluster.Name, "clusterID", cid)
-	return t.Serve(ctx, endpoint.New(proxy.Handler(), nil))
-}
-
-// lazyDialer 在本地隧道就绪之前对一切拨号返回 ErrNoSession。
-type lazyDialer struct {
-	mu sync.RWMutex
-	id assertion.ClusterID
-	t  *localtunnel.Tunnel
-}
-
-func (l *lazyDialer) set(id assertion.ClusterID, t *localtunnel.Tunnel) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.id, l.t = id, t
-}
-
-func (l *lazyDialer) Dial(ctx context.Context, id assertion.ClusterID) (net.Conn, error) {
-	l.mu.RLock()
-	t := l.t
-	l.mu.RUnlock()
-	if t == nil {
-		return nil, fmt.Errorf("%w: %s", tunnel.ErrNoSession, id)
-	}
-	return t.Dial(ctx, id)
+	return out
 }

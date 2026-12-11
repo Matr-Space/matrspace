@@ -14,14 +14,16 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Command gen-rbac 把 internal/rbac/ceiling 里的规则表写成内核 chart 用的副本（make generate 调用，
-// make verify-generate 比对），让 chart 与 Go 代码用同一份表（v0.3.0 集成计划 K18、K29）：
+// Command gen-rbac 把 internal/rbac/ceiling 里的规则表写成内核 chart 用的副本（make generate 经 mk/rbac.mk
+// 调用，make verify-generate 比对），让 chart 与 Go 代码用同一份表（v0.3.0 集成计划 K18、K28、K29）：
 //
 //	templates/generated/_ceiling.tpl        助手 matrspace.nonSensitiveRead（原先手写在 _helpers.tpl 里）
 //	files/hub-console-ceiling-rules.yaml    hub console 上限里平台组的规则（不含身份状态）
 //	files/tenant-ceiling-rules.yaml         租户上限 matr:agent:tenant-ceiling:builtin 的规则
 //
-// 两个 files/ 里的文件是规则列表，模板用 .Files.Get 读进 ClusterRole 的 rules（同 controller-manager-rules.yaml）。
+// 两个 files/ 里的文件是规则列表，供模板用 .Files.Get 读进 ClusterRole 的 rules（同 controller-manager-rules.yaml）。
+// 目前还没有模板读它们：hub console 上限仍是 impersonation.yaml 里的 resources: ["*"]，由 hub chart 的整合项
+// 换成这份文件；租户上限随 hub 的应用器角色一起进 chart。
 // 输出只取决于 Go 里的表，重复运行结果逐字节相同。
 //
 // 用法：go run ./hack/tools/gen-rbac --chart-dir charts/matrspace --boilerplate hack/boilerplate.go.txt

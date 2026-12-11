@@ -21,7 +21,7 @@ limitations under the License.
 //   - HubNonSensitive：上面的读加 pods/log 的 get，即 hub 上平台用户经成员路径能有的全集群只读。
 //   - Sensitive：集群级角色不能含的敏感资源（RFC 0002 §7.2 护栏 3）。
 //   - TenantCeilingRules：租户应用身份 matr-applier-tenant 的上限 matr:agent:tenant-ceiling:builtin（RFC 0002
-//     附录 B.9 的初值，加多集群规格 C23 的只读清单与 namespaces 的 delete，K28）。
+//     附录 B.9 的初值，加多集群规格 C23 的只读清单（K76）与 namespaces 的 delete（K28））。
 //   - Namespaced：上限里能在命名空间内授予的部分，即企业空间级、项目级角色的成员集群规则不能超出的范围。
 //   - KernelPlatformResources、IdentityStateResources：hub 平台资源表与其中的身份状态；hub 上 console 通道的
 //     impersonator 上限（HubConsoleCeilingRules）由它生成，身份状态不在其中（K18，MCP 规格 C4）。
@@ -192,7 +192,7 @@ var tenantCeilingBuiltin = []rule{
 
 // TenantCeilingRules 返回租户上限的内置部分 matr:agent:tenant-ceiling:builtin 的规则：附录 B.9（含
 // namespaces 的 delete），后接 NonSensitiveRead 里 B.9 还没有覆盖的资源的 get、list、watch（多集群规格
-// C23：否则 matr-applier-tenant 按 RBAC 防提权规则建不出 cluster-view 这类平台只读角色）。成员集群的 agent
+// C23、K76：否则 matr-applier-tenant 按 RBAC 防提权规则建不出 cluster-view 这类平台只读角色）。成员集群的 agent
 // 渲染器与 hub 的 appliers.yaml 都用它，chart 里的副本由 make generate 生成。
 func TenantCeilingRules() []rbacv1.PolicyRule {
 	out := policyRules(tenantCeilingBuiltin)

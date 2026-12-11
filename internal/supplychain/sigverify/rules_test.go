@@ -23,12 +23,17 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	protobundle "github.com/sigstore/protobuf-specs/gen/pb-go/bundle/v1"
 	sigstoresign "github.com/sigstore/sigstore-go/pkg/sign"
 	"google.golang.org/protobuf/encoding/protojson"
 	"oras.land/oras-go/v2/content"
@@ -121,11 +126,15 @@ func TestCertificateRules(t *testing.T) {
 		{name: "subject regexp", leaf: "codesign", material: caMaterial(p, sigverify.Identity{SubjectRegExp: `CN=acme code\w+,O=Acme Test`}), pass: true},
 		{name: "subject mismatch", leaf: "other", material: caMaterial(p, sigverify.Identity{Subject: "CN=acme codesign,O=Acme Test"}), match: "identity mismatch"},
 		{name: "expired leaf", leaf: "expired", material: caMaterial(p, release), match: "certificate"},
-		{name: "DNS-only SAN is rejected by sigstore-go", leaf: "dnsonly", material: caMaterial(p, sigverify.Identity{SAN: "release.acme.example"}), match: "Subject Alternative Name"},
+		{name: "DNS-only SAN is rejected by sigstore-go", leaf: "dnsonly", material: caMaterial(p, sigverify.Identity{Subject: "CN=acme dnsonly,O=Acme Test"}), match: "Subject Alternative Name"},
+		{name: "DNS SAN is not an identity", leaf: "dnsextra", material: caMaterial(p, sigverify.Identity{SANRegExp: `release\.acme\.example`}), match: "identity mismatch"},
+		{name: "email SAN next to a DNS SAN", leaf: "dnsextra", material: caMaterial(p, sigverify.Identity{SAN: "intern@acme.example"}), pass: true},
 		{name: "untrusted root", leaf: "rogue", material: caMaterial(p, release), match: "certificate"},
 		{name: "CA without the intermediate", leaf: "codesign", material: noInt, match: "certificate"},
 		{name: "key-only trust rejects certificate signatures", leaf: "codesign", material: sigverify.KeyMaterial(p.leaves["codesign"].kp.Public()), match: "no certificate authority is trusted"},
-		{name: "certificates need an observer time", leaf: "codesign", material: caMaterial(p, release), time: sigverify.NoObserverTimestamps, match: "timestamp"},
+		// agent 首次应用（RFC 0003 §4.5）：CA 型签名者照样按当前时间核对证书。
+		{name: "CA signers under NoObserverTimestamps", leaf: "codesign", material: caMaterial(p, release), time: sigverify.NoObserverTimestamps, pass: true},
+		{name: "expired leaf under NoObserverTimestamps", leaf: "expired", material: caMaterial(p, release), time: sigverify.NoObserverTimestamps, match: "certificate"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -136,6 +145,10 @@ func TestCertificateRules(t *testing.T) {
 				}
 				if b := res.Bundles[0]; b.Material != "certificate" || b.EKU == "" || b.SAN == "" {
 					t.Fatalf("certificate details not reported: %+v", b)
+				}
+				// 报告里列出全部 SAN，DNS 型也在（只是不参与身份比对）。
+				if c.leaf == "dnsextra" && res.Bundles[0].SAN != "intern@acme.example,release.acme.example" {
+					t.Fatalf("SAN = %q", res.Bundles[0].SAN)
 				}
 				return
 			}
@@ -149,35 +162,85 @@ func TestCertificateRules(t *testing.T) {
 		})
 	}
 
-	// bundle 里带证书链（cosign --certificate-chain 的形状）：不调用 AllowCertificateChain，一律拒绝，
-	// 即使信任根里没有中间证书、链本身也能建起来（验证 10 §5.6，决定 H-6）。
-	t.Run("certificate chain in bundle", func(t *testing.T) {
-		d := f.newArtifact()
-		l := p.leaves["codesign"]
-		stmt := []byte(`{"_type":"https://in-toto.io/Statement/v1","subject":[{"digest":{"sha256":"` + d.Digest.Encoded() + `"}}],"predicateType":"` + oci.CosignSignPredicateType + `","predicate":{}}`)
-		pb, err := sigstoresign.Bundle(&sigstoresign.DSSEData{Data: stmt, PayloadType: oci.MediaTypeInToto}, l.kp,
-			sigstoresign.BundleOptions{CertificateChainProvider: chainProvider{l.cert.Raw, p.intermediate.cert.Raw}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		bb, err := protojson.Marshal(pb)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := sign.AttachBundle(ctx, f.r, d, bb, sign.AttachOptions{}); err != nil {
-			t.Fatal(err)
-		}
-		for _, m := range []sigverify.Material{caMaterial(p, release), noInt} {
-			res, err := f.verify(d, m, sigverify.Options{})
-			if !errors.Is(err, sigverify.ErrSignatureInvalid) || !strings.Contains(err.Error(), "certificate chain") {
-				t.Fatalf("chain bundle: %v", err)
+	// bundle 里带证书链（cosign --certificate-chain 的形状）：一律拒绝，即使信任根里没有中间证书、链本身
+	// 也能建起来（验证 10 §5.6，决定 H-6）。mediaType 改成 v0.2 也一样：它不在签名覆盖之内，sigstore-go
+	// 对 v0.2 不拒绝证书链，拒绝靠的是我们自己按材料类型的核对。
+	for _, mt := range []string{oci.ArtifactTypeSigstoreBundle, bundleV02} {
+		t.Run("certificate chain in bundle/"+mt, func(t *testing.T) {
+			d := f.newArtifact()
+			l := p.leaves["codesign"]
+			stmt := []byte(`{"_type":"https://in-toto.io/Statement/v1","subject":[{"digest":{"sha256":"` + d.Digest.Encoded() + `"}}],"predicateType":"` + oci.CosignSignPredicateType + `","predicate":{}}`)
+			pb, err := sigstoresign.Bundle(&sigstoresign.DSSEData{Data: stmt, PayloadType: oci.MediaTypeInToto}, l.kp,
+				sigstoresign.BundleOptions{CertificateChainProvider: chainProvider{l.cert.Raw, p.intermediate.cert.Raw}})
+			if err != nil {
+				t.Fatal(err)
 			}
-			if res.Bundles[0].Material != "x509CertificateChain" {
-				t.Fatalf("material = %q", res.Bundles[0].Material)
+			pb.MediaType = mt
+			bb, err := protojson.Marshal(pb)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := sign.AttachBundle(ctx, f.r, d, bb, sign.AttachOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			for _, m := range []sigverify.Material{caMaterial(p, release), noInt} {
+				res, err := f.verify(d, m, sigverify.Options{})
+				if !errors.Is(err, sigverify.ErrSignatureInvalid) || !strings.Contains(err.Error(), "certificate chain") || res.Verified {
+					t.Fatalf("chain bundle: %v", err)
+				}
+				if res.Bundles[0].Material != "x509CertificateChain" {
+					t.Fatalf("material = %q", res.Bundles[0].Material)
+				}
+			}
+		})
+	}
+
+	// 同一份材料里既有公钥也有 CA（RFC 0003 §4.5 agent 首次应用）：NoObserverTimestamps 只作用于公钥，
+	// 过了 notAfter 的公钥照样通过，证书签的照样按当前时间核对、通过。
+	t.Run("mixed key and CA material", func(t *testing.T) {
+		kp := newKeypair(t)
+		mixed := caMaterial(p, release)
+		mixed.Keys = []sigverify.Key{{ID: "k", PublicKey: kp.Public(), NotAfter: time.Now().Add(-24 * time.Hour)}}
+		byKey, byCert, byExpiredCert := f.newArtifact(), f.newArtifact(), f.newArtifact()
+		if _, err := sign.SignArtifact(ctx, f.r, byKey, kp); err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range []struct {
+			d    ocispec.Descriptor
+			leaf string
+		}{{byCert, "codesign"}, {byExpiredCert, "expired"}} {
+			l := p.leaves[s.leaf]
+			if _, err := sign.SignArtifactWithOptions(ctx, f.r, s.d, l.kp, sign.Options{Certificate: l.cert.Raw}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, c := range []struct {
+			subject ocispec.Descriptor
+			time    sigverify.TimePolicy
+			match   string
+		}{
+			{byKey, sigverify.NoObserverTimestamps, ""},
+			{byCert, sigverify.NoObserverTimestamps, ""},
+			{byExpiredCert, sigverify.NoObserverTimestamps, "certificate"},
+			{byKey, sigverify.CurrentTime, "validity window"},
+			{byCert, sigverify.CurrentTime, ""},
+		} {
+			res, err := f.verify(c.subject, mixed, sigverify.Options{Time: c.time})
+			if c.match == "" {
+				if err != nil || !res.Verified {
+					t.Errorf("time %d, %s: want pass, got %v", c.time, res.Bundles[0].Material, err)
+				}
+				continue
+			}
+			if !errors.Is(err, sigverify.ErrSignatureInvalid) || !strings.Contains(err.Error(), c.match) {
+				t.Errorf("time %d, %s: want SignatureInvalid mentioning %q, got %v", c.time, res.Bundles[0].Material, c.match, err)
 			}
 		}
 	})
 }
+
+// bundleV02 是 sigstore bundle v0.2 的 mediaType（签名方不产出，用来构造改过版本号的 bundle）。
+const bundleV02 = "application/vnd.dev.sigstore.bundle+json;version=0.2"
 
 type chainProvider [][]byte
 
@@ -243,6 +306,16 @@ func TestReferrerShape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// 同一个 bundle 只把 mediaType 改成 v0.2：签名仍然对，但只认 v0.3。
+	pbA := new(protobundle.Bundle)
+	if err := protojson.Unmarshal(bundleA, pbA); err != nil {
+		t.Fatal(err)
+	}
+	pbA.MediaType = bundleV02
+	bundleAv02, err := protojson.Marshal(pbA)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	cases := []struct {
 		name     string
@@ -260,6 +333,7 @@ func TestReferrerShape(t *testing.T) {
 		{"oversized bundle", a, push(a, oci.ArtifactTypeSigstoreBundle, bundleLayer(bytes.Repeat([]byte(" "), sigverify.MaxBundleBytes+1))), "over the"},
 		{"not a bundle", a, push(a, oci.ArtifactTypeSigstoreBundle, bundleLayer([]byte(`{"mediaType":"nope"}`))), "parse bundle"},
 		{"message signature on an OCI artifact", a, push(a, oci.ArtifactTypeSigstoreBundle, bundleLayer(blobBundle)), "not a DSSE envelope"},
+		{"bundle v0.2", a, push(a, oci.ArtifactTypeSigstoreBundle, bundleLayer(bundleAv02)), "bundle media type"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -277,8 +351,8 @@ func TestReferrerShape(t *testing.T) {
 	}
 }
 
-// 找不到签名、签名内容丢失、签名内容被改、仓库不可达：前两种是 SignatureUnavailable，第三种是
-// SignatureInvalid，最后一种不是任何原因（应当重试）。
+// 找不到签名、签名内容丢失、签名内容被改或被截断、仓库不可达或连接中途断开：前两种是
+// SignatureUnavailable，中间两种是 SignatureInvalid，最后两种不是任何原因（应当重试）。
 func TestFailureReasons(t *testing.T) {
 	ctx := context.Background()
 	f := newRepoFixture(t)
@@ -308,11 +382,21 @@ func TestFailureReasons(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var sm ocispec.Manifest
-		if _, err := oci.FetchJSON(ctx, f.r, sig, &sm); err != nil {
+		return bundleLayerOf(t, f.r, sig)
+	}
+	rewrite := func(d ocispec.Descriptor, edit func([]byte) []byte) {
+		t.Helper()
+		b, err := os.ReadFile(blobPath(d))
+		if err != nil {
 			t.Fatal(err)
 		}
-		return sm.Layers[0]
+		// oras-go 把 blob 写成只读。
+		if err := os.Chmod(blobPath(d), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(blobPath(d), edit(b), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	lost := f.newArtifact()
@@ -324,21 +408,37 @@ func TestFailureReasons(t *testing.T) {
 	}
 
 	tampered := f.newArtifact()
-	bl := bundleOf(tampered)
-	b, err := os.ReadFile(blobPath(bl))
+	rewrite(bundleOf(tampered), func(b []byte) []byte { b[len(b)/2] ^= 0x01; return b })
+	if _, err := f.verify(tampered, m, sigverify.Options{}); !errors.Is(err, sigverify.ErrSignatureInvalid) || !strings.Contains(err.Error(), "mismatched digest") {
+		t.Fatalf("bundle blob tampered: %v", err)
+	}
+
+	// 离线包里的文件被截断：重试也不会好，与改过一样是签名无效。
+	truncated := f.newArtifact()
+	rewrite(bundleOf(truncated), func(b []byte) []byte { return b[:len(b)/2] })
+	if _, err := f.verify(truncated, m, sigverify.Options{}); !errors.Is(err, sigverify.ErrSignatureInvalid) || !strings.Contains(err.Error(), "unexpected EOF") {
+		t.Fatalf("bundle blob truncated: %v", err)
+	}
+
+	// 远端仓库上同样的短读可能只是连接中途断了：不是任何原因，应当重试；连接恢复后通过。
+	cut := &blobCutter{}
+	cutEP := ocitest.NewRegistryWithOptions(t, ocitest.RegistryOptions{ReferrersAPI: true, Wrap: cut.wrap}).Endpoint(t, "x")
+	cr, err := cutEP.Repo("ext/widgets")
 	if err != nil {
 		t.Fatal(err)
 	}
-	b[len(b)/2] ^= 0x01
-	// oras-go 把 blob 写成只读。
-	if err := os.Chmod(blobPath(bl), 0o644); err != nil {
+	remoteSubject := pushDocs(t, cr, "remote")
+	sig, err := sign.SignArtifact(ctx, cr, remoteSubject, kp)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(blobPath(bl), b, 0o644); err != nil {
-		t.Fatal(err)
+	cut.set(bundleLayerOf(t, cr, sig).Digest)
+	if _, err := sigverify.VerifySubject(ctx, cutEP, "ext/widgets", remoteSubject, m, sigverify.Options{}); err == nil || sigverify.Reason(err) != "" || !strings.Contains(err.Error(), "unexpected EOF") {
+		t.Fatalf("short read from a registry: %v (reason %q)", err, sigverify.Reason(err))
 	}
-	if _, err := f.verify(tampered, m, sigverify.Options{}); !errors.Is(err, sigverify.ErrSignatureInvalid) || !strings.Contains(err.Error(), "mismatched digest") {
-		t.Fatalf("bundle blob tampered: %v", err)
+	cut.set("")
+	if res, err := sigverify.VerifySubject(ctx, cutEP, "ext/widgets", remoteSubject, m, sigverify.Options{}); err != nil || !res.Verified {
+		t.Fatalf("after the connection recovers: %v", err)
 	}
 
 	reg := ocitest.NewRegistry(t, true)
@@ -347,6 +447,108 @@ func TestFailureReasons(t *testing.T) {
 	if _, err := sigverify.VerifySubject(ctx, ep, "ext/widgets", unsigned, m, sigverify.Options{}); err == nil || sigverify.Reason(err) != "" {
 		t.Fatalf("unreachable registry: %v (reason %q)", err, sigverify.Reason(err))
 	}
+}
+
+// 一个制品有两个签名：一个由不受信的钥匙签，另一个有效、但取的时候连接断了。结论是“重试”而不是
+// SignatureInvalid：取不到的那个可能正是有效的（根轮换期间就有两个签名，实现规格 supplychain §3.6）。
+func TestTransportErrorIsRetried(t *testing.T) {
+	ctx := context.Background()
+	kp, other := newKeypair(t), newKeypair(t)
+	m := sigverify.KeyMaterial(kp.Public())
+	cut := &blobCutter{}
+	ep := ocitest.NewRegistryWithOptions(t, ocitest.RegistryOptions{ReferrersAPI: true, Wrap: cut.wrap}).Endpoint(t, "x")
+	r, err := ep.Repo("ext/widgets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	subject := pushDocs(t, r, "two signatures")
+	if _, err := sign.SignArtifact(ctx, r, subject, other); err != nil {
+		t.Fatal(err)
+	}
+	good, err := sign.SignArtifact(ctx, r, subject, kp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cut.set(bundleLayerOf(t, r, good).Digest)
+
+	res, err := sigverify.VerifySubject(ctx, ep, "ext/widgets", subject, m, sigverify.Options{})
+	if err == nil || res.Verified || sigverify.Reason(err) != "" {
+		t.Fatalf("want a retryable error, got %v (reason %q)", err, sigverify.Reason(err))
+	}
+	if !strings.Contains(err.Error(), "unexpected EOF") || !strings.Contains(err.Error(), "no trusted key verified the signature") {
+		t.Fatalf("error should name both the transport failure and the invalid signature: %v", err)
+	}
+	if len(res.Bundles) != 2 || !anyBundle(res, func(b sigverify.BundleResult) bool { return strings.Contains(b.Error, "no trusted key") }) {
+		t.Fatalf("invalid bundle not reported: %+v", res.Bundles)
+	}
+
+	cut.set("")
+	if res, err := sigverify.VerifySubject(ctx, ep, "ext/widgets", subject, m, sigverify.Options{}); err != nil || !res.Verified {
+		t.Fatalf("after the connection recovers: %v", err)
+	}
+}
+
+// blobCutter 让对某个 blob 的 GET 只送出前 16 个字节就断开连接（Content-Length 照常），客户端读到
+// unexpected EOF：远端仓库上连接中途断开的样子。
+type blobCutter struct {
+	mu     sync.Mutex
+	target digest.Digest
+}
+
+func (c *blobCutter) set(d digest.Digest) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.target = d
+}
+
+func (c *blobCutter) wrap(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c.mu.Lock()
+		target := c.target
+		c.mu.Unlock()
+		if target != "" && r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/blobs/"+target.String()) {
+			w = &cutWriter{ResponseWriter: w, left: 16}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+type cutWriter struct {
+	http.ResponseWriter
+	left int
+}
+
+func (c *cutWriter) Write(b []byte) (int, error) {
+	if len(b) <= c.left {
+		c.left -= len(b)
+		return c.ResponseWriter.Write(b)
+	}
+	_, _ = c.ResponseWriter.Write(b[:c.left])
+	// 先把响应头与已写的部分送出去，再断开：客户端看到的是 200 与一段不完整的正文。
+	if fl, ok := c.ResponseWriter.(http.Flusher); ok {
+		fl.Flush()
+	}
+	panic(http.ErrAbortHandler)
+}
+
+// pushDocs 在 t 里推一个内容为 body 的文档制品。
+func pushDocs(t *testing.T, target oci.Target, body string) ocispec.Descriptor {
+	t.Helper()
+	d, err := oci.PushArtifact(context.Background(), target, oci.ArtifactTypeDocs, []oci.Layer{{MediaType: oci.MediaTypeDocsLayer, Data: []byte(body)}}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// bundleLayerOf 返回签名 referrer 里 bundle 那一层的描述符。
+func bundleLayerOf(t *testing.T, f content.Fetcher, sig ocispec.Descriptor) ocispec.Descriptor {
+	t.Helper()
+	var sm ocispec.Manifest
+	if _, err := oci.FetchJSON(context.Background(), f, sig, &sm); err != nil {
+		t.Fatal(err)
+	}
+	return sm.Layers[0]
 }
 
 func TestMaterialValidation(t *testing.T) {
@@ -366,6 +568,7 @@ func TestMaterialValidation(t *testing.T) {
 		{"CA without root", sigverify.Material{CertificateAuthorities: []sigverify.CertificateAuthority{{}}, Identities: []sigverify.Identity{{SAN: "a@b"}}}, "has no root"},
 		{"bad regexp", sigverify.Material{CertificateAuthorities: ca, Identities: []sigverify.Identity{{SANRegExp: "("}}}, "identity 0"},
 		{"two fields in one identity", sigverify.Material{CertificateAuthorities: ca, Identities: []sigverify.Identity{{SAN: "a@b", Subject: "CN=x"}}}, "exactly one"},
+		{"DNS name as SAN identity", sigverify.Material{CertificateAuthorities: ca, Identities: []sigverify.Identity{{SAN: "release.acme.example"}}}, "neither an email address nor a URI"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -376,6 +579,11 @@ func TestMaterialValidation(t *testing.T) {
 	}
 	if _, err := sigverify.NewVerifier(sigverify.KeyMaterial(kp.Public()), sigverify.Options{Time: 7}); err == nil {
 		t.Fatal("unknown time policy accepted")
+	}
+	for _, san := range []string{"release@acme.example", "spiffe://acme.example/ci/release", "urn:acme:release"} {
+		if _, err := sigverify.NewVerifier(sigverify.Material{CertificateAuthorities: ca, Identities: []sigverify.Identity{{SAN: san}}}, sigverify.Options{}); err != nil {
+			t.Errorf("SAN identity %q: %v", san, err)
+		}
 	}
 }
 

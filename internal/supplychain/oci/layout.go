@@ -26,6 +26,7 @@ import (
 
 	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/content/oci"
 	"oras.land/oras-go/v2/errdef"
 )
@@ -42,6 +43,17 @@ type layoutRepo struct {
 }
 
 var _ Target = (*layoutRepo)(nil)
+
+// IsLocal 判断 f 读的是不是本地文件：layout 端点里的 repo，或 oras-go 的 OCI layout 存储。本地读到的内容
+// 比描述符短时重试也不会变好，是文件被截断或改过；远端仓库的短读可能只是连接中途断了。认不出的类型
+// 按远端处理（当作可重试）。
+func IsLocal(f content.Fetcher) bool {
+	switch f.(type) {
+	case *layoutRepo, *oci.Store, *oci.ReadOnlyStore:
+		return true
+	}
+	return false
+}
 
 func (l *layoutRepo) Fetch(ctx context.Context, d ocispec.Descriptor) (io.ReadCloser, error) {
 	return l.store.Fetch(ctx, d)

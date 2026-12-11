@@ -21,6 +21,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -45,8 +46,10 @@ type CertificateAuthority struct {
 }
 
 // Identity 是 CA 型信任根可接受的签名证书主体（RFC 0003 §4.2 identities[]）。四项只写一项：SAN 或主题的
-// 精确值，或整串匹配的正则（自动加首尾锚定）。SAN 指电子邮件或 URI 型（只有 DNS 型 SAN 的证书
-// sigstore-go 直接拒绝）。主题按 x509 Name.String() 的写法，如 "CN=acme codesign,O=Acme"。
+// 精确值，或整串匹配的正则（自动加首尾锚定）。SAN 只指电子邮件或 URI 型（RFC 0003 §4.2 第 ① 条，决定
+// H-6）：只和证书的电子邮件与 URI 型 SAN 比，DNS 型 SAN 不参与（企业 CA 签的服务器证书也带 DNS 名，
+// 不能让它们冒充代码签名身份）；精确值既不像电子邮件也不是带 scheme 的 URI 时材料不可用。
+// 主题按 x509 Name.String() 的写法，如 "CN=acme codesign,O=Acme"。
 type Identity struct {
 	SAN           string
 	SANRegExp     string
@@ -114,6 +117,9 @@ func (m Material) validate() ([]compiledIdentity, error) {
 		if set != 1 {
 			return nil, fmt.Errorf("sigverify: identity %d must set exactly one of san, sanRegExp, subject, subjectRegExp", i)
 		}
+		if id.SAN != "" && !emailOrURI(id.SAN) {
+			return nil, fmt.Errorf("sigverify: identity %d: san %q is neither an email address nor a URI", i, id.SAN)
+		}
 		ci := compiledIdentity{id: id}
 		if re := id.SANRegExp + id.SubjectRegExp; re != "" {
 			c, err := regexp.Compile("^(?:" + re + ")$")
@@ -130,7 +136,7 @@ func (m Material) validate() ([]compiledIdentity, error) {
 // matchIdentity 是验签之后由我们自己做的身份核对：主题或 SAN 的精确值或整串正则（RFC 0003 §4.2）。
 // sigstore-go 的 CertificateIdentity 只按 SAN 且要求 Fulcio 的 issuer 扩展，私有 CA 下不用它（验证 10 §5.7）。
 func matchIdentity(ids []compiledIdentity, c *x509.Certificate) error {
-	sans := certSANs(c)
+	sans := identitySANs(c)
 	subj := c.Subject.String()
 	for _, ci := range ids {
 		switch {
@@ -195,12 +201,27 @@ func ekuString(c *x509.Certificate) string {
 	return strings.Join(s, ",")
 }
 
-func certSANs(c *x509.Certificate) []string {
+// identitySANs 是可以当作身份比对的 SAN：电子邮件与 URI 型。
+func identitySANs(c *x509.Certificate) []string {
 	var s []string
 	s = append(s, c.EmailAddresses...)
 	for _, u := range c.URIs {
 		s = append(s, u.String())
 	}
-	s = append(s, c.DNSNames...)
 	return s
+}
+
+// certSANs 是报告里列出的全部 SAN，DNS 型也列上，便于看清证书是什么。
+func certSANs(c *x509.Certificate) []string {
+	return append(identitySANs(c), c.DNSNames...)
+}
+
+// emailOrURI 判断身份里的 SAN 精确值是电子邮件（含 @）还是带 scheme 的 URI（如 spiffe://…、urn:…）。
+// 只是尽早报错：真正的约束在 matchIdentity，DNS 型 SAN 根本不参与比对。
+func emailOrURI(s string) bool {
+	if strings.Contains(s, "@") {
+		return true
+	}
+	u, err := url.Parse(s)
+	return err == nil && u.Scheme != ""
 }

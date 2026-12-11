@@ -22,8 +22,9 @@ limitations under the License.
 // DSSE 信封包着的 in-toto 声明，subject 为制品 digest，谓词 https://sigstore.dev/cosign/sign/v1。
 // 校验分两步：sigstore-go 核对签名与 subject digest；之后由本包核对 sigstore-go 不管的几条：
 //   - 谓词必须是 cosign/sign/v1：同一把钥匙签的 attestation 也以制品为 subject，sigstore-go 照样验过；
-//   - 不接受 bundle 里的证书链（不调用 bundle.AllowCertificateChain，决定 H-6）；
-//   - 证书签的：签名证书的主体要在 identities 里，扩展密钥用途要明确含 codeSigning；
+//   - bundle 只认 v0.3，验证材料是证书链的一律拒绝（决定 H-6）。sigstore-go 只对 v0.3 拒绝证书链，
+//     bundle 的 mediaType 又不在签名覆盖之内，所以由我们自己按材料类型拒绝，不靠版本号；
+//   - 证书签的：签名证书的主体要在 identities 里（SAN 只比电子邮件与 URI），扩展密钥用途要明确含 codeSigning；
 //   - 只给了公钥（发布验签）时，证书签的 bundle 一律不认。
 //
 // 这些规则与 12 个离线验签用例出自验证 10（docs/validations/10-oci-signing.md §5.3、§5.6、§5.7）。
@@ -36,6 +37,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/opencontainers/go-digest"
@@ -79,14 +81,17 @@ func Reason(err error) string {
 // MaxBundleBytes 是一个签名 bundle 的上限（实现规格 supplychain §3.5）。
 const MaxBundleBytes = 1 << 20
 
-// TimePolicy 选择 sigstore-go 用什么时间核对钥匙与证书的有效期。
+// TimePolicy 选择 sigstore-go 用什么时间核对公钥的有效期窗口。证书签的 bundle 不受它影响，一律按当前
+// 时间核对证书链（见 NoObserverTimestamps）。
 type TimePolicy int
 
 const (
 	// CurrentTime 用当前时间（WithCurrentTime）：hub、matrctl 与 matr-hostagent 的默认（RFC 0003 §4.2）。
 	CurrentTime TimePolicy = iota
-	// NoObserverTimestamps 不核对时间（WithNoObserverTimestamps）：只用于 agent 首次应用扩展时的公钥型
-	// 信任根（RFC 0003 §4.5）。公钥的有效期窗口此时不被检查；证书签的 bundle 在这一选项下一律不通过。
+	// NoObserverTimestamps 是 agent 首次应用扩展时的验签（RFC 0003 §4.5）：公钥型签名者用
+	// WithNoObserverTimestamps，有效期窗口不检查，只核对密码学上有效；CA 型签名者在 sigstore-go 里只能用
+	// WithCurrentTime（前者要求观察时间戳，私有 CA 的 bundle 没有），所以证书仍按本机时间核对，签名证书
+	// 过期后首次应用会失败。同一份材料里两种签名者并存时各按各的。
 	NoObserverTimestamps
 )
 
@@ -144,14 +149,18 @@ func invalid(format string, a ...any) *failure {
 }
 
 // fetchFailure 给取内容的错误分类：不存在算缺失；内容与描述符的 digest 或大小对不上算签名无效
-// （内容被改过）；其余（连接、认证、5xx）算传输错误，应当重试而不是当作没有签名。
-func fetchFailure(what string, err error) *failure {
+// （内容被改过）；其余（连接、认证、5xx）算传输错误，应当重试而不是当作没有签名。读到的内容比描述符短
+// 要看来源：远端仓库可能只是连接中途断了，算传输错误；本地 layout（离线包）里重试也不会变好，是文件被
+// 截断或改过，算签名无效（matrctl mirror verify 的退出码 1 而不是“环境”的 4，实现规格 supplychain §11.1）。
+func fetchFailure(what string, err error, local bool) *failure {
 	k := failTransport
 	switch {
 	case errors.Is(err, errdef.ErrNotFound):
 		k = failMissing
 	case errors.Is(err, content.ErrMismatchedDigest), errors.Is(err, content.ErrTrailingData),
 		errors.Is(err, content.ErrInvalidDescriptorSize):
+		k = failInvalid
+	case local && errors.Is(err, io.ErrUnexpectedEOF):
 		k = failInvalid
 	}
 	return &failure{kind: k, err: fmt.Errorf("fetch %s: %w", what, err)}
@@ -178,23 +187,23 @@ type caMaterial struct {
 func (c *caMaterial) FulcioCertificateAuthorities() []root.CertificateAuthority { return c.cas }
 
 // NewVerifier 按信任材料构造验签器。每把公钥一份 sigstore-go 材料、逐把尝试，任一把通过即可：钥匙集合
-// 才是信任依据，bundle 里的钥匙提示不参与选择（验证 10 的做法）。
+// 才是信任依据，bundle 里的钥匙提示不参与选择（验证 10 的做法）。时间选项只作用于公钥，CA 一律按当前时间。
 func NewVerifier(m Material, o Options) (*Verifier, error) {
 	ids, err := m.validate()
 	if err != nil {
 		return nil, err
 	}
-	var vopts []verify.VerifierOption
+	// 谓词由我们从声明摘要里读，不必让 sigstore-go 把整个谓词解析成对象。
+	keyOpts := []verify.VerifierOption{verify.WithoutStatementPredicate()}
+	caOpts := []verify.VerifierOption{verify.WithoutStatementPredicate(), verify.WithCurrentTime()}
 	switch o.Time {
 	case CurrentTime:
-		vopts = append(vopts, verify.WithCurrentTime())
+		keyOpts = append(keyOpts, verify.WithCurrentTime())
 	case NoObserverTimestamps:
-		vopts = append(vopts, verify.WithNoObserverTimestamps())
+		keyOpts = append(keyOpts, verify.WithNoObserverTimestamps())
 	default:
 		return nil, fmt.Errorf("sigverify: unknown time policy %d", o.Time)
 	}
-	// 谓词由我们从声明摘要里读，不必让 sigstore-go 把整个谓词解析成对象。
-	vopts = append(vopts, verify.WithoutStatementPredicate())
 
 	v := &Verifier{identities: ids}
 	for _, k := range m.Keys {
@@ -204,7 +213,7 @@ func NewVerifier(m Material, o Options) (*Verifier, error) {
 		}
 		ek := root.NewExpiringKey(sv, k.NotBefore, k.NotAfter)
 		mat := root.NewTrustedPublicKeyMaterial(func(string) (root.TimeConstrainedVerifier, error) { return ek, nil })
-		kv, err := verify.NewVerifier(mat, vopts...)
+		kv, err := verify.NewVerifier(mat, keyOpts...)
 		if err != nil {
 			return nil, fmt.Errorf("sigverify: %w", err)
 		}
@@ -215,7 +224,7 @@ func NewVerifier(m Material, o Options) (*Verifier, error) {
 		for _, ca := range m.CertificateAuthorities {
 			cm.cas = append(cm.cas, &root.FulcioCertificateAuthority{Root: ca.Root, Intermediates: ca.Intermediates})
 		}
-		cv, err := verify.NewVerifier(cm, vopts...)
+		cv, err := verify.NewVerifier(cm, caOpts...)
 		if err != nil {
 			return nil, fmt.Errorf("sigverify: %w", err)
 		}
@@ -282,9 +291,10 @@ func (v *Verifier) verifyReferrer(ctx context.Context, f content.Fetcher, subjec
 	if referrer.Size < 0 || referrer.Size > oci.MaxMetadataBytes {
 		return invalid("referrer manifest is %d bytes, over the %d-byte limit", referrer.Size, oci.MaxMetadataBytes)
 	}
+	local := oci.IsLocal(f)
 	mb, err := content.FetchAll(ctx, f, referrer)
 	if err != nil {
-		return fetchFailure("referrer", err)
+		return fetchFailure("referrer", err, local)
 	}
 	var m ocispec.Manifest
 	if err := json.Unmarshal(mb, &m); err != nil {
@@ -309,7 +319,7 @@ func (v *Verifier) verifyReferrer(ctx context.Context, f content.Fetcher, subjec
 	}
 	bb, err := content.FetchAll(ctx, f, l)
 	if err != nil {
-		return fetchFailure("bundle", err)
+		return fetchFailure("bundle", err, local)
 	}
 	dg, err := hex.DecodeString(subject.Digest.Encoded())
 	if err != nil {
@@ -347,11 +357,19 @@ func (v *Verifier) verifyBundleJSON(bb []byte, artifact func() verify.ArtifactPo
 		br.Material = "certificate"
 	case *protobundle.VerificationMaterial_X509CertificateChain:
 		br.Material = "x509CertificateChain"
+		// 信任只锚在给定的根与中间证书上（决定 H-6）。sigstore-go 只对 v0.3 拒绝证书链，更早的版本里
+		// 它丢掉中间证书、只用叶证书；这里不论版本一律拒绝，不靠它的这一行为。
+		return invalid("bundle carries a certificate chain; only a leaf certificate is accepted")
 	}
-	// 不带 bundle.AllowCertificateChain()：bundle 里的证书链会被拒绝，信任只锚在给定的根上（决定 H-6）。
+	// 不带 bundle.AllowCertificateChain()（见上）。
 	b, err := bundle.NewBundle(pb)
 	if err != nil {
 		return invalid("parse bundle: %w", err)
+	}
+	// 只认 v0.3：签名方（本平台与 cosign v3）只产出这一种，referrer 的 artifactType 也是它。mediaType
+	// 不在签名覆盖之内，改成旧版本会换用 sigstore-go 对旧版本的规则，所以不接受。
+	if pb.GetMediaType() != oci.ArtifactTypeSigstoreBundle {
+		return invalid("bundle media type %q is not %s", pb.GetMediaType(), oci.ArtifactTypeSigstoreBundle)
 	}
 	if dsse {
 		env := pb.GetDsseEnvelope()
@@ -418,8 +436,10 @@ func (v *Verifier) verifyBundleJSON(bb []byte, artifact func() verify.ArtifactPo
 }
 
 // VerifySubject 发现端点 ep 的仓库 repo 里 subject 的全部签名并逐个校验，至少一个有效即通过。
-// 没有签名返回 ErrSignatureUnavailable；有签名但都无效返回 ErrSignatureInvalid（优先于传输错误：
-// 一个确实不对的签名比取不到更值得报告）。
+// 没有签名返回 ErrSignatureUnavailable；有签名但都无效返回 ErrSignatureInvalid。都没通过、其中又有
+// 取不到的（传输错误）时返回传输错误、不带原因，由调用方重试：一个制品带几个签名是常态（根轮换期间两个
+// 签名，实现规格 supplychain §3.6；同一把钥匙签的 attestation 也算无效，验证 10 §5.6），取不到的那个
+// 可能正是有效的，不能因为网络抖动就下“签名无效”的结论。无效的 bundle 照样列在 Result.Bundles 里。
 func (v *Verifier) VerifySubject(ctx context.Context, ep oci.Endpoint, repo string, subject ocispec.Descriptor) (Result, error) {
 	res := Result{Subject: subject.Digest}
 	t, err := ep.Repo(repo)
@@ -457,10 +477,13 @@ func (v *Verifier) VerifySubject(ctx context.Context, ep oci.Endpoint, repo stri
 	switch {
 	case res.Verified:
 		return res, nil
+	case transport != nil:
+		if len(invalids) > 0 {
+			return res, fmt.Errorf("sigverify: %s: %w (other signatures invalid: %s)", subject.Digest, transport, strings.Join(invalids, "; "))
+		}
+		return res, fmt.Errorf("sigverify: %s: %w", subject.Digest, transport)
 	case len(invalids) > 0:
 		return res, fmt.Errorf("%w for %s: %s", ErrSignatureInvalid, subject.Digest, strings.Join(invalids, "; "))
-	case transport != nil:
-		return res, fmt.Errorf("sigverify: %s: %w", subject.Digest, transport)
 	}
 	return res, fmt.Errorf("%w for %s in %s (looked in: %s)", ErrSignatureUnavailable, subject.Digest, ep.RepoRef(repo), lookedIn(ep))
 }

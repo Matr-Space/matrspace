@@ -53,6 +53,8 @@ func leafSpecs() []leafSpec {
 		{name: "other", eku: codeSigning, emails: []string{"intern@acme.example"}, validity: ok},
 		{name: "expired", eku: codeSigning, emails: []string{"release@acme.example"}, validity: [2]time.Duration{-48 * time.Hour, -24 * time.Hour}},
 		{name: "dnsonly", eku: codeSigning, dns: []string{"release.acme.example"}, validity: ok},
+		// 电子邮件 SAN 是别人，另带一个像发布身份的 DNS SAN（RFC 0003 §4.2 第 ① 条：DNS 型不算身份）。
+		{name: "dnsextra", eku: codeSigning, emails: []string{"intern@acme.example"}, dns: []string{"release.acme.example"}, validity: ok},
 		{name: "rogue", eku: codeSigning, emails: []string{"release@acme.example"}, validity: ok, rogue: true},
 	}
 }

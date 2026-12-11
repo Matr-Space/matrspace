@@ -71,6 +71,9 @@ type RegistryOptions struct {
 	TLS bool
 	// Username 非空时要求 basic 认证（用户名与 Password 都对才放行）。
 	Username, Password string
+	// Wrap 非空时包在仓库的处理器外面（认证与请求记录之后），用来模拟个别请求的故障，如某个 blob 只
+	// 返回一半就断开连接。
+	Wrap func(http.Handler) http.Handler
 }
 
 // Close 提前关闭仓库（用来模拟仓库不可达）。
@@ -108,6 +111,9 @@ func NewRegistryWithOptions(t testing.TB, o RegistryOptions) *Registry {
 		ggcrregistry.Logger(log.New(io.Discard, "", 0)),
 		ggcrregistry.WithReferrersSupport(o.ReferrersAPI),
 	)
+	if o.Wrap != nil {
+		h = o.Wrap(h)
+	}
 	rec := &recorder{next: h, opts: o}
 	r := &Registry{ReferrersAPI: o.ReferrersAPI, Requests: rec.snapshot, UserAgents: rec.userAgents, opts: o}
 	r.srv = httptest.NewUnstartedServer(rec)

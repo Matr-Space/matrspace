@@ -65,8 +65,9 @@ Conventions: "§" = RFC 0001 unless prefixed. "MUST" = needed for the exit crite
 
 ## 3. API changes (module `api/`, `v1alpha1`, regenerate with `make generate`)
 
-All "immutable" rules use `x-kubernetes-validations: self == oldSelf` (§14 last paragraph). All role names are DNS labels ≤ 63 (§10.2): add to the four role kinds and `RoleTemplate`:
+All "immutable" rules use `x-kubernetes-validations: self == oldSelf` (§14 last paragraph). All role names are DNS labels ≤ 63 (§10.2): add to the four role kinds:
 `+kubebuilder:validation:XValidation:rule="self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$') && size(self.metadata.name) <= 63"`.
+Not to `RoleTemplate` (DR K-105, 2026-12-11): extension templates are named `<扩展名>.<名>` (RFC 0003 §10.1), and template names never reach group names or member-cluster object names; they stay DNS subdomains (≤ 253). The `<扩展名>.` prefix is checked by the RFC 0003 §7.6 controller and admission policy.
 
 ### 3.1 `iam.matrspace.com`
 

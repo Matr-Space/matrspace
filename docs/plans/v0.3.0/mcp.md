@@ -239,13 +239,15 @@ type MCPAccessPolicyStatus struct {
 ```go
 // +kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec is immutable"
 // +kubebuilder:validation:XValidation:rule="self.type == 'User' || !has(self.notBefore)"
+// +kubebuilder:validation:XValidation:rule="self.type != 'User' || has(self.notBefore)"
+// （上一条是决定 K-104 加的：User 条目必须带 notBefore；名字的规则写在对象根上，见下文）
 type RevocationSpec struct {
 	// +kubebuilder:validation:Enum=Session;User;Grant;Token
 	Type RevocationType `json:"type"`
 	// 会话 ID、用户 UID、授权记录标识（gid / 族 ID）、令牌 jti 或一次性凭据标识。只存标识。
 	// +kubebuilder:validation:MaxLength=253
 	Subject string `json:"subject"`
-	// 仅 User：早于它签发的会话、访问令牌与刷新令牌族一律无效。
+	// 仅 User，且 User 必填：早于它签发的会话、访问令牌与刷新令牌族一律无效。
 	// +optional
 	NotBefore *metav1.Time `json:"notBefore,omitempty"`
 	// 被撤销对象的自然到期；控制器到期回收。
@@ -258,6 +260,8 @@ type RevocationSpec struct {
 ```
 
 【定】对象名 `<小写类型>-<sha256(subject) 前 40 位十六进制>`（同一主体重复撤销即 AlreadyExists，视为成功）；打印列 Type、Expires。心跳对象名固定 `heartbeat`（第 10.3 节）。
+
+【改，决定 K-104，2026-12-11】`User` 条目的对象名带时刻：`user-<sha256(uid) 前 40 位十六进制>-<notBefore 的 Unix 秒>`（`iamv1alpha1.UserRevocationName`）。只由 UID 算名字的话，同一用户第二次撤销得到 AlreadyExists、按成功处理，`notBefore` 却停在第一次。同一用户每次撤销建新对象，同一秒内重复才同名；对象根上的 CEL 校验名字形状并核对后缀等于 `notBefore` 的秒数。其余三类照旧。
 
 ### 6.4 `OAuthGrant`（授权记录；候选 A 的形态，补测 S2 定稿，决定 C-2）
 
@@ -498,11 +502,11 @@ provider := compose.Compose(conf, store, &compose.CommonStrategy{CoreStrategy: c
 
 ### 10.1 写入（`internal/authserver/revocation.Writer`，只在网关）
 
-实现 `authserver.RevocationWriter`：`Revoke(ctx, kind, subject, notBefore, expiresAt, reason)` → `Create` `Revocation`（名字见 6.3）；`AlreadyExists` 视为成功。到达配额（10,000）时按 §8.3 升级：同一用户的单点撤销改写一条 `User` 条目；`User` 条目也写不进时告警并拒绝新的令牌签发（v0.3 不做自动轮换 `session`/`oidc` 密钥——【延】随密钥规格）。
+实现 `authserver.RevocationWriter`：`Revoke(ctx, kind, subject, notBefore, expiresAt, reason)` → `Create` `Revocation`（名字见 6.3；`User` 用 `UserRevocationName(uid, notBefore)`，`notBefore` 向上取整到整秒，决定 K-104）；`AlreadyExists` 视为成功。到达配额（10,000）时按 §8.3 升级：同一用户的单点撤销改写一条 `User` 条目；`User` 条目也写不进时告警并拒绝新的令牌签发（v0.3 不做自动轮换 `session`/`oidc` 密钥——【延】随密钥规格）。
 
 ### 10.2 读取（各副本 informer，`matr-identity` 命名空间）
 
-索引：`byTypeSubject`（`Grant/<gid>`、`Token/<jti>`、`Session/<sid>`）与 `byUser`（`User/<uid>` → `notBefore`）。`IsRevoked(claims)`：`gid`、`jti`、`sid` 任一命中，或 `iat < User.notBefore` → 撤销。
+索引：`byTypeSubject`（`Grant/<gid>`、`Token/<jti>`、`Session/<sid>`）与 `byUser`（`User/<uid>` → 该 UID 各条目 `notBefore` 的最大值；同一用户可以有多条，决定 K-104）。`IsRevoked(claims)`：`gid`、`jti`、`sid` 任一命中，或 `iat < User.notBefore` → 撤销。
 
 ### 10.3 新鲜度（§8.3“缓存的新鲜度”，“原型时确认”处写定）
 

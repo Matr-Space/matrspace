@@ -490,7 +490,7 @@ verify-generate: controller-gen ## 运行 generate，并检查生成目录与运
 	echo "生成文件无变化"
 
 .PHONY: verify-boilerplate
-verify-boilerplate: ## 检查源文件的许可头（Go、shell、Makefile、Helm 模板、workflow、控制台源码）与 LICENSE 副本
+verify-boilerplate: ## 检查源文件的许可头（Go、shell、Makefile 与 mk/*.mk、Helm 模板、workflow、控制台源码）与 LICENSE 副本
 	bash "$(ROOT_DIR)/hack/verify-boilerplate.sh"
 
 # 本机路径与用户名不得随二进制分发（-trimpath）；测试时间构建（internal/timescale，构建标签 matrtesttime）

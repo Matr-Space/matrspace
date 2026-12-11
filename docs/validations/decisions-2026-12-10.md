@@ -99,15 +99,15 @@ git push origin main
 git push origin v0.3.0-alpha.1
 ```
 
-**补记（2026-12-10，负责人决定）**：编排者把上面的情况报给负责人之后，负责人答复（照录）：「决定公开，现在推」。这是负责人本人的决定，不是代定：决定 G-5（检索完成前保持私有）由负责人改为现在公开发布，商标检索（决定 G-4）照旧要做，结果出来前项目名与品牌的风险由负责人承担（13.2 第 2 项）。据此，推送前做了一轮公开前审计（凭据与密钥、私有基础设施与个人信息、发行物内容、第三方许可、公开后文档的准确性，每个方面另有一人复核），修掉审计确认的问题之后，推送了 main 与标签 `v0.3.0-alpha.1`，在 GitHub 上建了 Release 并上传三个发行物。设计要求仓库公开前开通私有漏洞报告通道（13.1 第 38 项，决定 H-12）：编排者在推送前开启了 GitHub 的私有漏洞报告（可随时在仓库设置里关闭），SECURITY.md 写了入口；备用的安全邮箱仍由负责人开设（跟进项第 11 条）。负责人同时要求（照录）：「顺便把 GitHub Pages 官网也开起来」：官网由新加的 `.github/workflows/pages.yaml` 构建并发布到 GitHub Pages（<https://matr-space.github.io/matrspace/>），Pages 的来源设为 GitHub Actions。
+**补记（2026-12-10，负责人决定）**：编排者把上面的情况报给负责人之后，负责人答复（照录）：「决定公开，现在推」。这是负责人本人的决定，不是代定：决定 G-5（检索完成前保持私有）由负责人改为现在公开发布，商标检索（决定 G-4）照旧要做，结果出来前项目名与品牌的风险由负责人承担（13.2 第 2 项）。据此，推送前做了一轮公开前审计（凭据与密钥、私有基础设施与个人信息、发行物内容、第三方许可、公开后文档的准确性，每个方面另有一人复核），修掉审计确认的问题之后，推送了 main 与标签 `v0.3.0-alpha.1`，在 GitHub 上建了 Release 并上传三个发行物。设计要求仓库公开前开通私有漏洞报告通道（13.1 第 38 项，决定 H-12）：编排者在推送前开启了 GitHub 的私有漏洞报告（可随时在仓库设置里关闭）。按决定 H-12，开通平台设置原由负责人做；这一项是在负责人「决定公开，现在推」之后、为满足“公开前开通”而由编排者代做的例外，SECURITY.md 写了入口；备用的安全邮箱仍由负责人开设（跟进项第 11 条）。负责人同时要求（照录）：「顺便把 GitHub Pages 官网也开起来」：官网由新加的 `.github/workflows/pages.yaml` 构建并发布到 GitHub Pages（<https://matr-space.github.io/matrspace/>），Pages 的来源设为 GitHub Actions。
 
 ### R-8 第三方许可的合规做法
 
-公开前审计（许可一项另有一人复核）确认：首次构建的离线包再分发了上游组件，却只附了项目自己的 `LICENSE` 与 Helm 的许可，README 还写“上游组件均为 Apache-2.0”。具体缺口：runc 的发布二进制静态链接 LGPL-2.1 的 libseccomp 2.6.0（上游发布页的 Static Linking Notices 随同发布源码包）与 GNU C 库；containerd、runc、Envoy 有 NOTICE；MatrSpace 自己的二进制编入了 89 个 Go 模块（BSD-3-Clause、MIT、ISC 要求随附版权与许可声明，部分 Apache-2.0 模块有 NOTICE），控制台打进了 36 个 npm 包（MIT、ISC 等）；Cilium 的 BPF 程序是 GPL-2.0-only 或 BSD-2-Clause 双许可，它的镜像以 Ubuntu 为基础，含 GPL 的系统软件包。
+公开前审计（许可一项另有一人复核）确认：首次构建的离线包再分发了上游组件，却只附了项目自己的 `LICENSE` 与 Helm 的许可，README 还写“上游组件均为 Apache-2.0”。具体缺口：runc 的发布二进制静态链接 LGPL-2.1 的 libseccomp 2.6.0（上游发布页的 Static Linking Notices 随同发布源码包）与 GNU C 库；containerd、runc、Envoy 有 NOTICE；MatrSpace 自己的二进制编入了 89 个 Go 模块（BSD-3-Clause、MIT、ISC 要求随附版权与许可声明，部分 Apache-2.0 模块有 NOTICE），控制台打进了一百多个 npm 包（MIT、ISC、0BSD 等，含设计系统用到的 Radix UI）；Cilium 的 BPF 程序是 GPL-2.0-only 或 BSD-2-Clause 双许可，它的镜像以 Ubuntu 为基础，含 GPL 的系统软件包。
 
 **决定**：
 
-- `licenses/`：各上游组件在所钉版本的 LICENSE 与 NOTICE 原文（取自上游仓库的对应标签，钉进 `hack/release/upstream.sha256`）；`go-dependencies.txt` 与 `console-dependencies.txt` 由 `hack/release/notices.py` 从 `go version -m`、模块缓存与 `pnpm licenses list` 生成，含许可全文；`README.md` 是逐组件的许可索引。两份依赖声明也复制进每个 MatrSpace 镜像的 `/usr/share/matrspace/licenses/`，控制台的另放在 `/console/THIRD_PARTY_LICENSES.txt`。
+- `licenses/`：各上游组件在所钉版本的 LICENSE 与 NOTICE 原文（取自上游仓库的对应标签，钉进 `hack/release/upstream.sha256`）；`go-dependencies.txt` 与 `console-dependencies.txt` 由 `hack/release/notices.py` 从 `go version -m`、模块缓存与 `pnpm licenses list` 生成，含许可全文；`README.md` 是逐组件的许可索引。两份依赖声明也复制进每个 MatrSpace 镜像的 `/usr/share/matrspace/licenses/`，控制台的另放在 matr-apiserver 镜像的 `/usr/share/matrspace/console/THIRD_PARTY_LICENSES.txt`（网关在 `/console/THIRD_PARTY_LICENSES.txt` 提供）。MatrSpace 镜像的基础镜像（distroless）里的 Debian 软件包也列进 `SOURCES.md`。上游 Go 二进制各自编入的依赖，本版只收了各项目顶层的许可，列为跟进项。
 - `sources/runc/`：随包附带上游随 runc v1.4.4 发布的 runc 源码包与 libseccomp 2.6.0 源码包（带上游签名），满足 LGPL-2.1 的随附源码；说明在 `STATIC-LINKING.md`。
 - `licenses/SOURCES.md`：对 GPL、LGPL 组件（glibc、Cilium 的 BPF 程序、Cilium 镜像里的 Ubuntu 软件包等）给出三年期的书面承诺（经仓库的 issue 索取，只收不高于实际成本的费用），并列出上游源码位置与镜像里的系统软件包清单（由 `notices.py` 从镜像的 dpkg 记录生成）。书面承诺是项目维护者对外的承诺，按负责人的授权代定，负责人可以改由别的方式履行。
 - 包的 README、发行说明改为如实的许可说明；systemd 单元保留上游（containerd、Kubernetes）的版权行。
@@ -125,12 +125,10 @@ git push origin v0.3.0-alpha.1
 | `debian13-1`（Debian 13） | 干净快照上首装；`uninstall.sh --yes` 之后不重启直接重装 | 两轮都通过 |
 | kind 集群 `matr-alpha1` | `uninstall.sh --kubeconfig --purge` 后，`install.sh --kubeconfig` 装到已有集群，再跑冒烟 | 通过（32 项）；发现并修了 `--purge` 删 CRD 时被 finalizer 卡住 |
 
-**发版验证**：发行物由提交 `a262e57`（本地标签 `v0.3.0-alpha.1`）构建。之前的一轮用只差文档提交的 `d5d1b6e` 构建，在三台虚拟机的干净快照上全部通过（含自检，解包没有告警）；标签对应的这一份又在断网的 `ubuntu2404-off1` 干净快照上复验通过。发行物的 SHA-256：
+**发版验证**：公开发布的发行物由标签 `v0.3.0-alpha.1` 所指的提交构建（离线包的 `versions.env` 记着 `MATRSPACE_COMMIT`，二进制的 `--version` 也带这个提交），校验和以 GitHub Release 页面上的 `SHA256SUMS` 为准。为免文档与发行物来回相差一个提交，这里不再抄录提交号与校验和。依次做过的实测：
 
-```
-47f048ace7b45068320d571a79da695c178cdaefcc1f21c8d9fd26a2a51ccbcd  matrspace-v0.3.0-alpha.1-linux-amd64.tar.gz
-208b44bef2695163f2957e0fe2cc85257360cc3143620707c253e00d6154b13c  matrspace-website-v0.3.0-alpha.1.tar.gz
-```
+- 只差文档提交的 `d5d1b6e` 构建：三台虚拟机的干净快照上全部通过（含自检，解包没有告警）；`a262e57` 构建又在断网的 `ubuntu2404-off1` 上复验通过。
+- 公开前审计之后，一键部署脚本改了几处（预检检查 curl；安装记录在改动主机之前写下、带 `INSTALL_STATE`）。用改后的 `c5d62c3` 构建，在断网的 `ubuntu2404-off1` 与 `debian13-1` 的干净快照上各做了一次首装（含端到端自检）加一次重跑（更新路径，预检识别出 `INSTALL_STATE=complete`），都通过。之后的提交只改了已有集群模式的两项检查（可写目录、curl）、确认提示的文字、许可声明与文档；发布用的最终构建在断网的 `ubuntu2404-off1` 上再做一次首装复验，结果写在 Release 说明里。
 
 Alma 9 没有虚拟机（实验室只有三种一级系统的镜像），没有测；按 7.2 它与 Rocky 9 同属 EL9（推断），发版前验证留作跟进项。
 
@@ -150,3 +148,4 @@ Alma 9 没有虚拟机（实验室只有三种一级系统的镜像），没有�
 | 10 | 远端仓库现为公开，与决定 G-5 不符：改为私有，或明确改变 G-5；之后再推送本地领先于 origin/main 的提交与标签 `v0.3.0-alpha.1`、建 Release（R-7） | 负责人 | 已办（2026-12-10）：负责人决定公开，已推送并建 Release |
 | 11 | 私有漏洞报告通道：GitHub 的私有漏洞报告已开启并写进 SECURITY.md（2026-12-10）；备用的专用安全邮箱还要开设（13.1 第 38 项、决定 H-12） | 负责人 | 尽快（仓库已公开） |
 | 12 | 漏洞处理的分级与补丁时限（SECURITY.md“处理流程”，原定首个对外版本前定稿）；总体设计里与“首次对外发布”挂钩、这次没有赶上的期限，在下一次评审时重排 | 负责人与 F 线 | 下一个预发布之前 |
+| 13 | 上游 Go 二进制（kubeadm、kubelet、kubectl、containerd、runc、crictl、CNI 插件、Helm）编入的第三方依赖的逐项许可声明（R-8） | F 线 | 随签名与 SBOM |

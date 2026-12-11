@@ -131,9 +131,9 @@ sudo ./install.sh</code></pre>
       <li>SELinux 为 enforcing 时改为 permissive（同时改 <code>/etc/selinux/config</code>）；</li>
       <li>停用 firewalld。需要主机防火墙时，自行放通 6443 与控制台的 NodePort；</li>
       <li>节点名解析不了时，往 <code>/etc/hosts</code> 写一行，把节点名指向对外地址；</li>
-      <li>把 kubeadm、kubelet、kubectl、containerd、runc、crictl、helm、<code>matrctl</code> 装到 <code>/usr/local/bin</code> 与 <code>/usr/local/sbin</code>，管理员 kubeconfig 复制到 <code>/root/.kube/config</code>。</li>
+      <li>把 kubeadm、kubelet、kubectl、containerd、runc、crictl、helm、<code>matrctl</code> 装到 <code>/usr/local/bin</code> 与 <code>/usr/local/sbin</code>，管理员 kubeconfig 复制到 <code>/root/.kube/config</code>（已有的这个文件会被覆盖，卸载时删除）。</li>
     </ul>
-    <p>卸载时 swap 与 SELinux 的改动不会恢复，见<a href="#uninstall">卸载</a>。</p>
+    <p>卸载时 swap、SELinux 与 firewalld 的改动不会恢复，见<a href="#uninstall">卸载</a>。</p>
 
     <h2 id="options">参数</h2>
     <p>下表是本版 <code>install.sh</code> 的常用参数，<code>./install.sh --help</code> 列出全部。</p>
@@ -165,7 +165,7 @@ sudo ./install.sh</code></pre>
     <ul>
       <li>集群的 Kubernetes 版本要在 1.36 及以上，低于 1.36 时安装器直接退出：平台经“受限 impersonation”访问集群，这个特性从 1.36 起默认开启（见<a href="../docs/concepts.html#impersonation">概念</a>）。</li>
       <li>要有一个集群能拉取镜像的仓库，以及对它的推送权限；推送用 docker、podman 或 nerdctl 之一。不加 <code>--registry</code> 时，镜像要事先已在各节点上。</li>
-      <li>要有该集群的管理员 kubeconfig。不需要 root。</li>
+      <li>要有该集群的管理员 kubeconfig。不需要 root，但本机要有 <code>curl</code>，并在可写的目录里运行（口令、证书与日志写在当前目录；以 root 解包时，以普通用户运行要换到自己可写的目录，用完整路径调用 <code>install.sh</code>）。</li>
     </ul>
     <p>先把镜像推到仓库，再指定 kubeconfig 与仓库安装：</p>
 <pre data-copy="已有集群模式的命令"><code>./install.sh images push --registry &lt;仓库&gt;
@@ -177,7 +177,7 @@ sudo ./install.sh</code></pre>
       <li>安装器只检查登录页能否访问，不跑端到端自检。需要时手动运行离线包里的 <code>tools/smoke-hub.sh</code>：
 <pre data-copy="自检命令"><code>bash tools/smoke-hub.sh --url https://&lt;地址&gt;:30443 --user admin \
   --password-file matrspace-admin-password --cacert matrspace-pki/ca.crt</code></pre>
-        镜像在你自己的仓库里时，另加 <code>--image &lt;仓库&gt;/matr-apiserver:@@VERSION@@</code>（自检用它建测试 Deployment）。
+        自检会用 <code>registry.k8s.io/pause:3.10.2</code> 建一个测试 Deployment；集群拉不到它时，把离线包 <code>images/kubernetes.tar</code> 里的 pause 镜像推到你的仓库，另加 <code>--image &lt;仓库&gt;/pause:3.10.2</code>，或换成集群能拉到的任一长期运行的镜像。
       </li>
     </ul>
 
@@ -242,7 +242,7 @@ sudo ./install.sh</code></pre>
 <pre data-copy="卸载命令"><code>sudo ./uninstall.sh</code></pre>
     <p>卸载会 <code>kubeadm reset</code>，停掉并删除 kubelet 与 containerd，删除 Kubernetes 与 Cilium 留在主机上的文件、网卡与 iptables 链，删除安装的二进制、systemd 单元、内核模块与内核参数的配置，并删掉它写进 <code>/etc/hosts</code> 的那一行。这台主机上的全部容器与数据（含 etcd，也就是企业空间、项目与你部署的应用）都会删除，不能恢复。</p>
     <ul>
-      <li><strong>不恢复</strong> swap 与 SELinux 的改动。<code>/etc/fstab</code> 的原文件在 <code>/etc/fstab.matrspace.bak</code>，需要时自行恢复。</li>
+      <li><strong>不恢复</strong> swap、SELinux 与 firewalld 的改动；会删除 <code>/root/.kube/config</code>。<code>/etc/fstab</code> 的原文件在 <code>/etc/fstab.matrspace.bak</code>，需要时自行恢复。</li>
       <li>默认<strong>保留</strong> <code>/etc/matrspace</code>（根 CA 与管理员密码）；加 <code>--purge</code> 一并删除。</li>
       <li>卸载后建议重启一次，清掉残留的内核网络状态。</li>
     </ul>
@@ -254,7 +254,7 @@ sudo ./install.sh</code></pre>
     <p>先看安装日志（全新主机模式在 <code>/var/log/matrspace-install.log</code>，已有集群模式在当前目录的 <code>matrspace-install.log</code>），失败的步骤与原因都记在里面。</p>
 
     <h3 id="ts-retry">安装中途失败</h3>
-    <p>预检之后的步骤失败时，主机已经被部分改动。安装脚本在改动主机之前就写下了 <code>/etc/matrspace/install.env</code>（标记为“未完成”），所以按日志处理原因后，运行 <code>sudo ./uninstall.sh --yes</code> 清理，再重新安装即可；不先清理就重跑，预检会提示上一次安装没有完成。卸载不恢复 swap 与 SELinux 的改动，建议清理后重启一次。</p>
+    <p>预检之后的步骤失败时，主机已经被部分改动。安装脚本在改动主机之前就写下了 <code>/etc/matrspace/install.env</code>（标记为“未完成”），所以按日志处理原因后，运行 <code>sudo ./uninstall.sh --yes</code> 清理，再重新安装即可；不先清理就重跑，预检会提示上一次安装没有完成。卸载不恢复 swap、SELinux 与 firewalld 的改动，建议清理后重启一次。</p>
 
     <h3 id="ts-port">端口被占用</h3>
     <p>列出正在监听的端口与进程：</p>

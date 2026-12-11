@@ -524,6 +524,8 @@ if [ "${MODE}" = push ]; then
 fi
 
 if [ "${MODE}" = existing ]; then
+  [ -w "$(pwd)" ] || { echo "当前目录 $(pwd) 不可写：换到可写的目录再运行 $0（口令、证书与日志写在当前目录）" >&2; exit 1; }
+  have curl || { echo "需要 curl" >&2; exit 1; }
   LOG_FILE="$(pwd)/matrspace-install.log"
   : >"${LOG_FILE}"
   STEPS=4
@@ -582,7 +584,7 @@ if [ "${ASSUME_YES}" = 0 ] && [ -t 0 ]; then
   if [ "${REINSTALL}" = 1 ]; then
     printf '将更新这台主机上的 MatrSpace 到 %s（Kubernetes 不动）。继续？[y/N] ' "${VERSION}"
   else
-    printf '将在这台主机上安装 Kubernetes %s、Cilium %s 与 MatrSpace %s（会关闭 swap、改内核参数）。继续？[y/N] ' \
+    printf '将在这台主机上安装 Kubernetes %s、Cilium %s 与 MatrSpace %s（会关闭 swap、改内核参数、把 SELinux 改为 permissive、停用 firewalld）。继续？[y/N] ' \
       "${KUBERNETES_VERSION}" "${CILIUM_VERSION}" "${VERSION}"
   fi
   read -r ans

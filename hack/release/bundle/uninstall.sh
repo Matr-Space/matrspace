@@ -148,6 +148,6 @@ else
   echo "保留了 ${STATE_DIR}（根 CA 与管理员口令）；--purge 可一并删除。"
 fi
 cat <<'EOF'
-已卸载。swap 与 SELinux 的改动没有恢复（/etc/fstab 的原文件在 /etc/fstab.matrspace.bak）。
+已卸载。swap、SELinux 与 firewalld 的改动没有恢复（/etc/fstab 的原文件在 /etc/fstab.matrspace.bak）。
 建议重启一次，清掉残留的内核网络状态。
 EOF

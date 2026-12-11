@@ -14,6 +14,7 @@
 
 # 项目官网：把 website/ 用 hack/build-website.sh 构建成静态站点，发布到 GitHub Pages（负责人 2026-12-10 决定公开，
 # 决定记录 2026-12-10 R-7 的补记）。站点里的版本号取最近的 v* 标签，下载链接指向该标签的 Release 页面。
+# 只从 main 发布（github-pages 环境默认只允许默认分支部署）；打新标签之后，在 main 上手动运行一次（workflow_dispatch）。
 #
 # 供应链同 ci.yaml：第三方 action 一律钉到 40 位提交 SHA，注释里写对应的版本 tag。
 name: pages
@@ -26,9 +27,6 @@ on:
       - website/**
       - hack/build-website.sh
       - .github/workflows/pages.yaml
-  release:
-    types:
-      - published
   workflow_dispatch:
 
 permissions:

@@ -91,7 +91,7 @@
     <li>影响范围的判断，例如能否越权访问其他租户或其他成员集群、能否取得 hub 上保存的凭据；</li>
     <li>你希望的署名方式。</li>
   </ul>
-  <p>v0.3 与 v0.6 是预览版，安全修复随下一个预览版发布。补丁时限、安全通告格式等处理流程尚未定稿。计划随正式发布附签名与 SBOM，安全通告与 SBOM 对所有人公开；@@VERSION@@ 只有 SHA256SUMS，没有签名与 SBOM。</p>
+  <p>v0.3 与 v0.6 是预览版，安全修复随下一个预览版发布。补丁时限、安全通告格式等处理流程尚未定稿。签名与 SBOM 计划在 v0.3 提供（见路线图），安全通告与 SBOM 对所有人公开；@@VERSION@@ 只有 SHA256SUMS，没有签名与 SBOM。</p>
 
   <h2 id="license">许可</h2>
   <p>MatrSpace 的全部自有代码以 <a href="https://www.apache.org/licenses/LICENSE-2.0">Apache License 2.0</a> 发布，没有附加条款；许可全文见代码仓库根目录的 LICENSE 文件。</p>
@@ -105,7 +105,7 @@
   <h2 id="third-party">离线包里的第三方许可</h2>
   <p>Apache-2.0 只覆盖 MatrSpace 的自有代码。离线包再分发的上游组件各自保留原许可，大多为 Apache-2.0，但不全是：</p>
   <ul>
-    <li>runc 静态链接了 LGPL-2.1 的 libseccomp 与 GNU C 库，源码随包附带在 <code>sources/runc/</code>；</li>
+    <li>runc 静态链接了 LGPL-2.1 的 libseccomp 与 GNU C 库；runc 与 libseccomp 的源码随包附带在 <code>sources/runc/</code>，GNU C 库的源码位置见 <code>licenses/SOURCES.md</code>；</li>
     <li>Cilium 的 BPF 程序为 GPL-2.0-only 或 BSD-2-Clause 双许可；</li>
     <li>Cilium 的镜像以 Ubuntu 为基础，其中的系统软件包各自有许可（含 GPL）。</li>
   </ul>

@@ -103,6 +103,7 @@
       <li><strong>自签证书</strong>：hub 的证书由安装时生成的自签根 CA 签发（全新主机模式在 <code>/etc/matrspace/pki/ca.crt</code>，已有集群模式在安装目录的 <code>matrspace-pki/ca.crt</code>），浏览器会提示不受信任，要手动导入 CA。见<a href="../docs/install.html#trust-ca">证书信任</a>。</li>
       <li><strong>登录页与控制台同源</strong>：设计要求登录、授权与重新认证放在一个独立的认证源（首装时固定的另一个主机名）上，使同源的插件读不到认证页面；本版尚未实现，登录页与控制台在同一个源上。</li>
       <li><strong>登出只在网关进程内存里撤销会话</strong>：网关重启后，已登出的会话 cookie 在空闲期（2 小时）内仍可用。</li>
+      <li><strong>impersonator 令牌不绑定对象</strong>：上游不允许把令牌绑定到代取它的 Pod，只用 10 分钟有效期。</li>
       <li><strong>全新主机模式会改动主机</strong>：关闭 swap（并注释 <code>/etc/fstab</code> 的 swap 行，原文件备份为 <code>/etc/fstab.matrspace.bak</code>）、SELinux 改为 permissive、停用 firewalld、往 <code>/etc/hosts</code> 写节点名。<code>uninstall.sh</code> 不恢复 swap 与 SELinux 的改动，默认保留 <code>/etc/matrspace</code>（根 CA 与管理员密码，加 <code>--purge</code> 才删），建议卸载后重启。见<a href="../docs/install.html#host-changes">安装对主机的改动</a>。</li>
       <li><strong>AlmaLinux 9 没有实测</strong>：本版在 Ubuntu 24.04、Rocky Linux 9、Debian 13 上从干净系统一键部署通过；AlmaLinux 9 在支持矩阵内，预检放行，但本版没有在它上面测试。</li>
       <li><strong>只有校验和，没有签名</strong>：发行物发布在 GitHub Release，只附 <code>SHA256SUMS</code>；下载后用 <code>sha256sum -c --ignore-missing SHA256SUMS</code> 校验。它只能发现传输损坏，不能证明来源。</li>

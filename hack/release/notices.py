@@ -78,7 +78,8 @@ def cmd_go(out, binaries):
         w.write("MatrSpace 自有二进制（matrctl、matr-apiserver、matr-controller-manager、matr-agent）编入的第三方 Go 模块\n")
         w.write("的许可与 NOTICE 全文。由 hack/release/notices.py 从 `go version -m` 与模块缓存生成。\n\n")
         w.write("=" * 78 + "\nGo 工具链与标准库（%s）\n" % subprocess.check_output(["go", "env", "GOVERSION"], text=True).strip())
-        w.write("=" * 78 + "\n" + read_text(os.path.join(goroot, "LICENSE")) + "\n")
+        # 发布流程传入钉住的上游许可（hack/release/upstream.sha256），没有时取本机工具链的。
+        w.write("=" * 78 + "\n" + read_text(os.environ.get("MATR_GO_LICENSE") or os.path.join(goroot, "LICENSE")) + "\n")
         for (path, version) in sorted(mods):
             if path.startswith("matrspace.com/"):
                 continue
@@ -99,7 +100,8 @@ def cmd_go(out, binaries):
 
 
 def pnpm_licenses(console, prod):
-    args = ["pnpm", "--dir", console, "--filter", "@matrspace/shell", "licenses", "list", "--json"]
+    # @matrspace/shell... 选中外壳与它依赖的工作区包（ui、sdk），它们的依赖（Radix 等）同样打进产物。
+    args = ["pnpm", "--dir", console, "--filter", "@matrspace/shell...", "licenses", "list", "--json"]
     if prod:
         args.insert(-1, "--prod")
     data = json.loads(subprocess.check_output(args, text=True))

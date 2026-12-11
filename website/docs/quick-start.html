@@ -82,7 +82,7 @@ cd matrspace-@@VERSION@@-linux-amd64</code></pre>
 <pre data-copy="安装命令"><code>sudo ./install.sh</code></pre>
     <p>安装器先核对离线包，再做<a href="../docs/install.html#preflight">预检</a>，有不满足的项就列出原因并退出，这时没有改动主机。预检通过并确认后，它在本机装好 Kubernetes 与 MatrSpace 内核，最后跑一遍端到端自检，全程不访问外网。安装过程记在 <code>/var/log/matrspace-install.log</code>。</p>
     <div class="callout callout-warn">
-      <p>安装会改动主机：关闭 swap、SELinux 改为 permissive、停用 firewalld、往 <code>/etc/hosts</code> 写节点名等，卸载时 swap 与 SELinux 不会恢复。请用专门的主机，见<a href="../docs/install.html#host-changes">安装对主机的改动</a>。</p>
+      <p>安装会改动主机：关闭 swap、SELinux 改为 permissive、停用 firewalld、往 <code>/etc/hosts</code> 写节点名等，卸载时 swap、SELinux 与 firewalld 不会恢复。请用专门的主机，见<a href="../docs/install.html#host-changes">安装对主机的改动</a>。</p>
     </div>
     <ul>
       <li>主机有多个网卡或多个地址时，用 <code>--advertise-address &lt;IP&gt;</code> 指定 hub 使用的地址。</li>

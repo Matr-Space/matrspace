@@ -99,7 +99,7 @@ mkdir -p "${NOTICES}"
 python3 -I "${HERE}/notices.py" console "${NOTICES}/console-dependencies.txt" "${ROOT}/console"
 install -m 0644 "${NOTICES}/console-dependencies.txt" "${ROOT}/console/apps/shell/dist/THIRD_PARTY_LICENSES.txt"
 make build-linux LINUX_GOARCH=amd64 VERSION="${VERSION}" GIT_COMMIT="${COMMIT}" GO_LDFLAGS="${LDFLAGS}"
-python3 -I "${HERE}/notices.py" go "${NOTICES}/go-dependencies.txt" \
+MATR_GO_LICENSE="${F}/license-go-LICENSE" python3 -I "${HERE}/notices.py" go "${NOTICES}/go-dependencies.txt" \
   "${ROOT}"/bin/linux_amd64/matrctl "${ROOT}"/bin/linux_amd64/matr-apiserver \
   "${ROOT}"/bin/linux_amd64/matr-controller-manager "${ROOT}"/bin/linux_amd64/matr-agent
 make images LINUX_GOARCH=amd64 VERSION="${VERSION}" GIT_COMMIT="${COMMIT}" GO_LDFLAGS="${LDFLAGS}" \
@@ -176,7 +176,8 @@ fill() { # fill <模板> <输出>：替换 @@变量@@
 fill "${HERE}/bundle/licenses-README.md" "${STAGE}/licenses/README.md"
 fill "${HERE}/bundle/STATIC-LINKING.md" "${STAGE}/sources/runc/STATIC-LINKING.md"
 fill "${HERE}/bundle/SOURCES-header.md" "${STAGE}/licenses/SOURCES.md"
-python3 -I "${HERE}/notices.py" images "${NOTICES}/images.md" "${CACHE}/images/kubernetes.tar" "${CACHE}/images/cilium.tar"
+python3 -I "${HERE}/notices.py" images "${NOTICES}/images.md" \
+  "${STAGE}/images/matrspace.tar" "${CACHE}/images/kubernetes.tar" "${CACHE}/images/cilium.tar"
 cat "${NOTICES}/images.md" >>"${STAGE}/licenses/SOURCES.md"
 
 echo "== 文档（官网，离线可读）"

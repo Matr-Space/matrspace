@@ -274,7 +274,7 @@ func (h *HubRegistration) Start(ctx context.Context) error {
 	if h.Name == "" {
 		return nil
 	}
-	log := logf.FromContext(ctx).WithName("hub-registration")
+	log := logf.FromContext(ctx).WithName(HubRegistrationName)
 	mode := h.ImpersonationMode
 	if mode == "" {
 		mode = clusterv1alpha1.ImpersonationConstrained

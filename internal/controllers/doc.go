@@ -25,6 +25,9 @@ limitations under the License.
 //   - ops：支持包展开为采集任务；
 //   - crds：内核 CRD 的安装、升级与存储版本迁移。
 //
+// 本包只放 Manager 的组装与控制器的登记表（registry.go）。各控制器包在自己的 setup.go 里用 Register
+// 登记，由 internal/controllers/all 统一引入；本包不引用任何控制器包。
+//
 // 设计依据：总体设计 3.2、4.3（租户与 RBAC 编译）、4.4（集群注册）、4.6（CRD 生命周期）、
 // 4.7（扩展生命周期）、10.3（支持包）；RFC 0001 第 10、12 节，RFC 0002 第 4、5、6、8、14 节，
 // RFC 0003 第 5 节。

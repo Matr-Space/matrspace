@@ -28,6 +28,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/config"
 
 	"matrspace.com/matrspace/internal/controllers"
+	// 各控制器包在 init() 里登记到 controllers 的登记表。
+	_ "matrspace.com/matrspace/internal/controllers/all"
 	"matrspace.com/matrspace/internal/logging"
 	matrversion "matrspace.com/matrspace/internal/version"
 )

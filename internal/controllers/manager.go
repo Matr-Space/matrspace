@@ -20,7 +20,6 @@ import (
 	"flag"
 	"fmt"
 
-	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
@@ -28,14 +27,6 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	clusterv1alpha1 "matrspace.com/matrspace/api/cluster/v1alpha1"
-	"matrspace.com/matrspace/internal/controllers/cluster"
-	"matrspace.com/matrspace/internal/controllers/crds"
-	"matrspace.com/matrspace/internal/controllers/delivery"
-	"matrspace.com/matrspace/internal/controllers/extension"
-	"matrspace.com/matrspace/internal/controllers/iam"
-	"matrspace.com/matrspace/internal/controllers/ops"
-	"matrspace.com/matrspace/internal/controllers/registration"
-	"matrspace.com/matrspace/internal/controllers/tenant"
 	"matrspace.com/matrspace/internal/health"
 	"matrspace.com/matrspace/internal/scheme"
 )
@@ -152,50 +143,11 @@ func NewManager(cfg *rest.Config, opts Options) (ctrl.Manager, error) {
 	return mgr, nil
 }
 
-// SetupReconcilers 把各组控制器与内核 CRD 的生命周期任务注册到 Manager。
+// SetupReconcilers 把登记表里的各组控制器与内核 CRD 的生命周期任务注册到 Manager（registry.go）。
+// 控制器包要先被引入（internal/controllers/all），各自的 init() 才会登记。
 //
 // TODO(总体设计 3.2；RFC 0002 §13.1)：单集群模式下 agent 的应用器、租户同步器、状态上报与
-// 支持包采集也编入本进程，届时在这里按部署形态注册。
+// 支持包采集也编入本进程，届时按部署形态登记。
 func SetupReconcilers(mgr ctrl.Manager, opts Options) error {
-	type setup interface {
-		SetupWithManager(ctrl.Manager) error
-	}
-	c := mgr.GetClient()
-	var prober cluster.Prober
-	if mgr.GetConfig() != nil {
-		dc, err := discovery.NewDiscoveryClientForConfig(mgr.GetConfig())
-		if err != nil {
-			return fmt.Errorf("discovery client: %w", err)
-		}
-		prober = &cluster.LocalProber{Discovery: dc, Reader: c}
-	}
-	for _, r := range []struct {
-		name string
-		r    setup
-	}{
-		{iam.ControllerName, &iam.UserReconciler{Client: c}},
-		{iam.MCPAccessPolicyControllerName, &iam.MCPAccessPolicyReconciler{Client: c}},
-		{tenant.ControllerName, &tenant.WorkspaceReconciler{Client: c}},
-		{tenant.ProjectControllerName, &tenant.ProjectReconciler{Client: c, AgentNamespace: opts.AgentNamespace}},
-		{cluster.ControllerName, &cluster.ClusterReconciler{Client: c, Prober: prober}},
-		{registration.ControllerName, &registration.EnrollmentReconciler{Client: c}},
-		{extension.ControllerName, &extension.InstallationReconciler{Client: c}},
-		{delivery.ControllerName, &delivery.BundleReconciler{Client: c}},
-		{ops.ControllerName, &ops.SupportBundleReconciler{Client: c}},
-	} {
-		if err := r.r.SetupWithManager(mgr); err != nil {
-			return fmt.Errorf("setup controller %s: %w", r.name, err)
-		}
-	}
-	// TODO(总体设计 4.6)：Installer 与 StorageVersionMigrator 的实现，见 internal/controllers/crds。
-	if err := mgr.Add(&cluster.HubRegistration{
-		Client: c, Name: opts.HubClusterName,
-		ImpersonationMode: clusterv1alpha1.ImpersonationMode(opts.HubImpersonationMode),
-	}); err != nil {
-		return fmt.Errorf("add hub registration: %w", err)
-	}
-	if err := mgr.Add(&crds.Runnable{}); err != nil {
-		return fmt.Errorf("add %s: %w", crds.Name, err)
-	}
-	return nil
+	return controllerRegistry.setup(mgr, opts)
 }

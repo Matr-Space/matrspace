@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package controllers
+package controllers_test
 
 import (
 	"bytes"
@@ -34,6 +34,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
 	tenantv1alpha1 "matrspace.com/matrspace/api/tenant/v1alpha1"
+	"matrspace.com/matrspace/internal/controllers"
+	_ "matrspace.com/matrspace/internal/controllers/all"
 	"matrspace.com/matrspace/internal/envtestutil"
 )
 
@@ -91,10 +93,10 @@ func TestManagerStartsOnEnvtest(t *testing.T) {
 	})
 
 	probeAddr := freeAddr(t)
-	opts := DefaultOptions()
+	opts := controllers.DefaultOptions()
 	opts.MetricsBindAddress = "0"
 	opts.HealthProbeBindAddress = probeAddr
-	mgr, err := NewManager(cfg, opts)
+	mgr, err := controllers.NewManager(cfg, opts)
 	if err != nil {
 		t.Fatalf("NewManager 失败：%v", err)
 	}
@@ -176,7 +178,7 @@ func freeAddr(t *testing.T) string {
 
 func TestOptionsBindFlags(t *testing.T) {
 	fs := flag.NewFlagSet("test", flag.ContinueOnError)
-	opts := DefaultOptions()
+	opts := controllers.DefaultOptions()
 	opts.BindFlags(fs)
 	if err := fs.Parse([]string{"--leader-elect", "--metrics-bind-address=0"}); err != nil {
 		t.Fatal(err)
@@ -184,10 +186,10 @@ func TestOptionsBindFlags(t *testing.T) {
 	if !opts.LeaderElection || opts.MetricsBindAddress != "0" {
 		t.Fatalf("参数没有生效：%+v", opts)
 	}
-	if opts.HealthProbeBindAddress != ":8081" || opts.LeaderElectionID != DefaultLeaderElectionID {
+	if opts.HealthProbeBindAddress != ":8081" || opts.LeaderElectionID != controllers.DefaultLeaderElectionID {
 		t.Fatalf("默认值不对：%+v", opts)
 	}
-	if DefaultOptions().MetricsBindAddress != DefaultMetricsBindAddress {
-		t.Fatalf("指标默认地址应为 %s", DefaultMetricsBindAddress)
+	if controllers.DefaultOptions().MetricsBindAddress != controllers.DefaultMetricsBindAddress {
+		t.Fatalf("指标默认地址应为 %s", controllers.DefaultMetricsBindAddress)
 	}
 }

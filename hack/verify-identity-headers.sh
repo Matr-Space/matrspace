@@ -23,7 +23,8 @@
 #
 # 头名大小写不敏感，所以按不区分大小写匹配；只匹配头名（Impersonate-User、-Group、-Uid、-Extra-*，
 # X-Remote-*），不误伤 RBAC 的 impersonate-on 类动词。_test.go 不检查：对抗性用例要构造这些头
-# （RFC 0001 §5.6）。不依赖 Go 工具链。
+# （RFC 0001 §5.6）。不依赖 Go 工具链。跳过 .claude/：那是本机工具的目录（已在 .gitignore），
+# 里面可能放着整个仓库的 git worktree，允许的包会以别的路径再出现一遍。
 
 set -o errexit
 set -o nounset
@@ -34,7 +35,7 @@ cd "${ROOT_DIR}"
 
 ALLOWED='^\./internal/(gateway/filters|gateway/hubproxy|agent/impersonation)/'
 
-hits="$(find . \( -path ./bin -o -path ./docs -o -name node_modules -o -name .git -o -name vendor \) -prune \
+hits="$(find . \( -path ./bin -o -path ./docs -o -path ./.claude -o -name node_modules -o -name .git -o -name vendor \) -prune \
   -o -type f -name '*.go' ! -name '*_test.go' -print \
   | grep -Ev "${ALLOWED}" \
   | xargs grep -n -i -E '"(Impersonate-(User|Group|Uid|Extra-)|X-Remote-)' 2>/dev/null || true)"

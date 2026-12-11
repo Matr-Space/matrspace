@@ -27,7 +27,8 @@
 # - 年份可以是任意 20xx：许可头里写文件创建的年份（CONTRIBUTING.md）。
 # - 许可头之前允许的行：go 文件的构建约束（gofmt 把 //go:build 放在最前面）、脚本的 shebang、
 #   html 的 <!doctype html>，以及空行。
-# - 跳过 bin/、.git/、docs/、node_modules/、vendor/、testdata/、dist/、coverage/ 与 test/e2e/_artifacts/。
+# - 跳过 bin/、.git/、docs/、node_modules/、vendor/、testdata/、dist/、coverage/ 与 test/e2e/_artifacts/，
+#   以及 .claude/（本机工具的目录，已在 .gitignore，里面可能放着整个仓库的 git worktree）。
 #
 # LICENSE 副本：两个 chart（以 OCI chart 发布）与 console/packages/sdk、ui（RFC 0003 §9.3 计划发布到 npm）
 # 的目录里各有一份与根目录逐字相同的 LICENSE：helm package 与 npm pack 只打包本目录。
@@ -105,7 +106,7 @@ list_files() {
     set -- .
   fi
   (cd "${ROOT_DIR}" && find "$@" \
-    \( -path ./bin -o -path ./docs -o -path ./test/e2e/_artifacts -o -name .git -o -name node_modules \
+    \( -path ./bin -o -path ./docs -o -path ./.claude -o -path ./test/e2e/_artifacts -o -name .git -o -name node_modules \
        -o -name vendor -o -name testdata -o -name dist -o -name coverage -o -name playwright-report \
        -o -name test-results \) -prune \
     -o -type f -print) | sed 's|^\./||'

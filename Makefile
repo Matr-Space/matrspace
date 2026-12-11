@@ -454,7 +454,7 @@ verify-gomod: ## 运行 vet 与 test，检查 go 命令没有改写 go.mod 与 g
 
 .PHONY: verify-fmt
 verify-fmt: ## 检查 Go 代码已 gofmt（只检查，不改写；改写用 make fmt）
-	@files="$$(find . \( -path ./bin -o -name node_modules -o -name .git \) -prune -o -type f -name '*.go' -print | xargs "$$($(GO) env GOROOT)/bin/gofmt" -s -l)"; \
+	@files="$$(find . \( -path ./bin -o -path ./.claude -o -name node_modules -o -name .git \) -prune -o -type f -name '*.go' -print | xargs "$$($(GO) env GOROOT)/bin/gofmt" -s -l)"; \
 	if [ -n "$$files" ]; then echo "以下文件没有 gofmt（运行 make fmt）："; echo "$$files"; exit 1; fi; \
 	echo "gofmt 检查通过"
 

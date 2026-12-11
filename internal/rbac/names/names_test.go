@@ -19,21 +19,13 @@ package names
 import (
 	"fmt"
 	"math/rand/v2"
-	"os"
-	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 
 	"k8s.io/apimachinery/pkg/api/validate/content"
 	"k8s.io/apimachinery/pkg/util/validation"
 
-	clusterv1alpha1 "matrspace.com/matrspace/api/cluster/v1alpha1"
 	deliveryv1alpha1 "matrspace.com/matrspace/api/delivery/v1alpha1"
-	iamv1alpha1 "matrspace.com/matrspace/api/iam/v1alpha1"
-	tenantv1alpha1 "matrspace.com/matrspace/api/tenant/v1alpha1"
-	"matrspace.com/matrspace/internal/assertion"
-	tenantcontroller "matrspace.com/matrspace/internal/controllers/tenant"
 )
 
 // 各段取上限长度的名字，用来检查拼出的名字仍在各自的限制之内。
@@ -155,8 +147,6 @@ func TestParseGroupRejects(t *testing.T) {
 		"matr:workspace:" + maxWorkspace + "w:r",
 		"matr:project:w:" + maxProject + "p:r",
 		"matr:project:" + maxWorkspace + "w:p:r",
-		// 断言的受众与组同前缀，但段数不同，不会被当成集群组。
-		assertion.Audience("0123456789ab"),
 	} {
 		if s, ok := ParseGroup(g); ok {
 			t.Errorf("ParseGroup(%q) = %+v, want rejection", g, s)
@@ -376,50 +366,5 @@ func TestNoCollisions(t *testing.T) {
 
 	if WorkspaceShard("platform", 0) == ShardPlatform {
 		t.Error("workspace named platform collides with the platform shard")
-	}
-}
-
-// TestConsistentWithExistingConstants 核对仓库里其他地方已有的同一批名字，免得两处各改各的。
-func TestConsistentWithExistingConstants(t *testing.T) {
-	for _, tc := range []struct{ got, want string }{
-		{Prefix, assertion.Prefix},
-		{string(ChannelConsole), string(assertion.ChannelConsole)},
-		{string(ChannelMCP), string(assertion.ChannelMCP)},
-		{GlobalGroup("platform-admin"), iamv1alpha1.GlobalRoleGroup("platform-admin")},
-		{IdentityNamespace, iamv1alpha1.IdentityNamespace},
-		{WorkspaceNamespace("shop"), tenantv1alpha1.WorkspaceNamespacePrefix + "shop"},
-		{ClusterNamespace("prod"), clusterv1alpha1.NamespacePrefix + "prod"},
-		{strconv.Itoa(MaxClusterNameLength), strconv.Itoa(clusterv1alpha1.MaxClusterNameLength)},
-		{ServiceAccountAgent, clusterv1alpha1.AgentServiceAccount},
-		// 企业空间分片的归属标签值与 BD 名同前缀，只是名字换成 UID。
-		{TenantWorkspaceOwner("x"), deliveryv1alpha1.TenantWorkspacePrefix + "x"},
-		{ImpersonatorRole(SideMember, ChannelConsole, ImpersonatorEnvironment), tenantcontroller.ImpersonatorEnvironmentRole},
-	} {
-		if tc.got != tc.want {
-			t.Errorf("got %q, want %q", tc.got, tc.want)
-		}
-	}
-}
-
-// TestChartUsesTheseNames 检查 hub chart 里 impersonator 的对象名与本包一致（chart 是 Helm 模板，这里只查
-// 名字出现在模板文本里）。
-func TestChartUsesTheseNames(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("..", "..", "..", "charts", "matrspace", "templates", "impersonation.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(b)
-	for _, n := range []string{
-		ImpersonatorRole(SideHub, ChannelConsole, ImpersonatorIdentity),
-		ImpersonatorRole(SideHub, ChannelConsole, ImpersonatorCeiling),
-		ImpersonatorRole(SideMember, ChannelConsole, ImpersonatorIdentity),
-		ImpersonatorRole(SideMember, ChannelConsole, ImpersonatorHubRead),
-		ImpersonatorRole(SideMember, ChannelConsole, ImpersonatorEnvironment),
-		ImpersonatorServiceAccount(SideHub, ChannelConsole),
-		ImpersonatorServiceAccount(SideMember, ChannelConsole),
-	} {
-		if !strings.Contains(text, n) {
-			t.Errorf("charts/matrspace/templates/impersonation.yaml does not mention %q", n)
-		}
 	}
 }

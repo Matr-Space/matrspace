@@ -24,9 +24,9 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
-// KernelPlatformGroups 是内核的六个平台 API 组，即 /apis 上可代理的白名单（RFC 0001 §4.1；与
-// internal/gateway/hubproxy.AllowedGroups 相同，测试比对）。
-var KernelPlatformGroups = []string{
+// kernelPlatformGroups 是内核的六个平台 API 组，即 /apis 上可代理的白名单（RFC 0001 §4.1；与
+// internal/gateway/hubproxy.AllowedGroups 相同，consistency_test.go 比对）。
+var kernelPlatformGroups = []string{
 	"iam.matrspace.com",
 	"tenant.matrspace.com",
 	"cluster.matrspace.com",
@@ -34,6 +34,9 @@ var KernelPlatformGroups = []string{
 	"delivery.matrspace.com",
 	"ops.matrspace.com",
 }
+
+// KernelPlatformGroups 返回内核的六个平台 API 组（新副本）。
+func KernelPlatformGroups() []string { return slices.Clone(kernelPlatformGroups) }
 
 // ObservabilityGroup 是可观测查询的虚拟资源组（RFC 0001 §11.3）：平台保留，不建 CRD，只出现在 hub 规则里。
 const ObservabilityGroup = "observability.matrspace.com"
@@ -47,9 +50,14 @@ type PlatformResource struct {
 	MCPRead bool
 }
 
-// KernelPlatformResources 是内核六组的全部资源（不含子资源：平台资源的 status 只由控制器写，不经 /apis）。
-// 新增内核 CRD 时要在这里加一行，测试按 config/crd/bases 核对。
-var KernelPlatformResources = []PlatformResource{
+// kernelPlatformResources 是内核六组的全部资源。新增内核 CRD 时要在这里加一行，测试按 config/crd/bases 核对。
+//
+// 表里只有顶层资源，所以 hub console 上限不含任何子资源，比 alpha 的 resources: ["*"] 窄（决定 K-107）。
+// 内核 CRD 可用的子资源只有 status，其中绝大多数只由控制器与网关以自身身份写，不经 /apis。例外是
+// approvalrequests/status：批准人经控制台写批准记录（RFC 0001 §6.10 清单的“AI”行、§13），要经 console
+// 通道。审批流随 v0.6 落地（MCP 规格的 W 清单），届时给 PlatformResource 加子资源字段，并为
+// approvalrequests 加上 status；v0.3.0 不经 /apis 写任何平台资源的子资源。
+var kernelPlatformResources = []PlatformResource{
 	{"iam.matrspace.com", "users", true},
 	{"iam.matrspace.com", "groups", true},
 	{"iam.matrspace.com", "identityproviders", true},
@@ -109,9 +117,12 @@ var KernelPlatformResources = []PlatformResource{
 	{"ops.matrspace.com", "recoveries", true},
 }
 
-// IdentityStateResources 是身份状态（K18）：hub 的 console 上限不含它们，hubproxy 对它们返回 403，准入策略
+// KernelPlatformResources 返回内核六组的全部资源（新副本），即 RFC 0001 §12.3 的 hub 资源表。
+func KernelPlatformResources() []PlatformResource { return slices.Clone(kernelPlatformResources) }
+
+// identityStateResources 是身份状态（K18）：hub 的 console 上限不含它们，hubproxy 对它们返回 403，准入策略
 // matr-identity-state-protect 只放行网关与 controller-manager。
-var IdentityStateResources = []schema.GroupResource{
+var identityStateResources = []schema.GroupResource{
 	{Group: "iam.matrspace.com", Resource: "accesstokens"},
 	{Group: "iam.matrspace.com", Resource: "revocations"},
 	{Group: "iam.matrspace.com", Resource: "oauthgrants"},
@@ -119,21 +130,24 @@ var IdentityStateResources = []schema.GroupResource{
 	{Group: "iam.matrspace.com", Resource: "oauthpkcechallenges"},
 }
 
+// IdentityStateResources 返回身份状态的资源（新副本）。
+func IdentityStateResources() []schema.GroupResource { return slices.Clone(identityStateResources) }
+
 // IsIdentityState 报告 group 里的 resource（可带子资源，如 accesstokens/status）是不是身份状态。
 func IsIdentityState(group, resource string) bool {
 	res, _, _ := strings.Cut(resource, "/")
-	return slices.Contains(IdentityStateResources, schema.GroupResource{Group: group, Resource: res})
+	return slices.Contains(identityStateResources, schema.GroupResource{Group: group, Resource: res})
 }
 
 // HubConsoleCeilingRules 返回 hub 上 console 通道 impersonator 上限（matr:hub-impersonator:console:ceiling）里
-// 平台组的那部分：每个平台组一条，逐个列出资源（不含身份状态），动词是八个请求动词的 impersonate-on 形式。
-// 原先的 resources: ["*"] 会把身份状态经 /apis 暴露给平台管理员（MCP 规格 C4）。make generate 把它写成
-// charts/matrspace/files/hub-console-ceiling-rules.yaml。
+// 平台组的那部分：每个平台组一条，逐个列出资源（不含身份状态，也不含子资源，决定 K-107），动词是八个请求
+// 动词的 impersonate-on 形式。原先的 resources: ["*"] 会把身份状态经 /apis 暴露给平台管理员（MCP 规格 C4）。
+// make generate 把它写成 charts/matrspace/files/hub-console-ceiling-rules.yaml。
 func HubConsoleCeilingRules() []rbacv1.PolicyRule {
 	var out []rbacv1.PolicyRule
-	for _, g := range KernelPlatformGroups {
+	for _, g := range kernelPlatformGroups {
 		var resources []string
-		for _, r := range KernelPlatformResources {
+		for _, r := range kernelPlatformResources {
 			if r.Group == g && !IsIdentityState(r.Group, r.Resource) {
 				resources = append(resources, r.Resource)
 			}

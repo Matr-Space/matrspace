@@ -29,8 +29,8 @@ limitations under the License.
 // 规则是否“⊆ 上限”用 k8s.io/component-helpers/auth/rbac/validation.Covers 判断：kube-apiserver 创建、修改
 // 角色时的防提权检查用的是同一份代码，所以租户应用身份能否建出某个角色可以事先算出来。
 //
-// 返回 []rbacv1.PolicyRule 的都是函数，每次返回新的副本：编译器会就地排序、合并规则，共用一份表就会
-// 改到别人。
+// 表都不导出，经函数取，每次返回新的副本：编译器会就地排序、合并规则，共用一份表就会改到别人，而这些表
+// 同时决定 hubproxy 的 403、console 上限与 MCP 上限的编译输入。
 package ceiling
 
 import (
@@ -129,8 +129,8 @@ func HubNonSensitive() []rbacv1.PolicyRule {
 	return append(NonSensitiveRead(readVerbs...), rule{"", []string{"pods/log"}, []string{"get"}}.policyRule())
 }
 
-// Sensitive 是集群级角色（matr:role:global:*、matr:role:cluster:*）不能含的资源（RFC 0002 §7.2 护栏 3）。
-var Sensitive = []schema.GroupResource{
+// sensitive 是集群级角色（matr:role:global:*、matr:role:cluster:*）不能含的资源（RFC 0002 §7.2 护栏 3）。
+var sensitive = []schema.GroupResource{
 	{Group: "", Resource: "secrets"},
 	{Group: "", Resource: "pods/exec"},
 	{Group: "", Resource: "pods/attach"},
@@ -138,6 +138,9 @@ var Sensitive = []schema.GroupResource{
 	{Group: "", Resource: "serviceaccounts/token"},
 	{Group: "", Resource: "nodes/proxy"},
 }
+
+// Sensitive 返回集群级角色不能含的敏感资源（新副本）。
+func Sensitive() []schema.GroupResource { return slices.Clone(sensitive) }
 
 // IsReadOnlyNonSensitive 报告 rules 是否只有 get、list、watch 且碰不到 Sensitive 里的资源：护栏 3 对集群级
 // 角色的要求，也是集群级角色能进 tenant.cluster 的条件（tenancy C7）。动词、API 组与资源的通配按
@@ -149,7 +152,7 @@ func IsReadOnlyNonSensitive(rules []rbacv1.PolicyRule) bool {
 				return false
 			}
 		}
-		for _, s := range Sensitive {
+		for _, s := range sensitive {
 			if (slices.Contains(r.APIGroups, rbacv1.APIGroupAll) || slices.Contains(r.APIGroups, s.Group)) &&
 				resourceMatches(r.Resources, s.Resource) {
 				return false

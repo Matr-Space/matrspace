@@ -346,7 +346,7 @@ func (c *Catalog) validate() error {
 		}
 	}
 
-	hubGroups := append(slices.Clone(ceiling.KernelPlatformGroups), ceiling.ObservabilityGroup)
+	hubGroups := append(ceiling.KernelPlatformGroups(), ceiling.ObservabilityGroup)
 	for _, t := range c.Templates {
 		unique(KindRoleTemplate, t.Name)
 		where := fmt.Sprintf("RoleTemplate %q", t.Name)

@@ -26,8 +26,6 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	rbacvalidation "k8s.io/component-helpers/auth/rbac/validation"
-
-	"matrspace.com/matrspace/internal/gateway/hubproxy"
 )
 
 func pr(groups, resources, verbs []string) rbacv1.PolicyRule {
@@ -81,6 +79,41 @@ func TestRulesAreCopies(t *testing.T) {
 		if again := f(); !reflect.DeepEqual(again, want) {
 			t.Errorf("%s: mutating a result changed the next call", name)
 		}
+	}
+}
+
+// TestTablesAreCopies 检查返回表的函数每次给新副本：调用方就地排序或改写，不影响包里的表与按表做的判断。
+func TestTablesAreCopies(t *testing.T) {
+	groups := KernelPlatformGroups()
+	slices.Sort(groups)
+	groups[0] = "mutated"
+	if got := KernelPlatformGroups(); !reflect.DeepEqual(got, kernelPlatformGroups) || got[0] != "iam.matrspace.com" {
+		t.Errorf("KernelPlatformGroups changed: %v", got)
+	}
+
+	resources := KernelPlatformResources()
+	resources[0] = PlatformResource{Group: "mutated", Resource: "mutated", MCPRead: true}
+	if got := KernelPlatformResources(); got[0] != (PlatformResource{"iam.matrspace.com", "users", true}) {
+		t.Errorf("KernelPlatformResources changed: %v", got[0])
+	}
+
+	for name, f := range map[string]func() []schema.GroupResource{
+		"IdentityStateResources": IdentityStateResources,
+		"Sensitive":              Sensitive,
+	} {
+		want := f()
+		got := f()
+		got[0] = schema.GroupResource{Group: "mutated", Resource: "mutated"}
+		if again := f(); !reflect.DeepEqual(again, want) {
+			t.Errorf("%s: mutating a result changed the table: %v", name, again)
+		}
+	}
+	// 两张表的第一行（accesstokens、secrets）在上面的副本里被改掉了，判断照旧。
+	if !IsIdentityState("iam.matrspace.com", "accesstokens") {
+		t.Errorf("accesstokens is no longer identity state")
+	}
+	if IsReadOnlyNonSensitive([]rbacv1.PolicyRule{pr(l(""), l("secrets"), l("get"))}) {
+		t.Errorf("secrets read counts as non-sensitive")
 	}
 }
 
@@ -236,13 +269,13 @@ func TestKernelPlatformResourcesMatchCRDs(t *testing.T) {
 	}
 
 	table := map[schema.GroupResource]bool{}
-	for _, r := range KernelPlatformResources {
+	for _, r := range kernelPlatformResources {
 		gr := schema.GroupResource{Group: r.Group, Resource: r.Resource}
 		if table[gr] {
 			t.Errorf("duplicate row %v", gr)
 		}
 		table[gr] = true
-		if !slices.Contains(KernelPlatformGroups, r.Group) {
+		if !slices.Contains(kernelPlatformGroups, r.Group) {
 			t.Errorf("row %v is not in a kernel platform group", gr)
 		}
 		if !crds[gr] && !pendingCRDs[gr] {
@@ -250,21 +283,15 @@ func TestKernelPlatformResourcesMatchCRDs(t *testing.T) {
 		}
 	}
 	for gr := range crds {
-		if slices.Contains(KernelPlatformGroups, gr.Group) && !table[gr] {
+		if slices.Contains(kernelPlatformGroups, gr.Group) && !table[gr] {
 			t.Errorf("CRD %v is missing from KernelPlatformResources", gr)
 		}
 	}
 }
 
-func TestKernelPlatformGroupsMatchHubProxy(t *testing.T) {
-	if !reflect.DeepEqual(KernelPlatformGroups, hubproxy.AllowedGroups) {
-		t.Errorf("KernelPlatformGroups = %v, hubproxy.AllowedGroups = %v", KernelPlatformGroups, hubproxy.AllowedGroups)
-	}
-}
-
 func TestIdentityState(t *testing.T) {
-	for _, gr := range IdentityStateResources {
-		if !slices.ContainsFunc(KernelPlatformResources, func(r PlatformResource) bool {
+	for _, gr := range identityStateResources {
+		if !slices.ContainsFunc(kernelPlatformResources, func(r PlatformResource) bool {
 			return r.Group == gr.Group && r.Resource == gr.Resource
 		}) {
 			t.Errorf("identity state %v is not in KernelPlatformResources", gr)
@@ -272,7 +299,7 @@ func TestIdentityState(t *testing.T) {
 	}
 	// RFC 0001 §12.3 的 hub 资源表里，内核六组只有身份状态不可经 mcp 通道读（AccessToken 按 K18 也算身份
 	// 状态，hub 代理对它 403）。
-	for _, r := range KernelPlatformResources {
+	for _, r := range kernelPlatformResources {
 		if identity := IsIdentityState(r.Group, r.Resource); r.MCPRead == identity {
 			t.Errorf("%s/%s: MCPRead = %v, identity state = %v", r.Group, r.Resource, r.MCPRead, identity)
 		}
@@ -297,11 +324,11 @@ func TestHubConsoleCeilingRules(t *testing.T) {
 	rules := HubConsoleCeilingRules()
 	allVerbs := ImpersonateOn(requestVerbs...)
 	// 只会比原先的 resources: ["*"] 窄。
-	old := []rbacv1.PolicyRule{pr(KernelPlatformGroups, l("*"), allVerbs)}
+	old := []rbacv1.PolicyRule{pr(kernelPlatformGroups, l("*"), allVerbs)}
 	if ok, missing := rbacvalidation.Covers(old, rules); !ok {
 		t.Errorf("new ceiling is wider than the alpha ceiling: %v", missing)
 	}
-	for _, r := range KernelPlatformResources {
+	for _, r := range kernelPlatformResources {
 		probe := []rbacv1.PolicyRule{pr(l(r.Group), l(r.Resource), allVerbs)}
 		covered, _ := rbacvalidation.Covers(rules, probe)
 		if identity := IsIdentityState(r.Group, r.Resource); covered == identity {
@@ -311,6 +338,22 @@ func TestHubConsoleCeilingRules(t *testing.T) {
 	for _, r := range rules {
 		if !slices.IsSorted(r.Resources) {
 			t.Errorf("resources of %v are not sorted", r.APIGroups)
+		}
+		// 决定 K-107：v0.3.0 不含任何子资源（也不写 */<子资源> 一类的通配）。
+		for _, res := range r.Resources {
+			if strings.Contains(res, "/") || res == "*" {
+				t.Errorf("%v: resource %q is a subresource or a wildcard", r.APIGroups, res)
+			}
+		}
+	}
+	// 子资源一律不覆盖，包括 RFC 0001 §6.10、§13 里批准人经控制台写的 approvalrequests/status（随 v0.6 的
+	// 审批流加回）。内核 CRD 都有 status 子资源，逐个探测。
+	for _, r := range kernelPlatformResources {
+		probe := []rbacv1.PolicyRule{pr(l(r.Group), l(r.Resource+"/status"), ImpersonateOn("get", "update", "patch"))}
+		for _, sub := range rbacvalidation.BreakdownRule(probe[0]) {
+			if covered, _ := rbacvalidation.Covers(rules, []rbacv1.PolicyRule{sub}); covered {
+				t.Errorf("console ceiling covers %v", sub)
+			}
 		}
 	}
 }

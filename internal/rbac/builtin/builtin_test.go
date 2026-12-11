@@ -210,7 +210,7 @@ func TestEnvironmentTemplates(t *testing.T) {
 
 func TestHubRules(t *testing.T) {
 	c := load(t)
-	groups := append(slices.Clone(ceiling.KernelPlatformGroups), ceiling.ObservabilityGroup)
+	groups := append(ceiling.KernelPlatformGroups(), ceiling.ObservabilityGroup)
 	for _, tc := range []struct {
 		template string
 		verbs    []string

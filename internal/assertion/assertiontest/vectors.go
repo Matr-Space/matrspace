@@ -18,7 +18,8 @@ limitations under the License.
 // 共用同一份，免得两侧各算各的。只用于测试。
 //
 // 第一条是 RFC 0001 §6.6 正文里的例子；RFC 只给了输入，没有给摘要值，摘要值按 §6.6 的编码算出。
-// TODO(RFC 0001 §6.6)：编码以 RFC 0001 §6.6 定稿文本为准；实现签发与校验时核对这些摘要值。
+// 最后三条是升级请求（exec、端口转发）的向量，取自长连接规格 §3.2：两侧都不读请求体，体项取空串的
+// 摘要，只绑定方法、Content-Type 与请求目标（RFC 0001 §6.6 第 5 步）。
 package assertiontest
 
 import "matrspace.com/matrspace/internal/assertion"
@@ -76,5 +77,28 @@ var Vectors = []Vector{
 		RequestURI: "/query/v1/namespaces/shop/core/v1/pods?sort=name&page=1",
 		WantTarget: "/namespaces/shop/core/v1/pods?sort=name&page=1",
 		WantHash:   "sha256:a06cae28f7c64e735169151035d7ea7acc5b581fcb39b7ebbdfb64f1d26fd38f",
+	},
+	{
+		// kubectl 1.37 默认经 WebSocket 升级（GET）；command 等重复参数的顺序原样保留。
+		Name:       "WebSocket exec",
+		Method:     "GET",
+		RequestURI: "/k8s/api/v1/namespaces/a/pods/web-0/exec?command=sh&container=web&stdin=true&stdout=true&tty=true",
+		WantTarget: "/api/v1/namespaces/a/pods/web-0/exec?command=sh&container=web&stdin=true&stdout=true&tty=true",
+		WantHash:   "sha256:a035a632a5b15b1edee6093b04018a9b8e0fd1de57223f3110aa1e025cd96eba",
+	},
+	{
+		// 回落到 SPDY 时方法是 POST，仍没有请求体。
+		Name:       "SPDY exec",
+		Method:     "POST",
+		RequestURI: "/k8s/api/v1/namespaces/a/pods/web-0/exec?command=sh&container=web&stdin=true&stdout=true&tty=true",
+		WantTarget: "/api/v1/namespaces/a/pods/web-0/exec?command=sh&container=web&stdin=true&stdout=true&tty=true",
+		WantHash:   "sha256:fd8c5a97ceb2eb3ece608313e06cb6eda7738e2d35b0ca3951546474490c21e1",
+	},
+	{
+		Name:       "WebSocket 端口转发",
+		Method:     "GET",
+		RequestURI: "/k8s/api/v1/namespaces/a/pods/web-0/portforward?ports=8080",
+		WantTarget: "/api/v1/namespaces/a/pods/web-0/portforward?ports=8080",
+		WantHash:   "sha256:976a7f2064ad2539800f2c6a494f67487b5a5c823cf98c79b766c3ba4856990a",
 	},
 }

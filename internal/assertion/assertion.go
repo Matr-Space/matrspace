@@ -24,9 +24,8 @@ limitations under the License.
 // 设计依据：总体设计 4.2、4.4；RFC 0001 §3.1（主体与名字）、§3.2（通道与凭据类别）、§6.6（集群
 // 断言）、附录 B.1；RFC 0002 §4.1（集群 ID）、§9.5（断言的送达与 agent 端点）。
 //
-// TODO(RFC 0001 §6.6；RFC 0002 §9.5)：声明集、rth 的编码与请求目标的取法按 RFC 0001 §6.6 写；JWT 的
-// 头与签名算法随授权服务器的实现写定（验证 4 已选 authelia.com/provider/oauth2，决定 C-1），本包不
-// 引入 JOSE 库。
+// 声明集、rth 的编码与请求目标的取法按 RFC 0001 §6.6 写。JWT 的头与签名算法在 internal/assertion/jws：
+// ES256（RFC 0001 §6.1，决定 K-2），只用标准库，断言路径不引入 JOSE 库。
 package assertion
 
 import (
@@ -55,6 +54,15 @@ const (
 	MaxLifetime = 60 * time.Second
 	// ClockSkew 是 agent 校验有效期时容忍的偏差（RFC 0001 §6.6 第 4 步）。
 	ClockSkew = 10 * time.Second
+
+	// MaxConnectionAgeLimit 是 cmax 的上限：长连接的最长寿命至多调到 24 小时（RFC 0001 §6.9）。签发方
+	// 不签更长的，agent 也不接受更长的（长连接规格 §2 第 5 条，决定 K-85）。
+	MaxConnectionAgeLimit = 24 * time.Hour
+
+	// DefaultMaxBytes 是一枚断言（Header 的值）的默认字节上限，即网关参数 --assertion-max-bytes 的
+	// 默认值（决定 K-4）。组按目标裁剪之后仍超过它的请求由网关拒绝，不发出去碰成员 apiserver 与
+	// 隧道的请求头上限。
+	DefaultMaxBytes = 64 << 10
 )
 
 // ClusterID 是平台分配的不可变集群 ID（RFC 0002 §4.1）。拨号与断言受众都用它，不用集群名
@@ -98,10 +106,8 @@ const (
 	CredentialExtension CredentialKind = "extension"
 )
 
-// Claims 是集群断言的声明集（RFC 0001 §6.6 的声明表，示例见附录 B.1）。
-//
-// TODO(RFC 0001 §6.6、§10.4)：groups 按目标集群裁剪与体积上限、mcp 对象的字段、scope 的取值，按 RFC
-// 定稿文本实现。
+// Claims 是集群断言的声明集（RFC 0001 §6.6 的声明表，示例见附录 B.1）。校验方忽略不认识的声明，
+// 认识的声明类型与取值都严格检查（RFC 0001 §6.1、§6.6 第 2、6 项；决定 K-5），见 internal/assertion/jws。
 type Claims struct {
 	// Version 是格式主版本，等于 Version。
 	Version int `json:"ver"`
@@ -113,7 +119,7 @@ type Claims struct {
 	Subject string `json:"sub"`
 	// UID 是平台主体的 UID。
 	UID string `json:"uid"`
-	// Groups 是按目标集群裁剪后的组（RFC 0001 §10.4）。
+	// Groups 是按目标集群裁剪后的组（RFC 0001 §10.4），由签发方取自 expand.TargetGroups。
 	Groups []string `json:"groups"`
 	// Channel 是通道。
 	Channel Channel `json:"chan"`
@@ -132,7 +138,8 @@ type Claims struct {
 	// IssuedAt 与 ExpiresAt 是签发与到期时间（Unix 秒）。
 	IssuedAt  int64 `json:"iat"`
 	ExpiresAt int64 `json:"exp"`
-	// MaxConnectionAge 只在长连接出现：长连接的最长寿命，秒（RFC 0001 §6.9）。
+	// MaxConnectionAge 只在长连接出现：长连接的最长寿命，秒（RFC 0001 §6.9），不超过
+	// MaxConnectionAgeLimit。
 	MaxConnectionAge int64 `json:"cmax,omitempty"`
 	// Extension 只在扩展回调出现：扩展标识。
 	Extension string `json:"ext,omitempty"`
@@ -142,12 +149,14 @@ type Claims struct {
 	Approval string `json:"apr,omitempty"`
 }
 
-// MCPClaims 是 mcp 通道的 MCP 客户端与工具标识。
-//
-// TODO(RFC 0001 §6.6、§12)：字段名与取值随实现写定，以 RFC 定稿文本为准。
+// MCPClaims 是 mcp 通道的 MCP 客户端与工具标识（RFC 0001 §6.6 的 mcp 声明）：mcp 通道的断言必带，
+// 两项都不能为空；console 通道的断言不带（MCP 规格 13.5）。agent 把它们写进附加信息 ExtraMCPClient
+// 与 ExtraMCPTool，只供审计。
 type MCPClaims struct {
+	// Client 是 OAuth 客户端标识（OAuthClient 的名字）。
 	Client string `json:"client,omitempty"`
-	Tool   string `json:"tool,omitempty"`
+	// Tool 是本次调用的工具名（改名后的 matr.<名>，MCP 规格 C8）。
+	Tool string `json:"tool,omitempty"`
 }
 
 // EmptyBodySHA256 是空请求体的 SHA-256 十六进制串：没有请求体时 rth 的第四项取它（RFC 0001 §6.6）。
@@ -218,25 +227,22 @@ type Signed struct {
 	ExpiresAt time.Time
 }
 
-// Issuer 把一组声明签成断言，每个经隧道转发的下游请求一枚，不缓存复用（RFC 0001 §6.6）。
+// Issuer 把一组声明签成断言，每个经隧道转发的下游请求一枚，不缓存复用（RFC 0001 §6.6）。签名用
+// assertion 用途的密钥（RFC 0001 §7.1），实现在 internal/assertion/jws。
 //
 // 硬约束 2：声明里的主体必须取自已认证的请求上下文。本接口只由 internal/authserver 的
 // AssertionIssuer 调用，后者只接受 *identity.Identity、受众只取自 ResolvedCluster（硬约束 3），
 // 再构造 Claims；网关的其他代码不直接调用 Issuer。
-//
-// TODO(RFC 0001 §7)：签名用 assertion 用途的密钥（RFC 0001 §7.1），随授权服务器实现（验证 4 已选
-// authelia.com/provider/oauth2，决定 C-1）。
 type Issuer interface {
 	Issue(ctx context.Context, claims Claims) (Signed, error)
 }
 
 // Verifier 是 agent 一侧的校验（RFC 0001 §6.6 的七项检查）：签名与密钥标识、格式版本、受众等于
 // audience、有效期（按 hub 时钟的估计值）、rth 等于 binding.Hash()、通道与凭据类别的取值与前缀、
-// jti 去重。逐项都过才返回声明；不依赖 hub 的正确性。
+// jti 去重。逐项都过才返回声明；不依赖 hub 的正确性。Audit-ID 等于 jti 由调用方（agent 的
+// impersonation 代理）核对。
 //
-// TODO(RFC 0001 §6.6、§7.4；RFC 0002 §6.1)：公钥集经 /agent/v1/jwks 刷新；按 RFC 定稿文本实现。
-// TODO(RFC 0001 §3.3；RFC 0002 §9.5)：核对 Audit-ID 等于 jti，缺失或不相等即拒绝（已验证 5，请求 ID
-// 取候选 A）。
+// TODO(RFC 0001 §6.6、§7.4；RFC 0002 §6.1)：多集群时公钥集经 /agent/v1/jwks 刷新（v0.3.0 计划 P2.4）。
 type Verifier interface {
 	Verify(ctx context.Context, token string, audience ClusterID, binding RequestBinding) (*Claims, error)
 }
@@ -252,6 +258,16 @@ const (
 	ExtraScope      = "matrspace.com/scope"
 	ExtraPath       = "matrspace.com/path"
 	ExtraUser       = "matrspace.com/user"
+	// ExtraMCPClient 与 ExtraMCPTool 只在 mcp 通道写：MCPClaims 的两项（MCP 规格 11.3、13.7）。
+	ExtraMCPClient = "matrspace.com/mcp-client"
+	ExtraMCPTool   = "matrspace.com/mcp-tool"
+)
+
+// scope 的取值（RFC 0001 §6.3、§12.2）。
+const (
+	ScopeRead  = "read"
+	ScopeWrite = "write"
+	ScopeAdmin = "admin"
 )
 
 // 附加信息 ExtraPath 的取值（RFC 0001 §9.2、§9.5）：由 RBAC 钉死，hub 角色的身份只能写 hub，成员

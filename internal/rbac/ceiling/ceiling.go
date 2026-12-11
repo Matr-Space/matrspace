@@ -26,6 +26,9 @@ limitations under the License.
 //   - KernelPlatformResources、IdentityStateResources：hub 平台资源表与其中的身份状态；hub 上 console 通道的
 //     impersonator 上限（HubConsoleCeilingRules）由它生成，身份状态不在其中（K18，MCP 规格 C4）。
 //
+// 规则是否“⊆ 上限”用 k8s.io/component-helpers/auth/rbac/validation.Covers 判断：kube-apiserver 创建、修改
+// 角色时的防提权检查用的是同一份代码，所以租户应用身份能否建出某个角色可以事先算出来。
+//
 // 返回 []rbacv1.PolicyRule 的都是函数，每次返回新的副本：编译器会就地排序、合并规则，共用一份表就会
 // 改到别人。
 package ceiling
@@ -36,6 +39,7 @@ import (
 
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	rbacvalidation "k8s.io/component-helpers/auth/rbac/validation"
 )
 
 // 动词。
@@ -196,7 +200,7 @@ func TenantCeilingRules() []rbacv1.PolicyRule {
 		var missing []string
 		for _, res := range r.resources {
 			want := rbacv1.PolicyRule{APIGroups: []string{r.group}, Resources: []string{res}, Verbs: readVerbs}
-			if ok, _ := Covers(out[:len(tenantCeilingBuiltin)], []rbacv1.PolicyRule{want}); !ok {
+			if ok, _ := rbacvalidation.Covers(out[:len(tenantCeilingBuiltin)], []rbacv1.PolicyRule{want}); !ok {
 				missing = append(missing, res)
 			}
 		}

@@ -15,12 +15,17 @@ limitations under the License.
 */
 
 // Package names 是 RBAC 编译、下发与 impersonation 用到的名字的唯一出处：组名、hub 与成员集群上编译出的
-// 角色与绑定、按通道的组清单分片、impersonator 与平台身份、BundleDeployment、标签与注解的键
-// （RFC 0001 §10.2、§10.3；RFC 0002 §6.3、§6.5；v0.3.0 集成计划 §3.5，冲突 K25、K26）。
+// 角色与绑定、按通道的组清单分片、impersonator 与平台身份、hub 上的命名空间、标签与注解的键
+// （RFC 0001 §10.2、§10.3；RFC 0002 §6.3、§6.5；v0.3.0 集成计划 §3.5，冲突 K22、K25、K26）。
 //
 // 网关、agent、编译器与测试都从这里取名字，chart 里的同名对象由 make generate 或测试比对，免得各写各的。
 // 拼名字的函数不做校验：入参来自已经过 CRD 校验的对象名（DNS 标签，长度见下面的常量）。从外部读到的
 // 组名用 ParseGroup 解析，它逐段校验。
+//
+// 已经写在 API 包里的名字不在这里重复：BundleDeployment 的名字与归属标签键在 api/delivery/v1alpha1
+// （SystemImpersonation、TenantWorkspaceName、LabelOwner 等），集群命名空间的前缀与集群名的上限在
+// api/cluster/v1alpha1。这里与 API 包里写法相同的少数名字（集群命名空间、企业空间命名空间、全局角色的组）
+// 由测试逐一比对。
 //
 // 包只依赖标准库，agent 与网关都可以引用。
 package names
@@ -374,27 +379,12 @@ func WorkspaceNamespace(workspace string) string { return workspaceNamespacePref
 // 企业空间名加项目名可能超长、可能拼出相同的串，UID 也不随同名重建而复用）。
 func ProjectHubNamespace(projectUID string) string { return projectNamespacePrefix + projectUID }
 
-// --- BundleDeployment 与下发来源（RFC 0002 §6.3、§6.5；集成计划 K22） ---
+// --- 下发来源（RFC 0002 §6.5；集成计划 K22） ---
+//
+// BundleDeployment 的名字与归属标签键见 api/delivery/v1alpha1。
 
-// 固定名字的 BundleDeployment，都在 matr-cluster-<集群> 里。它们的名字同时是下发对象的归属标签值
-// （LabelDeliveryOwner）。
-const (
-	BundleSystemRegistration  = "system.registration"
-	BundleSystemImpersonation = "system.impersonation"
-	BundleSystemAdmin         = "system.admin"
-	BundleSystemGuards        = "system.guards"
-	BundleSystemAbout         = "system.about"
-	BundleTenantRoles         = "tenant.roles"
-	BundleTenantCluster       = "tenant.cluster"
-)
-
-// BundleTenantWorkspace 返回企业空间的租户分片 tenant.ws.<企业空间>.<桶>（v0.3.0 只有桶 0）。
-func BundleTenantWorkspace(workspace string, bucket int) string {
-	return "tenant.ws." + workspace + "." + strconv.Itoa(bucket)
-}
-
-// TenantWorkspaceOwner 返回企业空间分片下发的对象的归属标签值 tenant.ws.<企业空间 UID>：用 UID，同名
-// 重建的企业空间不会接管旧对象。
+// TenantWorkspaceOwner 返回企业空间分片下发的对象的归属标签值 tenant.ws.<企业空间 UID>：BD 名里用企业空间名，
+// 归属标签用 UID，同名重建的企业空间不会接管旧对象（RFC 0002 附录 B.4）。其他来源的归属标签值就是 BD 名。
 func TenantWorkspaceOwner(workspaceUID string) string { return "tenant.ws." + workspaceUID }
 
 // AgentFieldManager 返回应用器以 server-side apply 写某个来源时用的字段管理者 matr-agent/<来源>；来源是
@@ -416,9 +406,6 @@ const (
 
 	// LabelTenantCeiling 是租户上限的聚合标签，值为 "true"（RFC 0002 附录 B.9）。
 	LabelTenantCeiling = "agent.matrspace.com/tenant-ceiling"
-
-	// LabelDeliveryOwner 标出下发的对象来自哪个来源（RFC 0002 §6.5）。
-	LabelDeliveryOwner = "delivery.matrspace.com/owner"
 
 	// LabelNamespaceOwner 是环境命名空间的归属标签，值为 NamespaceClaim 的 UID（RFC 0002 §6.5，K30）。
 	LabelNamespaceOwner = "matrspace.com/owner"

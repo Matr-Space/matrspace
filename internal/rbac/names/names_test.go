@@ -21,16 +21,18 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"k8s.io/apimachinery/pkg/api/validate/content"
 	"k8s.io/apimachinery/pkg/util/validation"
 
+	clusterv1alpha1 "matrspace.com/matrspace/api/cluster/v1alpha1"
+	deliveryv1alpha1 "matrspace.com/matrspace/api/delivery/v1alpha1"
 	iamv1alpha1 "matrspace.com/matrspace/api/iam/v1alpha1"
 	tenantv1alpha1 "matrspace.com/matrspace/api/tenant/v1alpha1"
 	"matrspace.com/matrspace/internal/assertion"
-	clustercontroller "matrspace.com/matrspace/internal/controllers/cluster"
 	tenantcontroller "matrspace.com/matrspace/internal/controllers/tenant"
 )
 
@@ -88,9 +90,8 @@ func TestBuilders(t *testing.T) {
 		{WorkspaceNamespace("shop"), "matr-ws-shop"},
 		{ProjectHubNamespace(sampleUID), "matr-proj-" + sampleUID},
 
-		{BundleTenantWorkspace("shop", 0), "tenant.ws.shop.0"},
 		{TenantWorkspaceOwner(sampleUID), "tenant.ws." + sampleUID},
-		{AgentFieldManager(BundleSystemImpersonation), "matr-agent/system.impersonation"},
+		{AgentFieldManager(deliveryv1alpha1.SystemImpersonation), "matr-agent/system.impersonation"},
 		{AgentFieldManager(TenantWorkspaceOwner(sampleUID)), "matr-agent/tenant.ws." + sampleUID},
 		{AuthorizedClusterLabel("prod"), "clusters.tenant.matrspace.com/prod"},
 		{MCPPolicyRef("default", 3), "default@3"},
@@ -274,16 +275,11 @@ func TestObjectNamesFitKubernetesLimits(t *testing.T) {
 		}
 	}
 
-	bundles := []string{BundleSystemRegistration, BundleSystemImpersonation, BundleSystemAdmin, BundleSystemGuards,
-		BundleSystemAbout, BundleTenantRoles, BundleTenantCluster, BundleTenantWorkspace(maxWorkspace, 99)}
-	for _, b := range bundles {
-		if errs := validation.IsDNS1123Subdomain(b); len(errs) > 0 {
-			t.Errorf("BundleDeployment name %q: %v", b, errs)
-		}
-	}
-
-	// 归属标签的值：BD 名与企业空间 UID。字段管理者的上限是 128 字节（apiserver 的校验）。
-	owners := append([]string{TenantWorkspaceOwner(sampleUID)}, bundles[:len(bundles)-1]...)
+	// 归属标签的值：BD 名（api/delivery/v1alpha1）与企业空间 UID。字段管理者的上限是 128 字节（apiserver 的
+	// 校验）。
+	owners := []string{TenantWorkspaceOwner(sampleUID), deliveryv1alpha1.SystemRegistration,
+		deliveryv1alpha1.SystemImpersonation, deliveryv1alpha1.SystemAdmin, deliveryv1alpha1.SystemGuards,
+		deliveryv1alpha1.SystemAbout, deliveryv1alpha1.TenantRoles, deliveryv1alpha1.TenantCluster}
 	for _, v := range owners {
 		if errs := validation.IsValidLabelValue(v); len(errs) > 0 {
 			t.Errorf("owner label value %q: %v", v, errs)
@@ -299,7 +295,7 @@ func TestObjectNamesFitKubernetesLimits(t *testing.T) {
 		}
 	}
 	for _, k := range []string{LabelCompiled, LabelImpersonatorGroups, LabelBuiltin, LabelTenantCeiling,
-		LabelDeliveryOwner, LabelNamespaceOwner, LabelNamespaceState, AnnotationNamespaceDeletion, LabelScope,
+		LabelNamespaceOwner, LabelNamespaceState, AnnotationNamespaceDeletion, LabelScope,
 		AnnotationMCPPolicy, AuthorizedClusterLabel(maxCluster)} {
 		if errs := validation.IsQualifiedName(k); len(errs) > 0 {
 			t.Errorf("label or annotation key %q: %v", k, errs)
@@ -392,7 +388,11 @@ func TestConsistentWithExistingConstants(t *testing.T) {
 		{GlobalGroup("platform-admin"), iamv1alpha1.GlobalRoleGroup("platform-admin")},
 		{IdentityNamespace, iamv1alpha1.IdentityNamespace},
 		{WorkspaceNamespace("shop"), tenantv1alpha1.WorkspaceNamespacePrefix + "shop"},
-		{ClusterNamespace("prod"), clustercontroller.NamespacePrefix + "prod"},
+		{ClusterNamespace("prod"), clusterv1alpha1.NamespacePrefix + "prod"},
+		{strconv.Itoa(MaxClusterNameLength), strconv.Itoa(clusterv1alpha1.MaxClusterNameLength)},
+		{ServiceAccountAgent, clusterv1alpha1.AgentServiceAccount},
+		// 企业空间分片的归属标签值与 BD 名同前缀，只是名字换成 UID。
+		{TenantWorkspaceOwner("x"), deliveryv1alpha1.TenantWorkspacePrefix + "x"},
 		{ImpersonatorRole(SideMember, ChannelConsole, ImpersonatorEnvironment), tenantcontroller.ImpersonatorEnvironmentRole},
 	} {
 		if tc.got != tc.want {

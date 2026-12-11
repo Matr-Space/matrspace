@@ -25,6 +25,7 @@ import (
 
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	rbacvalidation "k8s.io/component-helpers/auth/rbac/validation"
 
 	"matrspace.com/matrspace/internal/gateway/hubproxy"
 )
@@ -34,49 +35,6 @@ func pr(groups, resources, verbs []string) rbacv1.PolicyRule {
 }
 
 func l(s ...string) []string { return s }
-
-func TestCovers(t *testing.T) {
-	for _, tc := range []struct {
-		name           string
-		owner, servant []rbacv1.PolicyRule
-		want           bool
-	}{
-		{"exact", []rbacv1.PolicyRule{pr(l(""), l("pods"), l("get", "list"))}, []rbacv1.PolicyRule{pr(l(""), l("pods"), l("get"))}, true},
-		{"missing verb", []rbacv1.PolicyRule{pr(l(""), l("pods"), l("get"))}, []rbacv1.PolicyRule{pr(l(""), l("pods"), l("get", "delete"))}, false},
-		{"other group", []rbacv1.PolicyRule{pr(l("apps"), l("pods"), l("get"))}, []rbacv1.PolicyRule{pr(l(""), l("pods"), l("get"))}, false},
-		{"verb wildcard", []rbacv1.PolicyRule{pr(l(""), l("pods"), l("*"))}, []rbacv1.PolicyRule{pr(l(""), l("pods"), l("escalate"))}, true},
-		{"group wildcard", []rbacv1.PolicyRule{pr(l("*"), l("pods"), l("get"))}, []rbacv1.PolicyRule{pr(l("x.io"), l("pods"), l("get"))}, true},
-		{"resource wildcard", []rbacv1.PolicyRule{pr(l(""), l("*"), l("get"))}, []rbacv1.PolicyRule{pr(l(""), l("secrets", "pods/log"), l("get"))}, true},
-		{"subresource wildcard", []rbacv1.PolicyRule{pr(l(""), l("*/exec"), l("create"))}, []rbacv1.PolicyRule{pr(l(""), l("pods/exec"), l("create"))}, true},
-		{"subresource wildcard does not cover the resource", []rbacv1.PolicyRule{pr(l(""), l("*/exec"), l("create"))}, []rbacv1.PolicyRule{pr(l(""), l("pods"), l("create"))}, false},
-		{"resource does not cover its subresource", []rbacv1.PolicyRule{pr(l(""), l("pods"), l("get"))}, []rbacv1.PolicyRule{pr(l(""), l("pods/log"), l("get"))}, false},
-		{"owner without names covers names", []rbacv1.PolicyRule{pr(l(""), l("pods"), l("get"))},
-			[]rbacv1.PolicyRule{{APIGroups: l(""), Resources: l("pods"), Verbs: l("get"), ResourceNames: l("a")}}, true},
-		{"owner names do not cover all", []rbacv1.PolicyRule{{APIGroups: l(""), Resources: l("pods"), Verbs: l("get"), ResourceNames: l("a")}},
-			[]rbacv1.PolicyRule{pr(l(""), l("pods"), l("get"))}, false},
-		{"owner names cover the same name", []rbacv1.PolicyRule{{APIGroups: l(""), Resources: l("pods"), Verbs: l("get"), ResourceNames: l("a", "b")}},
-			[]rbacv1.PolicyRule{{APIGroups: l(""), Resources: l("pods"), Verbs: l("get"), ResourceNames: l("b")}}, true},
-		{"union of owner rules", []rbacv1.PolicyRule{pr(l(""), l("pods"), l("get")), pr(l(""), l("pods"), l("list"))},
-			[]rbacv1.PolicyRule{pr(l(""), l("pods"), l("get", "list"))}, true},
-		{"url prefix", []rbacv1.PolicyRule{{NonResourceURLs: l("/apis/*"), Verbs: l("get")}},
-			[]rbacv1.PolicyRule{{NonResourceURLs: l("/apis/apps"), Verbs: l("get")}}, true},
-		{"url not covered by resource rule", []rbacv1.PolicyRule{pr(l("*"), l("*"), l("*"))},
-			[]rbacv1.PolicyRule{{NonResourceURLs: l("/version"), Verbs: l("get")}}, false},
-		{"url exact", []rbacv1.PolicyRule{{NonResourceURLs: l("/version"), Verbs: l("get")}},
-			[]rbacv1.PolicyRule{{NonResourceURLs: l("/version/"), Verbs: l("get")}}, false},
-		{"empty servant", nil, nil, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, missing := Covers(tc.owner, tc.servant)
-			if got != tc.want {
-				t.Errorf("Covers = %v (missing %v), want %v", got, missing, tc.want)
-			}
-			if got != (len(missing) == 0) {
-				t.Errorf("result %v disagrees with missing %v", got, missing)
-			}
-		})
-	}
-}
 
 func TestIsReadOnlyNonSensitive(t *testing.T) {
 	for _, tc := range []struct {
@@ -150,7 +108,7 @@ func TestTenantCeiling(t *testing.T) {
 		pr(l(""), l("pods/exec", "pods/attach", "pods/portforward", "serviceaccounts/token", "secrets"), requestVerbs),
 		pr(l("rbac.authorization.k8s.io"), l("roles", "rolebindings", "clusterroles", "clusterrolebindings"), rbacVerbs),
 	} {
-		if ok, missing := Covers(ceil, []rbacv1.PolicyRule{want}); !ok {
+		if ok, missing := rbacvalidation.Covers(ceil, []rbacv1.PolicyRule{want}); !ok {
 			t.Errorf("ceiling misses %v", missing)
 		}
 	}
@@ -173,7 +131,7 @@ func TestTenantCeiling(t *testing.T) {
 	}
 
 	// 平台只读角色要能由 matr-applier-tenant 创建并经 ClusterRoleBinding 绑定。
-	if ok, missing := Covers(ceil, HubNonSensitive()); !ok {
+	if ok, missing := rbacvalidation.Covers(ceil, HubNonSensitive()); !ok {
 		t.Errorf("ceiling does not cover HubNonSensitive: %v", missing)
 	}
 
@@ -204,7 +162,7 @@ func TestTenantCeiling(t *testing.T) {
 
 func TestNamespaced(t *testing.T) {
 	ns := Namespaced()
-	if ok, missing := Covers(TenantCeilingRules(), ns); !ok {
+	if ok, missing := rbacvalidation.Covers(TenantCeilingRules(), ns); !ok {
 		t.Errorf("Namespaced is not within the tenant ceiling: %v", missing)
 	}
 	for _, r := range ns {
@@ -228,7 +186,7 @@ func TestNamespaced(t *testing.T) {
 		pr(l("rbac.authorization.k8s.io"), l("roles", "rolebindings"), rbacVerbs),
 		pr(l("discovery.k8s.io"), l("endpointslices"), readVerbs),
 	} {
-		if ok, missing := Covers(ns, []rbacv1.PolicyRule{want}); !ok {
+		if ok, missing := rbacvalidation.Covers(ns, []rbacv1.PolicyRule{want}); !ok {
 			t.Errorf("Namespaced misses %v", missing)
 		}
 	}
@@ -237,7 +195,7 @@ func TestNamespaced(t *testing.T) {
 		pr(l(""), l("nodes"), l("get")),
 		pr(l(""), l("namespaces"), l("delete")),
 	} {
-		if ok, _ := Covers(ns, []rbacv1.PolicyRule{unwanted}); ok {
+		if ok, _ := rbacvalidation.Covers(ns, []rbacv1.PolicyRule{unwanted}); ok {
 			t.Errorf("Namespaced covers %v", unwanted)
 		}
 	}
@@ -306,13 +264,17 @@ func TestKernelPlatformGroupsMatchHubProxy(t *testing.T) {
 
 func TestIdentityState(t *testing.T) {
 	for _, gr := range IdentityStateResources {
-		i := slices.IndexFunc(KernelPlatformResources, func(r PlatformResource) bool {
+		if !slices.ContainsFunc(KernelPlatformResources, func(r PlatformResource) bool {
 			return r.Group == gr.Group && r.Resource == gr.Resource
-		})
-		if i < 0 {
+		}) {
 			t.Errorf("identity state %v is not in KernelPlatformResources", gr)
-		} else if KernelPlatformResources[i].MCPRead {
-			t.Errorf("identity state %v is readable over MCP", gr)
+		}
+	}
+	// RFC 0001 §12.3 的 hub 资源表里，内核六组只有身份状态不可经 mcp 通道读（AccessToken 按 K18 也算身份
+	// 状态，hub 代理对它 403）。
+	for _, r := range KernelPlatformResources {
+		if identity := IsIdentityState(r.Group, r.Resource); r.MCPRead == identity {
+			t.Errorf("%s/%s: MCPRead = %v, identity state = %v", r.Group, r.Resource, r.MCPRead, identity)
 		}
 	}
 	for _, tc := range []struct {
@@ -336,12 +298,12 @@ func TestHubConsoleCeilingRules(t *testing.T) {
 	allVerbs := ImpersonateOn(requestVerbs...)
 	// 只会比原先的 resources: ["*"] 窄。
 	old := []rbacv1.PolicyRule{pr(KernelPlatformGroups, l("*"), allVerbs)}
-	if ok, missing := Covers(old, rules); !ok {
+	if ok, missing := rbacvalidation.Covers(old, rules); !ok {
 		t.Errorf("new ceiling is wider than the alpha ceiling: %v", missing)
 	}
 	for _, r := range KernelPlatformResources {
 		probe := []rbacv1.PolicyRule{pr(l(r.Group), l(r.Resource), allVerbs)}
-		covered, _ := Covers(rules, probe)
+		covered, _ := rbacvalidation.Covers(rules, probe)
 		if identity := IsIdentityState(r.Group, r.Resource); covered == identity {
 			t.Errorf("%s/%s: covered = %v, identity state = %v", r.Group, r.Resource, covered, identity)
 		}

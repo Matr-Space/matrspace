@@ -33,6 +33,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -46,8 +47,13 @@ import (
 //go:embed catalog.yaml
 var catalogYAML []byte
 
-// APIVersion 是目录里全部对象的 apiVersion。
-const APIVersion = "iam.matrspace.com/v1alpha1"
+const (
+	// APIVersion 是目录里全部对象的 apiVersion。
+	APIVersion = "iam.matrspace.com/v1alpha1"
+	// FieldManager 是 matr-controller-manager 以 server-side apply（force）写内置对象时的字段管理者
+	// （tenancy 规格 §5）：管理员对内置对象的改动在下次启动时被覆盖。
+	FieldManager = "matr-builtin"
+)
 
 // Kind 是目录里对象的种类。
 type Kind string
@@ -99,11 +105,13 @@ func (k Kind) Level() Level {
 	return ""
 }
 
-// 与 CRD 校验相同的数量上限（tenancy 规格 §3.1）。
+// 与 CRD 校验相同的上限（tenancy 规格 §3.1）。长度按字符计，与 CRD 的 maxLength 相同。
 const (
 	maxRules              = 64
 	maxTemplates          = 64
 	maxGlobalRoleSubjects = 8
+	maxDisplayName        = 128
+	maxDescription        = 1024
 )
 
 // RoleTemplate 是一个内置模板。
@@ -329,10 +337,20 @@ func (c *Catalog) validate() error {
 		seen[kind][name] = true
 	}
 
+	texts := func(where, displayName, description string) {
+		if n := utf8.RuneCountInString(displayName); n > maxDisplayName {
+			fail("%s: displayName has %d characters, more than %d", where, n, maxDisplayName)
+		}
+		if n := utf8.RuneCountInString(description); n > maxDescription {
+			fail("%s: description has %d characters, more than %d", where, n, maxDescription)
+		}
+	}
+
 	hubGroups := append(slices.Clone(ceiling.KernelPlatformGroups), ceiling.ObservabilityGroup)
 	for _, t := range c.Templates {
 		unique(KindRoleTemplate, t.Name)
 		where := fmt.Sprintf("RoleTemplate %q", t.Name)
+		texts(where, t.Spec.DisplayName, t.Spec.Description)
 		if len(t.Spec.Levels) == 0 {
 			fail("%s: levels must not be empty", where)
 		}
@@ -370,6 +388,7 @@ func (c *Catalog) validate() error {
 	for _, r := range c.Roles {
 		unique(r.Kind, r.Name)
 		where := fmt.Sprintf("%s %q", r.Kind, r.Name)
+		texts(where, r.Spec.DisplayName, r.Spec.Description)
 		if len(r.Spec.Templates) == 0 {
 			fail("%s: templates must not be empty", where)
 		}

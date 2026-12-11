@@ -24,6 +24,7 @@ import (
 	"testing"
 
 	rbacv1 "k8s.io/api/rbac/v1"
+	rbacvalidation "k8s.io/component-helpers/auth/rbac/validation"
 	"sigs.k8s.io/yaml"
 
 	iamv1alpha1 "matrspace.com/matrspace/api/iam/v1alpha1"
@@ -112,11 +113,11 @@ func TestMemberRulesWithinTenantCeiling(t *testing.T) {
 	c := load(t)
 	tenant, namespaced := ceiling.TenantCeilingRules(), ceiling.Namespaced()
 	for _, tpl := range c.Templates {
-		if ok, missing := ceiling.Covers(tenant, tpl.Spec.MemberRules); !ok {
+		if ok, missing := rbacvalidation.Covers(tenant, tpl.Spec.MemberRules); !ok {
 			t.Errorf("template %q exceeds the tenant ceiling: %v", tpl.Name, missing)
 		}
 		if slices.Contains(tpl.Spec.Levels, LevelWorkspace) || slices.Contains(tpl.Spec.Levels, LevelProject) {
-			if ok, missing := ceiling.Covers(namespaced, tpl.Spec.MemberRules); !ok {
+			if ok, missing := rbacvalidation.Covers(namespaced, tpl.Spec.MemberRules); !ok {
 				t.Errorf("template %q (levels %v) exceeds the namespaced ceiling: %v", tpl.Name, tpl.Spec.Levels, missing)
 			}
 		}
@@ -153,11 +154,28 @@ func TestEnvironmentTemplates(t *testing.T) {
 	if !ceiling.IsReadOnlyNonSensitive(view) {
 		t.Errorf("env-view is not read-only non-sensitive")
 	}
+	// env-view 就是 ceiling.HubNonSensitive 里能在命名空间内授予的部分，加 namespaces 的 get：两边互相覆盖。
+	// 非敏感清单增减时，env-view 跟着改，否则这里报错。
+	var nsRead []rbacv1.PolicyRule
+	for _, r := range ceiling.HubNonSensitive() {
+		for _, sub := range rbacvalidation.BreakdownRule(r) {
+			if ok, _ := rbacvalidation.Covers(ceiling.Namespaced(), []rbacv1.PolicyRule{sub}); ok {
+				nsRead = append(nsRead, sub)
+			}
+		}
+	}
+	nsRead = append(nsRead, rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"namespaces"}, Verbs: []string{"get"}})
+	if ok, missing := rbacvalidation.Covers(view, nsRead); !ok {
+		t.Errorf("env-view misses namespaced non-sensitive reads: %v", missing)
+	}
+	if ok, extra := rbacvalidation.Covers(nsRead, view); !ok {
+		t.Errorf("env-view grants more than the namespaced non-sensitive reads: %v", extra)
+	}
 	for _, tc := range []struct {
 		name         string
 		outer, inner []rbacv1.PolicyRule
 	}{{"env-edit ⊇ env-view", edit, view}, {"env-admin ⊇ env-edit", admin, edit}} {
-		if ok, missing := ceiling.Covers(tc.outer, tc.inner); !ok {
+		if ok, missing := rbacvalidation.Covers(tc.outer, tc.inner); !ok {
 			t.Errorf("%s: missing %v", tc.name, missing)
 		}
 	}
@@ -177,14 +195,14 @@ func TestEnvironmentTemplates(t *testing.T) {
 		{KindWorkspaceRole, "member", false},
 		{KindGlobalRole, "platform-viewer", false},
 	} {
-		if got, _ := ceiling.Covers(c.MemberRules(role(t, c, tc.kind, tc.name)), exec); got != tc.want {
+		if got, _ := rbacvalidation.Covers(c.MemberRules(role(t, c, tc.kind, tc.name)), exec); got != tc.want {
 			t.Errorf("%s %q can exec = %v, want %v", tc.kind, tc.name, got, tc.want)
 		}
 	}
 	// 只读角色读不到 Secret。
 	secrets := []rbacv1.PolicyRule{{APIGroups: []string{""}, Resources: []string{"secrets"}, Verbs: []string{"get"}}}
 	for _, r := range []Role{role(t, c, KindProjectRole, "viewer"), role(t, c, KindWorkspaceRole, "viewer")} {
-		if ok, _ := ceiling.Covers(c.MemberRules(r), secrets); ok {
+		if ok, _ := rbacvalidation.Covers(c.MemberRules(r), secrets); ok {
 			t.Errorf("%s %q can read secrets", r.Kind, r.Name)
 		}
 	}
@@ -214,7 +232,7 @@ func TestHubRules(t *testing.T) {
 		{KindProjectRole, "admin", "projectroles"},
 	} {
 		bind := []rbacv1.PolicyRule{{APIGroups: []string{"iam.matrspace.com"}, Resources: []string{tc.roles}, Verbs: []string{"bind"}}}
-		if ok, _ := ceiling.Covers(c.HubRules(role(t, c, tc.kind, tc.name)), bind); !ok {
+		if ok, _ := rbacvalidation.Covers(c.HubRules(role(t, c, tc.kind, tc.name)), bind); !ok {
 			t.Errorf("%s %q lacks bind on %s", tc.kind, tc.name, tc.roles)
 		}
 	}
@@ -340,6 +358,8 @@ spec:
 		{"lowercase level", strings.Replace(tpl, "levels: [Project]", "levels: [project]", 1), "unknown level"},
 		{"duplicate level", strings.Replace(tpl, "levels: [Project]", "levels: [Project, Project]", 1), "duplicate level"},
 		{"bad name", strings.Replace(tpl, "name: t", "name: T", 1), "DNS label"},
+		{"long displayName", strings.Replace(tpl, "levels:", "displayName: "+strings.Repeat("名", 129)+"\n  levels:", 1), "displayName has 129 characters"},
+		{"long description", strings.Replace(role, "templates: [t]", "templates: [t]\n  description: "+strings.Repeat("x", 1025), 1), "description has 1025 characters"},
 		{"duplicate template", tpl + "---\n" + tpl, "duplicate"},
 		{"missing template", strings.Replace(role, "templates: [t]", "templates: [t, x]", 1), `template "x" not found`},
 		{"duplicate template reference", strings.Replace(role, "templates: [t]", "templates: [t, t]", 1), "duplicate template"},

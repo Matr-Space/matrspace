@@ -20,8 +20,9 @@
 # - 成员集群规则（memberRules）逐个列出资源与动词，不写通配，不含 escalate、bind 与 impersonate 一类动词；
 #   全部在租户上限之内（internal/rbac/ceiling.TenantCeilingRules），企业空间级、项目级能用的模板还在
 #   ceiling.Namespaced 之内，平台级、集群级角色的成员集群规则只读且不含敏感资源（RFC 0002 §7.2 护栏 3）。
-# - cluster-view 的成员集群规则就是 ceiling.HubNonSensitive；env-edit 包含 env-view，env-admin 包含 env-edit，
-#   各自写全，所以单独引用一个模板也完整。
+# - cluster-view 的成员集群规则就是 ceiling.HubNonSensitive；env-view 是其中能在命名空间内授予的部分加
+#   namespaces 的 get。env-edit 包含 env-view，env-admin 包含 env-edit，各自写全，所以单独引用一个模板也完整。
+# - displayName 至多 128 个字符，description 至多 1024 个字符（CRD 的上限）。
 # - hub 规则（hubRules）只用内核六个平台组与 observability.matrspace.com。
 #
 # 先列 RoleTemplate，再列四种角色。

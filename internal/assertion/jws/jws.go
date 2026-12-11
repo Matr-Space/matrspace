@@ -266,7 +266,7 @@ func (v *Verifier) Verify(_ context.Context, token string, audience assertion.Cl
 		return nil, ErrUnknownKey
 	}
 	key, ok := v.Keys.PublicKey(h.Kid)
-	if !ok || key == nil {
+	if !ok || key == nil || key.Curve != elliptic.P256() {
 		return nil, ErrUnknownKey
 	}
 	sig, err := b64.DecodeString(parts[2])

@@ -293,19 +293,27 @@ func TestRejectsAlgorithmConfusionAndBadHeaders(t *testing.T) {
 		token string
 		want  error
 	}{
-		"alg none 空签名":     {token: hdr("none", Type) + "." + payload + ".", want: ErrHeader},
-		"alg none 带签名":     {token: signedWith("none", Type), want: ErrHeader},
-		"alg EdDSA":        {token: edToken, want: ErrHeader},
-		"alg HS256":        {token: hsToken, want: ErrHeader},
-		"alg ES384":        {token: signedWith("ES384", Type), want: ErrHeader},
-		"alg 小写 es256":     {token: signedWith("es256", Type), want: ErrHeader},
-		"typ JWT":          {token: signedWith(Algorithm, "JWT"), want: ErrHeader},
-		"typ at+jwt":       {token: signedWith(Algorithm, "at+jwt"), want: ErrHeader},
-		"typ 缺失":           {token: f.signRaw(t, `{"alg":"ES256","kid":"`+f.kid+`"}`, mustDecode(t, payload)), want: ErrHeader},
-		"kid 缺失":           {token: f.signRaw(t, `{"alg":"ES256","typ":"matr-assertion+jwt"}`, mustDecode(t, payload)), want: ErrHeader},
-		"头里带 jku":          {token: f.signRaw(t, `{"alg":"ES256","jku":"https://evil.example/jwks","kid":"`+f.kid+`","typ":"matr-assertion+jwt"}`, mustDecode(t, payload)), want: ErrHeader},
-		"头里带 crit":         {token: f.signRaw(t, `{"alg":"ES256","crit":["x"],"kid":"`+f.kid+`","typ":"matr-assertion+jwt","x":1}`, mustDecode(t, payload)), want: ErrHeader},
-		"头里 alg 出现两次":      {token: f.signRaw(t, `{"alg":"none","alg":"ES256","kid":"`+f.kid+`","typ":"matr-assertion+jwt"}`, mustDecode(t, payload)), want: ErrHeader},
+		"alg none 空签名": {token: hdr("none", Type) + "." + payload + ".", want: ErrHeader},
+		"alg none 带签名": {token: signedWith("none", Type), want: ErrHeader},
+		"alg EdDSA":    {token: edToken, want: ErrHeader},
+		"alg HS256":    {token: hsToken, want: ErrHeader},
+		"alg ES384":    {token: signedWith("ES384", Type), want: ErrHeader},
+		"alg 小写 es256": {token: signedWith("es256", Type), want: ErrHeader},
+		"typ JWT":      {token: signedWith(Algorithm, "JWT"), want: ErrHeader},
+		"typ at+jwt":   {token: signedWith(Algorithm, "at+jwt"), want: ErrHeader},
+		"typ 缺失":       {token: f.signRaw(t, `{"alg":"ES256","kid":"`+f.kid+`"}`, mustDecode(t, payload)), want: ErrHeader},
+		"kid 缺失":       {token: f.signRaw(t, `{"alg":"ES256","typ":"matr-assertion+jwt"}`, mustDecode(t, payload)), want: ErrHeader},
+		"头里带 jku":      {token: f.signRaw(t, `{"alg":"ES256","jku":"https://evil.example/jwks","kid":"`+f.kid+`","typ":"matr-assertion+jwt"}`, mustDecode(t, payload)), want: ErrHeader},
+		"头里带 crit":     {token: f.signRaw(t, `{"alg":"ES256","crit":["x"],"kid":"`+f.kid+`","typ":"matr-assertion+jwt","x":1}`, mustDecode(t, payload)), want: ErrHeader},
+		"头里 alg 出现两次":  {token: f.signRaw(t, `{"alg":"none","alg":"ES256","kid":"`+f.kid+`","typ":"matr-assertion+jwt"}`, mustDecode(t, payload)), want: ErrHeader},
+		"kid 对应的公钥不是 P-256": {token: func() string {
+			p384, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.ver.Keys.(StaticKeys)["assertion-p384"] = &p384.PublicKey
+			return f.signRaw(t, `{"alg":"ES256","kid":"assertion-p384","typ":"matr-assertion+jwt"}`, mustDecode(t, payload))
+		}(), want: ErrUnknownKey},
 		"kid 不认识":          {token: f.signRaw(t, `{"alg":"ES256","kid":"assertion-000000000000","typ":"matr-assertion+jwt"}`, mustDecode(t, payload)), want: ErrUnknownKey},
 		"两段":               {token: hdr(Algorithm, Type) + "." + payload, want: ErrMalformed},
 		"四段":               {token: signedWith(Algorithm, Type) + ".x", want: ErrMalformed},

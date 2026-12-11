@@ -14,14 +14,21 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */ -}}
 {{- /*
-v0.3.0-alpha.1 内核用到的其他命名空间（RFC 0001 §14 命名空间表的子集）：
+内核用到的其他命名空间（RFC 0001 §14、RFC 0002 §15 命名空间表的子集）：
 - matr-system：成员角色的身份（单集群模式下 hub 也有，RFC 0002 §13.2）；
 - matr-identity：授权服务器的状态，alpha.1 只有本地用户的口令哈希；
-- matr-keys：签名密钥（RFC 0001 §7.2）。
+- matr-keys：签名密钥（RFC 0001 §7.2）；
+- matr-pki：agent、主机、网关三个中间 CA 与根证书的 ConfigMap matr-root-ca（只有注册控制器能读其中的 Secret）；
+- matr-pki-server：服务端中间 CA、入口证书 matr-ingress-tls 与仓库证书 matr-registry-tls；
+- matr-pki-ext：只放扩展服务中间 CA；
+- matr-registration：join 令牌、恢复令牌与接管记录；
+- matr-gateway-certs：网关的隧道客户端证书。
+后五个由 matrctl pki publish 写入（v0.3.0 计划 P0.7，决定 K-48），所以 publish 要在本 chart 装好之后跑。
+这几个命名空间里只有 Secret 与 ConfigMap，不跑 Pod，同样按 restricted 执行。
 内核自己的命名空间（本 release 的命名空间，默认 matr-platform）由安装者创建。
 */ -}}
 {{- if .Values.namespaces.create }}
-{{- range $ns := list .Values.namespaces.agent "matr-identity" "matr-keys" }}
+{{- range $ns := list .Values.namespaces.agent "matr-identity" "matr-keys" "matr-pki" "matr-pki-server" "matr-pki-ext" "matr-registration" "matr-gateway-certs" }}
 ---
 apiVersion: v1
 kind: Namespace

@@ -99,6 +99,8 @@ mkdir -p "${NOTICES}"
 python3 -I "${HERE}/notices.py" console "${NOTICES}/console-dependencies.txt" "${ROOT}/console"
 install -m 0644 "${NOTICES}/console-dependencies.txt" "${ROOT}/console/apps/shell/dist/THIRD_PARTY_LICENSES.txt"
 make build-linux LINUX_GOARCH=amd64 VERSION="${VERSION}" GIT_COMMIT="${COMMIT}" GO_LDFLAGS="${LDFLAGS}"
+# 要分发的二进制：带 -trimpath、不含本机路径、不是测试时间构建（构建标签 matrtesttime，hack/verify-binaries.sh）。
+make verify-binaries VERIFY_BINARIES_DIR="${ROOT}/bin/linux_amd64"
 MATR_GO_LICENSE="${F}/license-go-LICENSE" python3 -I "${HERE}/notices.py" go "${NOTICES}/go-dependencies.txt" \
   "${ROOT}"/bin/linux_amd64/matrctl "${ROOT}"/bin/linux_amd64/matr-apiserver \
   "${ROOT}"/bin/linux_amd64/matr-controller-manager "${ROOT}"/bin/linux_amd64/matr-agent

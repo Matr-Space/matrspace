@@ -393,6 +393,7 @@ dev: kind-up dev-pki console-build images kind-load install-crds deploy-dev ## �
 
 ##@ 校验（CI 的三个 job 各调用一个 ci-* 目标）
 
+# mk/*.mk 用 GO_VERIFY_STEPS += <目标> 在末尾追加各自的检查（本文件最后的 -include）。
 GO_VERIFY_STEPS := verify-imports verify-boilerplate verify-scripts verify-identity-headers verify-generate verify-fmt vet lint test build verify-binaries
 
 .PHONY: verify
@@ -400,7 +401,7 @@ verify: ci-go ci-console ci-helm ## 依次运行 CI 的三组检查：ci-go、ci
 	@echo "verify 通过"
 
 .PHONY: ci-go
-ci-go: tools ## CI 的 Go job：导入、许可头、脚本、身份类请求头、generate、gofmt、vet、lint、test、build、二进制，最后检查 go.mod 与 go.sum 没有被改写
+ci-go: tools ## CI 的 Go job：导入、许可头、脚本、身份类请求头、generate、gofmt、vet、lint、test、build、二进制、mk/*.mk 追加的检查，最后检查 go.mod 与 go.sum 没有被改写
 	@$(MAKE) --no-print-directory gomod-snapshot
 	@set -e; for t in $(GO_VERIFY_STEPS); do $(MAKE) --no-print-directory $$t; done
 	@$(MAKE) --no-print-directory gomod-check
@@ -492,15 +493,14 @@ verify-generate: controller-gen ## 运行 generate，并检查生成目录与运
 verify-boilerplate: ## 检查源文件的许可头（Go、shell、Makefile、Helm 模板、workflow、控制台源码）与 LICENSE 副本
 	bash "$(ROOT_DIR)/hack/verify-boilerplate.sh"
 
-# 本机路径与用户名不得随二进制分发（-trimpath）；构建参数写进二进制，用 go version -m 核对。
+# 本机路径与用户名不得随二进制分发（-trimpath）；测试时间构建（internal/timescale，构建标签 matrtesttime）
+# 不得分发。逐项见 hack/verify-binaries.sh：构建参数写进二进制，用 go version -m 核对，符号用 go tool nm 核对。
+# 发行流水线（hack/release/build.sh）以 VERIFY_BINARIES_DIR=bin/linux_amd64 检查交叉编译的二进制。
+VERIFY_BINARIES_DIR ?= $(LOCALBIN)
+
 .PHONY: verify-binaries
-verify-binaries: ## 检查 bin/ 下的二进制带 -trimpath，且不含本机的项目路径与主目录
-	@set -e; for b in $(BINARIES) $(HOST_PROVIDER_BINARY); do \
-		f="$(LOCALBIN)/$$b"; \
-		$(GO) version -m "$$f" | grep -q -- '-trimpath=true' || { echo "$$b 没有用 -trimpath 构建"; exit 1; }; \
-		if grep -qa "$(ROOT_DIR)" "$$f" || grep -qa "$$HOME/" "$$f"; then echo "$$b 含有本机路径"; exit 1; fi; \
-	done; \
-	echo "二进制检查通过"
+verify-binaries: ## 检查 bin/ 下的二进制带 -trimpath、不含本机的项目路径与主目录、不是测试时间构建（matrtesttime）
+	GO="$(GO)" ROOT_DIR="$(ROOT_DIR)" bash "$(ROOT_DIR)/hack/verify-binaries.sh" "$(VERIFY_BINARIES_DIR)" $(BINARIES) $(HOST_PROVIDER_BINARY)
 
 # TODO(总体设计 10.2、10.6)：依赖许可证扫描。Go 一侧用 go-licenses 装到 bin/（版本按约定核对后钉住），
 # 对根 module 与 api module 运行 check --ignore matrspace.com --allowed_licenses=<CNCF 允许清单>；控制台一侧
@@ -570,3 +570,9 @@ define go-install-tool
 }; \
 ln -sf "$(notdir $(1))-$(3)" "$(1)"
 endef
+
+# 子系统的目标放在 mk/<名>.mk（计划 v0.3.0 §2.7：本文件归批次 0 与批次 4，其间各工作项不改它，
+# 在自己的 mk 文件里加目标）。包含放在最后，mk 文件因此能用上面的全部变量与 go-install-tool；
+# 要进 make ci-go 的检查用 GO_VERIFY_STEPS += <目标> 追加。按文件名排序后包含：GNU Make 3.81 与
+# 3.82–4.2 的通配结果顺序不同。约定见 hack/README.md。
+-include $(sort $(wildcard mk/*.mk))

@@ -18,8 +18,8 @@
 # 许可头的正文取自 boilerplate.go.txt（去掉首尾的 /* 与 */），按文件类型套用对应的注释形式再比较：
 #
 #   go        *.go                                         /* … */（与样板逐字相同）
-#   hash      *.sh、Makefile、Dockerfile、.golangci.yml、     每行加 “# ”
-#             .github/workflows/*.yaml
+#   hash      *.sh、Makefile、mk/*.mk、Dockerfile、          每行加 “# ”
+#             .golangci.yml、.github/workflows/*.yaml
 #   block     console/ 下的 *.ts、*.tsx、*.js、*.mjs、*.cjs、*.css   /* … */
 #   html      console/ 下的 *.html                          <!-- … -->
 #   helm      charts/*/templates/ 下的文件                    {{- /* … */ -}}（不进渲染结果）
@@ -80,7 +80,7 @@ header_lines() {
 style_of() {
   case "$1" in
     *.go) echo go ;;
-    *.sh | Makefile | */Makefile | Dockerfile | */Dockerfile | .golangci.yml) echo hash ;;
+    *.sh | Makefile | */Makefile | *.mk | Dockerfile | */Dockerfile | .golangci.yml) echo hash ;;
     .github/workflows/*.yaml | .github/workflows/*.yml) echo hash ;;
     charts/*/templates/*) echo helm ;;
     console/*.ts | console/*.tsx | console/*.js | console/*.mjs | console/*.cjs | console/*.css) echo block ;;

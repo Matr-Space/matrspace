@@ -64,6 +64,7 @@ MatrSpace/
 ├── config/                     kustomize 清单；crd/bases/（内核 CRD）由 make generate 生成
 ├── test/e2e/                   kind 多集群端到端测试
 ├── hack/                       构建脚本、许可头样板、工具说明；release/ 是离线包与一键部署脚本
+├── mk/                         根 Makefile 包含的各子系统目标（mk/<名>.mk，约定见 hack/README.md）
 ├── website/                    项目官网（静态站点）
 ├── docs/                       设计文档与 RFC
 └── bin/                        项目本地工具与构建产物（不提交）
@@ -119,10 +120,11 @@ controller-gen、setup-envtest、kind、kustomize 不需要预先安装：`make 
 | `make run-apiserver` / `run-controller-manager` | 在本机运行网关或控制器管理器，用 `--kubeconfig hack/.kube/matr-hub.kubeconfig --zap-devel` 连 kind 的 hub |
 | `make helm-lint` | 对 `charts/` 下每个 chart 用 `ci/minimal-values.yaml` 执行 `helm lint`（默认取值按设计渲染失败） |
 | `make verify-charts` | 断言每个 chart 的默认取值渲染失败；用 `ci/*.yaml` 执行 `helm lint --strict` 与 `helm template`，并检查不含 CRD（`hack/verify-charts.sh`） |
-| `make verify-boilerplate` | 检查 Go、shell、Makefile、Dockerfile、workflow、Helm 模板与控制台源码的许可头，以及 `LICENSE` 副本（`hack/verify-boilerplate.sh`） |
+| `make verify-boilerplate` | 检查 Go、shell、Makefile 与 `mk/*.mk`、Dockerfile、workflow、Helm 模板与控制台源码的许可头，以及 `LICENSE` 副本（`hack/verify-boilerplate.sh`） |
 | `make verify-imports` | 在 `-mod=readonly` 下列出全部依赖，确认没有无法解析的导入（不联网查询本项目的 module 路径） |
-| `make verify-fmt` / `verify-scripts` / `verify-identity-headers` / `verify-binaries` / `verify-gomod` | gofmt 只检查不改写；脚本 `bash -n`；身份类请求头的字面量只在允许的包里；二进制带 `-trimpath` 且不含本机路径；go 命令没有改写 `go.mod` 与 `go.sum` |
-| `make ci-go` / `ci-console` / `ci-helm` | CI 三个 job 各调用一个，检查清单只在 Makefile 里维护一份 |
+| `make verify-fmt` / `verify-scripts` / `verify-identity-headers` / `verify-binaries` / `verify-gomod` | gofmt 只检查不改写；脚本 `bash -n`；身份类请求头的字面量只在允许的包里；二进制带 `-trimpath`、不含本机路径、不是测试时间构建（`hack/verify-binaries.sh`）；go 命令没有改写 `go.mod` 与 `go.sum` |
+| `make verify-testtime` | 带构建标签 `matrtesttime` 对 `internal/timescale`（e2e 用的协议时长压缩，生产构建里没有）运行导入检查、vet、lint 与 test，并检查该构建约束只出现在这个包里（`mk/testtime.mk`） |
+| `make ci-go` / `ci-console` / `ci-helm` | CI 三个 job 各调用一个，检查清单只在 Makefile 里维护一份（`mk/*.mk` 用 `GO_VERIFY_STEPS +=` 追加到 `ci-go`） |
 | `make verify` | 依次运行 `ci-go`、`ci-console`、`ci-helm`，与 CI 一致 |
 | `make release-fetch` / `make release` / `make website` | 取齐离线包的上游制品（校验和双重核对，镜像按 digest，可设 `UPSTREAM_FILE_MIRROR`、`UPSTREAM_IMAGE_MIRROR` 经镜像站搬运）/ 构建 x86_64 离线包与官网包到 `bin/release/out/`（`RELEASE_VERSION`）/ 只构建官网 |
 | `make clean` / `make clean-tools` | 删除构建产物与覆盖率文件 / 删除整个 `bin/` |

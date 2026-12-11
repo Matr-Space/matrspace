@@ -23,6 +23,8 @@ limitations under the License.
 //
 //	validity := timescale.Scale(30 * 24 * time.Hour)
 //
+// 两种构建的区别：
+//
 //   - 生产构建（不带构建标签 matrtesttime）：Scale 原样返回，Enabled 为 false，Factor 为 1。
 //     压缩的代码与变量都在带标签的文件里，生产构建里没有。
 //   - 测试构建（go build -tags matrtesttime，只用于 e2e 镜像）：Scale 把时长除以压缩系数。系数默认

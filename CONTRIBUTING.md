@@ -31,7 +31,7 @@
 
 ## 代码约定
 
-- **许可头**：每个 Go 源文件以 [hack/boilerplate.go.txt](hack/boilerplate.go.txt) 的内容开头，后接一个空行，`make lint` 会检查（goheader）。shell、Makefile、Dockerfile、workflow、Helm 模板与控制台源码用同一段正文套各自的注释形式，`make verify-boilerplate` 检查（形式见 `hack/verify-boilerplate.sh`）。年份写文件创建的年份。
+- **许可头**：每个 Go 源文件以 [hack/boilerplate.go.txt](hack/boilerplate.go.txt) 的内容开头，后接一个空行，`make lint` 会检查（goheader）。shell、Makefile 与 `mk/*.mk`、Dockerfile、workflow、Helm 模板与控制台源码用同一段正文套各自的注释形式，`make verify-boilerplate` 检查（形式见 `hack/verify-boilerplate.sh`）。年份写文件创建的年份。
 - **语言**：注释与文档用中文，标识符用英文。
 - **API 类型**：遵循 Kubernetes API 规范（spec/status、conditions、finalizer、对 server-side apply 友好），版本为 `v1alpha1`，组名为 `<组>.matrspace.com`（总体设计第 6 节）。改了类型后运行 `make generate`，并提交生成的 deepcopy 与 CRD。
 - **依赖**：新增的上游依赖钉到确切版本，许可证限定在 CNCF 的许可允许清单内（总体设计 10.6）。不要对 `matrspace.com/...` 执行 `go get`。

@@ -9,8 +9,9 @@
 | `boilerplate.go.txt` | 许可头（Apache-2.0 短头）的样板。Go 源文件以它开头、后接一个空行；`make generate` 经 controller-gen 的 `headerFile` 把它写进生成文件；`make lint` 的 goheader 检查它。其余类型的文件用同一段正文，套各自的注释形式（见 `verify-boilerplate.sh`） |
 | `kind-up.sh`、`kind-down.sh` | 拉起与删除本地开发用的三个 kind 集群 `matr-hub`、`matr-member-1`、`matr-member-2`（总体设计 10.2），由 `make kind-up`、`make kind-down` 调用。Makefile 以环境变量 `KIND`（`bin/kind`）与 `KUBECTL` 传入命令路径。kind 配置在 `test/e2e/kind/`，kubeconfig 写到 `hack/.kube/<集群名>.kubeconfig`（已在 `.gitignore`），不改 `~/.kube/config`。容器运行时不可用时打印提示后退出。建完集群后等 kube-system 的 kube-proxy 与 CoreDNS 就绪（`kind create cluster --wait` 只等节点 Ready），没就绪时报错退出。可以重复执行 |
 | `lib/kind.sh` | 上面两个脚本共用的定义：集群清单、预建的命名空间、运行时与命令检查。Linux 宿主机上另检查 `fs.inotify.max_user_instances` 不低于 512（Ubuntu 默认 128，第三个集群的 kube-proxy 会因 too many open files 反复重启），不够时打印 `sysctl` 调整方法并退出；`MATR_KIND_SKIP_INOTIFY_CHECK=1` 跳过。macOS 上不检查 |
-| `verify-boilerplate.sh` | `make verify-boilerplate`（`make ci-go` 的一步）调用。按文件类型检查许可头：`.go`（`/* */`，许可头之前只允许构建约束与空行）；`.sh`、`Makefile`、`Dockerfile`、`.golangci.yml`、`.github/workflows/*.yaml`（`#`，允许 shebang）；控制台的 TS、JS、CSS（`/* */`）与 HTML（`<!-- -->`，允许 `<!doctype html>`）；Helm 模板（`{{- /* */ -}}`，不进渲染结果）。年份不限。另检查两个 chart 与 `console/packages/{sdk,ui}` 里的 `LICENSE` 与根目录逐字相同。不依赖 Go 工具链 |
+| `verify-boilerplate.sh` | `make verify-boilerplate`（`make ci-go` 的一步）调用。按文件类型检查许可头：`.go`（`/* */`，许可头之前只允许构建约束与空行）；`.sh`、`Makefile`、`mk/*.mk`、`Dockerfile`、`.golangci.yml`、`.github/workflows/*.yaml`（`#`，允许 shebang）；控制台的 TS、JS、CSS（`/* */`）与 HTML（`<!-- -->`，允许 `<!doctype html>`）；Helm 模板（`{{- /* */ -}}`，不进渲染结果）。年份不限。另检查两个 chart 与 `console/packages/{sdk,ui}` 里的 `LICENSE` 与根目录逐字相同。不依赖 Go 工具链 |
 | `verify-charts.sh` | `make verify-charts` 调用。对 `charts/` 下每个 chart：断言默认取值渲染失败（镜像仓库地址与网关证书必须显式给出）；用 `ci/*.yaml` 的各组取值（至少有 `ci/minimal-values.yaml`）执行 `helm lint --strict` 与 `helm template`（输出到临时目录，设 `MATR_CHART_OUT_DIR` 可保留）；检查没有 `crds/` 目录、渲染结果里没有 CRD（总体设计 4.6） |
+| `verify-binaries.sh` | `make verify-binaries`（`make ci-go` 的一步）与发行流水线（`hack/release/build.sh` 构建 linux 二进制之后）调用：`hack/verify-binaries.sh <目录> <二进制名> ...`。逐个检查：带 `-trimpath`（`go version -m`）；不含本机的项目路径与主目录；不是测试时间构建，即构建信息的 `-tags` 里没有 `matrtesttime`、符号表里没有 `timescale.testScale`（见下文“测试时间构建”）。报告全部问题后以非零状态退出。`internal/timescale` 的测试用探针程序真实构建五种二进制核对它的判定 |
 | `verify-identity-headers.sh` | `make verify-identity-headers` 调用。身份类请求头（`Impersonate-User/Group/Uid/Extra-*`、`X-Remote-*`）的字符串字面量只能出现在 `internal/gateway/filters`、`internal/gateway/hubproxy`、`internal/agent/impersonation` 里（RFC 0001 §5.1 第 3 点）；标识符一侧由 `.golangci.yml` 的 forbidigo 检查 |
 | `devpki/` | `make dev-pki` 运行的小 Go 程序（只用 `crypto/x509`）：生成开发 CA 与网关证书到 `hack/.pki/`（已在 `.gitignore`），已有 CA 时复用；SAN 含 `127.0.0.1`、`::1`、`localhost`、hub 节点在 kind 网络里的地址与 `matr-apiserver.matr-platform.svc`。开发环境同样走 TLS |
 | `lab/` | 验证服务器上的 libvirt 虚拟机实验室（总体设计 7.2 的一级系统、10.2 的装机矩阵 e2e、11.1 第 1 项）：`lab.sh` 在本机拼命令，经 ssh 把 `remote.sh` 交给服务器执行；下载并核对 Ubuntu 24.04、Rocky 9、Debian 13 的云镜像，建 NAT 与隔离两个网络，用后备文件方式建虚拟机、打快照、经服务器跳板登录。服务器的地址与用户名从环境变量 `MATR_LAB_SSH`、`MATR_LAB_KEY` 读取，不写进仓库。用法见 [lab/README.md](lab/README.md) |
@@ -48,9 +49,28 @@
 
 ## 构建参数
 
-- `go build` 一律带 `-trimpath`（`GO_BUILD_FLAGS`）：二进制里不带本机的项目路径与 module 缓存路径（其中有本机用户名），构建也才可复现（总体设计 4.10、10.2）。`make verify-binaries` 用 `go version -m` 核对，并检查二进制里没有项目路径与主目录。
+- `go build` 一律带 `-trimpath`（`GO_BUILD_FLAGS`）：二进制里不带本机的项目路径与 module 缓存路径（其中有本机用户名），构建也才可复现（总体设计 4.10、10.2）。`make verify-binaries`（`hack/verify-binaries.sh`）用 `go version -m` 核对，并检查二进制里没有项目路径与主目录；默认检查 `bin/`，发行流水线以 `VERIFY_BINARIES_DIR=bin/linux_amd64` 检查交叉编译的二进制。
 - 构建时间（`BUILD_DATE`）优先取 `SOURCE_DATE_EPOCH`（CI 取提交时间），兼容 GNU 与 BSD 的 `date`。
 - 版本信息只经 `-X matrspace.com/matrspace/internal/version.<名>=<值>` 注入，main 包里没有版本变量。
+
+## 测试时间构建（`internal/timescale`，构建标签 `matrtesttime`）
+
+证书有效期等协议时长按天计（RFC 0002 §4.4），kind e2e 里走不完。用到它们的代码经 `timescale.Scale` 取值：生产构建原样返回；带构建标签 `matrtesttime` 的测试构建（只用于 e2e 镜像）除以压缩系数，默认 4320（30 天的有效期压到 10 分钟），可由环境变量 `MATR_TEST_TIME_SCALE` 覆盖，结果不低于 1 秒。用法与哪些时长该经过它，见 `internal/timescale` 的包文档。
+
+- 压缩的代码只在带标签的文件里，生产构建里没有。带这个构建约束的源文件只能在 `internal/timescale/` 里。
+- 默认的 `vet`、`lint`、`test` 不带这个标签；`make verify-testtime`（`mk/testtime.mk`，`make ci-go` 的最后一步）带标签对 `internal/timescale` 运行导入检查、vet、lint 与 test，并检查上一条。
+- 发行物不得是测试构建：`make verify-binaries` 查构建信息的 `-tags`（不论标签来自命令行还是 `GOFLAGS`）与符号 `timescale.testScale`。发行构建用 `-ldflags "-s -w"` 去掉了符号表，以构建信息为准。
+
+## mk/：子系统的 make 目标
+
+根 `Makefile` 在末尾以 `-include $(sort $(wildcard mk/*.mk))` 按文件名顺序读入 `mk/` 下的文件。v0.3.0 起 `Makefile` 与 `.github/workflows/ci.yaml` 只由批次 0 与批次 4 的整合项修改（计划 v0.3.0 §2.7），其间各工作项把自己的目标放进 `mk/<子系统>.mk`。示例见 `mk/testtime.mk`。
+
+- 文件以 `#` 形式的许可头开头（`make verify-boilerplate` 检查 `*.mk`）。
+- 包含放在 `Makefile` 最后，所以 mk 文件可以直接用那里的全部变量（`GO`、`LOCALBIN`、`ROOT_DIR`、`GOLANGCI_LINT` 等）与 `go-install-tool`；不要在 mk 文件里重新定义它们，也不要给 `Makefile` 里已有的目标再写配方（GNU Make 会以后一份覆盖并告警）。
+- 变量与目标名带子系统前缀，免得与其他 mk 文件冲突；新目标写 `.PHONY`。
+- 目标后的 `## 说明` 出现在 `make help` 里；在第一个目标之前写一行 `##@ <分组名>`，否则会归到 `Makefile` 的最后一组下。
+- 要进 `make ci-go` 的检查在文件末尾 `GO_VERIFY_STEPS += <目标>`，按文件名顺序排在 `Makefile` 自己的步骤之后。CI 只调用 `make ci-go`、`ci-console`、`ci-helm`，不必改 workflow。
+- 与 `Makefile` 一样兼容 GNU Make 3.81：不用 `.ONESHELL`、`::=`、`!=`、`$(file)`、`undefine` 等，多行逻辑用 `\` 续行。
 
 ## go 命令的环境变量
 

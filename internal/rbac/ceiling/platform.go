@@ -53,10 +53,9 @@ type PlatformResource struct {
 // kernelPlatformResources 是内核六组的全部资源。新增内核 CRD 时要在这里加一行，测试按 config/crd/bases 核对。
 //
 // 表里只有顶层资源，所以 hub console 上限不含任何子资源，比 alpha 的 resources: ["*"] 窄（决定 K-107）。
-// 内核 CRD 可用的子资源只有 status，其中绝大多数只由控制器与网关以自身身份写，不经 /apis。例外是
-// approvalrequests/status：批准人经控制台写批准记录（RFC 0001 §6.10 清单的“AI”行、§13），要经 console
-// 通道。审批流随 v0.6 落地（MCP 规格的 W 清单），届时给 PlatformResource 加子资源字段，并为
-// approvalrequests 加上 status；v0.3.0 不经 /apis 写任何平台资源的子资源。
+// 内核 CRD 的子资源只有 status，一般由控制器与网关以自身身份写，不经 /apis；例外是 approvalrequests/status：
+// 批准人经控制台写批准记录（RFC 0001 §6.10 清单的“AI”行、§13），走 console 通道。审批流随 v0.6 落地（MCP
+// 规格 §22 推迟项），届时给 PlatformResource 加子资源字段，为 approvalrequests 列上 status。
 var kernelPlatformResources = []PlatformResource{
 	{"iam.matrspace.com", "users", true},
 	{"iam.matrspace.com", "groups", true},

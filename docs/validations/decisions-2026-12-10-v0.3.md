@@ -135,7 +135,7 @@
 
 ---
 
-## 四、采纳的规格级决定（K-70–K-105）
+## 四、采纳的规格级决定（K-70–K-107）
 
 计划 §9“From the specs”列的、各规格自己提出的取舍，去重后逐条记下。已由上文覆盖的不再编号：租户规格的 C1、C2、C3、C5、C7、C8 与 `globalRoleSubjects` 见 K-47，删除用户见 K-46；MCP 规格的 C2 见 K-5，C4 见 K-18，`/oauth/reauth` 见 K-39。
 
@@ -206,6 +206,8 @@
 |---|---|---|---|---|
 | K-104 | P0.5b 复核：`User` 撤销条目续不了。MCP 规格 6.3 的对象名 `user-<sha256(uid) 前 40 位>` 只由 UID 算出，spec 又不可变；10.1 的写入方把 `AlreadyExists` 当成功。同一用户第二次被撤销（再次强制下线、改密码）时创建得到 `AlreadyExists`，`notBefore` 停在第一次，其间重新登录得到的会话与刷新令牌族照样有效，“撤销全部会话”静默失效，直到第一条到期；RFC 0001 §8.3 到达上限时“合并成一条 `User` 条目”同样失效。没有 `notBefore` 的 `User` 条目也能写进去，读者对它是“全不撤”还是“全撤”会各说各的 | `User` 条目的对象名带时刻：`user-<sha256(uid) 前 40 位十六进制>-<notBefore 的 Unix 秒>`，至多 56 个字符（`iamv1alpha1.UserRevocationName`）；`Session`、`Grant`、`Token` 照旧 `<小写类型>-<sha256(subject) 前 40 位>`。<br>• 同一用户每次撤销都建新对象，`notBefore` 取这次的时刻，写入方向上取整到整秒（`metav1.Time` 只存到秒，同一秒里早于撤销签发的凭据也算无效）；同一秒内重复撤销即同名，`AlreadyExists` 仍视为成功。<br>• 读者的 `byUser` 索引对同一 UID 取各条目 `notBefore` 的最大值；旧条目照常按 `expiresAt` 回收。<br>• CRD：`User` 条目必须带 `notBefore`（`self.type != 'User' \|\| has(self.notBefore)`）；对象根上校验名字形状 `^user-[0-9a-f]{40}-[0-9]{1,10}$` 并核对后缀等于 `notBefore` 的秒数，写入方误用不带时刻的名字得到 Invalid，不会悄悄得到 `AlreadyExists`。spec 照旧整体不可变。<br>未采用：只让 `User` 条目的 `notBefore`、`expiresAt` 单调后移（spec 不再整体不可变；写入方要在 `AlreadyExists` 后读出、带 `resourceVersion` 前置条件更新，与其余三类“直接创建”的写法不一致，也多一条 CEL 要维护） | RFC 0001 §8.3；MCP 规格 6.3、10.1、10.2 | MCP 规格 6.3、10.1、10.2（已同步改）；RFC 0001 §8.3（第六节 RFC 0001 第 20 条） |
 | K-105 | P0.5b 复核：租户规格 §3 要求四种角色**与 `RoleTemplate`** 都加“DNS 标签、至多 63 个字符”的名字规则，但扩展带的 RoleTemplate 名是 `<扩展名>.<名>`（RFC 0003 §10.1），带点 | 四种角色照规格加；`RoleTemplate` 不加，名字只受 Kubernetes 对象名本身的 DNS 子域名限制（至多 253 个字符，角色 `spec.templates` 的各项同此上限）。RFC 0001 §10.2 把角色名限为 DNS 标签只为给组名一个长度上限；模板只在 hub 上展平进角色，名字既不进组名，也不进成员集群的对象名。扩展带的模板名以 `<扩展名>.` 开头这一条 CRD 校验不了（对象根上的 CEL 只能读 `metadata.name` 与 `generateName`，读不到标签），照 RFC 0003 §7.6 由扩展控制器与 hub 上对带 `extension.matrspace.com/name` 标签的 RoleTemplate 的准入策略核对，随扩展框架做 | RFC 0001 §10.2；RFC 0003 §7.6、§10.1 | 租户规格 §3（已同步改） |
+| K-106 | P0.6 复核：内置目录的 `env-view` 比租户规格 §5 列的多两项读（get、list、watch）：`replicationcontrollers` 与 `metrics.k8s.io` 的 `pods`。`env-edit`、`env-admin` 照抄 `env-view`，所以 WorkspaceRole viewer、admin 与三种 ProjectRole 都带上了；`builtin` 的测试要求 `env-view` 等于命名空间内的非敏感只读，把它固定了下来，规格里却没有记这条出入 | 照目录现状：`env-view` 定义为 `ceiling.HubNonSensitive` 里能在命名空间内授予的部分（按 `ceiling.Namespaced` 判断）加 `namespaces` 的 get，随非敏感清单增减，`builtin` 的测试双向比对。两项都是非敏感的读，都在 `Namespaced` 之内（K-76 已把它们加进租户上限）。理由：alpha 在环境命名空间里给只读组绑的是 Kubernetes 内置的 `view`，它含 `replicationcontrollers`，装了 metrics-server 时还经聚合标签含 `metrics.k8s.io` 的 `pods`（`kubectl top pod`），裁回规格的清单就比 alpha 少；`cluster-view`、MCP 内核默认策略与 `env-view` 用同一张表，不再另维护一份命名空间级的清单。未采用：裁回 §5 的清单、测试改为子集检查 | 租户规格 §5；K-76；RFC 0002 附录 B.9（“初值，随内置角色模板的实际需要增减”） | 租户规格 §5（已同步改） |
+| K-107 | P0.6 复核：hub console 上限的平台组规则改为逐个列资源（K-18）之后，子资源也一并没了。alpha 的 `resources: ["*"]` 覆盖各平台资源的 `status`，新表只列顶层资源；K-18 只说去掉身份状态，这一处收窄没有记下。表的原注释还写“平台资源的 status 只由控制器写、不经 `/apis`”，与 RFC 0001 §6.10 清单“AI”行的 `approvalrequests/status`（批准人经控制台写批准记录，§13）不合 | v0.3.0 的 console 上限有意不含平台资源的任何子资源。内核 CRD 的子资源只有 `status`，v0.3.0 里由控制器与网关以自身身份写；控制台与 `matrctl` 都不经 `/apis` 写子资源（已核对），v0.3.0 没有审批流，不受影响。审批流随 v0.6 落地（MCP 规格 §22 推迟项）时，`ceiling.PlatformResource` 加子资源字段，`approvalrequests` 列上 `status`，生成的上限随之多出这一项；批准记录的其余约束照 RFC 0001 §13 由准入策略管。`ceiling` 的测试钉住：上限里没有子资源与通配，也不覆盖任何内核资源的 `status`。表的注释已改正 | RFC 0001 §6.10、§9.2、§13；K-18 | RFC 0001 §9.2（并入第六节 RFC 0001 第 12 条） |
 
 ---
 
@@ -246,7 +248,7 @@
 9. §6.9：空闲的定义（K-84）；到期正常结束响应体（K-86）；寿命用参数，不用设置对象（K-88）。
 10. §6.10：v0.3.0 照第 1–4 步做，与 RFC 的出入逐条写明（K-39 的①–⑤）：两个登录面下质询带 `sid` 与 `uid`、认证源按质询里的用户要口令；`oidc`、`serviceaccount` 两类凭据与两个自有端点 v0.3.0 不存在；Cluster API 与主机 provider 各行随 X1；ApprovalRequest 的计划摘要绑定随 v0.6；多集群两条策略只放 `session`（更严）。另记退路（K-39）；控制台登录到 v0.6 仍在主入口（K-45）。
 11. §9.1：hub 侧 impersonator 令牌绑定到锚 Secret，hub 上成员角色的身份仍不绑定，成员集群上的令牌绑定到 `matr-agent-identity`（K-64）。
-12. §9.2 与附录 B.2：mcp 身份的 `credential`、`scope` 收紧（K-91）；hub console 上限逐个列资源、身份状态除外（K-18）。
+12. §9.2 与附录 B.2：mcp 身份的 `credential`、`scope` 收紧（K-91）；hub console 上限逐个列资源、身份状态除外（K-18），v0.3.0 不含子资源，`approvalrequests/status` 随 v0.6 的审批流加上（K-107）。
 13. §10.1：`SubjectKind` 暂不含 PSA（K-47）。
 14. §10.2：删除用户不留 15 天（K-46）。
 15. §10.3：分片名的 `ws:` 前缀（K-25）；`matr:admin:*` 两行（K-26）；hub 侧前缀 `matr:hub:`、展平、按作用域对象的集群级授权、`globalRoleSubjects`（K-47）。

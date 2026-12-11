@@ -141,7 +141,8 @@ func render(boilerplate []byte) (map[string][]byte, error) {
 	hub, err := rulesFile(ceiling.HubConsoleCeilingRules(),
 		"ceiling.HubConsoleCeilingRules",
 		"hub 上 console 通道 impersonator 的上限 matr:hub-impersonator:console:ceiling 里平台组的规则：逐个列出内核",
-		"平台资源，不含身份状态（accesstokens、revocations 与三类 OAuth 授权状态；集成计划 K18）。")
+		"平台资源，不含身份状态（accesstokens、revocations 与三类 OAuth 授权状态；集成计划 K18），也不含子资源",
+		"（决定 K-107）。")
 	if err != nil {
 		return nil, err
 	}

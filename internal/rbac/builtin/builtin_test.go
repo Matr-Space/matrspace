@@ -154,8 +154,8 @@ func TestEnvironmentTemplates(t *testing.T) {
 	if !ceiling.IsReadOnlyNonSensitive(view) {
 		t.Errorf("env-view is not read-only non-sensitive")
 	}
-	// env-view 就是 ceiling.HubNonSensitive 里能在命名空间内授予的部分，加 namespaces 的 get：两边互相覆盖。
-	// 非敏感清单增减时，env-view 跟着改，否则这里报错。
+	// env-view 就是 ceiling.HubNonSensitive 里能在命名空间内授予的部分，加 namespaces 的 get：两边互相覆盖
+	// （决定 K-106）。非敏感清单增减时，env-view 跟着改，否则这里报错。
 	var nsRead []rbacv1.PolicyRule
 	for _, r := range ceiling.HubNonSensitive() {
 		for _, sub := range rbacvalidation.BreakdownRule(r) {

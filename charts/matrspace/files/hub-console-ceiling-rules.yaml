@@ -1,6 +1,7 @@
 # 由 make generate（hack/tools/gen-rbac）从 internal/rbac/ceiling.HubConsoleCeilingRules 生成，不要手工修改。
 # hub 上 console 通道 impersonator 的上限 matr:hub-impersonator:console:ceiling 里平台组的规则：逐个列出内核
-# 平台资源，不含身份状态（accesstokens、revocations 与三类 OAuth 授权状态；集成计划 K18）。
+# 平台资源，不含身份状态（accesstokens、revocations 与三类 OAuth 授权状态；集成计划 K18），也不含子资源
+# （决定 K-107）。
 - apiGroups:
   - iam.matrspace.com
   resources:

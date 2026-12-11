@@ -349,8 +349,8 @@ func TestHubConsoleCeilingRules(t *testing.T) {
 	// 子资源一律不覆盖，包括 RFC 0001 §6.10、§13 里批准人经控制台写的 approvalrequests/status（随 v0.6 的
 	// 审批流加回）。内核 CRD 都有 status 子资源，逐个探测。
 	for _, r := range kernelPlatformResources {
-		probe := []rbacv1.PolicyRule{pr(l(r.Group), l(r.Resource+"/status"), ImpersonateOn("get", "update", "patch"))}
-		for _, sub := range rbacvalidation.BreakdownRule(probe[0]) {
+		status := pr(l(r.Group), l(r.Resource+"/status"), ImpersonateOn("get", "update", "patch"))
+		for _, sub := range rbacvalidation.BreakdownRule(status) {
 			if covered, _ := rbacvalidation.Covers(rules, []rbacv1.PolicyRule{sub}); covered {
 				t.Errorf("console ceiling covers %v", sub)
 			}

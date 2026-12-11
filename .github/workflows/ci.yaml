@@ -93,7 +93,8 @@ jobs:
         run: make envtest
 
       # tools、导入检查、许可头、脚本语法、身份类请求头、generate、gofmt、vet、lint、test、build、
-      # 二进制检查，最后检查 go.mod 与 go.sum 没有被改写（Makefile 的 ci-go）。
+      # 二进制检查、mk/*.mk 用 GO_VERIFY_STEPS 追加的检查（如 verify-testtime），最后检查 go.mod 与 go.sum
+      # 没有被改写（Makefile 的 ci-go；新增的检查加在 mk/*.mk 里，不必改这里）。
       # 二进制的 --version 输出提交号：Makefile 不调用 git，由这里传入；构建时间取提交时间（可复现构建）。
       - name: make ci-go
         run: |

@@ -55,12 +55,6 @@ import (
 // ControllerName 是本控制器在 Manager 里的名字，也用于日志与指标。
 const ControllerName = "cluster"
 
-// NamespacePrefix 是每个平台 Cluster 的专属命名空间前缀：matr-cluster-<名>。
-const NamespacePrefix = "matr-cluster-"
-
-// LabelCluster 标记集群命名空间，值是集群名。
-const LabelCluster = "cluster.matrspace.com/name"
-
 // ProbeInterval 是探测 hub 的间隔。
 const ProbeInterval = 30 * time.Second
 
@@ -173,14 +167,14 @@ func (r *ClusterReconciler) applyProbe(ctx context.Context, obj *clusterv1alpha1
 	}
 	meta.SetStatusCondition(&obj.Status.Conditions, ready)
 	// 受限 impersonation 自 1.36 起 Beta、默认开启（总体设计术语表）。v0.3.0-alpha.1 只按版本判断，
-	// 不做 RFC 0001 §9.3 的能力探测，也不切换到 (h1)。
+	// 不做 RFC 0001 §9.3 的能力探测，也不切换到 (h1)；原因已用 RFC 0001 §14 的名字（计划 K15）。
 	imp := metav1.Condition{
 		Type: clusterv1alpha1.ClusterImpersonationReady, Status: metav1.ConditionTrue,
-		Reason: "VersionSupportsConstrainedImpersonation", ObservedGeneration: obj.Generation,
+		Reason: clusterv1alpha1.ImpersonationReasonConstrained, ObservedGeneration: obj.Generation,
 		Message: "constrained impersonation is enabled by default since Kubernetes 1.36",
 	}
 	if !p.MinorOkay {
-		imp.Status, imp.Reason = metav1.ConditionFalse, "VersionTooOld"
+		imp.Status, imp.Reason = metav1.ConditionFalse, clusterv1alpha1.ImpersonationReasonConstrainedUnavailable
 		imp.Message = "Kubernetes " + p.Version + " is older than 1.36; the gateway cannot proxy requests (RFC 0001 §9.3)"
 	}
 	meta.SetStatusCondition(&obj.Status.Conditions, imp)
@@ -205,13 +199,13 @@ func statusEqual(a, b *clusterv1alpha1.ClusterStatus) bool {
 }
 
 func (r *ClusterReconciler) ensureNamespace(ctx context.Context, obj *clusterv1alpha1.Cluster) error {
-	name := NamespacePrefix + obj.Name
+	name := clusterv1alpha1.NamespaceName(obj.Name)
 	var ns corev1.Namespace
 	err := r.Get(ctx, client.ObjectKey{Name: name}, &ns)
 	if apierrors.IsNotFound(err) {
 		ns = corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
 			Name:   name,
-			Labels: map[string]string{LabelCluster: obj.Name, "app.kubernetes.io/managed-by": "matrspace"},
+			Labels: map[string]string{clusterv1alpha1.LabelClusterName: obj.Name, "app.kubernetes.io/managed-by": "matrspace"},
 		}}
 		return client.IgnoreAlreadyExists(r.Create(ctx, &ns))
 	}

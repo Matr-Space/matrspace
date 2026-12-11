@@ -17,6 +17,12 @@ spec:
   scope: Namespaced
   versions:
   - additionalPrinterColumns:
+    - jsonPath: .spec.class
+      name: Class
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
     - jsonPath: .status.conditions[?(@.type=="Ready")].status
       name: Ready
       type: string
@@ -33,8 +39,6 @@ spec:
           范围：带命名空间，放在 matr-cluster-<名>（RFC 0002 §6.3、§15）。
 
           依据：总体设计 4.4；RFC 0002 §6.3、§6.4、§6.5、§6.8、§6.9、§15、附录 B.4。
-
-          名称已按 RFC 定稿；字段与短名（bdld）随实现写定，以 RFC 定稿文本为准。
         properties:
           apiVersion:
             description: |-
@@ -54,11 +58,147 @@ spec:
           metadata:
             type: object
           spec:
-            description: Spec 是期望状态。
+            description: Spec 是期望状态。必填：类别不可变的转换规则只在新旧两边都有 spec 时求值。
+            properties:
+              class:
+                description: Class 是类别，创建后不可变。
+                enum:
+                - System
+                - Tenant
+                - Component
+                - Extension
+                type: string
+                x-kubernetes-validations:
+                - message: class is immutable
+                  rule: self == oldSelf
+              compatibility:
+                description: Compatibility 是应用这份内容的前提。
+                properties:
+                  agentContract:
+                    description: AgentContract 是应用这份内容所需的最低 agent 契约版本；agent 低于它时不应用，在状态里报告。
+                    format: int32
+                    minimum: 1
+                    type: integer
+                type: object
+              epoch:
+                description: |-
+                  Epoch 是控制器写入时的 hub 纪元（取自 HubEpoch/current）。agent 只在纪元相同时比较代数
+                  （RFC 0002 §6.9、§12.1）。
+                properties:
+                  id:
+                    description: ID 是每次恢复重新生成的随机值（12 位小写十六进制），防两次恢复撞号。
+                    pattern: ^[0-9a-f]{12}$
+                    type: string
+                  sequence:
+                    description: |-
+                      Sequence 是纪元的序号：首次安装为 1，每次恢复取 max（快照里的值加 1，恢复时刻的 Unix 秒数），
+                      只增不减。它同时是 RFC 0001 §7.4 的“恢复代数”（裁定 x-21）。
+                    format: int64
+                    minimum: 1
+                    type: integer
+                required:
+                - id
+                - sequence
+                type: object
+              priority:
+                description: Priority 决定同一集群内的应用顺序，大的先应用；系统类总在租户类之前（RFC 0002 §6.8）。
+                format: int32
+                type: integer
+              source:
+                description: Source 是内容的来源。
+                minProperties: 1
+                properties:
+                  generated:
+                    description: Generated 是 hub 生成的内容。
+                    properties:
+                      digest:
+                        description: Digest 是整体未压缩的规范化内容的 SHA-256：sha256:<64 位十六进制>。
+                        pattern: ^sha256:[0-9a-f]{64}$
+                        type: string
+                      encoding:
+                        description: Encoding 固定为 gzip+json。
+                        enum:
+                        - gzip+json
+                        type: string
+                      parts:
+                        description: Parts 是各片，按顺序拼接。
+                        items:
+                          description: GeneratedPart 是生成内容的一片：存在集群命名空间里的一个不可变 ConfigMap。
+                          properties:
+                            configMapName:
+                              description: |-
+                                ConfigMapName 是承载这一片的 ConfigMap：bdc-<该片摘要的前 20 位十六进制>。名字取每片自己的摘要，
+                                内容只变了一片时其余片可以复用（RFC 0002 §6.4）。
+                              pattern: ^bdc-[0-9a-f]{20}$
+                              type: string
+                            digest:
+                              description: Digest 是这一片未压缩字节的 SHA-256：sha256:<64 位十六进制>。
+                              pattern: ^sha256:[0-9a-f]{64}$
+                              type: string
+                            size:
+                              description: Size 是这一片压缩后的字节数，即 ConfigMap 里 content.json.gz
+                                的长度；agent 取回后先核对它。
+                              format: int64
+                              maximum: 921600
+                              minimum: 1
+                              type: integer
+                          required:
+                          - configMapName
+                          - digest
+                          - size
+                          type: object
+                          x-kubernetes-validations:
+                          - message: configMapName must be bdc- followed by the first
+                              20 hex digits of the part digest
+                            rule: self.configMapName == 'bdc-' + self.digest.substring(7,
+                              27)
+                        maxItems: 5
+                        minItems: 1
+                        type: array
+                        x-kubernetes-list-type: atomic
+                    required:
+                    - digest
+                    - encoding
+                    - parts
+                    type: object
+                type: object
+            required:
+            - class
+            - epoch
+            - source
             type: object
+            x-kubernetes-validations:
+            - message: System and Tenant bundle deployments carry generated content
+              rule: (self.class != 'System' && self.class != 'Tenant') || has(self.source.generated)
           status:
             description: Status 是观测状态。
             properties:
+              appliedDigest:
+                description: AppliedDigest 是已应用内容的整体摘要。
+                pattern: ^sha256:[0-9a-f]{64}$
+                type: string
+              appliedEpoch:
+                description: AppliedEpoch 是已应用那一版的 hub 纪元。
+                properties:
+                  id:
+                    description: ID 是每次恢复重新生成的随机值（12 位小写十六进制），防两次恢复撞号。
+                    pattern: ^[0-9a-f]{12}$
+                    type: string
+                  sequence:
+                    description: |-
+                      Sequence 是纪元的序号：首次安装为 1，每次恢复取 max（快照里的值加 1，恢复时刻的 Unix 秒数），
+                      只增不减。它同时是 RFC 0001 §7.4 的“恢复代数”（裁定 x-21）。
+                    format: int64
+                    minimum: 1
+                    type: integer
+                required:
+                - id
+                - sequence
+                type: object
+              appliedGeneration:
+                description: AppliedGeneration 是已应用的 metadata.generation。
+                format: int64
+                type: integer
               conditions:
                 description: Conditions 是标准条件，按 type 合并。
                 items:
@@ -119,12 +259,93 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              failures:
+                description: Failures 是失败的对象，至多 10 条。
+                items:
+                  description: ApplyFailure 是一个失败的对象。逐对象的清单不进 hub，留在成员集群的本地清单里（RFC
+                    0002 §6.8）。
+                  properties:
+                    message:
+                      description: Message 是失败原因。
+                      maxLength: 512
+                      type: string
+                    object:
+                      description: Object 标识失败的对象，形如 <组>/<种类> <命名空间>/<名字>。
+                      maxLength: 512
+                      type: string
+                  required:
+                  - message
+                  - object
+                  type: object
+                maxItems: 10
+                type: array
+                x-kubernetes-list-type: atomic
+              lastAppliedTime:
+                description: LastAppliedTime 是最近一次应用完成的时间。
+                format: date-time
+                type: string
+              namespaces:
+                description: Namespaces 是命名空间删除的进度，只对租户分片。
+                properties:
+                  deleted:
+                    description: Deleted 是已删除完成的命名空间。
+                    items:
+                      maxLength: 63
+                      type: string
+                    maxItems: 200
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  deleting:
+                    description: Deleting 是正在删除的命名空间。
+                    items:
+                      maxLength: 63
+                      type: string
+                    maxItems: 200
+                    type: array
+                    x-kubernetes-list-type: atomic
+                type: object
               observedGeneration:
-                description: ObservedGeneration 是控制器最近一次处理的 metadata.generation。
+                description: ObservedGeneration 是 agent 最近一次看到的 metadata.generation。
                 format: int64
                 type: integer
+              phase:
+                description: Phase 是阶段，只供展示。
+                enum:
+                - Pending
+                - Applying
+                - Applied
+                - Failed
+                - Held
+                - Deleting
+                type: string
+              summary:
+                description: Summary 是应用结果的计数。
+                properties:
+                  failed:
+                    description: Failed 是失败的对象数。
+                    format: int32
+                    type: integer
+                  objects:
+                    description: Objects 是内容里的对象数。
+                    format: int32
+                    type: integer
+                  ready:
+                    description: Ready 是已就绪的对象数。
+                    format: int32
+                    type: integer
+                required:
+                - failed
+                - objects
+                - ready
+                type: object
             type: object
+        required:
+        - spec
         type: object
+        x-kubernetes-validations:
+        - message: the name must start with the lower-case class and a dot, e.g. system.admin
+            or tenant.roles
+          rule: self.metadata.name.startsWith(self.spec.class.lowerAscii() + '.')
     served: true
     storage: true
     subresources:

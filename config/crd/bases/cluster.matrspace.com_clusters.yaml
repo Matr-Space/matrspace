@@ -20,11 +20,18 @@ spec:
     - jsonPath: .spec.type
       name: Type
       type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
     - jsonPath: .status.conditions[?(@.type=="Ready")].status
       name: Ready
       type: string
     - jsonPath: .status.kubernetesVersion
       name: Version
+      type: string
+    - jsonPath: .spec.clusterID
+      name: ID
+      priority: 1
       type: string
     - jsonPath: .metadata.creationTimestamp
       name: Age
@@ -36,7 +43,7 @@ spec:
           Cluster 是平台 Cluster：所有成员集群（纳管、自建与 hub 自己）的清单与事实来源。它不是
           Cluster API 的 Cluster，后者只有自建集群有；代码与文档里不带组名的 Cluster 均指本资源。
           每个 Cluster 有一个同名的专属命名空间 matr-cluster-<名>，Cluster 对象本身不在其中，
-          所以集群名至多 50 个字符。
+          所以集群名至多 50 个字符，且必须是 DNS 标签。
 
           范围：集群级（RFC 0002 §8.1）。
 
@@ -46,8 +53,6 @@ spec:
 
           依据：总体设计文首“术语”、4.3、4.4“集群清单”、第 6 节；RFC 0002 §4.1、§8.1、§8.2、§8.3；
           RFC 0001 §9.3、§14。
-
-          名称已按 RFC 定稿；字段与短名（pcl）随实现写定，以 RFC 定稿文本为准。
         properties:
           apiVersion:
             description: |-
@@ -67,17 +72,97 @@ spec:
           metadata:
             type: object
           spec:
-            description: Spec 是期望状态。
+            description: Spec 是期望状态。必填：spec 层的转换规则只在新旧两边都有 spec 时求值。
             properties:
+              agent:
+                description: Agent 是 agent 的设置；SelfBuilt 固定为完整档。
+                properties:
+                  artifactVerification:
+                    default: Signature
+                    description: ArtifactVerification 是制品的校验方式。v0.3.0 只存不用：组件类与扩展类在
+                      v0.6 加。
+                    enum:
+                    - Signature
+                    - DigestOnly
+                    type: string
+                  certificateValidity:
+                    description: |-
+                      CertificateValidity 是本集群 agent 证书的有效期，7 天到 90 天（写成小时，如 720h），
+                      且不长于平台值；更长时按平台值签发（RFC 0002 §4.4）。
+                    type: string
+                    x-kubernetes-validations:
+                    - message: certificateValidity must be between 168h (7d) and 2160h
+                        (90d)
+                      rule: duration(self) >= duration('168h') && duration(self) <=
+                        duration('2160h')
+                  certificatesNotBefore:
+                    description: |-
+                      CertificatesNotBefore 吊销此刻之前签出的全部 agent 证书（RFC 0002 §4.5）：写成当前时刻即
+                      “吊销并要求重新入网”。高危操作，要求重新认证；控制器不改它。
+                    format: date-time
+                    type: string
+                  privilegeProfile:
+                    default: Full
+                    description: PrivilegeProfile 是权限档位。改它属于高危操作，要求重新认证（RFC 0001 §6.10）。
+                    enum:
+                    - Full
+                    - Restricted
+                    type: string
+                  upgradePolicy:
+                    default: Platform
+                    description: UpgradePolicy 是 agent 的升级方式。v0.3.0 只存不用：纳管集群的 agent
+                      由成员集群管理员升级。
+                    enum:
+                    - Platform
+                    - Manual
+                    type: string
+                type: object
+                x-kubernetes-validations:
+                - message: a Restricted agent must use upgradePolicy Manual
+                  rule: '!has(self.privilegeProfile) || self.privilegeProfile != ''Restricted''
+                    || (has(self.upgradePolicy) && self.upgradePolicy == ''Manual'')'
+                - message: artifactVerification DigestOnly is only for the Full profile
+                  rule: '!has(self.artifactVerification) || self.artifactVerification
+                    != ''DigestOnly'' || !has(self.privilegeProfile) || self.privilegeProfile
+                    == ''Full'''
+              capiClusterRef:
+                description: CAPIClusterRef 指向 Cluster API Cluster；只对 SelfBuilt，由集群控制器写，写入后不可变。
+                properties:
+                  name:
+                    description: Name 是 Cluster API Cluster 的名字。
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                  namespace:
+                    description: Namespace 是 Cluster API Cluster 所在的命名空间（matr-capi-<集群名>，RFC
+                      0004 §4.1）。
+                    maxLength: 63
+                    minLength: 1
+                    type: string
+                  uid:
+                    description: UID 是 Cluster API Cluster 的 metadata.uid：同名重建的 Cluster
+                      API Cluster 不会被当成同一个。
+                    maxLength: 64
+                    type: string
+                required:
+                - name
+                - namespace
+                type: object
               clusterID:
                 description: |-
-                  ClusterID 是平台分配的不可变集群 ID（RFC 0002 §4.1）：拨号与断言受众都用它。为空时由集群控制器
-                  写入，写入后不可变。
+                  ClusterID 是平台分配的不可变集群 ID（RFC 0002 §4.1）：拨号、证书与断言受众都用它，授权状态用
+                  metadata.uid。新 ID 是小写 UUIDv4；不加格式校验，兼容 v0.3.0-alpha.1 已分配的 c-<12 位十六进制>。
+                  为空时由集群控制器写入，写入后不可变（见 ClusterSpec 的规则）。
                 maxLength: 63
+                minLength: 1
                 type: string
-                x-kubernetes-validations:
-                - message: clusterID is immutable once set
-                  rule: oldSelf == '' || self == oldSelf
+              deletionPolicy:
+                default: Cleanup
+                description: DeletionPolicy 只对 Managed 有意义（RFC 0002 §8.3）。
+                enum:
+                - Cleanup
+                - Orphan
+                type: string
               description:
                 description: Description 是说明，只作展示。
                 maxLength: 1024
@@ -97,8 +182,62 @@ spec:
                     - HubLegacyScoped
                     type: string
                 type: object
+              registration:
+                description: Registration 是注册的设置；SelfBuilt 固定为 Automatic。
+                properties:
+                  approval:
+                    default: Manual
+                    description: Approval 是批准方式。
+                    enum:
+                    - Manual
+                    - Automatic
+                    type: string
+                type: object
+              registry:
+                description: Registry 是节点与 agent 可达的仓库。
+                properties:
+                  caBundle:
+                    description: CABundle 是校验仓库证书的 CA（PEM）；为空时用节点的系统信任。
+                    format: byte
+                    type: string
+                  endpoint:
+                    description: Endpoint 是仓库地址：<主机>[:<端口>][/<路径>]，不带协议。
+                    maxLength: 512
+                    minLength: 1
+                    type: string
+                    x-kubernetes-validations:
+                    - message: endpoint must not include a scheme
+                      rule: '!self.contains(''://'')'
+                  pullSecretRef:
+                    description: PullSecretRef 是拉取凭据。
+                    properties:
+                      name:
+                        description: Name 是 Secret 的名字。
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                      namespace:
+                        description: Namespace 是 Secret 所在的命名空间；为空时取本集群的命名空间 matr-cluster-<名>。
+                        maxLength: 63
+                        type: string
+                    required:
+                    - name
+                    type: object
+                required:
+                - endpoint
+                type: object
+              tenancy:
+                description: Tenancy 是承载租户的设置。
+                properties:
+                  allowNewEnvironments:
+                    description: |-
+                      AllowNewEnvironments 决定新的项目环境能否落到这个集群；已有环境不受影响。CRD 不给它设默认值
+                      （决定 H-2）：不设时 Managed 与 SelfBuilt 按真处理；Hub 在没有别的（非 Hub、未删除完的）
+                      Cluster 时按真处理，有时按假处理。由放置新环境的控制器求值，不改写 spec。
+                    type: boolean
+                type: object
               type:
-                description: Type 是集群类型，创建后不可变。
+                description: Type 是集群类型，创建后不可变。Hub 与 SelfBuilt 只能由控制器创建（准入策略）。
                 enum:
                 - Hub
                 - SelfBuilt
@@ -111,12 +250,66 @@ spec:
             - type
             type: object
             x-kubernetes-validations:
+            - message: clusterID is immutable once set
+              rule: '!has(oldSelf.clusterID) || (has(self.clusterID) && self.clusterID
+                == oldSelf.clusterID)'
             - message: only a Hub cluster may set impersonation.mode to HubLegacyScoped
               rule: self.type == 'Hub' || !has(self.impersonation) || !has(self.impersonation.mode)
                 || self.impersonation.mode == 'Constrained'
+            - message: capiClusterRef is only for SelfBuilt clusters
+              rule: self.type == 'SelfBuilt' || !has(self.capiClusterRef)
+            - message: capiClusterRef is immutable once set
+              rule: '!has(oldSelf.capiClusterRef) || (has(self.capiClusterRef) &&
+                self.capiClusterRef == oldSelf.capiClusterRef)'
+            - message: SelfBuilt clusters are approved Automatically and use the Full
+                profile
+              rule: self.type != 'SelfBuilt' || ((!has(self.registration) || !has(self.registration.approval)
+                || self.registration.approval == 'Automatic') && (!has(self.agent)
+                || !has(self.agent.privilegeProfile) || self.agent.privilegeProfile
+                == 'Full'))
           status:
             description: Status 是观测状态。
             properties:
+              agent:
+                description: Agent 是 agent 的概况；Hub 类型没有远端 agent，不写。
+                properties:
+                  certificateNotAfter:
+                    description: CertificateNotAfter 是当前 agent 证书的到期时间，取自 hub 一侧的签发记录。
+                    format: date-time
+                    type: string
+                  certificateSerial:
+                    description: CertificateSerial 是当前 agent 证书的序列号（十六进制）。
+                    maxLength: 64
+                    type: string
+                  contract:
+                    description: Contract 是 agent 的契约版本（RFC 0002 §6.1）。
+                    format: int32
+                    type: integer
+                  jwksVersion:
+                    description: JWKSVersion 是 agent 持有的断言公钥集版本；hub 恢复后只用它定下一次轮换的版本号（RFC
+                      0001 §7.4）。
+                    format: int64
+                    type: integer
+                  lastHeartbeatTime:
+                    description: LastHeartbeatTime 是最后一次心跳（Lease 续约）的时间。
+                    format: date-time
+                    type: string
+                  reportedPrivilegeProfile:
+                    description: ReportedPrivilegeProfile 是 agent 上报的档位，只用来与 spec.agent.privilegeProfile
+                      核对（RFC 0002 §5.6、§7.2）。
+                    enum:
+                    - Full
+                    - Restricted
+                    type: string
+                  trustBundleVersion:
+                    description: TrustBundleVersion 是 agent 持有的信任包版本（RFC 0002 §4.3）。
+                    format: int64
+                    type: integer
+                  version:
+                    description: Version 是 agent 的版本。
+                    maxLength: 64
+                    type: string
+                type: object
               conditions:
                 description: Conditions 是标准条件，按 type 合并。
                 items:
@@ -192,11 +385,48 @@ spec:
                 description: ObservedGeneration 是控制器最近一次处理的 metadata.generation。
                 format: int64
                 type: integer
+              phase:
+                description: Phase 是从条件派生的阶段，只供展示。
+                enum:
+                - Pending
+                - Enrolling
+                - Connected
+                - Disconnected
+                - CertificateExpired
+                - Quarantined
+                - Deleting
+                type: string
+              rbac:
+                description: RBAC 是 RBAC 编译产物的用量与预算。
+                properties:
+                  groupNameBudget:
+                    description: GroupNameBudget 是组名数的预算。
+                    format: int32
+                    type: integer
+                  groupNames:
+                    description: GroupNames 是 impersonator 组清单里的组名数（按通道中较大的一个计）。
+                    format: int32
+                    type: integer
+                  roleBindingBudget:
+                    description: RoleBindingBudget 是 RoleBinding 数的预算。
+                    format: int32
+                    type: integer
+                  roleBindings:
+                    description: RoleBindings 是下发到本集群的 RoleBinding 数。
+                    format: int32
+                    type: integer
+                type: object
               readyNodeCount:
                 format: int32
                 type: integer
             type: object
+        required:
+        - spec
         type: object
+        x-kubernetes-validations:
+        - message: cluster name must be a DNS label of at most 50 characters (it names
+            the namespace matr-cluster-<name>)
+          rule: size(self.metadata.name) <= 50 && self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')
     served: true
     storage: true
     subresources:

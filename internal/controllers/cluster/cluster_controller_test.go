@@ -84,9 +84,15 @@ func TestHubClusterGetsIDNamespaceAndStatus(t *testing.T) {
 		!meta.IsStatusConditionTrue(got.Status.Conditions, clusterv1alpha1.ClusterImpersonationReady) {
 		t.Fatalf("conditions not true: %+v", got.Status.Conditions)
 	}
+	if cond := meta.FindStatusCondition(got.Status.Conditions, clusterv1alpha1.ClusterImpersonationReady); cond.Reason != clusterv1alpha1.ImpersonationReasonConstrained {
+		t.Fatalf("want reason %s, got %+v", clusterv1alpha1.ImpersonationReasonConstrained, cond)
+	}
 	var ns corev1.Namespace
-	if err := c.Get(ctx, types.NamespacedName{Name: NamespacePrefix + "host"}, &ns); err != nil {
+	if err := c.Get(ctx, types.NamespacedName{Name: "matr-cluster-host"}, &ns); err != nil {
 		t.Fatalf("cluster namespace: %v", err)
+	}
+	if ns.Labels[clusterv1alpha1.LabelClusterName] != "host" {
+		t.Fatalf("cluster namespace labels %v", ns.Labels)
 	}
 
 	// 再调谐一次：集群 ID 不变。
@@ -115,8 +121,9 @@ func TestOldVersionAndUnsupportedType(t *testing.T) {
 	}
 	var got clusterv1alpha1.Cluster
 	_ = c.Get(ctx, types.NamespacedName{Name: "host"}, &got)
-	if cond := meta.FindStatusCondition(got.Status.Conditions, clusterv1alpha1.ClusterImpersonationReady); cond == nil || cond.Reason != "VersionTooOld" {
-		t.Fatalf("want VersionTooOld, got %+v", cond)
+	if cond := meta.FindStatusCondition(got.Status.Conditions, clusterv1alpha1.ClusterImpersonationReady); cond == nil ||
+		cond.Status != metav1.ConditionFalse || cond.Reason != clusterv1alpha1.ImpersonationReasonConstrainedUnavailable {
+		t.Fatalf("want False/%s, got %+v", clusterv1alpha1.ImpersonationReasonConstrainedUnavailable, cond)
 	}
 	_ = c.Get(ctx, types.NamespacedName{Name: "edge"}, &got)
 	if cond := meta.FindStatusCondition(got.Status.Conditions, clusterv1alpha1.ClusterReady); cond == nil || cond.Reason != "NotSupported" {

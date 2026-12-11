@@ -17,8 +17,14 @@ spec:
   scope: Namespaced
   versions:
   - additionalPrinterColumns:
-    - jsonPath: .status.conditions[?(@.type=="Ready")].status
-      name: Ready
+    - jsonPath: .spec.type
+      name: Type
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .spec.decision
+      name: Decision
       type: string
     - jsonPath: .metadata.creationTimestamp
       name: Age
@@ -29,14 +35,13 @@ spec:
         description: |-
           Enrollment 是入网、续期、恢复、恢复窗口与接管的请求与批准，类型为 Initial、Renewal、
           Recovery、RecoveryWindow、Adoption。一次性的操作写成单独的请求对象，不放进 Cluster 或
-          Host 的 spec。
+          Host 的 spec。v0.3.0 实现 Initial、Renewal 与凭恢复令牌的 Recovery；RecoveryWindow 与 Adoption
+          随受限续期与 hub 恢复流程在 v0.6 实现。
 
           范围：带命名空间：集群命名空间 matr-cluster-<名>、主机的在 matr-hosts、接管记录在
           matr-registration（RFC 0002 §15）。
 
           依据：总体设计 4.4、4.5；RFC 0002 §4.2、§4.4、§4.6、§11.2、§12.5、§15、附录 B.2。
-
-          名称已按 RFC 定稿；字段与短名（enr）随实现写定，以 RFC 定稿文本为准。
         properties:
           apiVersion:
             description: |-
@@ -56,11 +61,167 @@ spec:
           metadata:
             type: object
           spec:
-            description: Spec 是期望状态。
-            type: object
-          status:
-            description: Status 是观测状态。
+            description: Spec 是请求本身。必填：spec 层的转换规则只在新旧两边都有 spec 时求值。
             properties:
+              csr:
+                description: CSR 是证书请求（PEM，PKCS#10），至多 4 KiB；签发只取其中的公钥（RFC 0002 §4.3）。
+                maxLength: 4096
+                type: string
+              decision:
+                default: Pending
+                description: Decision 是批准决定。
+                enum:
+                - Pending
+                - Approved
+                - Denied
+                type: string
+              expiresAt:
+                description: ExpiresAt 是恢复窗口的到期时间，至多 7 天之后（只对 RecoveryWindow）。
+                format: date-time
+                type: string
+              proof:
+                description: Proof 是持有证明（base64 编码的 ASN.1 ECDSA 签名）：Renewal 用当前证书的私钥签（RFC
+                  0002 §4.4）。
+                maxLength: 1024
+                type: string
+              publicKey:
+                description: PublicKey 是请求的公钥（PEM，PKIX）；网关用它核对轮询签名，注册控制器核对它与 CSR 里的公钥相同。
+                maxLength: 4096
+                type: string
+              reported:
+                description: Reported 是 agent 自报的事实。
+                properties:
+                  agentContract:
+                    description: AgentContract 是 agent 的契约版本。
+                    format: int32
+                    type: integer
+                  agentVersion:
+                    description: AgentVersion 是 agent 的版本。
+                    maxLength: 64
+                    type: string
+                  kubeSystemUID:
+                    description: KubeSystemUID 是成员集群 kube-system 命名空间的 UID。
+                    maxLength: 64
+                    type: string
+                  kubernetesVersion:
+                    description: KubernetesVersion 是成员集群的 Kubernetes 版本。
+                    maxLength: 64
+                    type: string
+                  nodes:
+                    description: Nodes 是节点数。
+                    format: int32
+                    type: integer
+                  privilegeProfile:
+                    description: PrivilegeProfile 是成员集群管理员安装时选的档位。
+                    enum:
+                    - Full
+                    - Restricted
+                    type: string
+                  sourceAddress:
+                    description: SourceAddress 是请求的来源地址。
+                    maxLength: 64
+                    type: string
+                type: object
+              requestID:
+                description: RequestID 是 agent 生成的请求 ID（小写 UUID）；同一令牌加同一请求 ID 的重试得到同一个
+                  Enrollment。
+                pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                type: string
+              subject:
+                description: Subject 是请求的主体。
+                properties:
+                  clusterID:
+                    description: ClusterID 是集群 ID，由网关从 Cluster 取（不信请求里的自报）。
+                    maxLength: 63
+                    minLength: 1
+                    type: string
+                  hostID:
+                    description: HostID 是主机 ID（RFC 0002 §11.2）。
+                    maxLength: 63
+                    minLength: 1
+                    type: string
+                  kind:
+                    description: Kind 是主体类型。
+                    enum:
+                    - Agent
+                    - Host
+                    type: string
+                required:
+                - kind
+                type: object
+                x-kubernetes-validations:
+                - message: an Agent subject names a clusterID, a Host subject names
+                    a hostID
+                  rule: 'self.kind == ''Agent'' ? (has(self.clusterID) && !has(self.hostID))
+                    : has(self.hostID)'
+              tokenID:
+                description: TokenID 是入网令牌或恢复令牌的公开标识。
+                pattern: ^[a-z0-9]{1,32}$
+                type: string
+              tokenSecretHash:
+                description: |-
+                  TokenSecretHash 是令牌密文的哈希：sha256:<64 位十六进制>。网关只转交，比对在注册控制器里
+                  （RFC 0002 §4.2 第 6、7 步）。
+                pattern: ^sha256:[0-9a-f]{64}$
+                type: string
+              type:
+                description: Type 是请求的类型。
+                enum:
+                - Initial
+                - Renewal
+                - Recovery
+                - RecoveryWindow
+                - Adoption
+                type: string
+            required:
+            - subject
+            - type
+            type: object
+            x-kubernetes-validations:
+            - message: type and subject are immutable
+              rule: self.type == oldSelf.type && self.subject == oldSelf.subject
+            - message: requestID, tokenID and tokenSecretHash are immutable
+              rule: has(self.requestID) == has(oldSelf.requestID) && (!has(self.requestID)
+                || self.requestID == oldSelf.requestID) && has(self.tokenID) == has(oldSelf.tokenID)
+                && (!has(self.tokenID) || self.tokenID == oldSelf.tokenID) && has(self.tokenSecretHash)
+                == has(oldSelf.tokenSecretHash) && (!has(self.tokenSecretHash) ||
+                self.tokenSecretHash == oldSelf.tokenSecretHash)
+            - message: publicKey, csr and proof are immutable
+              rule: has(self.publicKey) == has(oldSelf.publicKey) && (!has(self.publicKey)
+                || self.publicKey == oldSelf.publicKey) && has(self.csr) == has(oldSelf.csr)
+                && (!has(self.csr) || self.csr == oldSelf.csr) && has(self.proof)
+                == has(oldSelf.proof) && (!has(self.proof) || self.proof == oldSelf.proof)
+            - message: reported and expiresAt are immutable
+              rule: has(self.reported) == has(oldSelf.reported) && (!has(self.reported)
+                || self.reported == oldSelf.reported) && has(self.expiresAt) == has(oldSelf.expiresAt)
+                && (!has(self.expiresAt) || self.expiresAt == oldSelf.expiresAt)
+            - message: decision is final once it leaves Pending
+              rule: '!has(oldSelf.decision) || oldSelf.decision == ''Pending'' ||
+                (has(self.decision) && self.decision == oldSelf.decision)'
+            - message: Initial, Renewal and Recovery requests carry requestID, publicKey
+                and csr
+              rule: '!(self.type in [''Initial'', ''Renewal'', ''Recovery'']) || (has(self.requestID)
+                && has(self.publicKey) && has(self.csr))'
+            - message: an Initial request carries a join token
+              rule: self.type != 'Initial' || (has(self.tokenID) && has(self.tokenSecretHash))
+            - message: a Renewal request carries a proof of possession
+              rule: self.type != 'Renewal' || has(self.proof)
+            - message: a Recovery request carries a recovery token or a proof of possession
+              rule: self.type != 'Recovery' || (has(self.tokenID) && has(self.tokenSecretHash))
+                || has(self.proof)
+            - message: a RecoveryWindow carries expiresAt
+              rule: self.type != 'RecoveryWindow' || has(self.expiresAt)
+          status:
+            description: Status 是处理结果。
+            properties:
+              certificate:
+                description: Certificate 是签出的证书链（PEM：叶子加 agent 中间 CA）。
+                maxLength: 16384
+                type: string
+              completionTime:
+                description: CompletionTime 是进入 Issued 或 Denied 的时刻；控制器在此 1 小时后回收对象。
+                format: date-time
+                type: string
               conditions:
                 description: Conditions 是标准条件，按 type 合并。
                 items:
@@ -121,11 +282,43 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              firstSeenTime:
+                description: FirstSeenTime 是网关第一次在 mTLS 里见到这张证书的时刻（RFC 0002 §4.4 第
+                  6 步）。
+                format: date-time
+                type: string
+              message:
+                description: Message 是给人看的说明。
+                maxLength: 1024
+                type: string
+              notAfter:
+                description: NotAfter 是签出证书的到期时间。
+                format: date-time
+                type: string
               observedGeneration:
                 description: ObservedGeneration 是控制器最近一次处理的 metadata.generation。
                 format: int64
                 type: integer
+              phase:
+                description: Phase 是处理的阶段。
+                enum:
+                - Pending
+                - AwaitingApproval
+                - Approved
+                - Issued
+                - Denied
+                type: string
+              reason:
+                description: Reason 是 Denied 或停在 AwaitingApproval 的原因。
+                maxLength: 64
+                type: string
+              serialNumber:
+                description: SerialNumber 是签出证书的序列号（十六进制）；网关按它找到 Enrollment，写 FirstSeenTime。
+                maxLength: 64
+                type: string
             type: object
+        required:
+        - spec
         type: object
     served: true
     storage: true

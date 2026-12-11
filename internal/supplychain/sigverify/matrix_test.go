@@ -150,9 +150,12 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-// 每个位置（源 layout → 有 Referrers API 的仓库 → 只有回退标签的仓库 → layout）跑同样 12 个用例，
-// 期望都与验证 10 §5.3 相同（报告第 5.1 节 ③ 一列的缩小版）。
+// 每个位置（源 layout → 有 Referrers API 的仓库 → 只有回退标签的仓库 → layout，再从磁盘重新打开）
+// 跑同样 12 个用例，期望都与验证 10 §5.3 相同（报告第 5.1 节 ③ 一列的缩小版）。
 func TestValidation10OfflineMatrix(t *testing.T) {
+	if len(matrixCases) != 12 {
+		t.Fatalf("%d cases, validation 10 §5.3 has 12", len(matrixCases))
+	}
 	w := newWorld(t)
 	withAPI := ocitest.NewRegistry(t, true).Endpoint(t, "mirror")
 	w.mirror(t, w.src, withAPI)
@@ -160,6 +163,11 @@ func TestValidation10OfflineMatrix(t *testing.T) {
 	w.mirror(t, withAPI, noAPI)
 	back := ocitest.NewLayout(t)
 	w.mirror(t, noAPI, back)
+	// 再按离线包的用法从磁盘重新打开（另一个进程看到的就是这样）：标签与 referrer 只能来自 index.json。
+	reopened, err := oci.ParseEndpoint(oci.LayoutScheme+back.Layout, oci.EndpointOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	locations := []struct {
 		name   string
@@ -170,6 +178,7 @@ func TestValidation10OfflineMatrix(t *testing.T) {
 		{"registry-with-referrers-api", withAPI, "referrers-api"},
 		{"registry-fallback-tags", noAPI, "fallback-tag"},
 		{"mirrored-layout", back, "layout"},
+		{"mirrored-layout-reopened", reopened, "layout"},
 	}
 	materials := w.materials()
 	noNetwork(t)

@@ -21,13 +21,16 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"math/big"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -294,5 +297,53 @@ func TestSignInRegistryWithoutReferrersAPI(t *testing.T) {
 	res, err := sigverify.VerifySubject(ctx, ep, "charts/matrspace", subject, sigverify.KeyMaterial(kp.Public()), sigverify.Options{})
 	if err != nil || res.Source != "fallback-tag" {
 		t.Fatalf("verify: %v (source %s)", err, res.Source)
+	}
+}
+
+// 信任引导的另一条路（实现规格 supplychain §3.4）：不信任何 MatrSpace 二进制的用户只用 openssl 校验
+// SHA256SUMS.sig，并用 openssl 复现公布的根指纹。机器上没有 openssl 时跳过（CI 的 ubuntu 有）。
+func TestBlobSignatureVerifiesWithOpenSSL(t *testing.T) {
+	openssl, err := exec.LookPath("openssl")
+	if err != nil {
+		t.Skip("openssl not found")
+	}
+	privPEM, pubPEM, fp, err := sign.GenerateKey("matrspace-root-test", []byte("pw"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	kp, err := sign.ParseKey(privPEM, []byte("pw"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sums := []byte("0123456789abcdef  matrspace-base-v0.3.0-amd64.tar\n")
+	_, der, err := sign.SignBlob(sums, kp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	write := func(name string, b []byte) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	pub := write("root.pub", pubPEM)
+	sig := write("SHA256SUMS.sig", der)
+	good := write("SHA256SUMS", sums)
+	bad := write("SHA256SUMS.tampered", append([]byte("f"), sums[1:]...))
+
+	if out, err := exec.Command(openssl, "dgst", "-sha256", "-verify", pub, "-signature", sig, good).CombinedOutput(); err != nil || !strings.Contains(string(out), "Verified OK") {
+		t.Fatalf("openssl dgst -verify: %v: %s", err, out)
+	}
+	if out, err := exec.Command(openssl, "dgst", "-sha256", "-verify", pub, "-signature", sig, bad).CombinedOutput(); err == nil {
+		t.Fatalf("openssl accepted tampered SHA256SUMS: %s", out)
+	}
+	spki, err := exec.Command(openssl, "pkey", "-pubin", "-in", pub, "-outform", "DER").Output()
+	if err != nil {
+		t.Fatalf("openssl pkey: %v", err)
+	}
+	if got := fmt.Sprintf("sha256:%x", sha256.Sum256(spki)); got != fp {
+		t.Fatalf("openssl fingerprint %s, GenerateKey reported %s", got, fp)
 	}
 }

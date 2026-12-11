@@ -154,7 +154,7 @@ func (r *ProjectReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		!conditionEqual(before.Conditions, obj.Status.Conditions) || !envStatusEqual(before.Environments, statuses) {
 		if err := r.Status().Update(ctx, &obj); err != nil {
 			if apierrors.IsConflict(err) {
-				return ctrl.Result{Requeue: true}, nil
+				return ctrl.Result{RequeueAfter: conflictRetryDelay}, nil
 			}
 			return ctrl.Result{}, err
 		}
@@ -355,3 +355,6 @@ func (r *ProjectReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Named(ProjectControllerName).
 		Complete(r)
 }
+
+// conflictRetryDelay 是写状态遇到资源版本冲突后重新调谐前的等待；冲突说明缓存稍旧，很快就会追上。
+const conflictRetryDelay = 200 * time.Millisecond

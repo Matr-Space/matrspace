@@ -27,10 +27,10 @@
 | controller-gen | v0.23.0 | `sigs.k8s.io/controller-tools/cmd/controller-gen` | 生成 deepcopy 与 CRD（`make generate`） | `bin/controller-gen --version` |
 | setup-envtest | v0.25.2 | `sigs.k8s.io/controller-runtime/tools/setup-envtest` | 下载与定位 envtest 用的 kube-apiserver、etcd（`make envtest`、`make test`） | `bin/setup-envtest version` |
 | kind | v0.33.0 | `sigs.k8s.io/kind` | 本地开发集群（`make kind-up`、`make kind-down`） | `bin/kind version` |
-| kustomize | v5.8.2 | `sigs.k8s.io/kustomize/kustomize/v5` | 渲染 `config/` 下的清单 | `bin/kustomize version` |
+| kustomize | v5.8.3 | `sigs.k8s.io/kustomize/kustomize/v5` | 渲染 `config/` 下的清单 | `bin/kustomize version` |
 
-- kustomize 没有用约定的 v5.8.3：v5.8.3 要求 go >= 1.27.0，本机是 Go 1.26.1，安装时会自动下载另一个 Go 工具链；所以退到 v5.8.2（要求 go 1.26.0）。
-- 上表四个工具都用本机的 Go 1.26.1 构建。
+- 上表四个工具都用本机的 Go 1.27.5 构建（决定 C-3）。
+- 本机的 Go 低于 go 指令（现为 1.27.3）时，`GOTOOLCHAIN=local` 会直接报错。系统自带的 Go 不便升级时，可以把 Go 官方工具链 module 取到 module 缓存（`GOTOOLCHAIN=go1.27.5 go version`，经 `GOPROXY` 取得并按校验和数据库核对），再把 `$(GOTOOLCHAIN=go1.27.5 go env GOROOT)/bin` 放到 `PATH` 最前面。
 - envtest 资产：`make envtest` 把 Kubernetes `ENVTEST_K8S_VERSION`（默认 1.37，对应 k8s.io/* v0.37）的 kube-apiserver 与 etcd 下载到 `bin/k8s/`，需要网络，只需一次。`make test` 只查找已下载的资产（`setup-envtest use -i`，不联网），找到时设置 `KUBEBUILDER_ASSETS`，找不到时打印一行警告，envtest 测试跳过。
 - 升级某个工具：改 Makefile 里对应的 `*_VERSION`，再运行 `make tools`，并同步更新本表。
 
@@ -40,7 +40,7 @@
 
 | 命令 | 本机版本 | 用途 | Makefile 变量 |
 |---|---|---|---|
-| golangci-lint | 2.12.2 | `make lint`，配置在根目录 `.golangci.yml`（v2 格式；含 forbidigo 与 depguard 两条门禁） | `GOLANGCI_LINT` |
+| golangci-lint | 2.15.0（须由 Go 1.27 构建；v2.12.2 的发布包由 go1.26.2 构建，检查不了 go 1.27 的 module） | `make lint`，配置在根目录 `.golangci.yml`（v2 格式；含 forbidigo 与 depguard 两条门禁） | `GOLANGCI_LINT` |
 | pnpm | 11.17.0 | `make console-*`；`console/package.json` 的 `packageManager` 带完整性哈希 | `PNPM` |
 | helm | 4.2.3 | `make helm-lint`、`make verify-charts`、`make deploy-dev` | `HELM` |
 | kubectl | 本机已有 | kind 脚本、`make install-crds`、`make deploy-dev` | `KUBECTL` |

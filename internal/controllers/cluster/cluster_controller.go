@@ -135,7 +135,7 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	if !statusEqual(before, &obj.Status) {
 		if err := r.Status().Update(ctx, &obj); err != nil {
 			if apierrors.IsConflict(err) {
-				return ctrl.Result{Requeue: true}, nil
+				return ctrl.Result{RequeueAfter: conflictRetryDelay}, nil
 			}
 			return ctrl.Result{}, err
 		}
@@ -317,3 +317,6 @@ func (h *HubRegistration) Start(ctx context.Context) error {
 
 // NeedLeaderElection 实现 manager.LeaderElectionRunnable：只在选主成功的副本上注册。
 func (h *HubRegistration) NeedLeaderElection() bool { return true }
+
+// conflictRetryDelay 是写状态遇到资源版本冲突后重新调谐前的等待；冲突说明缓存稍旧，很快就会追上。
+const conflictRetryDelay = 200 * time.Millisecond

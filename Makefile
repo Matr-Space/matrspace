@@ -48,8 +48,7 @@ GO ?= go
 CONTROLLER_TOOLS_VERSION ?= v0.23.0
 ENVTEST_VERSION ?= v0.25.2
 KIND_VERSION ?= v0.33.0
-# v5.8.3 要求 go >= 1.27.0，本机是 Go 1.26.1，会触发自动下载另一个 Go 工具链；退到 v5.8.2（go 1.26.0）。
-KUSTOMIZE_VERSION ?= v5.8.2
+KUSTOMIZE_VERSION ?= v5.8.3
 # envtest 使用的 kube-apiserver 与 etcd 的 Kubernetes 次版本，与 k8s.io/* v0.37 对应。
 ENVTEST_K8S_VERSION ?= 1.37
 

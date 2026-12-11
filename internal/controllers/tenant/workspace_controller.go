@@ -136,7 +136,7 @@ func (r *WorkspaceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 		!conditionEqual(before.Conditions, obj.Status.Conditions) {
 		if err := r.Status().Update(ctx, &obj); err != nil {
 			if apierrors.IsConflict(err) {
-				return ctrl.Result{Requeue: true}, nil
+				return ctrl.Result{RequeueAfter: conflictRetryDelay}, nil
 			}
 			return ctrl.Result{}, err
 		}

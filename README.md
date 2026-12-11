@@ -73,9 +73,9 @@ MatrSpace/
 
 | 工具 | 版本 | 用途 |
 |---|---|---|
-| Go | 1.26.x（升到 go1.27.4 随仓库与 CI 的改动另做，决定 C-3） | 构建与测试 |
+| Go | 1.27.x（开发与 CI 用 go1.27.5；go 指令按依赖的最高要求写，现为 1.27.3；决定 C-3） | 构建与测试 |
 | GNU Make | 3.81 及以上（macOS 自带的 3.81 即可） | 构建入口 |
-| golangci-lint | 2.x，用本机已安装的 | `make lint` |
+| golangci-lint | v2.15.0（须用 Go 1.27 构建的版本，否则检查不了 go 1.27 的 module），用本机已安装的 | `make lint` |
 | Node.js、pnpm | Node 24、pnpm 11 | 控制台 |
 | Helm | 4.x | `make helm-lint`、`make deploy-dev` |
 | kubectl、Docker | 当前版本 | kind 本地集群、`make images` |

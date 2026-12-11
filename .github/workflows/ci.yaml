@@ -26,7 +26,7 @@
 # - 以后启用 Dependabot 时只开 github-actions 生态，不开 gomod：本项目的 module 路径不得被拿去查询
 #   （hack/README.md）。
 #
-# 工具版本与本机开发环境一致（hack/README.md）：Go 1.26.1、golangci-lint v2.12.2、Node 24.14.0、
+# 工具版本与本机开发环境一致（hack/README.md）：Go 1.27.5、golangci-lint v2.15.0、Node 24.14.0、
 # pnpm 11.17.0、Helm v4.2.3。
 name: ci
 
@@ -60,9 +60,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
-      GOLANGCI_LINT_VERSION: "2.12.2"
-      # https://github.com/golangci/golangci-lint/releases/download/v2.12.2/golangci-lint-2.12.2-checksums.txt
-      GOLANGCI_LINT_SHA256: 8df580d2670fed8fa984aac0507099af8df275e665215f5c7a2ae3943893a553
+      GOLANGCI_LINT_VERSION: "2.15.0"
+      # https://github.com/golangci/golangci-lint/releases/download/v2.15.0/golangci-lint-2.15.0-checksums.txt
+      GOLANGCI_LINT_SHA256: 9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
       # envtest 资产找不到时失败而不是跳过（internal/envtestutil），保证 envtest 在 CI 里一定真跑。
       MATR_REQUIRE_ENVTEST: "1"
     steps:
@@ -74,7 +74,7 @@ jobs:
       - name: 安装 Go
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
-          go-version: "1.26.1"
+          go-version: "1.27.5"
           cache-dependency-path: |
             go.sum
             api/go.sum

@@ -22,7 +22,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"strings"
 	"time"
@@ -36,9 +35,10 @@ import (
 
 	iamv1alpha1 "matrspace.com/matrspace/api/iam/v1alpha1"
 	"matrspace.com/matrspace/internal/authserver"
-	"matrspace.com/matrspace/internal/pki"
 	"matrspace.com/matrspace/internal/scheme"
 )
+
+func init() { register(newUserCommand) }
 
 // newUserCommand 是本地用户的管理（v0.3.0-alpha.1，决定 R-2）：在 hub 主机上用管理员 kubeconfig 直接写
 // User、全局角色绑定与口令 Secret，不经网关（与 RFC 0001 §9.5 “管理 hub 走本地的 matrctl 与管理员
@@ -269,39 +269,4 @@ func setPassword(ctx context.Context, c client.Client, user, password string) er
 		}
 	}
 	return nil
-}
-
-// newIngressCertCommand 生成自签根 CA 与 hub 入口证书（v0.3.0-alpha.1 的一键部署用，决定 R-3）。
-func newIngressCertCommand() *cobra.Command {
-	var out string
-	var dns, ips []string
-	cmd := &cobra.Command{
-		Use:   "ingress-cert",
-		Short: "生成（或续签）hub 的入口证书与自签根 CA",
-		Long: `在 --out 目录里读取（没有就生成）自签根 CA，再签一张 hub 入口证书，写出 ca.crt、ca.key、tls.crt、tls.key。
-已有的根 CA 保留，入口证书覆盖。浏览器信任 ca.crt 后访问控制台不再告警。设计依据：RFC 0002 §4.3（v0.3.0-alpha.1 只做入口证书一段）。`,
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			req := pki.Request{DNSNames: dns}
-			for _, s := range ips {
-				ip := net.ParseIP(strings.TrimSpace(s))
-				if ip == nil {
-					return fmt.Errorf("--ip：%q 不是 IP 地址", s)
-				}
-				req.IPs = append(req.IPs, ip)
-			}
-			if len(req.DNSNames) == 0 && len(req.IPs) == 0 {
-				return errors.New("至少给一个 --dns 或 --ip")
-			}
-			if err := pki.IssueIngress(out, req, time.Now()); err != nil {
-				return err
-			}
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "根 CA：%s/%s\n入口证书：%s/%s\n", out, pki.CACertFile, out, pki.TLSCertFile)
-			return nil
-		},
-	}
-	cmd.Flags().StringVar(&out, "out", "/etc/matrspace/pki", "产物目录")
-	cmd.Flags().StringSliceVar(&dns, "dns", nil, "DNS 主体备用名（可重复或逗号分隔）")
-	cmd.Flags().StringSliceVar(&ips, "ip", nil, "IP 主体备用名（可重复或逗号分隔）")
-	return cmd
 }

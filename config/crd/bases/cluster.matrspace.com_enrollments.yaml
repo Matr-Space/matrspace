@@ -131,14 +131,19 @@ spec:
                 description: Subject 是请求的主体。
                 properties:
                   clusterID:
-                    description: ClusterID 是集群 ID，由网关从 Cluster 取（不信请求里的自报）。
+                    description: ClusterID 是集群 ID，由网关从 Cluster 取（不信请求里的自报）。字符集同 Cluster
+                      的 spec.clusterID。
                     maxLength: 63
                     minLength: 1
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                     type: string
                   hostID:
-                    description: HostID 是主机 ID（RFC 0002 §11.2）。
+                    description: |-
+                      HostID 是请求所指的已有主机 ID（RFC 0002 §11.3）；首次入网不带。它要进证书的 URI SAN
+                      matr:host:<ID> 与 RoleBinding 名，字符集限为 DNS 标签。
                     maxLength: 63
                     minLength: 1
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                     type: string
                   kind:
                     description: Kind 是主体类型。
@@ -150,10 +155,10 @@ spec:
                 - kind
                 type: object
                 x-kubernetes-validations:
-                - message: an Agent subject names a clusterID, a Host subject names
-                    a hostID
+                - message: an Agent subject names a clusterID and no hostID, a Host
+                    subject names no clusterID
                   rule: 'self.kind == ''Agent'' ? (has(self.clusterID) && !has(self.hostID))
-                    : has(self.hostID)'
+                    : !has(self.clusterID)'
               tokenID:
                 description: TokenID 是入网令牌或恢复令牌的公开标识。
                 pattern: ^[a-z0-9]{1,32}$
@@ -286,6 +291,14 @@ spec:
                 description: FirstSeenTime 是网关第一次在 mTLS 里见到这张证书的时刻（RFC 0002 §4.4 第
                   6 步）。
                 format: date-time
+                type: string
+              hostID:
+                description: |-
+                  HostID 是 Host 主体批准时分配（或带原 ID 重新入网时保留）的主机 ID，证书按它签发；provider 据此
+                  创建或更新主机对象（RFC 0002 §11.2 第 6 步）。Agent 主体不用。
+                maxLength: 63
+                minLength: 1
+                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                 type: string
               message:
                 description: Message 是给人看的说明。

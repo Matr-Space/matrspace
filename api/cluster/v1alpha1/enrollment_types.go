@@ -51,22 +51,28 @@ const (
 	SubjectHost EnrollmentSubjectKind = "Host"
 )
 
-// EnrollmentSubject 是请求的主体。
+// EnrollmentSubject 是请求的主体。Agent 主体总带集群 ID；Host 主体不带集群 ID，主机 ID 可有可无：
+// 首次入网时还没有，注册控制器批准时才分配，写在 status.hostID（RFC 0002 §11.2 第 6 步）；subject
+// 创建后不可变，所以不能等批准后再补进 spec。spec 里带主机 ID 的只有带原 ID 重新入网之类的请求
+// （§11.3）。各类型的 Host 请求还要带什么，由 C 线（计划 X1）定。
 //
-// +kubebuilder:validation:XValidation:rule="self.kind == 'Agent' ? (has(self.clusterID) && !has(self.hostID)) : has(self.hostID)",message="an Agent subject names a clusterID, a Host subject names a hostID"
+// +kubebuilder:validation:XValidation:rule="self.kind == 'Agent' ? (has(self.clusterID) && !has(self.hostID)) : !has(self.clusterID)",message="an Agent subject names a clusterID and no hostID, a Host subject names no clusterID"
 type EnrollmentSubject struct {
 	// Kind 是主体类型。
 	Kind EnrollmentSubjectKind `json:"kind"`
 
-	// ClusterID 是集群 ID，由网关从 Cluster 取（不信请求里的自报）。
+	// ClusterID 是集群 ID，由网关从 Cluster 取（不信请求里的自报）。字符集同 Cluster 的 spec.clusterID。
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
 	// +optional
 	ClusterID string `json:"clusterID,omitempty"`
 
-	// HostID 是主机 ID（RFC 0002 §11.2）。
+	// HostID 是请求所指的已有主机 ID（RFC 0002 §11.3）；首次入网不带。它要进证书的 URI SAN
+	// matr:host:<ID> 与 RoleBinding 名，字符集限为 DNS 标签。
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
 	// +optional
 	HostID string `json:"hostID,omitempty"`
 }
@@ -245,6 +251,14 @@ type EnrollmentStatus struct {
 	// +kubebuilder:validation:MaxLength=1024
 	// +optional
 	Message string `json:"message,omitempty"`
+
+	// HostID 是 Host 主体批准时分配（或带原 ID 重新入网时保留）的主机 ID，证书按它签发；provider 据此
+	// 创建或更新主机对象（RFC 0002 §11.2 第 6 步）。Agent 主体不用。
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +optional
+	HostID string `json:"hostID,omitempty"`
 
 	// Certificate 是签出的证书链（PEM：叶子加 agent 中间 CA）。
 	// +kubebuilder:validation:MaxLength=16384

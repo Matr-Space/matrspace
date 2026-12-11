@@ -209,9 +209,45 @@ func mcTestCluster(ctx context.Context, t *testing.T, c client.Client) {
 			{"registry with a scheme", managed("bad-registry", func(s *clusterv1alpha1.ClusterSpec) {
 				s.Registry = &clusterv1alpha1.RegistrySpec{Endpoint: "https://registry.example.internal"}
 			}), "endpoint must not include a scheme"},
+			// 接管时 clusterID 由管理员给出：UUID 与 alpha.1 的 c-<12 位十六进制> 都收，字符集限为 DNS 标签。
+			{"adopt with an alpha.1 ID", managed("ok-adopt-alpha1", func(s *clusterv1alpha1.ClusterSpec) { s.ClusterID = "c-0123456789ab" }), ""},
+			{"adopt with a UUID", managed("ok-adopt-uuid", func(s *clusterv1alpha1.ClusterSpec) { s.ClusterID = "7d4c2b19-5e8a-4f63-b0c1-9a2e3f4d5b6c" }), ""},
+			{"clusterID with path characters", managed("bad-id-path", func(s *clusterv1alpha1.ClusterSpec) { s.ClusterID = "Evil:ID/../x y" }),
+				"spec.clusterID"},
+			{"clusterID in upper case", managed("bad-id-upper", func(s *clusterv1alpha1.ClusterSpec) { s.ClusterID = "3B8E2F6A-91C4-4D0B-8A7E-2C5F0D9B1E47" }),
+				"spec.clusterID"},
+			{"clusterID with a dot", managed("bad-id-dot", func(s *clusterv1alpha1.ClusterSpec) { s.ClusterID = "c-1.ns" }), "spec.clusterID"},
+			{"clusterID ending with a dash", managed("bad-id-dash", func(s *clusterv1alpha1.ClusterSpec) { s.ClusterID = "c-" }), "spec.clusterID"},
 		}
 		for _, tc := range cases {
 			mcExpect(t, tc.name, c.Create(ctx, tc.obj), tc.want)
+		}
+
+		// pullSecretRef 只有名字：Secret 固定在 matr-cluster-<名>，写不进别的命名空间（如 matr-keys）。
+		withNS := &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": clusterv1alpha1.GroupVersion.String(), "kind": "Cluster",
+			"metadata": map[string]any{"name": "pull-secret-ns"},
+			"spec": map[string]any{"type": "Managed", "registry": map[string]any{
+				"endpoint":      "registry.example.internal",
+				"pullSecretRef": map[string]any{"namespace": "matr-keys", "name": "matr-key-assertion"},
+			}},
+		}}
+		if err := c.Create(ctx, withNS); err != nil {
+			t.Fatalf("创建带 pullSecretRef 的 Cluster：%v", err)
+		}
+		var stored clusterv1alpha1.Cluster
+		if err := c.Get(ctx, client.ObjectKey{Name: "pull-secret-ns"}, &stored); err != nil {
+			t.Fatal(err)
+		}
+		ref, _, err := unstructured.NestedMap(withNS.Object, "spec", "registry", "pullSecretRef")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := ref["namespace"]; ok {
+			t.Fatalf("pullSecretRef.namespace 不应被保存：%v", ref)
+		}
+		if r := stored.Spec.Registry.PullSecretRef; r == nil || r.Name != "matr-key-assertion" {
+			t.Fatalf("pullSecretRef 没有按名字保存：%+v", r)
 		}
 
 		// 显式写空的 clusterID 不算“未设”，否则之后集群控制器就再也写不进 ID 了。
@@ -305,6 +341,59 @@ func mcTestCluster(ctx context.Context, t *testing.T, c client.Client) {
 		mcExpect(t, "unknown phase", c.Status().Update(ctx, &got), "status.phase")
 	})
 
+	// RFC 0002 §4.5、§12.4：吊销时刻只能往后移；往前移、删掉字段或整个删掉 agent 都会让已吊销的证书
+	// 重新有效，一律被拒。
+	t.Run("certificatesNotBefore only moves forward", func(t *testing.T) {
+		revokedAt := metav1.NewTime(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
+		obj := managed("revoked", func(s *clusterv1alpha1.ClusterSpec) {
+			s.Agent = &clusterv1alpha1.AgentSpec{CertificatesNotBefore: &revokedAt}
+		})
+		if err := c.Create(ctx, obj); err != nil {
+			t.Fatal(err)
+		}
+		const msg = "agent.certificatesNotBefore can only move forward once set"
+		cases := []struct {
+			name string
+			mut  func(*clusterv1alpha1.ClusterSpec)
+			want string
+		}{
+			{"move it back", func(s *clusterv1alpha1.ClusterSpec) {
+				s.Agent.CertificatesNotBefore = &metav1.Time{Time: revokedAt.Add(-time.Hour)}
+			}, msg},
+			{"remove it", func(s *clusterv1alpha1.ClusterSpec) { s.Agent.CertificatesNotBefore = nil }, msg},
+			{"remove the whole agent block", func(s *clusterv1alpha1.ClusterSpec) { s.Agent = nil }, msg},
+			{"keep it while changing another field", func(s *clusterv1alpha1.ClusterSpec) {
+				s.Agent.CertificateValidity = &metav1.Duration{Duration: 720 * time.Hour}
+			}, ""},
+		}
+		for _, tc := range cases {
+			var cur clusterv1alpha1.Cluster
+			if err := c.Get(ctx, client.ObjectKeyFromObject(obj), &cur); err != nil {
+				t.Fatal(err)
+			}
+			tc.mut(&cur.Spec)
+			mcExpect(t, tc.name, c.Update(ctx, &cur), tc.want)
+		}
+		mcExpect(t, "remove it by merge patch", c.Patch(ctx, obj.DeepCopy(), mcMergePatch(`{"spec":{"agent":{"certificatesNotBefore":null}}}`)), msg)
+
+		// 再次吊销：往后移可以。
+		var cur clusterv1alpha1.Cluster
+		if err := c.Get(ctx, client.ObjectKeyFromObject(obj), &cur); err != nil {
+			t.Fatal(err)
+		}
+		later := metav1.NewTime(revokedAt.Add(24 * time.Hour))
+		cur.Spec.Agent.CertificatesNotBefore = &later
+		mcExpect(t, "move it forward", c.Update(ctx, &cur), "")
+
+		// 从未设过的集群可以第一次写入。
+		fresh := managed("revoke-fresh", nil)
+		if err := c.Create(ctx, fresh); err != nil {
+			t.Fatal(err)
+		}
+		fresh.Spec.Agent = &clusterv1alpha1.AgentSpec{CertificatesNotBefore: &revokedAt}
+		mcExpect(t, "first revocation", c.Update(ctx, fresh), "")
+	})
+
 	t.Run("capiClusterRef is immutable", func(t *testing.T) {
 		obj := &clusterv1alpha1.Cluster{
 			ObjectMeta: metav1.ObjectMeta{Name: "edge-1"},
@@ -375,7 +464,25 @@ func mcTestEnrollment(ctx context.Context, t *testing.T, c client.Client, ns str
 				Subject: clusterv1alpha1.EnrollmentSubject{Kind: clusterv1alpha1.SubjectAgent, ClusterID: "3b8e2f6a-91c4-4d0b-8a7e-2c5f0d9b1e47"}},
 		}, "a RecoveryWindow carries expiresAt"},
 		{"agent subject with a host ID", initial("bad-subject", func(s *clusterv1alpha1.EnrollmentSpec) { s.Subject.HostID = "h-1" }),
-			"an Agent subject names a clusterID"},
+			"an Agent subject names a clusterID and no hostID"},
+		{"agent subject without a cluster ID", initial("bad-subject-no-id", func(s *clusterv1alpha1.EnrollmentSpec) { s.Subject.ClusterID = "" }),
+			"an Agent subject names a clusterID and no hostID"},
+		// RFC 0002 §11.2：主机首次入网时还没有主机 ID，批准时才分配（写在 status.hostID）。
+		{"Host Initial without hostID is accepted", initial("host-initial-ok", func(s *clusterv1alpha1.EnrollmentSpec) {
+			s.Subject = clusterv1alpha1.EnrollmentSubject{Kind: clusterv1alpha1.SubjectHost}
+		}), ""},
+		// §11.3：带原主机 ID 重新入网。
+		{"Host re-enrollment with the original hostID", initial("host-reenroll-ok", func(s *clusterv1alpha1.EnrollmentSpec) {
+			s.Subject = clusterv1alpha1.EnrollmentSubject{Kind: clusterv1alpha1.SubjectHost, HostID: "6a0e3d52-7c1b-4f2e-9b8d-1e4a5c6f7d80"}
+		}), ""},
+		{"Host subject with a cluster ID", initial("bad-host-cluster", func(s *clusterv1alpha1.EnrollmentSpec) {
+			s.Subject.Kind = clusterv1alpha1.SubjectHost
+		}), "a Host subject names no clusterID"},
+		{"malformed cluster ID", initial("bad-cluster-id", func(s *clusterv1alpha1.EnrollmentSpec) { s.Subject.ClusterID = "Evil:ID/../x y" }),
+			"spec.subject.clusterID"},
+		{"malformed host ID", initial("bad-host-id", func(s *clusterv1alpha1.EnrollmentSpec) {
+			s.Subject = clusterv1alpha1.EnrollmentSubject{Kind: clusterv1alpha1.SubjectHost, HostID: "h/1"}
+		}), "spec.subject.hostID"},
 		{"request ID is not a UUID", initial("bad-request-id", func(s *clusterv1alpha1.EnrollmentSpec) { s.RequestID = "not-a-uuid" }),
 			"spec.requestID"},
 		{"token hash is not sha256", initial("bad-hash", func(s *clusterv1alpha1.EnrollmentSpec) { s.TokenSecretHash = "md5:00" }),
@@ -427,6 +534,23 @@ func mcTestEnrollment(ctx context.Context, t *testing.T, c client.Client, ns str
 		NotAfter: &metav1.Time{Time: time.Date(2027, 1, 9, 0, 0, 0, 0, time.UTC)},
 	}
 	mcExpect(t, "write status", c.Status().Update(ctx, obj), "")
+
+	// Host 首次入网：subject 不可变，批准时分配的主机 ID 写进 status.hostID。
+	host := initial("host-initial-approve", func(s *clusterv1alpha1.EnrollmentSpec) {
+		s.Subject = clusterv1alpha1.EnrollmentSubject{Kind: clusterv1alpha1.SubjectHost}
+	})
+	if err := c.Create(ctx, host); err != nil {
+		t.Fatal(err)
+	}
+	addHostID := host.DeepCopy()
+	addHostID.Spec.Subject.HostID = "6a0e3d52-7c1b-4f2e-9b8d-1e4a5c6f7d80"
+	mcExpect(t, "add hostID to the subject later", c.Update(ctx, addHostID), "type and subject are immutable")
+	host.Spec.Decision = clusterv1alpha1.DecisionApproved
+	mcExpect(t, "approve the host", c.Update(ctx, host), "")
+	host.Status = clusterv1alpha1.EnrollmentStatus{Phase: clusterv1alpha1.EnrollmentPhaseApproved, HostID: "6a0e3d52-7c1b-4f2e-9b8d-1e4a5c6f7d80"}
+	mcExpect(t, "write the allocated hostID", c.Status().Update(ctx, host), "")
+	host.Status.HostID = "Host/1"
+	mcExpect(t, "malformed status hostID", c.Status().Update(ctx, host), "status.hostID")
 }
 
 func mcTestClusterReport(ctx context.Context, t *testing.T, c client.Client, ns string) {

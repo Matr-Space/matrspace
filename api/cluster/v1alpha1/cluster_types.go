@@ -72,13 +72,9 @@ type CAPIClusterReference struct {
 	UID string `json:"uid,omitempty"`
 }
 
-// SecretReference 指向 hub 上的一个 Secret。
-type SecretReference struct {
-	// Namespace 是 Secret 所在的命名空间；为空时取本集群的命名空间 matr-cluster-<名>。
-	// +kubebuilder:validation:MaxLength=63
-	// +optional
-	Namespace string `json:"namespace,omitempty"`
-
+// LocalSecretReference 指向本集群专属命名空间 matr-cluster-<名> 里的一个 Secret。只有名字、没有
+// 命名空间段：能写 Cluster 的人不能借它让控制器读出或复制 hub 别处的 Secret（如签名密钥）。
+type LocalSecretReference struct {
 	// Name 是 Secret 的名字。
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
@@ -98,9 +94,10 @@ type RegistrySpec struct {
 	// +optional
 	CABundle []byte `json:"caBundle,omitempty"`
 
-	// PullSecretRef 是拉取凭据。
+	// PullSecretRef 是这个仓库的拉取凭据，Secret 固定在本集群的命名空间 matr-cluster-<名> 里。纳管集群
+	// 节点与 agent 用的凭据由成员集群管理员在安装 agent 时提供（RFC 0002 §6.4）。
 	// +optional
-	PullSecretRef *SecretReference `json:"pullSecretRef,omitempty"`
+	PullSecretRef *LocalSecretReference `json:"pullSecretRef,omitempty"`
 }
 
 // RegistrationApproval 是入网请求的批准方式（RFC 0002 §4.2 第 8 步）。
@@ -181,7 +178,9 @@ type AgentSpec struct {
 	CertificateValidity *metav1.Duration `json:"certificateValidity,omitempty"`
 
 	// CertificatesNotBefore 吊销此刻之前签出的全部 agent 证书（RFC 0002 §4.5）：写成当前时刻即
-	// “吊销并要求重新入网”。高危操作，要求重新认证；控制器不改它。
+	// “吊销并要求重新入网”。高危操作，要求重新认证；控制器不改它。写入后只能往后移、不能删（见
+	// ClusterSpec 的规则）：往前移或删掉会让已吊销的证书重新有效（RFC 0002 §12.4）；重新入网签出的
+	// 证书生效时间更晚，用不着往前移。也因此写成将来的时刻会连新证书一起挡住，直到那一刻。
 	// +optional
 	CertificatesNotBefore *metav1.Time `json:"certificatesNotBefore,omitempty"`
 
@@ -217,9 +216,11 @@ const (
 // clusterID 的不可变规则放在 spec 这一层而不放在字段上：可选字段上的转换规则不作用于设置或删除这个
 // 字段的更新，放在字段上就可以先删掉再写一个新值（RFC 0002 §4.1、附录 A 第 19 条）。同理 Cluster 的
 // spec 本身必填，免得整个删掉再写回。从空写成非空只能由集群控制器做、创建时直接带上只能是接管，
-// 这两条由 hub 的准入策略限定（RFC 0002 §4.1）。
+// 这两条由 hub 的准入策略限定（RFC 0002 §4.1）。agent.certificatesNotBefore 只能往后移，规则放在
+// 这一层的理由相同，并且管得到整个删掉 agent 的更新。
 //
 // +kubebuilder:validation:XValidation:rule="!has(oldSelf.clusterID) || (has(self.clusterID) && self.clusterID == oldSelf.clusterID)",message="clusterID is immutable once set"
+// +kubebuilder:validation:XValidation:rule="!has(oldSelf.agent) || !has(oldSelf.agent.certificatesNotBefore) || (has(self.agent) && has(self.agent.certificatesNotBefore) && self.agent.certificatesNotBefore >= oldSelf.agent.certificatesNotBefore)",message="agent.certificatesNotBefore can only move forward once set"
 // +kubebuilder:validation:XValidation:rule="self.type == 'Hub' || !has(self.impersonation) || !has(self.impersonation.mode) || self.impersonation.mode == 'Constrained'",message="only a Hub cluster may set impersonation.mode to HubLegacyScoped"
 // +kubebuilder:validation:XValidation:rule="self.type == 'SelfBuilt' || !has(self.capiClusterRef)",message="capiClusterRef is only for SelfBuilt clusters"
 // +kubebuilder:validation:XValidation:rule="!has(oldSelf.capiClusterRef) || (has(self.capiClusterRef) && self.capiClusterRef == oldSelf.capiClusterRef)",message="capiClusterRef is immutable once set"
@@ -230,10 +231,13 @@ type ClusterSpec struct {
 	Type ClusterType `json:"type"`
 
 	// ClusterID 是平台分配的不可变集群 ID（RFC 0002 §4.1）：拨号、证书与断言受众都用它，授权状态用
-	// metadata.uid。新 ID 是小写 UUIDv4；不加格式校验，兼容 v0.3.0-alpha.1 已分配的 c-<12 位十六进制>。
-	// 为空时由集群控制器写入，写入后不可变（见 ClusterSpec 的规则）。
+	// metadata.uid。新 ID 是小写 UUIDv4；不限定为 UUID，兼容 v0.3.0-alpha.1 已分配的 c-<12 位十六进制>，
+	// 但字符集限为 DNS 标签：它要进证书的 URI SAN matr:agent:<ID>、Lease 持有者、NamespaceClaim 名
+	// <ID>.<命名空间> 与 About API 的属性值（RFC-1123 DNS 子域名，RFC 0002 §4.1），接管时由管理员给出的
+	// 值也照存。为空时由集群控制器写入，写入后不可变（见 ClusterSpec 的规则）。
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
 	// +optional
 	ClusterID string `json:"clusterID,omitempty"`
 
@@ -455,10 +459,16 @@ const (
 
 // RoleBindingBudget、GroupListBudget、ContentBudget 条件的原因。RFC 0001 §14 只列了异常时的两个
 // （状态 True）；正常时条件为 False，原因取 BudgetReasonWithinLimit。
+//
+// 到达告警线与上限时 hub 怎么做，两类预算不同，条件只报告用量，不替控制器决定：
+//   - RoleBindingBudget、GroupListBudget（RFC 0001 §10.3）：NearLimit 只是告警；Exhausted 时 hub 拒绝在
+//     本集群上新建项目环境，已有的不受影响。
+//   - ContentBudget（RFC 0002 §5.5）：超过 80% 时租户控制器已拒绝把新环境与新绑定落到本集群，并在
+//     Project 或 Workspace 上置条件；某一片渲染后仍超限时只下发收窄（v0.3.0 推迟，决定 K-77）。
 const (
 	// BudgetReasonWithinLimit：用量在告警线以下（状态 False）。
 	BudgetReasonWithinLimit = "WithinLimit"
-	// BudgetReasonNearLimit：用量超过告警线（初值 80%），新环境与新绑定不再落到本集群（状态 True）。
+	// BudgetReasonNearLimit：用量超过告警线（初值 80%）（状态 True）。
 	BudgetReasonNearLimit = "NearLimit"
 	// BudgetReasonExhausted：用量达到上限（状态 True）。
 	BudgetReasonExhausted = "Exhausted"

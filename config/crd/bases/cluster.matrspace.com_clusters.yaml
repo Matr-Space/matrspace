@@ -98,7 +98,9 @@ spec:
                   certificatesNotBefore:
                     description: |-
                       CertificatesNotBefore 吊销此刻之前签出的全部 agent 证书（RFC 0002 §4.5）：写成当前时刻即
-                      “吊销并要求重新入网”。高危操作，要求重新认证；控制器不改它。
+                      “吊销并要求重新入网”。高危操作，要求重新认证；控制器不改它。写入后只能往后移、不能删（见
+                      ClusterSpec 的规则）：往前移或删掉会让已吊销的证书重新有效（RFC 0002 §12.4）；重新入网签出的
+                      证书生效时间更晚，用不着往前移。也因此写成将来的时刻会连新证书一起挡住，直到那一刻。
                     format: date-time
                     type: string
                   privilegeProfile:
@@ -151,10 +153,13 @@ spec:
               clusterID:
                 description: |-
                   ClusterID 是平台分配的不可变集群 ID（RFC 0002 §4.1）：拨号、证书与断言受众都用它，授权状态用
-                  metadata.uid。新 ID 是小写 UUIDv4；不加格式校验，兼容 v0.3.0-alpha.1 已分配的 c-<12 位十六进制>。
-                  为空时由集群控制器写入，写入后不可变（见 ClusterSpec 的规则）。
+                  metadata.uid。新 ID 是小写 UUIDv4；不限定为 UUID，兼容 v0.3.0-alpha.1 已分配的 c-<12 位十六进制>，
+                  但字符集限为 DNS 标签：它要进证书的 URI SAN matr:agent:<ID>、Lease 持有者、NamespaceClaim 名
+                  <ID>.<命名空间> 与 About API 的属性值（RFC-1123 DNS 子域名，RFC 0002 §4.1），接管时由管理员给出的
+                  值也照存。为空时由集群控制器写入，写入后不可变（见 ClusterSpec 的规则）。
                 maxLength: 63
                 minLength: 1
+                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                 type: string
               deletionPolicy:
                 default: Cleanup
@@ -209,16 +214,14 @@ spec:
                     - message: endpoint must not include a scheme
                       rule: '!self.contains(''://'')'
                   pullSecretRef:
-                    description: PullSecretRef 是拉取凭据。
+                    description: |-
+                      PullSecretRef 是这个仓库的拉取凭据，Secret 固定在本集群的命名空间 matr-cluster-<名> 里。纳管集群
+                      节点与 agent 用的凭据由成员集群管理员在安装 agent 时提供（RFC 0002 §6.4）。
                     properties:
                       name:
                         description: Name 是 Secret 的名字。
                         maxLength: 253
                         minLength: 1
-                        type: string
-                      namespace:
-                        description: Namespace 是 Secret 所在的命名空间；为空时取本集群的命名空间 matr-cluster-<名>。
-                        maxLength: 63
                         type: string
                     required:
                     - name
@@ -253,6 +256,10 @@ spec:
             - message: clusterID is immutable once set
               rule: '!has(oldSelf.clusterID) || (has(self.clusterID) && self.clusterID
                 == oldSelf.clusterID)'
+            - message: agent.certificatesNotBefore can only move forward once set
+              rule: '!has(oldSelf.agent) || !has(oldSelf.agent.certificatesNotBefore)
+                || (has(self.agent) && has(self.agent.certificatesNotBefore) && self.agent.certificatesNotBefore
+                >= oldSelf.agent.certificatesNotBefore)'
             - message: only a Hub cluster may set impersonation.mode to HubLegacyScoped
               rule: self.type == 'Hub' || !has(self.impersonation) || !has(self.impersonation.mode)
                 || self.impersonation.mode == 'Constrained'

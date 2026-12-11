@@ -162,7 +162,7 @@ func testGatewayOptions() gateway.Options {
 func newTestHub() *hubDeps {
 	h := &hubDeps{
 		opts: testSingleCluster, gw: testGatewayOptions(), log: logr.Discard(),
-		cfg:    &rest.Config{Host: "https://127.0.0.1:1"},
+		cfg:     &rest.Config{Host: "https://127.0.0.1:1"},
 		tokens:  &tokens.Source{},
 		keyring: testKeyring(),
 	}

@@ -66,7 +66,7 @@ type Local struct {
 	limiter failureLimiter
 	revoked sync.Map // 会话 ID -> 绝对到期
 
-	hooksMu sync.Mutex
+	hooksMu  sync.Mutex
 	onRevoke []func(sessionID, userName string)
 }
 

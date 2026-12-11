@@ -109,17 +109,17 @@ func TestJWKSRejectsForeignKeys(t *testing.T) {
 	}
 	mutate := func(fn func(*JWK)) JWK { j := good; fn(&j); return j }
 	for name, keys := range map[string][]JWK{
-		"别的用途（oidc）的公钥":   {mutate(func(j *JWK) { j.Kid = oidcKID })},
-		"kid 与公钥对不上":       {mutate(func(j *JWK) { j.Kid = otherKID })},
-		"kty 不是 EC":        {mutate(func(j *JWK) { j.Kty = "OKP" })},
-		"crv 不是 P-256":     {mutate(func(j *JWK) { j.Crv = "Ed25519" })},
-		"alg 不是 ES256":     {mutate(func(j *JWK) { j.Alg = "EdDSA" })},
-		"use 不是 sig":       {mutate(func(j *JWK) { j.Use = "enc" })},
-		"x 少一个字节":          {mutate(func(j *JWK) { j.X = j.X[:42] })},
-		"y 不是 base64url":   {mutate(func(j *JWK) { j.Y = strings.Repeat("+", 43) })},
-		"点不在曲线上":           {mutate(func(j *JWK) { j.X, j.Y = j.Y, j.X })},
-		"同一把公钥出现两次":        {good, good},
-		"一把好的、一把别的用途的": {good, func() JWK { j, _ := NewJWK("oidc-x", other.Public()); return j }()},
+		"别的用途（oidc）的公钥":  {mutate(func(j *JWK) { j.Kid = oidcKID })},
+		"kid 与公钥对不上":     {mutate(func(j *JWK) { j.Kid = otherKID })},
+		"kty 不是 EC":      {mutate(func(j *JWK) { j.Kty = "OKP" })},
+		"crv 不是 P-256":   {mutate(func(j *JWK) { j.Crv = "Ed25519" })},
+		"alg 不是 ES256":   {mutate(func(j *JWK) { j.Alg = "EdDSA" })},
+		"use 不是 sig":     {mutate(func(j *JWK) { j.Use = "enc" })},
+		"x 少一个字节":        {mutate(func(j *JWK) { j.X = j.X[:42] })},
+		"y 不是 base64url": {mutate(func(j *JWK) { j.Y = strings.Repeat("+", 43) })},
+		"点不在曲线上":         {mutate(func(j *JWK) { j.X, j.Y = j.Y, j.X })},
+		"同一把公钥出现两次":      {good, good},
+		"一把好的、一把别的用途的":   {good, func() JWK { j, _ := NewJWK("oidc-x", other.Public()); return j }()},
 	} {
 		if _, err := (JWKS{Version: 1, Keys: keys}).KeySet(); err == nil {
 			t.Errorf("%s：应拒绝整份公钥集", name)

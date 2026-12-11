@@ -293,8 +293,8 @@ func TestRejectsAlgorithmConfusionAndBadHeaders(t *testing.T) {
 		token string
 		want  error
 	}{
-		"alg none 空签名":    {token: hdr("none", Type) + "." + payload + ".", want: ErrHeader},
-		"alg none 带签名":    {token: signedWith("none", Type), want: ErrHeader},
+		"alg none 空签名":     {token: hdr("none", Type) + "." + payload + ".", want: ErrHeader},
+		"alg none 带签名":     {token: signedWith("none", Type), want: ErrHeader},
 		"alg EdDSA":        {token: edToken, want: ErrHeader},
 		"alg HS256":        {token: hsToken, want: ErrHeader},
 		"alg ES384":        {token: signedWith("ES384", Type), want: ErrHeader},
@@ -524,10 +524,10 @@ func TestIssuerRejectsWrongKeys(t *testing.T) {
 	}
 	f := setup(t)
 	for name, iss := range map[string]*Issuer{
-		"没有密钥":   {},
-		"P-384":  {Key: SingleKey{ID: "assertion-x", Signer: p384}},
+		"没有密钥":    {},
+		"P-384":   {Key: SingleKey{ID: "assertion-x", Signer: p384}},
 		"Ed25519": {Key: SingleKey{ID: "assertion-x", Signer: edKey}},
-		"没有 kid": {Key: SingleKey{Signer: f.key}},
+		"没有 kid":  {Key: SingleKey{Signer: f.key}},
 	} {
 		if _, err := iss.Issue(ctx, c); err == nil {
 			t.Errorf("%s：应拒绝签发", name)

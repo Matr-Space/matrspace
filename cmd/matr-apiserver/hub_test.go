@@ -213,9 +213,16 @@ func TestHubWiresTheSameHandlers(t *testing.T) {
 		{path: "/apis/iam.matrspace.com/v1alpha1/users", want: http.StatusUnauthorized},
 		{path: "/clusters/host/api/v1/namespaces", want: http.StatusUnauthorized},
 		{path: "/oauth/token", want: http.StatusNotImplemented},
+		{path: "/oauth/direct/jwks", want: http.StatusNotImplemented}, // 仍由授权服务器自己回 501
+		{path: "/.well-known/openid-configuration", want: http.StatusNotImplemented},
+		{path: "/.well-known/oauth-protected-resource/mcp", want: http.StatusNotImplemented},
 		{path: "/agent/v1/bootstrap", want: http.StatusNotImplemented},
+		{path: "/registration/v1/clusters/host/join-tokens", want: http.StatusNotImplemented},
+		{path: "/query/v1/clusters/host/apps/v1/deployments", want: http.StatusNotImplemented},
 		{path: "/mcp", want: http.StatusNotImplemented},
 		{path: "/console/", want: http.StatusTeapot},
+		{path: "/api/v1/namespaces", want: http.StatusTeapot}, // hub 的核心资源不经网关暴露，落到控制台
+		{path: "/healthz", want: http.StatusTeapot},           // 探针走单独的健康检查端口
 		{path: "/apis/iam.matrspace.com/v1alpha1/users", header: http.Header{"Impersonate-User": {"x"}}, want: http.StatusBadRequest},
 	}
 	for _, tc := range cases {

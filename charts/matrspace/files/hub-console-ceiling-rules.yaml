@@ -1,0 +1,121 @@
+# 由 make generate（hack/tools/gen-rbac）从 internal/rbac/ceiling.HubConsoleCeilingRules 生成，不要手工修改。
+# hub 上 console 通道 impersonator 的上限 matr:hub-impersonator:console:ceiling 里平台组的规则：逐个列出内核
+# 平台资源，不含身份状态（accesstokens、revocations 与三类 OAuth 授权状态；集成计划 K18）。
+- apiGroups:
+  - iam.matrspace.com
+  resources:
+  - globalrolebindings
+  - globalroles
+  - groups
+  - identityproviders
+  - mcpaccesspolicies
+  - memberclusterrolebindings
+  - memberclusterroles
+  - oauthclients
+  - platformserviceaccounts
+  - projectrolebindings
+  - projectroles
+  - roletemplates
+  - users
+  - workspacerolebindings
+  - workspaceroles
+  verbs:
+  - impersonate-on:user-info:get
+  - impersonate-on:user-info:list
+  - impersonate-on:user-info:watch
+  - impersonate-on:user-info:create
+  - impersonate-on:user-info:update
+  - impersonate-on:user-info:patch
+  - impersonate-on:user-info:delete
+  - impersonate-on:user-info:deletecollection
+- apiGroups:
+  - tenant.matrspace.com
+  resources:
+  - namespaceclaims
+  - projects
+  - workspacequotas
+  - workspaces
+  verbs:
+  - impersonate-on:user-info:get
+  - impersonate-on:user-info:list
+  - impersonate-on:user-info:watch
+  - impersonate-on:user-info:create
+  - impersonate-on:user-info:update
+  - impersonate-on:user-info:patch
+  - impersonate-on:user-info:delete
+  - impersonate-on:user-info:deletecollection
+- apiGroups:
+  - cluster.matrspace.com
+  resources:
+  - clusterreports
+  - clusters
+  - clustersets
+  - clustertemplates
+  - enrollments
+  verbs:
+  - impersonate-on:user-info:get
+  - impersonate-on:user-info:list
+  - impersonate-on:user-info:watch
+  - impersonate-on:user-info:create
+  - impersonate-on:user-info:update
+  - impersonate-on:user-info:patch
+  - impersonate-on:user-info:delete
+  - impersonate-on:user-info:deletecollection
+- apiGroups:
+  - extension.matrspace.com
+  resources:
+  - apiroutes
+  - catalogs
+  - columnsets
+  - dashboards
+  - extensions
+  - extensionversions
+  - formhints
+  - installations
+  - toolsets
+  - trustroots
+  - uiplugins
+  verbs:
+  - impersonate-on:user-info:get
+  - impersonate-on:user-info:list
+  - impersonate-on:user-info:watch
+  - impersonate-on:user-info:create
+  - impersonate-on:user-info:update
+  - impersonate-on:user-info:patch
+  - impersonate-on:user-info:delete
+  - impersonate-on:user-info:deletecollection
+- apiGroups:
+  - delivery.matrspace.com
+  resources:
+  - bundledeployments
+  - bundles
+  verbs:
+  - impersonate-on:user-info:get
+  - impersonate-on:user-info:list
+  - impersonate-on:user-info:watch
+  - impersonate-on:user-info:create
+  - impersonate-on:user-info:update
+  - impersonate-on:user-info:patch
+  - impersonate-on:user-info:delete
+  - impersonate-on:user-info:deletecollection
+- apiGroups:
+  - ops.matrspace.com
+  resources:
+  - approvalrequests
+  - collectiontasks
+  - etcdbackuppolicies
+  - etcdrestores
+  - hubepochs
+  - nodemaintenances
+  - recoveries
+  - supportbundles
+  - upgradeplans
+  verbs:
+  - impersonate-on:user-info:get
+  - impersonate-on:user-info:list
+  - impersonate-on:user-info:watch
+  - impersonate-on:user-info:create
+  - impersonate-on:user-info:update
+  - impersonate-on:user-info:patch
+  - impersonate-on:user-info:delete
+  - impersonate-on:user-info:deletecollection

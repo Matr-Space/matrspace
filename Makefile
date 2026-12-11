@@ -97,8 +97,11 @@ CONTROLLERS_DIR := internal/controllers
 PROVIDER_CONTROLLERS_DIR := providers/host/controllers
 # 内核 chart 直接使用生成的 controller-manager 规则（templates/controller-manager-rbac.yaml 经 .Files.Get 读取）。
 CHART_RBAC_RULES := charts/matrspace/files/controller-manager-rules.yaml
+# hack/tools/gen-rbac 从 internal/rbac/ceiling 生成内核 chart 里的规则副本：templates/generated/ 下的助手与
+# files/ 下的两份上限规则。
+KERNEL_CHART_DIR := charts/matrspace
 # make verify-generate 比较这些目录在 generate 前后是否一致。
-GENERATED_DIRS := $(API_DIR) $(PROVIDER_API_DIR) $(CRD_DIR) $(PROVIDER_CRD_DIR) $(RBAC_DIR) charts/matrspace/files
+GENERATED_DIRS := $(API_DIR) $(PROVIDER_API_DIR) $(CRD_DIR) $(PROVIDER_CRD_DIR) $(RBAC_DIR) $(KERNEL_CHART_DIR)/files $(KERNEL_CHART_DIR)/templates/generated
 
 CONSOLE_DIR := console
 CHARTS_DIR := charts
@@ -170,7 +173,7 @@ envtest: setup-envtest ## 下载 envtest 所需的 kube-apiserver 与 etcd 到 b
 ##@ 开发
 
 .PHONY: generate
-generate: controller-gen ## 生成 deepcopy、CRD（内核 → config/crd/bases/，provider → providers/host/config/crd/bases/）与控制器的 RBAC
+generate: controller-gen ## 生成 deepcopy、CRD（内核 → config/crd/bases/，provider → providers/host/config/crd/bases/）、控制器的 RBAC 与 chart 里的上限规则
 	@mkdir -p "$(CRD_DIR)" "$(PROVIDER_CRD_DIR)"
 	@rm -f "$(CRD_DIR)"/*.yaml "$(PROVIDER_CRD_DIR)"/*.yaml
 	cd "$(API_DIR)" && "$(CONTROLLER_GEN)" object:headerFile="$(BOILERPLATE)" paths="./..."
@@ -185,6 +188,7 @@ generate: controller-gen ## 生成 deepcopy、CRD（内核 → config/crd/bases/
 		echo "# 规则来自 internal/controllers 里的 +kubebuilder:rbac 标记。"; \
 		sed -n '/^rules:/,$$p' "$(RBAC_DIR)/controller-manager/role.yaml" | sed '1d'; } > "$(CHART_RBAC_RULES)"
 	@echo "已生成 $(CHART_RBAC_RULES)"
+	$(GO) run ./hack/tools/gen-rbac --chart-dir "$(KERNEL_CHART_DIR)" --boilerplate "$(BOILERPLATE)"
 
 .PHONY: fmt
 fmt: ## go fmt（根 module 与 api module），就地改写文件

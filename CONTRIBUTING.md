@@ -50,7 +50,7 @@
 ## 提交前
 
 1. `make verify`：依次运行 CI 的三组检查 `ci-go`、`ci-console`、`ci-helm`（与 CI 同一份清单）。只改了一部分时可以只跑对应的一组。
-2. 改了 API 类型或 `+kubebuilder:rbac` 标记：`make generate` 并保留生成的文件（含 `charts/matrspace/files/`）。
+2. 改了 API 类型、`+kubebuilder:rbac` 标记或 `internal/rbac/ceiling` 里的规则表：`make generate` 并保留生成的文件（含 `charts/matrspace/files/` 与 `charts/matrspace/templates/generated/`）。
 3. 身份类请求头（`Impersonate-*`、`X-Remote-*`）与 impersonation 只能在 `internal/gateway/filters`、`internal/gateway/hubproxy`、`internal/agent/impersonation` 里出现（RFC 0001 §5.1 第 3 点），由 lint 与 `make verify-identity-headers` 拦下；包之间的依赖方向由 depguard 检查（`.golangci.yml`）。
 4. 涉及五条硬约束、断言校验、租户越权、agent 冒充、可观测隔离的改动，补上对应的安全回归用例（总体设计 10.2）。
 

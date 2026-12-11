@@ -1,0 +1,513 @@
+# Copyright 2026 The MatrSpace Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# 内置角色目录（RFC 0001 §10.1“内置角色随版本发布”；tenancy 规格 §5）。编进二进制（builtin.Load），由
+# matr-controller-manager 启动时以 server-side apply 写入 hub，带标签 iam.matrspace.com/builtin: "true"；
+# 管理员对内置对象的改动在下次启动时被覆盖。
+#
+# 写法约束（builtin 的测试逐条检查）：
+# - 成员集群规则（memberRules）逐个列出资源与动词，不写通配，不含 escalate、bind 与 impersonate 一类动词；
+#   全部在租户上限之内（internal/rbac/ceiling.TenantCeilingRules），企业空间级、项目级能用的模板还在
+#   ceiling.Namespaced 之内，平台级、集群级角色的成员集群规则只读且不含敏感资源（RFC 0002 §7.2 护栏 3）。
+# - cluster-view 的成员集群规则就是 ceiling.HubNonSensitive；env-edit 包含 env-view，env-admin 包含 env-edit，
+#   各自写全，所以单独引用一个模板也完整。
+# - hub 规则（hubRules）只用内核六个平台组与 observability.matrspace.com。
+#
+# 先列 RoleTemplate，再列四种角色。
+
+# --- RoleTemplate：平台级 ---
+---
+apiVersion: iam.matrspace.com/v1alpha1
+kind: RoleTemplate
+metadata:
+  name: platform-manage
+spec:
+  displayName: 管理平台资源
+  description: 内核平台组与可观测虚拟资源的全部动词。身份状态不经 /apis 暴露，由 hub 的 console 上限另行排除。
+  levels: [Global]
+  hubRules:
+  - apiGroups: [iam.matrspace.com, tenant.matrspace.com, cluster.matrspace.com, extension.matrspace.com, delivery.matrspace.com, ops.matrspace.com, observability.matrspace.com]
+    resources: ["*"]
+    verbs: ["*"]
+---
+apiVersion: iam.matrspace.com/v1alpha1
+kind: RoleTemplate
+metadata:
+  name: platform-view
+spec:
+  displayName: 查看平台资源
+  description: 内核平台组与可观测虚拟资源的只读。
+  levels: [Global]
+  hubRules:
+  - apiGroups: [iam.matrspace.com, tenant.matrspace.com, cluster.matrspace.com, extension.matrspace.com, delivery.matrspace.com, ops.matrspace.com, observability.matrspace.com]
+    resources: ["*"]
+    verbs: [get, list, watch]
+
+# --- RoleTemplate：集群级 ---
+---
+apiVersion: iam.matrspace.com/v1alpha1
+kind: RoleTemplate
+metadata:
+  name: cluster-view
+spec:
+  displayName: 查看集群
+  description: 集群上非敏感资源（不含 Secret）的全集群只读与 Pod 日志；hub 上查看集群指标。
+  levels: [Global, Cluster]
+  hubRules:
+  - apiGroups: [observability.matrspace.com]
+    resources: [metrics]
+    verbs: [get]
+  memberRules:
+  - apiGroups: [""]
+    resources: [namespaces, nodes, pods, services, endpoints, configmaps, events, persistentvolumeclaims, persistentvolumes, serviceaccounts, resourcequotas, limitranges, replicationcontrollers]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets, replicasets, controllerrevisions]
+    verbs: [get, list, watch]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list, watch]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [get, list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses, ingressclasses, networkpolicies]
+    verbs: [get, list, watch]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [get, list, watch]
+  - apiGroups: [storage.k8s.io]
+    resources: [storageclasses, csidrivers, csinodes, volumeattachments]
+    verbs: [get, list, watch]
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: [get, list, watch]
+  - apiGroups: [events.k8s.io]
+    resources: [events]
+    verbs: [get, list, watch]
+  - apiGroups: [apiextensions.k8s.io]
+    resources: [customresourcedefinitions]
+    verbs: [get, list, watch]
+  - apiGroups: [metrics.k8s.io]
+    resources: [pods, nodes]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+---
+apiVersion: iam.matrspace.com/v1alpha1
+kind: RoleTemplate
+metadata:
+  name: cluster-manage
+spec:
+  displayName: 管理集群成员
+  description: 查看本集群的平台 Cluster 与 ClusterReport，管理本集群的成员（MemberClusterRoleBinding）。
+  levels: [Cluster]
+  hubRules:
+  - apiGroups: [cluster.matrspace.com]
+    resources: [clusters]
+    verbs: [get]
+  - apiGroups: [cluster.matrspace.com]
+    resources: [clusterreports]
+    verbs: [get, list, watch]
+  - apiGroups: [iam.matrspace.com]
+    resources: [memberclusterrolebindings]
+    verbs: [get, list, watch, create, update, patch, delete, deletecollection]
+  - apiGroups: [iam.matrspace.com]
+    resources: [memberclusterroles]
+    verbs: [bind]
+---
+apiVersion: iam.matrspace.com/v1alpha1
+kind: RoleTemplate
+metadata:
+  name: cluster-members-view
+spec:
+  displayName: 查看集群成员
+  description: 查看本集群的平台 Cluster 与成员。
+  levels: [Cluster]
+  hubRules:
+  - apiGroups: [cluster.matrspace.com]
+    resources: [clusters]
+    verbs: [get]
+  - apiGroups: [iam.matrspace.com]
+    resources: [memberclusterrolebindings]
+    verbs: [get, list, watch]
+
+# --- RoleTemplate：企业空间级与项目级的 hub 规则 ---
+---
+apiVersion: iam.matrspace.com/v1alpha1
+kind: RoleTemplate
+metadata:
+  name: workspace-view
+spec:
+  displayName: 查看企业空间
+  description: 查看本企业空间、其中的项目与成员。
+  levels: [Workspace]
+  hubRules:
+  - apiGroups: [tenant.matrspace.com]
+    resources: [workspaces]
+    verbs: [get]
+  - apiGroups: [tenant.matrspace.com]
+    resources: [projects]
+    verbs: [get, list, watch]
+  - apiGroups: [iam.matrspace.com]
+    resources: [workspacerolebindings]
+    verbs: [get, list, watch]
+---
+apiVersion: iam.matrspace.com/v1alpha1
+kind: RoleTemplate
+metadata:
+  name: workspace-manage
+spec:
+  displayName: 管理企业空间
+  description: 创建、修改、删除本企业空间的项目，管理企业空间与项目的成员。
+  levels: [Workspace]
+  hubRules:
+  - apiGroups: [tenant.matrspace.com]
+    resources: [projects]
+    verbs: [create, update, patch, delete]
+  - apiGroups: [iam.matrspace.com]
+    resources: [workspacerolebindings, projectrolebindings]
+    verbs: [get, list, watch, create, update, patch, delete, deletecollection]
+  - apiGroups: [iam.matrspace.com]
+    resources: [workspaceroles, projectroles]
+    verbs: [bind]
+---
+apiVersion: iam.matrspace.com/v1alpha1
+kind: RoleTemplate
+metadata:
+  name: project-view
+spec:
+  displayName: 查看项目
+  description: 查看项目与项目成员。
+  levels: [Workspace, Project]
+  hubRules:
+  - apiGroups: [tenant.matrspace.com]
+    resources: [projects]
+    verbs: [get]
+  - apiGroups: [iam.matrspace.com]
+    resources: [projectrolebindings]
+    verbs: [get, list, watch]
+---
+apiVersion: iam.matrspace.com/v1alpha1
+kind: RoleTemplate
+metadata:
+  name: project-manage
+spec:
+  displayName: 管理项目
+  description: 修改项目（含环境），管理项目成员。
+  levels: [Project]
+  hubRules:
+  - apiGroups: [tenant.matrspace.com]
+    resources: [projects]
+    verbs: [get, update, patch]
+  - apiGroups: [iam.matrspace.com]
+    resources: [projectrolebindings]
+    verbs: [get, list, watch, create, update, patch, delete, deletecollection]
+  - apiGroups: [iam.matrspace.com]
+    resources: [projectroles]
+    verbs: [bind]
+
+# --- RoleTemplate：环境命名空间里的成员集群规则 ---
+---
+apiVersion: iam.matrspace.com/v1alpha1
+kind: RoleTemplate
+metadata:
+  name: env-view
+spec:
+  displayName: 查看环境
+  description: 环境命名空间里非敏感资源的只读（不含 Secret）与 Pod 日志。
+  levels: [Global, Workspace, Project]
+  memberRules:
+  - apiGroups: [""]
+    resources: [pods, services, endpoints, configmaps, events, persistentvolumeclaims, serviceaccounts, resourcequotas, limitranges, replicationcontrollers]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets, replicasets, controllerrevisions]
+    verbs: [get, list, watch]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list, watch]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [get, list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses, networkpolicies]
+    verbs: [get, list, watch]
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: [get, list, watch]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [get, list, watch]
+  - apiGroups: [events.k8s.io]
+    resources: [events]
+    verbs: [get, list, watch]
+  - apiGroups: [metrics.k8s.io]
+    resources: [pods]
+    verbs: [get, list, watch]
+---
+apiVersion: iam.matrspace.com/v1alpha1
+kind: RoleTemplate
+metadata:
+  name: env-edit
+spec:
+  displayName: 编辑环境
+  description: 在 env-view 之上读写环境命名空间里的工作负载、服务、配置与 Secret，进入容器（exec、attach、端口转发）。
+  levels: [Global, Workspace, Project]
+  memberRules:
+  # env-view 的全部规则。
+  - apiGroups: [""]
+    resources: [pods, services, endpoints, configmaps, events, persistentvolumeclaims, serviceaccounts, resourcequotas, limitranges, replicationcontrollers]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets, replicasets, controllerrevisions]
+    verbs: [get, list, watch]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list, watch]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [get, list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses, networkpolicies]
+    verbs: [get, list, watch]
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: [get, list, watch]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [get, list, watch]
+  - apiGroups: [events.k8s.io]
+    resources: [events]
+    verbs: [get, list, watch]
+  - apiGroups: [metrics.k8s.io]
+    resources: [pods]
+    verbs: [get, list, watch]
+  # 写。
+  - apiGroups: [""]
+    resources: [pods, services, configmaps, secrets, persistentvolumeclaims]
+    verbs: [get, list, watch, create, update, patch, delete, deletecollection]
+  - apiGroups: [""]
+    resources: [serviceaccounts]
+    verbs: [create, update, patch, delete]
+  # 进入容器：get 与 create 一起给（RFC 0001 §9.2，决定 D-5；集成计划 K38）。
+  - apiGroups: [""]
+    resources: [pods/exec, pods/attach, pods/portforward]
+    verbs: [get, create]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets, replicasets, deployments/scale, statefulsets/scale, replicasets/scale]
+    verbs: [get, list, watch, create, update, patch, delete, deletecollection]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list, watch, create, update, patch, delete, deletecollection]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [get, list, watch, create, update, patch, delete, deletecollection]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [get, list, watch, create, update, patch, delete, deletecollection]
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: [get, list, watch, create, update, patch, delete, deletecollection]
+---
+apiVersion: iam.matrspace.com/v1alpha1
+kind: RoleTemplate
+metadata:
+  name: env-admin
+spec:
+  displayName: 管理环境
+  description: 在 env-edit 之上管理环境命名空间里的 Role、RoleBinding 与 NetworkPolicy。
+  levels: [Global, Workspace, Project]
+  memberRules:
+  # env-edit 的全部规则。
+  - apiGroups: [""]
+    resources: [pods, services, endpoints, configmaps, events, persistentvolumeclaims, serviceaccounts, resourcequotas, limitranges, replicationcontrollers]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets, replicasets, controllerrevisions]
+    verbs: [get, list, watch]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list, watch]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [get, list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses, networkpolicies]
+    verbs: [get, list, watch]
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: [get, list, watch]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [get, list, watch]
+  - apiGroups: [events.k8s.io]
+    resources: [events]
+    verbs: [get, list, watch]
+  - apiGroups: [metrics.k8s.io]
+    resources: [pods]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [pods, services, configmaps, secrets, persistentvolumeclaims]
+    verbs: [get, list, watch, create, update, patch, delete, deletecollection]
+  - apiGroups: [""]
+    resources: [serviceaccounts]
+    verbs: [create, update, patch, delete]
+  - apiGroups: [""]
+    resources: [pods/exec, pods/attach, pods/portforward]
+    verbs: [get, create]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets, replicasets, deployments/scale, statefulsets/scale, replicasets/scale]
+    verbs: [get, list, watch, create, update, patch, delete, deletecollection]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list, watch, create, update, patch, delete, deletecollection]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [get, list, watch, create, update, patch, delete, deletecollection]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [get, list, watch, create, update, patch, delete, deletecollection]
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: [get, list, watch, create, update, patch, delete, deletecollection]
+  # 管理。租户上限对 RBAC 对象没有 deletecollection（RFC 0002 附录 B.9）。
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [create, update, patch, delete, deletecollection]
+
+# --- 平台级角色（GlobalRole） ---
+---
+apiVersion: iam.matrspace.com/v1alpha1
+kind: GlobalRole
+metadata:
+  name: platform-admin
+spec:
+  displayName: 平台管理员
+  description: 管理全部平台资源，全部集群上非敏感资源只读；完整档的成员集群上另绑定 cluster-admin，Hub 类型集群上不绑定（RFC 0001 §9.5）。
+  templates: [platform-manage, cluster-view]
+  bindClusterAdmin: true
+---
+apiVersion: iam.matrspace.com/v1alpha1
+kind: GlobalRole
+metadata:
+  name: platform-viewer
+spec:
+  displayName: 平台只读
+  description: 只读全部平台资源，全部集群上非敏感资源只读。
+  templates: [platform-view, cluster-view]
+
+# --- 集群级角色（MemberClusterRole） ---
+---
+apiVersion: iam.matrspace.com/v1alpha1
+kind: MemberClusterRole
+metadata:
+  name: admin
+spec:
+  displayName: 集群管理员
+  description: 管理本集群的成员，本集群上非敏感资源只读；完整档的成员集群上另绑定 cluster-admin。
+  templates: [cluster-manage, cluster-view]
+  bindClusterAdmin: true
+---
+apiVersion: iam.matrspace.com/v1alpha1
+kind: MemberClusterRole
+metadata:
+  name: viewer
+spec:
+  displayName: 集群只读
+  description: 查看本集群与成员，本集群上非敏感资源只读。
+  templates: [cluster-view, cluster-members-view]
+
+# --- 企业空间级角色（WorkspaceRole） ---
+---
+apiVersion: iam.matrspace.com/v1alpha1
+kind: WorkspaceRole
+metadata:
+  name: admin
+spec:
+  displayName: 企业空间管理员
+  description: 管理本企业空间的项目与成员，管理本企业空间全部环境。
+  templates: [workspace-manage, workspace-view, project-view, env-admin]
+  # 平台管理员在每个环境命名空间里同样是管理员：把 matr:global:platform-admin 加为本角色 RoleBinding 的
+  # 第二个主体，不另建 RoleBinding（tenancy 规格 §5）。
+  globalRoleSubjects: [platform-admin]
+---
+apiVersion: iam.matrspace.com/v1alpha1
+kind: WorkspaceRole
+metadata:
+  name: viewer
+spec:
+  displayName: 企业空间只读
+  description: 查看本企业空间、项目与成员，只读本企业空间全部环境。
+  templates: [workspace-view, project-view, env-view]
+---
+apiVersion: iam.matrspace.com/v1alpha1
+kind: WorkspaceRole
+metadata:
+  name: member
+spec:
+  displayName: 企业空间成员
+  description: 查看本企业空间与其中的项目；项目里的权限由项目角色给出。
+  templates: [workspace-view]
+
+# --- 项目级角色（ProjectRole） ---
+---
+apiVersion: iam.matrspace.com/v1alpha1
+kind: ProjectRole
+metadata:
+  name: admin
+spec:
+  displayName: 项目管理员
+  description: 管理本项目与项目成员，管理本项目全部环境。
+  templates: [project-manage, project-view, env-admin]
+---
+apiVersion: iam.matrspace.com/v1alpha1
+kind: ProjectRole
+metadata:
+  name: developer
+spec:
+  displayName: 项目开发者
+  description: 查看本项目，读写本项目全部环境里的工作负载与配置，进入容器。
+  templates: [project-view, env-edit]
+---
+apiVersion: iam.matrspace.com/v1alpha1
+kind: ProjectRole
+metadata:
+  name: viewer
+spec:
+  displayName: 项目只读
+  description: 查看本项目，只读本项目全部环境。
+  templates: [project-view, env-view]

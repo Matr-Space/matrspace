@@ -36,6 +36,7 @@ import (
 	"matrspace.com/matrspace/internal/assertion"
 	"matrspace.com/matrspace/internal/gateway/identity"
 	"matrspace.com/matrspace/internal/requestid"
+	"matrspace.com/matrspace/internal/requestinfo"
 	"matrspace.com/matrspace/internal/tokens"
 )
 
@@ -96,7 +97,10 @@ func New(o Options) (http.Handler, error) {
 			WriteStatus(w, http.StatusUnauthorized, "Unauthorized", "not authenticated")
 			return
 		}
-		group, ok := apiGroup(r.URL.Path)
+		// 组只从共用的解析器取（决定 K-7）。/apis/<组>/<版本>/watch 这类以特殊动词结尾的路径解析报错，
+		// 但组已解析出来：照旧按组判定、转发，由 hub apiserver 回错误，与改用 requestinfo 之前一致。
+		info, _ := requestinfo.Parse(r.Method, r.URL.RequestURI())
+		group, ok := requestinfo.APIGroup(info)
 		if !ok || !slices.Contains(AllowedGroups, group) {
 			WriteStatus(w, http.StatusForbidden, "Forbidden",
 				"only platform API groups are served under /apis; use /clusters/{name}/... for Kubernetes APIs")
@@ -108,16 +112,6 @@ func New(o Options) (http.Handler, error) {
 		out.Header.Set("Audit-ID", downstream)
 		rp.ServeHTTP(w, out)
 	}), nil
-}
-
-// apiGroup 从 /apis/<组>[/...] 取出组名。
-func apiGroup(path string) (string, bool) {
-	rest, ok := strings.CutPrefix(path, "/apis/")
-	if !ok {
-		return "", false
-	}
-	group, _, _ := strings.Cut(rest, "/")
-	return group, group != ""
 }
 
 // StripCredentials 删掉入站请求里一切凭据与身份类请求头：cookie、Authorization、CSRF 头与全部

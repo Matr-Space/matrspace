@@ -183,6 +183,9 @@ func New(o Options) http.Handler {
 	})
 }
 
+// isUpgrade 是长连接实现之前回 501 的判定，有意比 requestinfo.IsUpgrade 宽：只带 Upgrade 头、或 Connection
+// 里出现 upgrade 字样的请求也按升级拒绝。所以它没有换成共用的解析器（换了会让这类请求改按普通请求
+// 转发，不是纯重构）；长连接 W4 整段换成 requestinfo.Classify。
 func isUpgrade(r *http.Request) bool {
 	return r.Header.Get("Upgrade") != "" ||
 		strings.Contains(strings.ToLower(r.Header.Get("Connection")), "upgrade")

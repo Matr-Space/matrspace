@@ -31,6 +31,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"matrspace.com/matrspace/internal/assertion"
+	"matrspace.com/matrspace/internal/requestinfo"
 )
 
 // MaxBodyBytes 是请求体上限，与网关一致。
@@ -136,10 +137,19 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 		writeStatus(w, http.StatusBadRequest, "BadRequest", "bad request target")
 		return
 	}
-	if p.IsHub && isPlatformGroupPath(u.Path) {
-		writeStatus(w, http.StatusForbidden, "Forbidden",
-			"platform API groups of the hub are served under /apis, not /clusters/{hub}/... (RFC 0001 §9.5)")
-		return
+	if p.IsHub {
+		// 平台组用网关与 agent 共用的解析器判定（决定 K-7），对着实际转发的路径 u。以特殊动词结尾的路径
+		// 解析报错，但组已解析出来，照旧判定；连部分结果都没有才拒绝。
+		info, _ := requestinfo.Parse(r.Method, u.RequestURI())
+		if info == nil {
+			writeStatus(w, http.StatusBadRequest, "BadRequest", "bad request target")
+			return
+		}
+		if requestinfo.IsPlatformGroup(info) {
+			writeStatus(w, http.StatusForbidden, "Forbidden",
+				"platform API groups of the hub are served under /apis, not /clusters/{hub}/... (RFC 0001 §9.5)")
+			return
+		}
 	}
 	rp, ok := p.proxies[claims.Channel]
 	if !ok {
@@ -202,18 +212,6 @@ func escapeExtraKey(key string) string {
 		b.WriteByte(c)
 	}
 	return b.String()
-}
-
-// isPlatformGroupPath 判断路径是否落在平台 API 组上：/apis/<组>[/...]，组以 .matrspace.com 结尾。
-func isPlatformGroupPath(path string) bool {
-	rest, ok := strings.CutPrefix(path, "/apis/")
-	if !ok {
-		return false
-	}
-	group, _, _ := strings.Cut(rest, "/")
-	group, _ = url.PathUnescape(group)
-	return strings.HasSuffix(strings.ToLower(group), assertion.PlatformAPIGroupSuffix) ||
-		strings.EqualFold(group, strings.TrimPrefix(assertion.PlatformAPIGroupSuffix, "."))
 }
 
 func pathOnly(target string) string {

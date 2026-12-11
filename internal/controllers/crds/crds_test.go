@@ -771,7 +771,7 @@ func identityStateCases() []validationCase {
 		{name: "同一用户较晚的撤销另建一条", obj: userRevocation("uid-bob", t1), run: func(ctx context.Context, c client.Client, _ client.Object) error {
 			// 同一时刻重复撤销：同名，AlreadyExists，写入方视为成功。
 			if err := c.Create(ctx, userRevocation("uid-bob", t1)); !apierrors.IsAlreadyExists(err) {
-				return fmt.Errorf("同一时刻重复撤销：期望 AlreadyExists，得到 %v", err)
+				return fmt.Errorf("同一时刻重复撤销：期望 AlreadyExists，得到 %w", err)
 			}
 			// 较晚的撤销是新对象：两条都在，uid-bob 名下最晚的 notBefore 是 t2（读者取最大值，计划 P1.7）。
 			later := userRevocation("uid-bob", t2)

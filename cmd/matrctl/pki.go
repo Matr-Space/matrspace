@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
@@ -522,7 +523,7 @@ func publishLeafTo(cmd *cobra.Command, kubeconfig string, leaf *pki.Leaf, root *
 func printResult(w io.Writer, dir string, res *pki.Result) {
 	m := res.Material
 	_, _ = fmt.Fprintf(w, "根 CA：%s/%s（%s）\n  SPKI 指纹：%s\n", dir, pki.RootCertFile, changeText(res.Root), pki.SPKIFingerprint(m.Root.Cert))
-	if m.Root.Key == nil {
+	if _, err := os.Stat(filepath.Join(dir, pki.RootKeyFile)); errors.Is(err, fs.ErrNotExist) {
 		_, _ = fmt.Fprintf(w, "  根 CA 私钥不在 %s（离线保管）\n", dir)
 	}
 	for _, k := range pki.Kinds {

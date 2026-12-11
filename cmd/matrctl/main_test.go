@@ -61,7 +61,6 @@ func TestPlaceholders(t *testing.T) {
 		{"backup"},
 		{"restore"},
 		{"pki", "rotate", "agent"},
-		{"pki", "import"},
 		{"pki", "root", "rotate", "--stage", "prepare"},
 		{"recovery", "fence"},
 		{"recovery", "replay", "--audit", "audit.log"},

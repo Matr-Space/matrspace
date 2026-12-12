@@ -240,7 +240,7 @@ func TestBindingStateMachine(t *testing.T) {
 	if err := s.CheckPreconditions(bindA, true); err != nil {
 		t.Fatalf("Reset 应接受待定绑定：%v", err)
 	}
-	if err := s.SetKubeVIP(&state.KubeVIPConfig{Address: "10.70.2.100", Port: 6443, Interface: "ens3", Image: "ghcr.io/kube-vip/kube-vip:v1.3.2"}); err != nil {
+	if err := s.SetKubeVIP(&state.KubeVIPConfig{Address: "192.0.2.100", Port: 6443, Interface: "ens3", Image: "ghcr.io/kube-vip/kube-vip:v1.3.2"}); err != nil {
 		t.Fatal(err)
 	}
 	// Bootstrap 成功：建立绑定。
@@ -272,7 +272,7 @@ func TestBindingStateMachine(t *testing.T) {
 	if err := s.ConfirmBinding(); !errors.Is(err, state.ErrNoOperation) {
 		t.Fatalf("没有待定绑定时不能确认：%v", err)
 	}
-	if err := s.SetKubeVIP(&state.KubeVIPConfig{Address: "10.70.2.100", Port: 6443, Interface: "ens3", Image: "x:1"}); !errors.Is(err, state.ErrInvalid) {
+	if err := s.SetKubeVIP(&state.KubeVIPConfig{Address: "192.0.2.100", Port: 6443, Interface: "ens3", Image: "x:1"}); !errors.Is(err, state.ErrInvalid) {
 		t.Fatalf("没有绑定时不能记 kube-vip：%v", err)
 	}
 	if err := s.BeginBinding(state.Binding{ClusterID: "Bad"}); !errors.Is(err, state.ErrInvalid) {

@@ -35,12 +35,12 @@ func valid() *config.Config {
 	return &config.Config{
 		Hub: config.Hub{
 			URL:                "https://hub.example.com:9443",
-			DialAddress:        "10.70.2.10:9443",
+			DialAddress:        "192.0.2.10:9443",
 			IngressFingerprint: "sha256:" + strings.Repeat("ab", 32),
 		},
 		ExpectedManifestDigest: "sha256:" + strings.Repeat("c", 64),
 		HostsEntries: []config.HostsEntry{
-			{IP: "10.70.2.10", Names: []string{"hub.example.com", "registry.example.com"}},
+			{IP: "192.0.2.10", Names: []string{"hub.example.com", "registry.example.com"}},
 			{IP: "fd00::20", Names: []string{"api.prod-1.example.com"}},
 		},
 	}
@@ -95,8 +95,8 @@ func TestValidate(t *testing.T) {
 		{"端口有前导零", func(c *config.Config) { c.Hub.URL = "https://hub.example.com:0443" }},
 		{"未指定地址", func(c *config.Config) { c.Hub.URL = "https://0.0.0.0" }},
 		{"拨号地址是主机名", func(c *config.Config) { c.Hub.DialAddress = "hub.example.com:9443" }},
-		{"拨号地址没有端口", func(c *config.Config) { c.Hub.DialAddress = "10.70.2.10" }},
-		{"拨号端口 0", func(c *config.Config) { c.Hub.DialAddress = "10.70.2.10:0" }},
+		{"拨号地址没有端口", func(c *config.Config) { c.Hub.DialAddress = "192.0.2.10" }},
+		{"拨号端口 0", func(c *config.Config) { c.Hub.DialAddress = "192.0.2.10:0" }},
 		{"拨号地址未指定", func(c *config.Config) { c.Hub.DialAddress = "0.0.0.0:9443" }},
 		{"拨号地址不规范", func(c *config.Config) { c.Hub.DialAddress = "[fd00:0::1]:9443" }},
 		{"指纹大写", func(c *config.Config) { c.Hub.IngressFingerprint = "sha256:" + strings.Repeat("AB", 32) }},
@@ -104,7 +104,7 @@ func TestValidate(t *testing.T) {
 		{"指纹为空", func(c *config.Config) { c.Hub.IngressFingerprint = "" }},
 		{"清单 digest 为空", func(c *config.Config) { c.ExpectedManifestDigest = "" }},
 		{"清单 digest 不是 sha256", func(c *config.Config) { c.ExpectedManifestDigest = "sha512:" + strings.Repeat("c", 128) }},
-		{"hosts 的 IP 无效", func(c *config.Config) { c.HostsEntries[0].IP = "10.70.2.300" }},
+		{"hosts 的 IP 无效", func(c *config.Config) { c.HostsEntries[0].IP = "192.0.2.300" }},
 		{"hosts 的 IP 不规范", func(c *config.Config) { c.HostsEntries[1].IP = "fd00:0::20" }},
 		{"hosts 名字大写", func(c *config.Config) { c.HostsEntries[0].Names[0] = "Hub.example.com" }},
 		{"hosts 名字是 localhost", func(c *config.Config) { c.HostsEntries[0].Names[0] = "localhost" }},
@@ -193,7 +193,7 @@ func TestUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := config.Update(path, func(c *config.Config) error {
-		c.HostsEntries = append(c.HostsEntries, config.HostsEntry{IP: "10.70.2.30", Names: []string{"registry.local.example"}})
+		c.HostsEntries = append(c.HostsEntries, config.HostsEntry{IP: "192.0.2.30", Names: []string{"registry.local.example"}})
 		return nil
 	})
 	if err != nil || len(got.HostsEntries) != 3 {

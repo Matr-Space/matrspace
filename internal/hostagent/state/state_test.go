@@ -66,7 +66,7 @@ func fullState(t testing.TB) *state.State {
 			Preconditions: &bindA, StartTime: t0,
 		},
 		Binding:         &bindA,
-		KubeVIP:         &state.KubeVIPConfig{Address: "10.70.2.100", Port: 6443, Interface: "ens3", Image: "ghcr.io/kube-vip/kube-vip:v1.3.2"},
+		KubeVIP:         &state.KubeVIPConfig{Address: "192.0.2.100", Port: 6443, Interface: "ens3", Image: "ghcr.io/kube-vip/kube-vip:v1.3.2"},
 		HighestVersion:  "v0.3.0-beta.1",
 		PreviousVersion: "v0.3.0-alpha.1",
 		Staged: &state.StagedArtifacts{Releases: []state.StagedRelease{{

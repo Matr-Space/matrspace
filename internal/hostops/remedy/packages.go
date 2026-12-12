@@ -214,8 +214,25 @@ func checkRepoConfig(src *PackageSource) error {
 	c := strings.ToLower(string(src.Config))
 	switch src.Format {
 	case FormatRPM:
-		if !strings.Contains(c, "[matrspace-osrepo]") || !strings.Contains(c, "gpgcheck=1") || strings.Contains(c, "gpgcheck=0") {
-			return errors.New("osrepo source configuration must define matrspace-osrepo with gpgcheck=1")
+		section, sections, gpg := "", 0, 0
+		for l := range strings.SplitSeq(c, "\n") {
+			t := strings.TrimSpace(l)
+			if strings.HasPrefix(t, "[") && strings.HasSuffix(t, "]") {
+				section = t
+				sections++
+				continue
+			}
+			k, v, ok := strings.Cut(t, "=")
+			if !ok || strings.TrimSpace(k) != "gpgcheck" {
+				continue
+			}
+			if strings.TrimSpace(v) != "1" {
+				return errors.New("osrepo source configuration disables gpgcheck")
+			}
+			gpg++
+		}
+		if section != "[matrspace-osrepo]" || sections != 1 || gpg != 1 {
+			return errors.New("osrepo source configuration must define only matrspace-osrepo, with gpgcheck=1")
 		}
 	case FormatDeb:
 		for l := range strings.SplitSeq(strings.TrimSpace(c), "\n") {

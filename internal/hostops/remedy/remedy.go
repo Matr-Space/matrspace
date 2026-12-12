@@ -23,7 +23,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -319,11 +318,6 @@ func osRelease(pe *preflight.Env) (hostops.OSRelease, error) {
 func digestOf(data []byte) string {
 	sum := sha256.Sum256(data)
 	return "sha256:" + hex.EncodeToString(sum[:])
-}
-
-// hostFile 返回主机上绝对路径 p 在 Root 下的真实路径。
-func hostFile(pe *preflight.Env, p string) string {
-	return filepath.Join(pe.Root, filepath.FromSlash(p))
 }
 
 // readHostFile 读主机上的文件（经 FS，与预检看到的一致）；不存在时返回 nil。

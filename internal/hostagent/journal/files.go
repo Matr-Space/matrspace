@@ -19,6 +19,7 @@ package journal
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -65,7 +66,7 @@ func listSegments(dir string) ([]segment, error) {
 		}
 		out = append(out, segment{index: idx, name: e.Name(), path: filepath.Join(dir, e.Name()), size: info.Size()})
 	}
-	slices.SortFunc(out, func(a, b segment) int { return int(a.index - b.index) })
+	slices.SortFunc(out, func(a, b segment) int { return cmp.Compare(a.index, b.index) })
 	return out, nil
 }
 

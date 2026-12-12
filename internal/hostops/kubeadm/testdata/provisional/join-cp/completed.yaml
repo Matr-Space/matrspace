@@ -1,0 +1,25 @@
+apiVersion: kubeadm.k8s.io/v1beta4
+controlPlane:
+  localAPIEndpoint:
+    advertiseAddress: 192.0.2.12
+discovery:
+  bootstrapToken:
+    apiServerEndpoint: 192.0.2.10:6443
+    caCertHashes:
+    - sha256:5b0e2f1c5b0e2f1c5b0e2f1c5b0e2f1c5b0e2f1c5b0e2f1c5b0e2f1c5b0e2f1c
+    token: abcdef.0123456789abcdef
+kind: JoinConfiguration
+nodeRegistration:
+  criSocket: unix:///run/containerd/containerd.sock
+  imagePullPolicy: Never
+  kubeletExtraArgs:
+  - name: node-ip
+    value: 192.0.2.12
+  - name: provider-id
+    value: matr-host://7d4e1b20-5c3a-4f8e-b6d1-23456789abcd
+  - name: node-labels
+    value: topology.kubernetes.io/zone=rack-a
+  - name: register-with-taints
+    value: example.com/dedicated=infra:NoSchedule
+  name: xh2
+  taints: null

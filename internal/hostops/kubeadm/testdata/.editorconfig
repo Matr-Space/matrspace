@@ -1,0 +1,3 @@
+# 引导数据金样逐字节保存 CABPK 的输出：模板在每个块标量末尾留下一行只有空格的行，不能被编辑器删掉。
+[*.yaml]
+trim_trailing_whitespace = false

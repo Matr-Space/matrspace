@@ -1,0 +1,76 @@
+## template: jinja
+#cloud-config
+
+write_files:
+-   path: /etc/kubernetes/pki/ca.crt
+    owner: root:root
+    permissions: '0640'
+    content: |
+      @@PEM ca.crt@@
+      
+-   path: /etc/kubernetes/pki/ca.key
+    owner: root:root
+    permissions: '0600'
+    content: |
+      @@PEM ca.key@@
+      
+-   path: /etc/kubernetes/pki/etcd/ca.crt
+    owner: root:root
+    permissions: '0640'
+    content: |
+      @@PEM etcd/ca.crt@@
+      
+-   path: /etc/kubernetes/pki/etcd/ca.key
+    owner: root:root
+    permissions: '0600'
+    content: |
+      @@PEM etcd/ca.key@@
+      
+-   path: /etc/kubernetes/pki/front-proxy-ca.crt
+    owner: root:root
+    permissions: '0640'
+    content: |
+      @@PEM front-proxy-ca.crt@@
+      
+-   path: /etc/kubernetes/pki/front-proxy-ca.key
+    owner: root:root
+    permissions: '0600'
+    content: |
+      @@PEM front-proxy-ca.key@@
+      
+-   path: /etc/kubernetes/pki/sa.pub
+    owner: root:root
+    permissions: '0640'
+    content: |
+      @@PEM sa.pub@@
+      
+-   path: /etc/kubernetes/pki/sa.key
+    owner: root:root
+    permissions: '0600'
+    content: |
+      @@PEM sa.key@@
+      
+-   path: /run/kubeadm/kubeadm-join-config.yaml
+    owner: root:root
+    permissions: '0640'
+    content: |
+      apiVersion: kubeadm.k8s.io/v1beta4
+      controlPlane:
+        localAPIEndpoint: {}
+      discovery:
+        bootstrapToken:
+          apiServerEndpoint: 192.0.2.10:6443
+          caCertHashes:
+          - sha256:5b0e2f1c5b0e2f1c5b0e2f1c5b0e2f1c5b0e2f1c5b0e2f1c5b0e2f1c5b0e2f1c
+          token: abcdef.0123456789abcdef
+      kind: JoinConfiguration
+      nodeRegistration:
+        imagePullPolicy: Never
+        taints: null
+      
+-   path: /run/cluster-api/placeholder
+    owner: root:root
+    permissions: '0640'
+    content: "This placeholder file is used to create the /run/cluster-api sub directory in a way that is compatible with both Linux and Windows (mkdir -p /run/cluster-api does not work with Windows)"
+runcmd:
+  - kubeadm join --config /run/kubeadm/kubeadm-join-config.yaml  && echo success > /run/cluster-api/bootstrap-success.complete

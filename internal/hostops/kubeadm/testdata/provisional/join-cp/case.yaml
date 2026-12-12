@@ -1,0 +1,17 @@
+# 补全的参数（AdapterOptions）与期望的判定。控制面带一个 kubelet 可自设的标签与一个注册污点：
+# 控制面的 register-with-taints 只有 nodeAttributes 的污点（kubeadm 经 mark-control-plane 另打自己的）。
+format: cloud-config
+controlPlane: true
+kubernetesVersion: v1.36.8
+etcdImageTag: 3.6.17-0
+nodeName: xh2
+hostID: 7d4e1b20-5c3a-4f8e-b6d1-23456789abcd
+nodeIP: 192.0.2.12
+nodeLabels:
+  topology.kubernetes.io/zone: rack-a
+nodeTaints:
+- key: example.com/dedicated
+  value: infra
+  effect: NoSchedule
+wantMode: JoinControlPlane
+wantEndpoint: 192.0.2.10:6443

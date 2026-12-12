@@ -1,0 +1,10 @@
+# 补全的参数（AdapterOptions）与期望的判定。地址取自文档网段（RFC 5737）。
+format: cloud-config
+controlPlane: true
+kubernetesVersion: v1.36.8
+etcdImageTag: 3.6.17-0
+nodeName: xh1
+hostID: 3f0c2a4e-8b1d-4c6e-9a7f-0123456789ab
+nodeIP: 192.0.2.11
+wantMode: Init
+wantEndpoint: 192.0.2.10:6443

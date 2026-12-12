@@ -1,0 +1,35 @@
+apiServer: {}
+apiVersion: kubeadm.k8s.io/v1beta4
+clusterName: x1
+controlPlaneEndpoint: 192.0.2.10:6443
+controllerManager: {}
+dns: {}
+etcd:
+  local:
+    dataDir: ""
+    imageTag: 3.6.17-0
+imageRepository: registry.k8s.io
+kind: ClusterConfiguration
+kubernetesVersion: v1.36.8
+networking:
+  podSubnet: 10.244.0.0/16
+  serviceSubnet: 10.96.0.0/12
+proxy: {}
+scheduler: {}
+---
+apiVersion: kubeadm.k8s.io/v1beta4
+kind: InitConfiguration
+localAPIEndpoint:
+  advertiseAddress: 192.0.2.11
+nodeRegistration:
+  criSocket: unix:///run/containerd/containerd.sock
+  imagePullPolicy: Never
+  kubeletExtraArgs:
+  - name: node-ip
+    value: 192.0.2.11
+  - name: provider-id
+    value: matr-host://3f0c2a4e-8b1d-4c6e-9a7f-0123456789ab
+  name: xh1
+  taints: null
+skipPhases:
+- addon/kube-proxy

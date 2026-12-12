@@ -1,0 +1,17 @@
+# 补全的参数（AdapterOptions）与期望的判定。工作节点的 register-with-taints 先放 CABPK 加的
+# node.cluster.x-k8s.io/uninitialized，再放 nodeAttributes 的污点（kubeletExtraArgs 会整个覆盖 kubeadm 自己算的值）。
+format: cloud-config
+controlPlane: false
+kubernetesVersion: v1.36.8
+etcdImageTag: 3.6.17-0
+nodeName: xh3
+hostID: 0b9a8c7d-6e5f-4a3b-8c2d-1e0f9a8b7c6d
+nodeIP: 192.0.2.13
+nodeLabels:
+  node.kubernetes.io/pool: general
+  example.com/rack: r1
+nodeTaints:
+- key: example.com/gpu
+  effect: NoSchedule
+wantMode: JoinWorker
+wantEndpoint: 192.0.2.10:6443

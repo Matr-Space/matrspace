@@ -1,0 +1,261 @@
+/*
+Copyright 2026 The MatrSpace Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package helmx_test
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"helm.sh/helm/v4/pkg/chart/common"
+	chart "helm.sh/helm/v4/pkg/chart/v2"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
+	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
+	"k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/rest"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/envtest"
+
+	"matrspace.com/matrspace/internal/delivery/helmx"
+	"matrspace.com/matrspace/internal/envtestutil"
+)
+
+func crdYAML(plural string, versions ...string) string {
+	var b strings.Builder
+	b.WriteString("apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata:\n  name: " + plural + ".helmx.matrspace.com\n")
+	b.WriteString("spec:\n  group: helmx.matrspace.com\n  scope: Namespaced\n")
+	b.WriteString("  names: {kind: K" + plural + ", plural: " + plural + "}\n  versions:\n")
+	for i, v := range versions {
+		storage := "false"
+		if i == len(versions)-1 {
+			storage = "true"
+		}
+		b.WriteString("  - name: " + v + "\n    served: true\n    storage: " + storage + "\n")
+		b.WriteString("    schema: {openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}}\n")
+	}
+	return b.String()
+}
+
+func toU(t *testing.T, y string) *unstructured.Unstructured {
+	t.Helper()
+	var m map[string]any
+	if err := utilyaml.Unmarshal([]byte(y), &m); err != nil {
+		t.Fatal(err)
+	}
+	return &unstructured.Unstructured{Object: m}
+}
+
+func getCRD(ctx context.Context, t *testing.T, c client.Client, name string) *unstructured.Unstructured {
+	t.Helper()
+	u := &unstructured.Unstructured{}
+	u.SetGroupVersionKind(helmx.CRDGVK)
+	if err := c.Get(ctx, types.NamespacedName{Name: name}, u); err != nil {
+		t.Fatalf("get CRD %s: %v", name, err)
+	}
+	return u
+}
+
+func versionsOf(u *unstructured.Unstructured) []string {
+	vs, _, _ := unstructured.NestedSlice(u.Object, "spec", "versions")
+	var out []string
+	for _, v := range vs {
+		out = append(out, v.(map[string]any)["name"].(string))
+	}
+	return out
+}
+
+// TestHelmxEnvtest 核对 bootstrap（matrctl hub extension install）直接用到的几个函数：ApplyCRDs 的标签、注解、
+// 字段管理者与“全有或全无”的检查，EnsureNamespace 与 MarkUninstalled 对别人的对象不动，以及不带归属标签的
+// 安装（决定 XK11）。
+func TestHelmxEnvtest(t *testing.T) {
+	envtestutil.Assets(t)
+	env := &envtest.Environment{}
+	cfg, err := env.Start()
+	if err != nil {
+		t.Fatalf("start envtest: %v", err)
+	}
+	t.Cleanup(func() { _ = env.Stop() })
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	c, err := client.New(cfg, client.Options{Scheme: scheme.Scheme})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("ApplyCRDs", func(t *testing.T) {
+		if err := helmx.ApplyCRDs(ctx, c, "obs", []*unstructured.Unstructured{toU(t, crdYAML("alphas", "v1")), toU(t, crdYAML("betas", "v1alpha1"))}); err != nil {
+			t.Fatal(err)
+		}
+		a := getCRD(ctx, t, c, "alphas.helmx.matrspace.com")
+		if a.GetLabels()[helmx.LabelExtensionName] != "obs" || a.GetAnnotations()[helmx.AnnotationInstallationUID] != "stage1:obs" {
+			t.Fatalf("CRD metadata = %v %v", a.GetLabels(), a.GetAnnotations())
+		}
+		found := false
+		for _, m := range a.GetManagedFields() {
+			found = found || (m.Manager == helmx.FieldManagerExtension && m.Operation == metav1.ManagedFieldsOperationApply)
+		}
+		if !found {
+			t.Fatalf("CRD is not managed by %s", helmx.FieldManagerExtension)
+		}
+
+		// 第二个 CRD 去掉了存储中的 v1alpha1：两个都不写，第一个的新版本 v2 不出现。
+		err := helmx.ApplyCRDs(ctx, c, "obs", []*unstructured.Unstructured{toU(t, crdYAML("alphas", "v1", "v2")), toU(t, crdYAML("betas", "v1"))})
+		if helmx.ReasonOf(err) != helmx.ReasonCRDStoredVersionRemoved || !strings.Contains(err.Error(), "v1alpha1") {
+			t.Fatalf("stored version removal = %v", err)
+		}
+		if vs := versionsOf(getCRD(ctx, t, c, "alphas.helmx.matrspace.com")); len(vs) != 1 {
+			t.Fatalf("first CRD was written despite the failed check: %v", vs)
+		}
+		// 新增版本、保留存储中的版本：允许。
+		if err := helmx.ApplyCRDs(ctx, c, "obs", []*unstructured.Unstructured{toU(t, crdYAML("betas", "v1alpha1", "v1"))}); err != nil {
+			t.Fatalf("adding a version: %v", err)
+		}
+
+		// 别的扩展的 CRD 不改写。
+		if err := helmx.ApplyCRDs(ctx, c, "gpu", []*unstructured.Unstructured{toU(t, crdYAML("alphas", "v1"))}); helmx.ReasonOf(err) != helmx.ReasonCRDConflict {
+			t.Fatalf("CRD of another extension = %v", err)
+		}
+		// 管理员手装、没有 installation-uid 的 CRD 被接管。
+		gammas := toU(t, crdYAML("gammas", "v1"))
+		if err := c.Create(ctx, gammas); err != nil {
+			t.Fatal(err)
+		}
+		if err := helmx.ApplyCRDs(ctx, c, "gpu", []*unstructured.Unstructured{toU(t, crdYAML("gammas", "v1"))}); err != nil {
+			t.Fatalf("adopting an unannotated CRD: %v", err)
+		}
+		if g := getCRD(ctx, t, c, "gammas.helmx.matrspace.com"); g.GetAnnotations()[helmx.AnnotationInstallationUID] != "stage1:gpu" {
+			t.Fatalf("adopted CRD annotations = %v", g.GetAnnotations())
+		}
+		bad := toU(t, "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: x\n")
+		if err := helmx.ApplyCRDs(ctx, c, "gpu", []*unstructured.Unstructured{bad}); helmx.ReasonOf(err) != helmx.ReasonChartInvalid {
+			t.Fatalf("non-CRD input = %v", err)
+		}
+	})
+
+	t.Run("namespaces", func(t *testing.T) {
+		r := helmx.Release{Extension: "obs", Name: "obs", Namespace: "matr-ext-obs"}
+		if err := helmx.EnsureNamespace(ctx, c, r, nil); err != nil {
+			t.Fatal(err)
+		}
+		var ns corev1.Namespace
+		if err := c.Get(ctx, types.NamespacedName{Name: r.Namespace}, &ns); err != nil {
+			t.Fatal(err)
+		}
+		if ns.Labels["pod-security.kubernetes.io/enforce"] != helmx.DefaultPodSecurity || ns.Labels[helmx.LabelExtensionName] != "obs" {
+			t.Fatalf("namespace labels = %v", ns.Labels)
+		}
+		// 管理员在命名空间里放的同名 Secret（没有扩展标签）不被删除。
+		admin := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: r.Namespace, Name: helmx.RegistryPullSecretName}}
+		if err := c.Create(ctx, admin); err != nil {
+			t.Fatal(err)
+		}
+		if err := helmx.MarkUninstalled(ctx, c, r); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Get(ctx, client.ObjectKeyFromObject(admin), admin); err != nil {
+			t.Fatalf("an unlabelled secret was deleted: %v", err)
+		}
+		if err := c.Get(ctx, types.NamespacedName{Name: r.Namespace}, &ns); err != nil || ns.Labels[helmx.LabelExtensionState] != helmx.StateUninstalled {
+			t.Fatalf("namespace after MarkUninstalled = %v, %v", ns.Labels, err)
+		}
+		// 不属于本扩展的命名空间不打标签。
+		foreign := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "matr-ext-foreign"}}
+		if err := c.Create(ctx, foreign); err != nil {
+			t.Fatal(err)
+		}
+		if err := helmx.MarkUninstalled(ctx, c, helmx.Release{Extension: "foreign", Name: "foreign", Namespace: "matr-ext-foreign"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Get(ctx, client.ObjectKeyFromObject(foreign), foreign); err != nil || len(foreign.Labels) > 1 {
+			t.Fatalf("foreign namespace labels = %v, %v", foreign.Labels, err)
+		}
+		if err := helmx.MarkUninstalled(ctx, c, helmx.Release{Extension: "gone", Name: "gone", Namespace: "matr-ext-gone"}); err != nil {
+			t.Fatalf("missing namespace: %v", err)
+		}
+		if err := helmx.EnsureNamespace(ctx, c, helmx.Release{Extension: "obs", Name: "obs", Namespace: "kube-system"}, nil); err == nil {
+			t.Fatal("EnsureNamespace wrote kube-system")
+		}
+	})
+
+	t.Run("bootstrap install without owner label", func(t *testing.T) {
+		r := helmx.Release{Extension: "boot", Name: "boot", Namespace: "matr-ext-boot", PodSecurity: helmx.PodSecurityRestricted}
+		o := helmx.Options{
+			Config:            func(context.Context) (*rest.Config, error) { return cfg, nil },
+			RollbackOnFailure: true,
+			Timeout:           time.Minute,
+		}
+		if err := helmx.EnsureNamespace(ctx, c, r, nil); err != nil {
+			t.Fatal(err)
+		}
+		ch := &chart.Chart{
+			Metadata: &chart.Metadata{APIVersion: chart.APIVersionV2, Name: "boot", Version: "1.0.0"},
+			Values:   map[string]any{"greeting": "hi"},
+			Templates: []*common.File{{Name: "templates/cm.yaml", Data: []byte(
+				"apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: boot\ndata:\n  greeting: {{ .Values.greeting | quote }}\n  registry: {{ .Values.matrspace.imageRegistry | quote }}\n")}},
+		}
+		vals, err := helmx.WithPlatformValues(map[string]any{"greeting": "hello"}, helmx.PlatformValues("boot", helmx.ClusterFacts{Type: helmx.ClusterTypeHub}, "", false, helmx.PodSecurityRestricted))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if act, _, err := helmx.Plan(ctx, r, o); err != nil || act != helmx.ActionInstall {
+			t.Fatalf("plan = %s, %v", act, err)
+		}
+		res, err := helmx.InstallOrUpgrade(ctx, r, ch, vals, o)
+		if err != nil || res.Action != helmx.ActionInstall || res.Revision != 1 {
+			t.Fatalf("install = %+v, %v", res, err)
+		}
+		var cm corev1.ConfigMap
+		if err := c.Get(ctx, types.NamespacedName{Namespace: r.Namespace, Name: "boot"}, &cm); err != nil {
+			t.Fatal(err)
+		}
+		if cm.Data["greeting"] != "hello" || cm.Labels[helmx.LabelExtensionName] != "boot" {
+			t.Fatalf("configmap = %v %v", cm.Data, cm.Labels)
+		}
+		if _, ok := cm.Labels[helmx.LabelOwner]; ok {
+			t.Fatalf("bootstrap object carries %s (XK11): %v", helmx.LabelOwner, cm.Labels)
+		}
+		// 重跑是幂等的升级（install.sh 靠重跑升级 bootstrap 行）。
+		res, err = helmx.InstallOrUpgrade(ctx, r, ch, vals, o)
+		if err != nil || res.Action != helmx.ActionUpgrade || res.Revision != 2 {
+			t.Fatalf("rerun = %+v, %v", res, err)
+		}
+		last, err := helmx.Latest(ctx, r, o)
+		if err != nil || last == nil || last.Labels[helmx.LabelExtensionName] != "boot" || last.Labels[helmx.LabelBundleDeployment] != "" {
+			t.Fatalf("release labels = %+v, %v", last, err)
+		}
+		if err := helmx.Uninstall(ctx, r, o); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Get(ctx, types.NamespacedName{Namespace: r.Namespace, Name: "boot"}, &cm); !apierrors.IsNotFound(err) {
+			t.Fatalf("configmap after uninstall: %v", err)
+		}
+		if last, err := helmx.Latest(ctx, r, o); err != nil || last != nil {
+			t.Fatalf("release after uninstall = %+v, %v", last, err)
+		}
+		if err := helmx.Uninstall(ctx, r, o); err != nil {
+			t.Fatalf("uninstalling a missing release: %v", err)
+		}
+		if _, err := helmx.Reapply(ctx, r, o); helmx.ReasonOf(err) != helmx.ReasonHelmFailed {
+			t.Fatalf("reapply without a release = %v", err)
+		}
+	})
+}

@@ -168,7 +168,8 @@ func (o ImportOptions) withDefaults() (ImportOptions, ocispec.Platform, error) {
 // 描述符核对 digest 与大小，对不上就中断管道；index.json 写在最后，ctr 收到的归档缺了它而失败，不会建出任何
 // 镜像（镜像记录在 ctr 读完整个 tar 之后才按 index.json 创建）。
 //
-// 重复调用是幂等的：同名镜像被改指到同一个清单、标签整组替换为钉住标签。
+// 重复调用是幂等的：同名镜像被改指到这次给的清单；Pin 为真时它们的标签整组换成钉住标签（containerd 按
+// labels 整体更新，CRI 拉取时加的 io.cri-containerd.image=managed 之类的标签随之去掉，它只是说明性的）。
 func ImportImages(ctx context.Context, src content.ReadOnlyStorage, imgs []ImageRef, o ImportOptions) error {
 	o, platform, err := o.withDefaults()
 	if err != nil {

@@ -27,7 +27,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/prometheus/client_golang/prometheus/testutil"
+	"github.com/prometheus/client_golang/prometheus"
 	"k8s.io/apiserver/pkg/authentication/user"
 
 	"matrspace.com/matrspace/internal/assertion"
@@ -56,6 +56,17 @@ func TestAdmitValidation(t *testing.T) {
 		"寿命为负":       func(e *Entry) { e.MaxAge = -time.Second },
 		"寿命超过 24 小时": func(e *Entry) { e.MaxAge = assertion.MaxConnectionAgeLimit + time.Second },
 		"空闲为负":       func(e *Entry) { e.IdleTimeout = -time.Second },
+		// 撤销按这些字段匹配（决定 K-11）：缺了就有一类撤销关不掉这条连接，必须拒绝而不是登记。
+		"主体名为空":         func(e *Entry) { e.User = "" },
+		"主体 UID 为空":     func(e *Entry) { e.UserUID = "" },
+		"凭据类别为空":        func(e *Entry) { e.Credential = "" },
+		"凭据标识为空":        func(e *Entry) { e.CredentialID = "" },
+		"组哈希为空":         func(e *Entry) { e.GroupsHash = "" },
+		"会话凭据缺会话 ID":    func(e *Entry) { e.SessionID = "" },
+		"会话凭据的会话 ID 不同": func(e *Entry) { e.SessionID = "s2" },
+		"PAT 缺凭据标识": func(e *Entry) {
+			e.Credential, e.CredentialID, e.SessionID = assertion.CredentialPAT, "", ""
+		},
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -65,20 +76,41 @@ func TestAdmitValidation(t *testing.T) {
 			if err == nil || ctx != nil || release != nil {
 				t.Fatalf("应拒绝：err=%v", err)
 			}
+			if !errors.Is(err, ErrInvalidEntry) {
+				t.Fatalf("不合法的登记项应包着 ErrInvalidEntry：%v", err)
+			}
 			if errors.Is(err, ErrTooManyConnections) || errors.Is(err, ErrShutdown) {
 				t.Fatalf("不合法的登记项不该报成上限或退出：%v", err)
 			}
 		})
 	}
-	e := ok
-	e.MaxAge = assertion.MaxConnectionAgeLimit
-	_, release, err := r.Admit(context.Background(), e)
-	if err != nil {
-		t.Fatalf("24 小时整应接受：%v", err)
+	accepted := map[string]func(e *Entry){
+		"24 小时整": func(e *Entry) { e.MaxAge = assertion.MaxConnectionAgeLimit },
+		// 个人访问令牌不属于会话：SessionID 为空，按 Credential + CredentialID 撤销。
+		"PAT 不带会话": func(e *Entry) {
+			e.Credential, e.CredentialID, e.SessionID = assertion.CredentialPAT, "pat-1", ""
+		},
+		// 交互式登录的令牌可以属于一个会话（登出时一起关），它的凭据标识不必是会话 ID。
+		"OIDC 令牌属于会话": func(e *Entry) {
+			e.Credential, e.CredentialID = assertion.CredentialOIDC, "tok-1"
+		},
 	}
-	release()
+	for name, mutate := range accepted {
+		t.Run(name, func(t *testing.T) {
+			e := ok
+			mutate(&e)
+			_, release, err := r.Admit(context.Background(), e)
+			if err != nil {
+				t.Fatalf("应接受：%v", err)
+			}
+			release()
+		})
+	}
 	if n := len(r.Snapshot()); n != 0 {
 		t.Fatalf("被拒的登记项不应留在表里：%d", n)
+	}
+	if got := rejectedValue(r, rejectLimit) + rejectedValue(r, rejectError); got != 0 {
+		t.Fatalf("不合法的登记项不计入准入拒绝：%v", got)
 	}
 }
 
@@ -134,18 +166,49 @@ func TestAdmitPerClusterLimit(t *testing.T) {
 	}
 }
 
-func TestAdmitUnlimited(t *testing.T) {
-	r, _ := testRegistry(t, Options{MaxPerCluster: 0})
+// 零值的 Options 也守住 RFC 0002 §9.6 的每集群上限：0 取 DefaultMaxPerCluster，没有“不限”。
+func TestAdmitDefaultLimit(t *testing.T) {
+	r, _ := testRegistry(t, Options{})
 	var rels []func()
-	for i := range 300 {
+	defer func() {
+		for _, rel := range rels {
+			rel()
+		}
+	}()
+	for i := range DefaultMaxPerCluster {
 		_, rel, err := r.Admit(context.Background(), execEntry("c1", fmt.Sprint(i)))
 		if err != nil {
-			t.Fatalf("不限时第 %d 条被拒：%v", i, err)
+			t.Fatalf("上限之内第 %d 条被拒：%v", i, err)
 		}
 		rels = append(rels, rel)
 	}
-	for _, rel := range rels {
-		rel()
+	if _, _, err := r.Admit(context.Background(), execEntry("c1", "over")); !errors.Is(err, ErrTooManyConnections) {
+		t.Fatalf("第 %d 条应得 ErrTooManyConnections：%v", DefaultMaxPerCluster+1, err)
+	}
+	_, rel, err := r.Admit(context.Background(), execEntry("c2", "other"))
+	if err != nil {
+		t.Fatalf("另一个集群不受影响：%v", err)
+	}
+	rels = append(rels, rel)
+}
+
+// 负的上限与空的 Revalidate 是组装时的编程错误：NewRegistry panic，而不是退化成不设上限、不补撤销窗口。
+func TestNewRegistryRejectsUnsafeOptions(t *testing.T) {
+	pass := func(context.Context, *Entry) error { return nil }
+	cases := map[string]Options{
+		"上限为负":          {MaxPerCluster: -1, Revalidate: pass},
+		"没有 Revalidate": {MaxPerCluster: 8},
+	}
+	for name, o := range cases {
+		t.Run(name, func(t *testing.T) {
+			o.Registerer = prometheus.NewPedanticRegistry()
+			defer func() {
+				if recover() == nil {
+					t.Fatal("应 panic")
+				}
+			}()
+			NewRegistry(o)
+		})
 	}
 }
 
@@ -389,7 +452,8 @@ func EntryFromMust(t *testing.T, ctx context.Context) *Entry {
 	return e
 }
 
-// 并发登记、释放、关闭与快照（go test -race）。结束时表、计数与指标都归零。
+// 并发登记、释放、关闭与快照（go test -race）。结束时表、计数与指标都归零。CloseWhere 落在某条 Admit
+// 进表之后、返回之前时，那条 Admit 以 ErrGroupsChanged 拒绝（计入 rejected{groups_changed}）。
 func TestRegistryConcurrent(t *testing.T) {
 	r, _ := testRegistry(t, Options{MaxPerCluster: 8})
 	const workers, rounds = 16, 200
@@ -416,7 +480,7 @@ func TestRegistryConcurrent(t *testing.T) {
 			cluster := assertion.ClusterID(fmt.Sprintf("c%d", w%3))
 			for i := range rounds {
 				ctx, rel, err := r.Admit(context.Background(), execEntry(cluster, fmt.Sprint(i)))
-				if errors.Is(err, ErrTooManyConnections) {
+				if errors.Is(err, ErrTooManyConnections) || errors.Is(err, ErrGroupsChanged) {
 					continue
 				}
 				if err != nil {
@@ -445,7 +509,7 @@ func TestRegistryConcurrent(t *testing.T) {
 	if got := gaugeValue(r, KindExec); got != 0 {
 		t.Fatalf("在用数 = %v", got)
 	}
-	total := testutil.ToFloat64(r.metrics.rejected.WithLabelValues(rejectLimit))
+	total := rejectedValue(r, rejectLimit) + rejectedValue(r, "groups_changed")
 	for _, reason := range []string{reasonCompleted, "idle", "groups_changed"} {
 		total += closedValue(r, KindExec, reason)
 	}

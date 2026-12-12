@@ -132,6 +132,10 @@ func KindOf(c requestinfo.Classification) (Kind, bool) {
 }
 
 // Entry 是一条长连接的登记项。调用方填主体、凭据、集群与寿命；Started 由 Admit 填。
+//
+// 撤销按 User、SessionID、Credential + CredentialID、GroupsHash 匹配（决定 K-11），这几项为空的登记项
+// 永远匹配不上，连接会在撤销之后照样活到最长寿命。所以 Admit 要求它们齐全（见 validate），缺了就拒绝，
+// 而不是登记一条关不掉的连接。
 type Entry struct {
 	// ID 是这条连接的断言 jti（集群代理）或其他唯一标识；RequestID 是入口请求 ID（为空时 Admit 从
 	// 上下文取）。
@@ -141,14 +145,16 @@ type Entry struct {
 	// ClusterName 是集群名，只用于日志。
 	ClusterName string
 	// User 是平台主体名（matr:user:<名>），UserUID 是它的 UID。用户被禁用、删除或 UID 变化时按它们关闭。
+	// 两者必填。
 	User, UserUID string
-	// SessionID 是凭据所属的浏览器会话 ID（个人访问令牌为空）；登出时按它关闭。
+	// SessionID 是凭据所属的浏览器会话 ID（个人访问令牌为空）；登出时按它关闭。会话凭据必填，且等于
+	// CredentialID。
 	SessionID string
 	// Credential 是凭据类别，CredentialID 是凭据的标识（会话 ID 或个人访问令牌的标识）。撤销一份凭据
-	// （删除 PAT 等）时按 CredentialID 关闭经它建立的连接（决定 K-11）。
+	// （删除 PAT 等）时按 CredentialID 关闭经它建立的连接（决定 K-11）。两者必填。
 	Credential   assertion.CredentialKind
 	CredentialID string
-	// GroupsHash 是登记时的组集合哈希（GroupsHash）；组变化时重算比较，不等即关闭。
+	// GroupsHash 是登记时的组集合哈希（GroupsHash）；组变化时重算比较，不等即关闭。必填。
 	GroupsHash string
 	// Kind 是种类，必须是本包定义的值之一。
 	Kind Kind
@@ -192,7 +198,8 @@ func (e *Entry) Cancel(cause error) {
 }
 
 // ForIdentity 返回填好主体与凭据字段的 Entry：User、UserUID、SessionID、Credential、CredentialID，
-// GroupsHash 取 GroupsHash(groups)。其余字段（ID、Cluster、Kind、寿命）由调用方填。
+// GroupsHash 取 GroupsHash(groups)。其余字段（ID、Cluster、Kind、寿命）由调用方填。验证器没有给出
+// CredentialID（或会话凭据的 SessionID）时，Admit 以 ErrInvalidEntry 拒绝：那样的连接撤销凭据时关不掉。
 //
 // groups 必须与组变化触发器重算时用的是同一个来源（决定 K-11：expand.Index.Full(user)），否则登记的
 // 哈希与重算的哈希天然不等，连接会被误关。组展开接上之前（v0.3.0 计划 P2.8）两边都用 id.Groups()。
@@ -228,8 +235,27 @@ func GroupsHash(groups []string) string {
 // Options 是登记表的配置。
 type Options struct {
 	// MaxPerCluster 是每个集群（按 Entry.Cluster 计，含伪集群 ClusterHub、ClusterMCP）同时登记的长连接
-	// 上限；≤ 0 表示不限。组装时取 --max-long-connections-per-cluster（默认 DefaultMaxPerCluster）。
+	// 上限（RFC 0002 §9.6）。0 取 DefaultMaxPerCluster，负数是编程错误（NewRegistry panic）。没有“不限”：
+	// 上限保护的是隧道与 agent，零值的 Options 也得守住它，不能靠每个调用方记得传参数。组装时取
+	// --max-long-connections-per-cluster（参数校验 ≥ 1）。
 	MaxPerCluster int
+	// Revalidate 在登记项进表之后、Admit 返回之前再核对一次撤销状态，必填（为空时 NewRegistry panic）。
+	//
+	// 为什么要它：请求先认证，再解析集群、分类，最后 Admit。登出、禁用用户、删 PAT、组变化若落在这段
+	// 时间里，触发方调 CloseWhere 时表里还没有这条连接，什么也关不到；请求随后照常登记，拿到一个能活
+	// MaxAge（exec 默认 4 小时，至多 24 小时）的上下文——撤销被绕过（RFC 0001 §6.9）。Admit 的做法是先
+	// 进表（从此 CloseWhere 扫得到它），再在锁外调 Revalidate 读撤销状态；配合 CloseWhere 的约定（触发方
+	// 先更新自己的事实来源，再调 CloseWhere），与触发并发的 Admit 要么在 Revalidate 里看到撤销，要么在
+	// CloseWhere 扫表时已经在表里，两条路必占其一。
+	//
+	// 它读的必须是触发方更新的同一个来源：会话撤销表（authserver.Local 在写撤销表之后才调 OnRevoke 的
+	// 回调）、User 缓存（禁用、删除、UID 变化）、PAT 存储（按 Credential、CredentialID）、组展开索引
+	// （GroupsHash(expand.Index.Full(e.User)) 与 e.GroupsHash 比较）。撤销了就返回对应的取消原因
+	// （ErrSessionRevoked、ErrUserDisabled、ErrGroupsChanged）；状态读不到时返回别的错误，Admit 一样拒绝
+	// （失败即关闭）。来源本身要并发安全（锁或原子操作，informer 的缓存即是），上面“两条路必占其一”靠的
+	// 就是这两处同步的先后。ctx 是 Admit 的 parent，e 是登记项的副本。它在锁外调用，可以读缓存，但应当
+	// 很快：每个长连接请求都要等它。
+	Revalidate func(ctx context.Context, e *Entry) error
 	// Now 返回当前时间，用于 Started 与空闲判定；为空时取 time.Now。最长寿命用上下文的计时器（真实时钟），
 	// 不经它。
 	Now func() time.Time
@@ -242,10 +268,11 @@ type Options struct {
 
 // Registry 是长连接登记表（RFC 0001 §6.9）。并发安全。用 NewRegistry 构造。
 type Registry struct {
-	now     func() time.Time
-	max     int
-	log     logr.Logger
-	metrics *metricSet
+	now        func() time.Time
+	max        int
+	revalidate func(context.Context, *Entry) error
+	log        logr.Logger
+	metrics    *metricSet
 
 	mu         sync.Mutex
 	entries    map[*connState]*Entry
@@ -253,15 +280,28 @@ type Registry struct {
 	closed     bool
 }
 
-// NewRegistry 返回一个空的登记表。指标注册失败（与已注册的同名指标定义不同）时 panic：那是编程错误。
+// NewRegistry 返回一个空的登记表。以下都是编程错误，panic：MaxPerCluster 为负、Revalidate 为空、指标注册
+// 失败（与已注册的同名指标定义不同）。它们只会在启动组装时出现，宁可起不来，也不要带着一个关不掉撤销
+// 窗口或不设上限的登记表跑。
 func NewRegistry(o Options) *Registry {
+	if o.MaxPerCluster < 0 {
+		panic(fmt.Sprintf("longconn: negative MaxPerCluster %d", o.MaxPerCluster))
+	}
+	if o.Revalidate == nil {
+		panic("longconn: Options.Revalidate is required")
+	}
+	maxPer := o.MaxPerCluster
+	if maxPer == 0 {
+		maxPer = DefaultMaxPerCluster
+	}
 	now := o.Now
 	if now == nil {
 		now = time.Now
 	}
 	return &Registry{
 		now:        now,
-		max:        o.MaxPerCluster,
+		max:        maxPer,
+		revalidate: o.Revalidate,
 		log:        o.Log,
 		metrics:    metricsFor(o.Registerer),
 		entries:    map[*connState]*Entry{},
@@ -278,11 +318,22 @@ type entryKey struct{}
 // 出站请求的上下文（升级请求：ReverseProxy 在它结束时关后端连接），或经 WithStreamContext 挂上去、在
 // ModifyResponse 里用 DeadlineBody 包响应体（流）。
 //
+// 顺序：校验 → 进表（占每集群名额；从此 CloseWhere、Snapshot 都看得到它）→ 锁外调 Options.Revalidate →
+// 确认这期间没有被 CloseWhere、CloseAll 取消 → 写开始日志、记指标。进表之后的任何一步失败都先注销再
+// 返回错误，不留下占名额的登记项。
+//
 // release 在请求结束时调用（defer），可以调多次：注销、取消上下文、记指标、写结束日志与入口审计行的
 // closeReason。
 //
-// 错误：e 不合法（种类不认识、集群为空、MaxAge 越界、IdleTimeout 为负）时返回描述错误；该集群已到
-// 上限时返回 ErrTooManyConnections（429）；CloseAll 之后返回 ErrShutdown（503）。
+// 错误：
+//   - e 不合法（ErrInvalidEntry：种类不认识、集群为空、MaxAge 越界、IdleTimeout 为负、撤销用的主体与
+//     凭据字段缺失）——调用方的编程错误，按 500 处理；
+//   - ErrTooManyConnections：该集群已到上限（429，Retry-After: 5）；
+//   - ErrShutdown：CloseAll 之后，或登记期间网关开始退出（503）；
+//   - ErrSessionRevoked、ErrUserDisabled、ErrGroupsChanged：Revalidate 发现撤销，或登记期间被 CloseWhere
+//     关闭——凭据或主体在认证之后被撤销了（401；组变化时客户端重试即可拿到新的组）；
+//   - Revalidate 返回的其他错误原样返回（例如包着 identity.ErrUnavailable 的，按 503）；
+//   - 登记期间 parent 结束：返回 context.Cause(parent)。
 func (r *Registry) Admit(parent context.Context, e Entry) (ctx context.Context, release func(), err error) {
 	if err := validate(&e); err != nil {
 		return nil, nil, err
@@ -301,7 +352,7 @@ func (r *Registry) Admit(parent context.Context, e Entry) (ctx context.Context, 
 	switch {
 	case r.closed:
 		reject = ErrShutdown
-	case r.max > 0 && r.perCluster[e.Cluster] >= r.max:
+	case r.perCluster[e.Cluster] >= r.max:
 		reject = ErrTooManyConnections
 	default:
 		e.Started = r.now()
@@ -310,14 +361,22 @@ func (r *Registry) Admit(parent context.Context, e Entry) (ctx context.Context, 
 		r.perCluster[e.Cluster]++
 	}
 	r.mu.Unlock()
+	if reject == nil {
+		// 进表之后再核对撤销状态（为什么必须是这个顺序见 Options.Revalidate）。
+		reject = r.recheck(parent, e)
+		if reject == nil && dctx.Err() != nil {
+			// Revalidate 读状态时撤销还没落地，但触发方随后的 CloseWhere（或 CloseAll、parent 结束）已经
+			// 取消了这条登记项：照样拒绝，不把一个已经结束的上下文当成登记成功交出去。
+			reject = context.Cause(dctx)
+		}
+		if reject != nil {
+			r.unregister(st, e.Cluster)
+		}
+	}
 	if reject != nil {
 		stop()
 		cancel(reject)
-		label := rejectLimit
-		if errors.Is(reject, ErrShutdown) {
-			label = rejectShutdown
-		}
-		r.metrics.rejected.WithLabelValues(label).Inc()
+		r.metrics.rejected.WithLabelValues(rejectReason(reject)).Inc()
 		return nil, nil, reject
 	}
 
@@ -337,12 +396,7 @@ func (r *Registry) Admit(parent context.Context, e Entry) (ctx context.Context, 
 			reason := reasonOf(ctx)
 			cancel(context.Canceled)
 			stop()
-			r.mu.Lock()
-			delete(r.entries, st)
-			if r.perCluster[e.Cluster]--; r.perCluster[e.Cluster] <= 0 {
-				delete(r.perCluster, e.Cluster)
-			}
-			r.mu.Unlock()
+			r.unregister(st, e.Cluster)
 			r.metrics.active.WithLabelValues(string(e.Kind)).Dec()
 			r.metrics.closed.WithLabelValues(string(e.Kind), reason).Inc()
 			r.log.Info("longconn end", "requestID", e.RequestID, "jti", e.ID, "user", e.User,
@@ -354,22 +408,74 @@ func (r *Registry) Admit(parent context.Context, e Entry) (ctx context.Context, 
 	return ctx, release, nil
 }
 
+// recheck 以登记项的副本调 Revalidate。Revalidate panic 时先注销这条登记项、取消它的上下文，再让 panic
+// 继续往上走（net/http 会按请求恢复它）：否则这条没有主人的登记项会一直占着该集群的一个名额。
+func (r *Registry) recheck(parent context.Context, e Entry) error {
+	completed := false
+	defer func() {
+		if !completed {
+			r.unregister(e.st, e.Cluster)
+			e.st.cancel(errRevalidatePanicked)
+		}
+	}()
+	c := e
+	c.st = nil
+	err := r.revalidate(parent, &c)
+	completed = true
+	return err
+}
+
+// errRevalidatePanicked 只用作 Revalidate panic 时登记上下文的取消原因；那个上下文不会交给任何人。
+var errRevalidatePanicked = errors.New("longconn: revalidate panicked")
+
+// unregister 把登记项移出表，归还它占的每集群名额。
+func (r *Registry) unregister(st *connState, cluster assertion.ClusterID) {
+	r.mu.Lock()
+	delete(r.entries, st)
+	if r.perCluster[cluster]--; r.perCluster[cluster] <= 0 {
+		delete(r.perCluster, cluster)
+	}
+	r.mu.Unlock()
+}
+
+// ErrInvalidEntry 表示交给 Admit 的登记项不合法。这是调用方的编程错误（按 500 处理），具体原因在包着它
+// 的错误文本里。
+var ErrInvalidEntry = errors.New("longconn: invalid entry")
+
 func validate(e *Entry) error {
 	switch {
 	case !e.Kind.valid():
-		return fmt.Errorf("longconn: unknown kind %q", e.Kind)
+		return fmt.Errorf("%w: unknown kind %q", ErrInvalidEntry, e.Kind)
 	case e.Cluster == "":
-		return errors.New("longconn: cluster is required")
+		return fmt.Errorf("%w: cluster is required", ErrInvalidEntry)
 	case e.MaxAge <= 0 || e.MaxAge > assertion.MaxConnectionAgeLimit:
-		return fmt.Errorf("longconn: max age %s out of range (0, %s]", e.MaxAge, assertion.MaxConnectionAgeLimit)
+		return fmt.Errorf("%w: max age %s out of range (0, %s]", ErrInvalidEntry, e.MaxAge, assertion.MaxConnectionAgeLimit)
 	case e.IdleTimeout < 0:
-		return fmt.Errorf("longconn: negative idle timeout %s", e.IdleTimeout)
+		return fmt.Errorf("%w: negative idle timeout %s", ErrInvalidEntry, e.IdleTimeout)
+	// 以下是撤销匹配用的字段（决定 K-11）。缺一项，对应的那类撤销就永远匹配不上这条连接，它会在撤销
+	// 之后照样活到最长寿命，而且没有任何报错——所以在这里拒绝。
+	case e.User == "" || e.UserUID == "":
+		return fmt.Errorf("%w: user and user UID are required", ErrInvalidEntry)
+	case e.Credential == "" || e.CredentialID == "":
+		return fmt.Errorf("%w: credential kind and credential ID are required", ErrInvalidEntry)
+	case e.Credential == assertion.CredentialSession && e.SessionID != e.CredentialID:
+		// 会话凭据的标识就是会话 ID（identity.Identity.CredentialID）；两者不等说明调用方填错了，登出时
+		// 按 SessionID 关闭会漏掉它。CredentialID 已确认非空，相等即 SessionID 也非空。
+		return fmt.Errorf("%w: session credential must carry its session ID as credential ID", ErrInvalidEntry)
+	case e.GroupsHash == "":
+		return fmt.Errorf("%w: groups hash is required", ErrInvalidEntry)
 	}
 	return nil
 }
 
 // CloseWhere 以 cause 取消所有 match 为真的连接，返回这次调用新取消的条数（已被别的原因取消的不计）。
-// match 拿到的是登记项的副本，改它不影响登记表；match 在登记表的锁内调用，不能回调登记表。
+// match 拿到的是登记项的副本，改它不影响登记表；match 在登记表的锁内调用，不能回调登记表。表里也有
+// 正在 Admit 中（Revalidate 尚未返回）的登记项，它们被取消时 Admit 返回 cause。
+//
+// 调用约定（撤销不能被认证与 Admit 之间的窗口绕过，见 Options.Revalidate）：触发方必须先更新自己的
+// 事实来源——会话撤销表、User 缓存、PAT 存储、组展开索引——再调 CloseWhere，并且 Revalidate 读的是
+// 同一个来源。撤销类的触发优先用 CloseSession、CloseCredential、CloseUser、CloseGroupsChanged：
+// 它们拒绝空键，手写的谓词 e.SessionID == sid 在 sid 为空时会关掉全部个人访问令牌的连接。
 func (r *Registry) CloseWhere(cause error, match func(*Entry) bool) int {
 	r.mu.Lock()
 	var hit []*connState
@@ -384,8 +490,56 @@ func (r *Registry) CloseWhere(cause error, match func(*Entry) bool) int {
 	return cancelAll(hit, cause)
 }
 
-// CloseAll 以 cause 取消全部连接，并让之后的 Admit 一律返回 ErrShutdown。用于进程退出：先 CloseAll，
-// 再关监听（http.Server.Shutdown 不跟踪已劫持的连接）。返回新取消的条数。
+// CloseSession 以 ErrSessionRevoked 关闭属于浏览器会话 sid 的连接（登出、强制下线），返回新取消的条数。
+// sid 为空时什么也不关，记一条错误日志并返回 0。调用约定同 CloseWhere。
+func (r *Registry) CloseSession(sid string) int {
+	if sid == "" {
+		return r.emptyKey("CloseSession")
+	}
+	return r.CloseWhere(ErrSessionRevoked, func(e *Entry) bool { return e.SessionID == sid })
+}
+
+// CloseCredential 以 ErrSessionRevoked 关闭经凭据（kind, id）建立的连接（删除个人访问令牌等，决定
+// K-11），返回新取消的条数。kind 或 id 为空时什么也不关，记一条错误日志并返回 0。调用约定同 CloseWhere。
+func (r *Registry) CloseCredential(kind assertion.CredentialKind, id string) int {
+	if kind == "" || id == "" {
+		return r.emptyKey("CloseCredential")
+	}
+	return r.CloseWhere(ErrSessionRevoked, func(e *Entry) bool { return e.Credential == kind && e.CredentialID == id })
+}
+
+// CloseUser 以 ErrUserDisabled 关闭主体 user（matr:user:<名>）的全部连接（User 被禁用、删除或 UID 变了），
+// 返回新取消的条数。user 为空时什么也不关，记一条错误日志并返回 0。调用约定同 CloseWhere。
+func (r *Registry) CloseUser(user string) int {
+	if user == "" {
+		return r.emptyKey("CloseUser")
+	}
+	return r.CloseWhere(ErrUserDisabled, func(e *Entry) bool { return e.User == user })
+}
+
+// CloseGroupsChanged 以 ErrGroupsChanged 关闭主体 user 下组集合哈希不等于 hash 的连接，返回新取消的条数。
+// hash 是按当前的组（与 ForIdentity 同一来源）重算的 GroupsHash。user 或 hash 为空时什么也不关，记一条
+// 错误日志并返回 0（空 hash 会让该用户的全部连接都“不等”）。调用约定同 CloseWhere。
+func (r *Registry) CloseGroupsChanged(user, hash string) int {
+	if user == "" || hash == "" {
+		return r.emptyKey("CloseGroupsChanged")
+	}
+	return r.CloseWhere(ErrGroupsChanged, func(e *Entry) bool { return e.User == user && e.GroupsHash != hash })
+}
+
+// errEmptyRevocationKey 是撤销键为空时错误日志里的错误。
+var errEmptyRevocationKey = errors.New("longconn: empty revocation key, nothing closed")
+
+// emptyKey 记下一次空键的撤销调用（触发方的编程错误）并返回 0。不 panic：触发跑在 informer 或登出的
+// 回调里，为它拖垮网关不值得；也不放宽成“全部关闭”，那会让一个空键断掉所有人的连接。
+func (r *Registry) emptyKey(op string) int {
+	r.log.Error(errEmptyRevocationKey, "longconn revocation ignored", "op", op)
+	return 0
+}
+
+// CloseAll 以 cause 取消全部连接（含正在 Admit 中的，它们的 Admit 返回 cause），并让之后的 Admit 一律
+// 返回 ErrShutdown。用于进程退出：先 CloseAll，再关监听（http.Server.Shutdown 不跟踪已劫持的连接）。
+// 返回新取消的条数。
 func (r *Registry) CloseAll(cause error) int {
 	r.mu.Lock()
 	r.closed = true
@@ -408,7 +562,8 @@ func cancelAll(sts []*connState, cause error) int {
 	return n
 }
 
-// Snapshot 返回当前全部登记项的副本，按 Started、ID 排序。副本不能用来取消连接（Cancel 对它无效）。
+// Snapshot 返回当前全部登记项的副本，按 Started、ID 排序，含正在 Admit 中的（组变化的触发按快照枚举
+// 用户，正在登记的也要算上）。副本不能用来取消连接（Cancel 对它无效）。
 func (r *Registry) Snapshot() []Entry {
 	r.mu.Lock()
 	out := make([]Entry, 0, len(r.entries))

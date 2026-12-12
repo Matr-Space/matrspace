@@ -17,6 +17,7 @@ limitations under the License.
 package longconn
 
 import (
+	"context"
 	"encoding/json"
 	"sync"
 	"testing"
@@ -95,11 +96,15 @@ func (c *fakeClock) Add(d time.Duration) {
 	c.mu.Unlock()
 }
 
-// testRegistry 返回一个指标注册在独立注册处的登记表。
+// testRegistry 返回一个指标注册在独立注册处的登记表。没给 Revalidate 时用一个总是通过的：撤销窗口的
+// 用例（revalidate_test.go）自己给。
 func testRegistry(t *testing.T, o Options) (*Registry, *prometheus.Registry) {
 	t.Helper()
 	reg := prometheus.NewPedanticRegistry()
 	o.Registerer = reg
+	if o.Revalidate == nil {
+		o.Revalidate = func(context.Context, *Entry) error { return nil }
+	}
 	return NewRegistry(o), reg
 }
 

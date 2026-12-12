@@ -21,8 +21,10 @@ limitations under the License.
 //
 //   - Registry（registry.go）：长连接登记表。Admit 按（用户, 凭据, 组集合哈希）登记一条连接，每集群
 //     并发不超过上限（RFC 0002 §9.6 的 128；决定 K-87 只计长连接），返回一个到最长寿命即取消、取消时
-//     带原因的上下文。登出、用户禁用、组变化、删 PAT 时由组装代码调 CloseWhere 关闭受影响的连接
-//     （决定 K-11），进程退出前 CloseAll(ErrShutdown)。
+//     带原因的上下文。登出、用户禁用、组变化、删 PAT 时由组装代码先更新各自的状态、再调 CloseSession、
+//     CloseUser、CloseGroupsChanged、CloseCredential（都经 CloseWhere）关闭受影响的连接（决定 K-11），
+//     进程退出前 CloseAll(ErrShutdown)。认证与 Admit 之间落下的撤销由 Options.Revalidate 兜住：Admit
+//     先进表再核对一次撤销状态，撤销要么被核对看到，要么扫表时已能关到这条连接。
 //   - 取消原因与关闭码（causes.go）：每个原因对应一个 WebSocket 关闭码（4001–4004、1001，长连接
 //     规格 §5），客户端据此区分“到期”“空闲”“被撤销”“集群断开”“网关退出”。
 //   - 劫持包装（conn.go）：升级请求的 ResponseWriter 包装。ReverseProxy 劫持客户端连接之后，经包装的

@@ -17,6 +17,7 @@ limitations under the License.
 package longconn
 
 import (
+	"context"
 	"errors"
 	"sync"
 
@@ -25,16 +26,33 @@ import (
 )
 
 // 指标（长连接规格 W3）。标签只有 kind（Kind 的几个值）与 reason（取消原因的标签、completed、canceled；
-// 拒绝时 limit、shutdown），不带集群与用户：集群数与用户数不设上限，带上它们指标就成了高基数。
-// 按集群排查看 longconn start / end 日志。
+// 拒绝时 limit、取消原因的标签如 shutdown、session_revoked，以及 canceled、error，见 rejectReason），不带
+// 集群与用户：集群数与用户数不设上限，带上它们指标就成了高基数。按集群排查看 longconn start / end 日志。
 const (
 	metricActive   = "matr_gateway_long_connections"
 	metricClosed   = "matr_gateway_long_connections_closed_total"
 	metricRejected = "matr_gateway_long_connections_rejected_total"
 
 	rejectLimit    = "limit"
-	rejectShutdown = "shutdown"
+	rejectShutdown = "shutdown" // 与 ErrShutdown 的标签相同
+	rejectError    = "error"
 )
+
+// rejectReason 返回准入拒绝的 reason 标签（低基数）：每集群上限为 limit；本包的取消原因（退出、Revalidate
+// 发现的撤销、登记期间被关闭）取原因的标签；登记期间 parent 结束为 canceled；Revalidate 的其他错误
+// （状态读不到等）为 error。
+func rejectReason(err error) string {
+	var c *Cause
+	switch {
+	case errors.Is(err, ErrTooManyConnections):
+		return rejectLimit
+	case errors.As(err, &c) && c != nil:
+		return c.label
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return reasonCanceled
+	}
+	return rejectError
+}
 
 type metricSet struct {
 	active   *prometheus.GaugeVec
@@ -69,7 +87,7 @@ func metricsFor(reg prometheus.Registerer) *metricSet {
 		}, []string{"kind", "reason"})),
 		rejected: register(reg, prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: metricRejected,
-			Help: "Total number of long connections rejected at admission (per-cluster limit or shutdown).",
+			Help: "Total number of long connections rejected at admission (per-cluster limit, shutdown, or credential or user revoked during admission).",
 		}, []string{"reason"})),
 	}
 	metricsCache[reg] = m

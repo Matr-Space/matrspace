@@ -271,10 +271,11 @@ const (
 	BundleReasonNoTargets        = "NoTargets"
 )
 
-// 目标求值不投放的原因（组件包规格 §6.4），写进 status.problems[].reason。前五个是“选择”上的原因：
-// 已有的 BundleDeployment 随之删除（随即卸载）；其余是“事实”上的原因：已有的 BundleDeployment 原样
-// 冻结，不删除，以免一次上报空缺就卸载组件（决定 X3-D13）。ClusterDeleting 两边都不算：集群删除时
-// BundleDeployment 由多集群的删除流程处理。
+// 目标求值不投放的原因（组件包规格 §6.4），写进 status.problems[].reason。第一组三个是“选择”上的原因
+// （Bundle 被删除或停用也属此类）：已有的 BundleDeployment 随之删除，随即卸载。第二组里 ClusterDeleting
+// 与 ClusterIDPending 不动 BundleDeployment：前者由多集群的删除流程处理，后者的集群还没有 ID，也就还没有
+// BundleDeployment。其余是“事实”上的原因：已有的 BundleDeployment 原样冻结，不删除，以免一次上报空缺
+// 就卸载组件（决定 X3-D13）。
 const (
 	TargetReasonExcluded    = "Excluded"
 	TargetReasonHubNotNamed = "HubNotNamed"

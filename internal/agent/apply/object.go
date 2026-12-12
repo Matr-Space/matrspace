@@ -149,15 +149,6 @@ func (c category) isGrant() bool {
 	return c == catClusterRole || c == catRole || c == catRoleBinding || c == catClusterRoleBinding
 }
 
-// isConstraint 报告 c 是不是限制类的种类：新建是收窄，删除是放宽。
-func (c category) isConstraint() bool {
-	switch c {
-	case catResourceQuota, catLimitRange, catNetworkPolicy, catVAP, catVAPBinding:
-		return true
-	}
-	return false
-}
-
 // kindSpec 是内容里允许的一个种类。
 type kindSpec struct {
 	gvk        schema.GroupVersionKind

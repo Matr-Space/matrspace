@@ -209,7 +209,7 @@ func toUnstructuredAny(o any) (*unstructured.Unstructured, error) {
 func checkSubset(t *testing.T, when string, mid, old, next map[string]bool) {
 	t.Helper()
 	for k, ok := range mid {
-		if ok && !(old[k] && next[k]) {
+		if ok && (!old[k] || !next[k]) {
 			t.Errorf("%s: %q is allowed, but old=%v new=%v", when, k, old[k], next[k])
 		}
 	}

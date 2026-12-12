@@ -490,7 +490,7 @@ func TestPlanNeverWider(t *testing.T) {
 			for _, ns := range nss {
 				for _, v := range verbs {
 					for _, res := range resources {
-						if state.allows(t, g, ns, v, res) && !(oldM.allows(t, g, ns, v, res) && newM.allows(t, g, ns, v, res)) {
+						if state.allows(t, g, ns, v, res) && (!oldM.allows(t, g, ns, v, res) || !newM.allows(t, g, ns, v, res)) {
 							t.Fatalf("case %d: after step 1 %s may %s %s in %s, which old=%v new=%v\nnarrow: %v",
 								i, g, v, res, ns, oldM.allows(t, g, ns, v, res), newM.allows(t, g, ns, v, res), lines(s.Narrow))
 						}

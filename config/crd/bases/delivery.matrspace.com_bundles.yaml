@@ -464,6 +464,11 @@ spec:
                   description: |-
                     BundleProblem 是一个集群上的问题，只列跳过、失败、暂停与不可达的集群。逐对象的细节在该集群的
                     BundleDeployment 状态里。
+
+                    写的一方用 NewBundleProblem 构造它，不把 BundleDeployment 条件的原因与消息原样抄过来：那些条件由成员
+                    集群的 agent 写，metav1.Condition 允许原因长到 1024 个字符、消息长到 32768 个字符，比这里宽得多；而所有
+                    集群的问题都在同一个 Bundle 的状态里，一条过不了校验的问题会让整个状态写入被拒，summary、rollout 与
+                    Ready 对所有集群一起停住。
                   properties:
                     cluster:
                       description: Cluster 是平台 Cluster 的名字。
@@ -471,13 +476,15 @@ spec:
                       minLength: 1
                       type: string
                     message:
-                      description: Message 是说明，至多 256 个字符。
+                      description: Message 是说明，至多 256 个字符（按 Unicode 字符计）；更长的消息截到 255
+                        个字符再加“…”。
                       maxLength: 256
                       type: string
                     reason:
                       description: |-
                         Reason 是 CamelCase 的原因，取自目标求值（如 IncompatibleKubernetesVersion）或该集群
-                        BundleDeployment 的条件原因（如 SignatureInvalid）。
+                        BundleDeployment 的条件原因（如 SignatureInvalid）。后者由 agent 写，为空、长于 64 个字符或不合
+                        格式时换成 Unknown。
                       maxLength: 64
                       minLength: 1
                       pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$

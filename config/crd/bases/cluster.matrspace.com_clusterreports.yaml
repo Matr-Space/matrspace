@@ -111,6 +111,11 @@ spec:
                       matr-system/matr-registry（安装 agent 时写入，hub 不写它；决定 X3-D10）。纳管集群上它与
                       Cluster.spec.registry.endpoint 都有值又不同时，内容控制器冻结该集群的组件（RegistryMismatch），因为
                       hub 注入 chart 的镜像仓库取自后者。格式与上限同 Cluster.spec.registry.endpoint；为空表示没有配置。
+
+                      上报方的义务：这个值来自成员集群管理员可以手改的 Secret，而 agent 的事实、隧道与交付情况在同一次
+                      ClusterReport 状态写入里，一个过不了校验的值会让整次写入被拒、hub 上这个集群的事实随之过期。所以
+                      agent 只上报它读 Secret 时校验通过的值（<主机>[:<端口>][/<前缀>]，不带协议，至多 512 个字符）；
+                      Secret 缺失或值不合格式时报空，原因由该集群组件类 BundleDeployment 的条件说明（计划 X3-W2、X3-W7）。
                     maxLength: 512
                     type: string
                     x-kubernetes-validations:
@@ -129,6 +134,10 @@ spec:
                       TrustSigners 是成员集群本地的 Secret matr-system/matr-trust 里组件签名者公钥的指纹
                       （sha256:<SubjectPublicKeyInfo 的 SHA-256 十六进制>），至多 8 个。agent 只用这些公钥在本地验 chart 的
                       签名（RFC 0002 §7.3），上报只供核对与排障。
+
+                      上报方的义务（理由同 RegistryEndpoint）：只报信任文件校验通过（至多 8 个签名者、指纹与公钥相符）
+                      之后的指纹，去重并排序——同一把公钥可以用不同的 names 列两次，而这里是集合，重复会让整次写入被拒；
+                      信任文件缺失或校验不过时报空（计划 X3-W2、X3-W7）。
                     items:
                       pattern: ^sha256:[0-9a-f]{64}$
                       type: string

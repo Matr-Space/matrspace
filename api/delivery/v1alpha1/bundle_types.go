@@ -17,6 +17,8 @@ limitations under the License.
 package v1alpha1
 
 import (
+	"unicode/utf8"
+
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -197,6 +199,11 @@ const (
 
 // BundleProblem 是一个集群上的问题，只列跳过、失败、暂停与不可达的集群。逐对象的细节在该集群的
 // BundleDeployment 状态里。
+//
+// 写的一方用 NewBundleProblem 构造它，不把 BundleDeployment 条件的原因与消息原样抄过来：那些条件由成员
+// 集群的 agent 写，metav1.Condition 允许原因长到 1024 个字符、消息长到 32768 个字符，比这里宽得多；而所有
+// 集群的问题都在同一个 Bundle 的状态里，一条过不了校验的问题会让整个状态写入被拒，summary、rollout 与
+// Ready 对所有集群一起停住。
 type BundleProblem struct {
 	// Cluster 是平台 Cluster 的名字。
 	// +kubebuilder:validation:MinLength=1
@@ -207,16 +214,83 @@ type BundleProblem struct {
 	State BundleProblemState `json:"state"`
 
 	// Reason 是 CamelCase 的原因，取自目标求值（如 IncompatibleKubernetesVersion）或该集群
-	// BundleDeployment 的条件原因（如 SignatureInvalid）。
+	// BundleDeployment 的条件原因（如 SignatureInvalid）。后者由 agent 写，为空、长于 64 个字符或不合
+	// 格式时换成 Unknown。
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=64
 	// +kubebuilder:validation:Pattern=`^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$`
 	Reason string `json:"reason"`
 
-	// Message 是说明，至多 256 个字符。
+	// Message 是说明，至多 256 个字符（按 Unicode 字符计）；更长的消息截到 255 个字符再加“…”。
 	// +kubebuilder:validation:MaxLength=256
 	// +optional
 	Message string `json:"message,omitempty"`
+}
+
+// BundleProblem 两个字段的规则与顶替值。校验标记只能写字面量，这几个常量是它们的副本：
+// internal/controllers/crds 的测试对着生成的 CRD 核对二者一致，本包的测试核对 validProblemReason 与
+// BundleProblemReasonPattern 等价。
+const (
+	BundleProblemReasonPattern    = `^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$`
+	BundleProblemReasonMaxLength  = 64
+	BundleProblemMessageMaxLength = 256
+
+	// BundleProblemReasonUnknown 顶替不能原样写进 status.problems[].reason 的原因。
+	BundleProblemReasonUnknown = "Unknown"
+)
+
+// NewBundleProblem 构造一条必能通过 CRD 校验的问题。reason 合格式且不长于 64 个字符时原样保留（较新的
+// agent 带来的新原因照样显示），否则换成 BundleProblemReasonUnknown；message 长于 256 个字符时截到 255 个
+// 字符再加“…”，按字符而不是字节截，因为 apiserver 的 maxLength 数的是 Unicode 字符。cluster 与 state
+// 来自 hub 自己的对象（Cluster 名已由它的 CRD 校验，state 是本包的常量），这里不整理。
+func NewBundleProblem(cluster string, state BundleProblemState, reason, message string) BundleProblem {
+	if !validProblemReason(reason) {
+		reason = BundleProblemReasonUnknown
+	}
+	return BundleProblem{Cluster: cluster, State: state, Reason: reason, Message: truncateProblemMessage(message)}
+}
+
+// validProblemReason 按 Reason 字段的 CRD 规则核对：首字符是字母，中间是字母、数字、_、, 与 :，末字符是
+// 字母、数字或 _，至多 64 个字符。手写而不用正则，规则只有 ASCII，字节数即字符数。
+func validProblemReason(s string) bool {
+	if s == "" || len(s) > BundleProblemReasonMaxLength {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		alnum := 'A' <= c && c <= 'Z' || 'a' <= c && c <= 'z' || '0' <= c && c <= '9'
+		switch {
+		case i == 0:
+			if !('A' <= c && c <= 'Z' || 'a' <= c && c <= 'z') {
+				return false
+			}
+		case i == len(s)-1:
+			if !alnum && c != '_' {
+				return false
+			}
+		default:
+			if !alnum && c != '_' && c != ',' && c != ':' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// truncateProblemMessage 把消息截到至多 BundleProblemMessageMaxLength 个字符。非法的 UTF-8 字节各算一个
+// 字符，与 JSON 编码时把它们各换成一个 U+FFFD 一致。
+func truncateProblemMessage(s string) string {
+	if utf8.RuneCountInString(s) <= BundleProblemMessageMaxLength {
+		return s
+	}
+	n := 0
+	for i := range s {
+		if n == BundleProblemMessageMaxLength-1 {
+			return s[:i] + "…"
+		}
+		n++
+	}
+	return s // 不会走到：字符数超过上限时循环里必然返回
 }
 
 // BundleStatus 是 Bundle 的观测状态，由 hub 的控制器写：Resolved 条件由 Bundle 物化器写，其余由状态循环

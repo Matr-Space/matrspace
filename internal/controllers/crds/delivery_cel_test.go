@@ -37,6 +37,7 @@ import (
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
+	"sigs.k8s.io/yaml"
 
 	clusterv1alpha1 "matrspace.com/matrspace/api/cluster/v1alpha1"
 	deliveryv1alpha1 "matrspace.com/matrspace/api/delivery/v1alpha1"
@@ -47,7 +48,8 @@ import (
 // TestDeliveryCRDValidation 在 envtest（真实的 kube-apiserver）上检查组件类（组件包规格 §4，计划 X3-W1）
 // 加进 delivery 组与 ClusterReport 的 schema 与 CEL 规则：
 //   - Bundle：名字、类别、来源、release 身份、保留的 values 键（计划 XK36）、发布策略、目标、依赖、
-//     应用选项与状态的限制；server-side apply 在保留未知字段的 values 上按键归属；
+//     应用选项与状态的限制（NewBundleProblem 整理过的问题不论 agent 写了什么都能写入）；server-side apply
+//     在保留未知字段的 values 上按键归属；
 //   - BundleDeployment：组件类的字段组合、由名字与摘要派生的名字、应用选项与状态；
 //   - ClusterReport：agent 上报的仓库端点与签名者指纹（决定 X3-D10）；
 //   - config/samples 里的 Bundle 样例。
@@ -355,6 +357,10 @@ func dcTestBundleStatus(ctx context.Context, t *testing.T, c client.Client) {
 		}, "status.problems"},
 		{"unknown problem state", func(st *deliveryv1alpha1.BundleStatus) { st.Problems[0].State = "Pending" }, "status.problems[0].state"},
 		{"reason with a space", func(st *deliveryv1alpha1.BundleStatus) { st.Problems[0].Reason = "not camel" }, "status.problems[0].reason"},
+		// metav1.Condition 允许 1024 个字符的原因：agent 的条件原因原样抄过来就会让整个状态写入被拒。
+		{"agent reason of 1024 characters", func(st *deliveryv1alpha1.BundleStatus) {
+			st.Problems[1].Reason = strings.Repeat("Reason", 170) + "Okay"
+		}, "status.problems[1].reason"},
 		{"long message", func(st *deliveryv1alpha1.BundleStatus) { st.Problems[0].Message = strings.Repeat("x", 257) }, "status.problems[0].message"},
 		{"negative count", func(st *deliveryv1alpha1.BundleStatus) { st.Summary.Failed = -1 }, "status.summary.failed"},
 		{"revision is not 10 hex digits", func(st *deliveryv1alpha1.BundleStatus) { st.Rollout.UpdateRevision = "0a1b2c3d4e5f" }, "status.rollout.updateRevision"},
@@ -364,6 +370,24 @@ func dcTestBundleStatus(ctx context.Context, t *testing.T, c client.Client) {
 		bad := got.DeepCopy()
 		tc.mut(&bad.Status)
 		mcExpect(t, tc.name, c.Status().Update(ctx, bad), tc.want)
+	}
+
+	// 经 NewBundleProblem 整理过的问题必能写进去，不论 agent 写了什么：超长或不合格式的原因换成 Unknown，
+	// 超长的消息按字符截断（256 个汉字也收下，apiserver 的 maxLength 数的是字符）。
+	sane := got.DeepCopy()
+	sane.Status.Problems = []deliveryv1alpha1.BundleProblem{
+		deliveryv1alpha1.NewBundleProblem("edge-1", deliveryv1alpha1.BundleProblemFailed,
+			strings.Repeat("Reason", 170)+"Okay", strings.Repeat("中", 32768)),
+		deliveryv1alpha1.NewBundleProblem("prod-2", deliveryv1alpha1.BundleProblemHeld, "Held: by agent", strings.Repeat("x", 300)),
+		deliveryv1alpha1.NewBundleProblem("prod-3", deliveryv1alpha1.BundleProblemFailed,
+			"A"+strings.Repeat("b", deliveryv1alpha1.BundleProblemReasonMaxLength-1), strings.Repeat("中", deliveryv1alpha1.BundleProblemMessageMaxLength)),
+	}
+	mcExpect(t, "problems built by NewBundleProblem", c.Status().Update(ctx, sane), "")
+	if err := c.Get(ctx, client.ObjectKeyFromObject(obj), &got); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Status.Problems, sane.Status.Problems) {
+		t.Fatalf("整理过的问题没有原样保存：%+v", got.Status.Problems)
 	}
 }
 
@@ -618,6 +642,71 @@ func dcTestSample(ctx context.Context, t *testing.T, c client.Client) {
 		t.Fatalf("%s：%v", name, err)
 	}
 	mcExpect(t, name, c.Create(ctx, obj), "")
+}
+
+// TestBundleProblemRulesMatchCRD 核对 api 包里 BundleProblem 的规则常量与生成的 CRD 一致：校验标记只能写
+// 字面量，NewBundleProblem 按常量整理，二者一旦分开，整理过的问题也可能被拒。不需要 envtest。
+func TestBundleProblemRulesMatchCRD(t *testing.T) {
+	type node struct {
+		Properties map[string]*node `json:"properties"`
+		Items      *node            `json:"items"`
+		Pattern    string           `json:"pattern"`
+		MinLength  *int             `json:"minLength"`
+		MaxLength  *int             `json:"maxLength"`
+	}
+	b, err := os.ReadFile(filepath.Join(envtestutil.KernelCRDDir(t), "delivery.matrspace.com_bundles.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var crd struct {
+		Spec struct {
+			Versions []struct {
+				Schema struct {
+					OpenAPIV3Schema *node `json:"openAPIV3Schema"`
+				} `json:"schema"`
+			} `json:"versions"`
+		} `json:"spec"`
+	}
+	if err := yaml.Unmarshal(b, &crd); err != nil {
+		t.Fatal(err)
+	}
+	if len(crd.Spec.Versions) != 1 {
+		t.Fatalf("Bundle CRD 应只有一个版本，实有 %d 个", len(crd.Spec.Versions))
+	}
+	// 沿 status.problems[] 往下走，任何一层缺了都直接失败。
+	n := crd.Spec.Versions[0].Schema.OpenAPIV3Schema
+	for _, step := range []string{"status", "problems", "[]"} {
+		if n == nil {
+			break
+		}
+		if step == "[]" {
+			n = n.Items
+		} else {
+			n = n.Properties[step]
+		}
+	}
+	if n == nil || n.Properties["reason"] == nil || n.Properties["message"] == nil {
+		t.Fatal("Bundle CRD 里找不到 status.problems[].reason 与 message")
+	}
+	reason, message := n.Properties["reason"], n.Properties["message"]
+	show := func(v *int) string {
+		if v == nil {
+			return "未设"
+		}
+		return fmt.Sprint(*v)
+	}
+	if reason.Pattern != deliveryv1alpha1.BundleProblemReasonPattern {
+		t.Errorf("reason 的格式：CRD 是 %q，api 包的常量是 %q", reason.Pattern, deliveryv1alpha1.BundleProblemReasonPattern)
+	}
+	if reason.MinLength == nil || *reason.MinLength != 1 {
+		t.Errorf("reason 的 minLength 应为 1，CRD 是 %s", show(reason.MinLength))
+	}
+	if reason.MaxLength == nil || *reason.MaxLength != deliveryv1alpha1.BundleProblemReasonMaxLength {
+		t.Errorf("reason 的 maxLength：CRD 是 %s，api 包的常量是 %d", show(reason.MaxLength), deliveryv1alpha1.BundleProblemReasonMaxLength)
+	}
+	if message.MaxLength == nil || *message.MaxLength != deliveryv1alpha1.BundleProblemMessageMaxLength {
+		t.Errorf("message 的 maxLength：CRD 是 %s，api 包的常量是 %d", show(message.MaxLength), deliveryv1alpha1.BundleProblemMessageMaxLength)
+	}
 }
 
 // dcSameJSON 按语义比较两段 JSON（键的顺序不算）。

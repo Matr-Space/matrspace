@@ -18,12 +18,14 @@ package cluster
 
 import (
 	"fmt"
+	"os"
 
 	"k8s.io/client-go/discovery"
 	ctrl "sigs.k8s.io/controller-runtime"
 
 	clusterv1alpha1 "matrspace.com/matrspace/api/cluster/v1alpha1"
 	"matrspace.com/matrspace/internal/controllers"
+	"matrspace.com/matrspace/internal/rbac/names"
 )
 
 // HubRegistrationName 是 HubRegistration 在登记表里的名字，也是它的日志名。
@@ -41,8 +43,9 @@ func init() {
 	})
 }
 
-// setupClusterReconciler 经 discovery 探测 controller-manager 所在的集群（即 hub）；Manager 没有
-// rest 配置时不探测。
+// setupClusterReconciler 注册集群控制器与 hub 纪元的初始化任务（后者随本控制器登记，不另占登记表的名字）。
+// 经 discovery 探测 controller-manager 所在的集群（即 hub）；Manager 没有 rest 配置时不探测。内核命名空间取
+// 环境变量 POD_NAMESPACE（chart 注入），没有时用 matr-platform。
 func setupClusterReconciler(mgr ctrl.Manager, _ controllers.Options) error {
 	var prober Prober
 	if cfg := mgr.GetConfig(); cfg != nil {
@@ -52,5 +55,19 @@ func setupClusterReconciler(mgr ctrl.Manager, _ controllers.Options) error {
 		}
 		prober = &LocalProber{Discovery: dc, Reader: mgr.GetClient()}
 	}
-	return (&ClusterReconciler{Client: mgr.GetClient(), Prober: prober}).SetupWithManager(mgr)
+	platformNS := os.Getenv("POD_NAMESPACE")
+	if platformNS == "" {
+		platformNS = names.PlatformNamespace
+	}
+	r := &ClusterReconciler{
+		Client:            mgr.GetClient(),
+		APIReader:         mgr.GetAPIReader(),
+		PlatformNamespace: platformNS,
+		Prober:            prober,
+		Recorder:          mgr.GetEventRecorder(FieldManager),
+	}
+	if err := r.SetupWithManager(mgr); err != nil {
+		return err
+	}
+	return mgr.Add(&HubEpochInitializer{Client: mgr.GetClient(), Reader: mgr.GetAPIReader()})
 }

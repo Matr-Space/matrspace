@@ -1,0 +1,69 @@
+/*
+Copyright 2026 The MatrSpace Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package cluster
+
+import (
+	"context"
+	"fmt"
+	"slices"
+
+	"github.com/google/uuid"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	clusterv1alpha1 "matrspace.com/matrspace/api/cluster/v1alpha1"
+)
+
+// IndexClusterID 是 Cluster 上按 spec.clusterID 建的字段索引名（RFC 0002 §4.1“唯一性”）。准入策略看不到别的对象，
+// 做不了全平台唯一，所以由集群控制器按这个索引找出声明同一 ID 的 Cluster。网关按证书里的 ID 找 Cluster 时可以注册
+// 同一个索引（IndexClusterIDFunc）。
+const IndexClusterID = "spec.clusterID"
+
+// IndexClusterIDFunc 是 IndexClusterID 的取值函数：没有 ID 的 Cluster 不进索引。
+func IndexClusterIDFunc(o client.Object) []string {
+	c, ok := o.(*clusterv1alpha1.Cluster)
+	if !ok || c.Spec.ClusterID == "" {
+		return nil
+	}
+	return []string{c.Spec.ClusterID}
+}
+
+// NewClusterID 返回一个新的集群 ID：小写的第 4 版随机 UUID（RFC 0002 §4.1）。随机数取自 crypto/rand；
+// v0.3.0-alpha.1 分配的 c-<12 位十六进制> 照旧有效，不改写。
+func NewClusterID() (string, error) {
+	id, err := uuid.NewRandom()
+	if err != nil {
+		return "", fmt.Errorf("generate cluster ID: %w", err)
+	}
+	return id.String(), nil
+}
+
+// clustersWithID 列出声明 id 的全部 Cluster 的名字（含 c 自己），按名字排序。
+func clustersWithID(ctx context.Context, r client.Reader, id string) ([]string, error) {
+	var list clusterv1alpha1.ClusterList
+	if err := r.List(ctx, &list, client.MatchingFields{IndexClusterID: id}); err != nil {
+		return nil, fmt.Errorf("list clusters by ID: %w", err)
+	}
+	out := make([]string, 0, len(list.Items))
+	for i := range list.Items {
+		// 索引在缓存里，按取值函数再核对一遍，免得测试替身的索引与真实的不一致时误判。
+		if list.Items[i].Spec.ClusterID == id {
+			out = append(out, list.Items[i].Name)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}

@@ -14,42 +14,47 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package cluster 放集群控制器：分配不可变集群 ID、建立集群命名空间及其中的对象、状态汇总、
-// ClusterReport 的 spec、ClusterProfile 投影与删除语义，以及 hub 注册为 Hub 类型的 Cluster。
+// Package cluster 放集群控制器：分配不可变的集群 ID、按 ID 找冲突、建集群命名空间及其中的脚手架、汇总状态、
+// 删除，以及 hub 注册为 Hub 类型的 Cluster、首次安装时建 hub 纪元。
 //
-// Enrollment 的核对与批准、中间 CA 的签发、按身份生成 hub 上的 ServiceAccount 与 RBAC 归注册控制器
-// （RFC 0002 §4.2 第 8 步、§5.1 职责表），在 internal/controllers/registration，不在本包。
+// Enrollment 的核对与批准、agent 证书的签发、身份记录与公开 PKI 归注册控制器（RFC 0002 §4.2 第 8 步、§5.1 职责表），
+// 在 internal/controllers/registration，不在本包；它要的几个判断由本包导出：AcceptsEnrollment、ScaffoldingReady、
+// ClusterNameForNamespace。项目控制器放置新环境用 AllowsNewEnvironments。
 //
-// 设计依据：总体设计 3.2（“集群注册与 ClusterProfile 投影”）、4.4；RFC 0002 §4.1（集群 ID）、
-// §4.2 第 1 步、§5.4（agent 在 hub 上的权限）、§8.2（状态）、§8.3（与 Cluster API Cluster 的关系与
-// 删除语义）、§8.4（ClusterProfile 投影）、§13.3（hub 注册为 Cluster）。
+// 设计依据：总体设计 3.2（“集群注册与 ClusterProfile 投影”）、4.4；RFC 0002 §4.1（集群 ID）、§4.2 第 1 步、
+// §5.4（agent 在 hub 上的权限）、§5.5（对象数配额）、§8.2（状态）、§8.3（删除语义）、§12.1（hub 纪元）、§13.3
+// （hub 注册为 Cluster）；v0.3.0 计划 P1.1（多集群规格 MC-04；决定 K-15、K-36、K-72、K-77）。
 //
 // 注册流程按自研薄 agent 写：验证 2 的结论是维持自研，不以 OCM 为内核（RFC 0002 §3、§6.2）。
 //
-// v0.3.0-alpha.1 只实现单集群模式（决定 R-2）：hub 注册为 Hub 类型的 Cluster、分配集群 ID、建集群
-// 命名空间、探测 hub 自身写状态。纳管与自建集群的注册、ClusterReport、ClusterProfile 投影与删除语义
-// 随多集群实现补上。
+// v0.3.0 不做的：接管（创建时带 clusterID，准入策略拒绝，v0.6）与 AdoptionBlocked；hub 恢复后的隔离
+// （Quarantined，随恢复流程在 v0.6）；纳管集群删除时成员一侧的清理（按 Orphan 执行，决定 K-77）；ClusterProfile
+// 投影；自建集群与 Cluster API Cluster 的关联（计划 P3.3，selfbuilt.go）。
 package cluster
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/discovery"
+	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	clusterv1alpha1 "matrspace.com/matrspace/api/cluster/v1alpha1"
+	"matrspace.com/matrspace/internal/rbac/names"
 )
 
 // ControllerName 是本控制器在 Manager 里的名字，也用于日志与指标。
@@ -75,18 +80,38 @@ type Prober interface {
 // ClusterReconciler 调谐 cluster.matrspace.com 的 Cluster。
 type ClusterReconciler struct {
 	client.Client
+	// APIReader 是不经缓存的读者（mgr.GetAPIReader()）：读集群命名空间里的 Lease 与身份 Secret、列
+	// matr-registration 里的令牌。matr-controller-manager 只在这些命名空间里有这几类的权限，经缓存读会起全集群的
+	// informer。
+	APIReader client.Reader
+	// PlatformNamespace 是内核所在的命名空间：matr-controller-manager 与 matr-apiserver 的 ServiceAccount 在这里，
+	// 脚手架里的 RoleBinding 绑定它们。
+	PlatformNamespace string
 	// Prober 探测 hub 自身；为空时不写探测结果。
 	Prober Prober
+	// Recorder 写 Warning 事件；为空时不写。
+	Recorder events.EventRecorder
 	// Now 供测试替换时钟。
 	Now func() time.Time
+
+	memo scaffoldMemo
 }
 
 // +kubebuilder:rbac:groups=cluster.matrspace.com,resources=clusters,verbs=get;list;watch;create;update;patch
 // +kubebuilder:rbac:groups=cluster.matrspace.com,resources=clusters/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=cluster.matrspace.com,resources=clusterreports;enrollments,verbs=get;list;watch
+// +kubebuilder:rbac:groups=delivery.matrspace.com,resources=bundledeployments,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=nodes,verbs=get;list;watch
+// +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=rolebindings,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=clusterroles,verbs=bind,resourceNames=matr:agent;matr:gateway-token:agent;matr:controller-manager:cluster-ns
+// +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
+//
+// 集群命名空间里的 Secret、ServiceAccount、ResourceQuota、Lease、BundleDeployment 的写与 Lease、Secret 的读经每个
+// 命名空间里的 RoleBinding matr:controller-manager（chart 的 matr:controller-manager:cluster-ns），不在这里；
+// matr-registration 里令牌的列出与删除经 chart 的 Role matr:controller-manager:registration。
 
-// Reconcile 分配集群 ID、建集群命名空间，并为 Hub 类型写探测结果。
+// Reconcile 处理一个 Cluster：删除；加终结器与分配 ID；查 ID 冲突；建命名空间与脚手架；汇总状态。
 func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 
@@ -95,46 +120,130 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if obj.DeletionTimestamp != nil {
-		// TODO(RFC 0002 §8.3)：删除语义（先清授权状态，再放行同名）随多集群实现补上。
-		return ctrl.Result{}, nil
+		return r.reconcileDelete(ctx, &obj)
 	}
 
-	// RFC 0002 §4.1：集群 ID 由平台分配，写入后不可变（CRD 校验）。
-	if obj.Spec.ClusterID == "" {
-		obj.Spec.ClusterID = NewClusterID()
+	// Hub 不加终结器：它不能被删（准入策略），只随内核的卸载消失，卸载时控制器已经不在了。
+	hub := obj.Spec.Type == clusterv1alpha1.ClusterTypeHub
+	needFinalizer := !hub && !controllerutil.ContainsFinalizer(&obj, clusterv1alpha1.ClusterFinalizer)
+	if needFinalizer || obj.Spec.ClusterID == "" {
+		if needFinalizer {
+			controllerutil.AddFinalizer(&obj, clusterv1alpha1.ClusterFinalizer)
+		}
+		assigned := obj.Spec.ClusterID == ""
+		if assigned {
+			// RFC 0002 §4.1：集群 ID 由平台分配，写入后不可变（CRD 校验）；从空写成非空只有本控制器能做（准入策略
+			// matr-cluster-id）。用 Update 而不是补丁：并发写入时以资源版本冲突告终，不会覆盖别人的改动。
+			id, err := NewClusterID()
+			if err != nil {
+				return ctrl.Result{}, err
+			}
+			obj.Spec.ClusterID = id
+		}
 		if err := r.Update(ctx, &obj); err != nil {
+			if apierrors.IsConflict(err) {
+				return ctrl.Result{RequeueAfter: conflictRetryDelay}, nil
+			}
+			return ctrl.Result{}, fmt.Errorf("add finalizer and cluster ID: %w", err)
+		}
+		if assigned {
+			log.Info("assigned cluster ID", "cluster", obj.Name, "clusterID", obj.Spec.ClusterID)
+		}
+	}
+
+	o := observation{now: r.now()}
+	peers, err := clustersWithID(ctx, r.Client, obj.Spec.ClusterID)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	o.conflictWith = slices.DeleteFunc(peers, func(n string) bool { return n == obj.Name })
+	// 冲突时不再建或改脚手架（RFC 0002 §4.1）：两个 Cluster 都不能拿这个 ID 去签证书或连隧道，直到冲突消除。
+	if len(o.conflictWith) == 0 {
+		ns, residual, err := r.ensureNamespace(ctx, &obj)
+		if err != nil {
 			return ctrl.Result{}, err
 		}
-		log.Info("assigned cluster ID", "cluster", obj.Name, "clusterID", obj.Spec.ClusterID)
+		o.residual = residual
+		if ns != nil {
+			if err := r.ensureScaffold(ctx, &obj, ns); err != nil {
+				return ctrl.Result{}, err
+			}
+			if err := r.observe(ctx, &obj, ns.Name, &o); err != nil {
+				return ctrl.Result{}, err
+			}
+		}
 	}
-
-	if err := r.ensureNamespace(ctx, &obj); err != nil {
-		return ctrl.Result{}, err
+	if hub && r.Prober != nil {
+		p, err := r.Prober.Probe(ctx)
+		o.probe = &hubProbe{result: p, err: err}
 	}
 
 	before := obj.Status.DeepCopy()
-	obj.Status.ObservedGeneration = obj.Generation
-	requeue := ctrl.Result{}
-	switch {
-	case obj.Spec.Type != clusterv1alpha1.ClusterTypeHub:
-		meta.SetStatusCondition(&obj.Status.Conditions, metav1.Condition{
-			Type: clusterv1alpha1.ClusterReady, Status: metav1.ConditionFalse, Reason: "NotSupported",
-			Message:            "only the Hub cluster is supported in v0.3.0-alpha.1; member cluster registration comes with the agent tunnel",
-			ObservedGeneration: obj.Generation,
-		})
-	case r.Prober != nil:
-		requeue = ctrl.Result{RequeueAfter: ProbeInterval}
-		r.applyProbe(ctx, &obj)
-	}
+	warnings := applyStatus(&obj, o)
 	if !statusEqual(before, &obj.Status) {
 		if err := r.Status().Update(ctx, &obj); err != nil {
 			if apierrors.IsConflict(err) {
 				return ctrl.Result{RequeueAfter: conflictRetryDelay}, nil
 			}
-			return ctrl.Result{}, err
+			return ctrl.Result{}, fmt.Errorf("update status: %w", err)
+		}
+		// 写成功了才写事件：写失败时下次重排还会看到同一个变化。
+		for _, w := range warnings {
+			r.warn(&obj, w)
 		}
 	}
-	return requeue, nil
+	if hub {
+		return ctrl.Result{RequeueAfter: ProbeInterval}, nil
+	}
+	return ctrl.Result{RequeueAfter: StatusInterval}, nil
+}
+
+// observe 读汇总状态要的对象：心跳 Lease、身份 Secret 里的签发记录、ClusterReport 与待批准的 Enrollment。
+func (r *ClusterReconciler) observe(ctx context.Context, c *clusterv1alpha1.Cluster, namespace string, o *observation) error {
+	var report clusterv1alpha1.ClusterReport
+	switch err := r.Get(ctx, client.ObjectKey{Namespace: namespace, Name: clusterv1alpha1.ReportName}, &report); {
+	case err == nil:
+		o.report = &report
+	case !apierrors.IsNotFound(err):
+		return fmt.Errorf("get cluster report: %w", err)
+	}
+	if c.Spec.Type == clusterv1alpha1.ClusterTypeHub {
+		return nil
+	}
+
+	var lease coordinationv1.Lease
+	switch err := r.APIReader.Get(ctx, client.ObjectKey{Namespace: namespace, Name: clusterv1alpha1.HeartbeatLeaseName}, &lease); {
+	case err == nil:
+		o.lease = &lease
+	case !apierrors.IsNotFound(err):
+		return fmt.Errorf("get heartbeat lease: %w", err)
+	}
+
+	var sec corev1.Secret
+	switch err := r.APIReader.Get(ctx, client.ObjectKey{Namespace: namespace, Name: clusterv1alpha1.AgentIdentitySecret}, &sec); {
+	case err == nil:
+		o.records, o.recordsErr = parseIdentityRecords(sec.Data[IdentityRecordsKey])
+	case apierrors.IsNotFound(err):
+		o.recordsErr = errNoIdentitySecret
+	default:
+		return fmt.Errorf("get identity secret: %w", err)
+	}
+
+	var enrollments clusterv1alpha1.EnrollmentList
+	if err := r.List(ctx, &enrollments, client.InNamespace(namespace)); err != nil {
+		return fmt.Errorf("list enrollments: %w", err)
+	}
+	o.awaitingApproval = slices.ContainsFunc(enrollments.Items, func(e clusterv1alpha1.Enrollment) bool {
+		return e.DeletionTimestamp == nil && e.Status.Phase == clusterv1alpha1.EnrollmentPhaseAwaitingApproval
+	})
+	return nil
+}
+
+func (r *ClusterReconciler) warn(c *clusterv1alpha1.Cluster, w warning) {
+	if r.Recorder == nil {
+		return
+	}
+	r.Recorder.Eventf(c, nil, corev1.EventTypeWarning, w.reason, "Reconcile", "%s", w.message)
 }
 
 func (r *ClusterReconciler) now() time.Time {
@@ -144,89 +253,56 @@ func (r *ClusterReconciler) now() time.Time {
 	return time.Now()
 }
 
-func (r *ClusterReconciler) applyProbe(ctx context.Context, obj *clusterv1alpha1.Cluster) {
-	p, err := r.Prober.Probe(ctx)
-	t := metav1.NewTime(r.now().Truncate(time.Second))
-	obj.Status.LastProbeTime = &t
-	if err != nil {
-		meta.SetStatusCondition(&obj.Status.Conditions, metav1.Condition{
-			Type: clusterv1alpha1.ClusterReady, Status: metav1.ConditionFalse, Reason: "ProbeFailed",
-			Message: err.Error(), ObservedGeneration: obj.Generation,
-		})
-		return
-	}
-	obj.Status.KubernetesVersion = p.Version
-	obj.Status.NodeCount = p.Nodes
-	obj.Status.ReadyNodeCount = p.Ready
-	ready := metav1.Condition{
-		Type: clusterv1alpha1.ClusterReady, Status: metav1.ConditionTrue, Reason: "Probed",
-		Message: fmt.Sprintf("%d/%d nodes ready", p.Ready, p.Nodes), ObservedGeneration: obj.Generation,
-	}
-	if p.Ready == 0 {
-		ready.Status, ready.Reason = metav1.ConditionFalse, "NoReadyNodes"
-	}
-	meta.SetStatusCondition(&obj.Status.Conditions, ready)
-	// 受限 impersonation 自 1.36 起 Beta、默认开启（总体设计术语表）。v0.3.0-alpha.1 只按版本判断，
-	// 不做 RFC 0001 §9.3 的能力探测，也不切换到 (h1)；原因已用 RFC 0001 §14 的名字（计划 K15）。
-	imp := metav1.Condition{
-		Type: clusterv1alpha1.ClusterImpersonationReady, Status: metav1.ConditionTrue,
-		Reason: clusterv1alpha1.ImpersonationReasonConstrained, ObservedGeneration: obj.Generation,
-		Message: "constrained impersonation is enabled by default since Kubernetes 1.36",
-	}
-	if !p.MinorOkay {
-		imp.Status, imp.Reason = metav1.ConditionFalse, clusterv1alpha1.ImpersonationReasonConstrainedUnavailable
-		imp.Message = "Kubernetes " + p.Version + " is older than 1.36; the gateway cannot proxy requests (RFC 0001 §9.3)"
-	}
-	meta.SetStatusCondition(&obj.Status.Conditions, imp)
-}
-
-func statusEqual(a, b *clusterv1alpha1.ClusterStatus) bool {
-	if a.ObservedGeneration != b.ObservedGeneration || a.KubernetesVersion != b.KubernetesVersion ||
-		a.NodeCount != b.NodeCount || a.ReadyNodeCount != b.ReadyNodeCount || len(a.Conditions) != len(b.Conditions) {
-		return false
-	}
-	for _, c := range b.Conditions {
-		old := meta.FindStatusCondition(a.Conditions, c.Type)
-		if old == nil || old.Status != c.Status || old.Reason != c.Reason || old.Message != c.Message {
-			return false
-		}
-	}
-	// 只有探测时间变了：每 5 分钟写一次，免得每 30 秒都写 etcd。
-	if a.LastProbeTime == nil || b.LastProbeTime == nil {
-		return a.LastProbeTime == b.LastProbeTime
-	}
-	return b.LastProbeTime.Sub(a.LastProbeTime.Time) < 5*time.Minute
-}
-
-func (r *ClusterReconciler) ensureNamespace(ctx context.Context, obj *clusterv1alpha1.Cluster) error {
-	name := clusterv1alpha1.NamespaceName(obj.Name)
-	var ns corev1.Namespace
-	err := r.Get(ctx, client.ObjectKey{Name: name}, &ns)
-	if apierrors.IsNotFound(err) {
-		ns = corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
-			Name:   name,
-			Labels: map[string]string{clusterv1alpha1.LabelClusterName: obj.Name, "app.kubernetes.io/managed-by": "matrspace"},
-		}}
-		return client.IgnoreAlreadyExists(r.Create(ctx, &ns))
-	}
-	return err
-}
-
-// NewClusterID 返回一个新的集群 ID：c- 加 12 位十六进制随机数。
-func NewClusterID() string {
-	var b [6]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		panic("crypto/rand: " + err.Error())
-	}
-	return "c-" + hex.EncodeToString(b[:])
-}
-
-// SetupWithManager 把本控制器注册到 Manager。
+// SetupWithManager 把本控制器注册到 Manager：建 spec.clusterID 索引；除 Cluster 本身外，声明同一 ID 的 Cluster、
+// 集群命名空间、ClusterReport 与 Enrollment 的变化也触发调谐。
 func (r *ClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	if err := mgr.GetFieldIndexer().IndexField(context.Background(), &clusterv1alpha1.Cluster{}, IndexClusterID, IndexClusterIDFunc); err != nil {
+		return fmt.Errorf("index %s: %w", IndexClusterID, err)
+	}
+	if r.PlatformNamespace == "" {
+		r.PlatformNamespace = names.PlatformNamespace
+	}
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&clusterv1alpha1.Cluster{}).
+		Watches(&clusterv1alpha1.Cluster{}, handler.EnqueueRequestsFromMapFunc(r.sameIDPeers)).
+		Watches(&corev1.Namespace{}, handler.EnqueueRequestsFromMapFunc(namespaceToCluster)).
+		Watches(&clusterv1alpha1.ClusterReport{}, handler.EnqueueRequestsFromMapFunc(namespaceToCluster)).
+		Watches(&clusterv1alpha1.Enrollment{}, handler.EnqueueRequestsFromMapFunc(namespaceToCluster)).
 		Named(ControllerName).
 		Complete(r)
+}
+
+// sameIDPeers 把一个 Cluster 的变化（含删除）映射到声明同一 ID 的其他 Cluster：冲突出现或消除时双方都要重算。
+func (r *ClusterReconciler) sameIDPeers(ctx context.Context, o client.Object) []reconcile.Request {
+	c, ok := o.(*clusterv1alpha1.Cluster)
+	if !ok || c.Spec.ClusterID == "" {
+		return nil
+	}
+	peers, err := clustersWithID(ctx, r.Client, c.Spec.ClusterID)
+	if err != nil {
+		logf.FromContext(ctx).Error(err, "list clusters with the same ID", "clusterID", c.Spec.ClusterID)
+		return nil
+	}
+	var out []reconcile.Request
+	for _, p := range peers {
+		if p != c.Name {
+			out = append(out, reconcile.Request{NamespacedName: client.ObjectKey{Name: p}})
+		}
+	}
+	return out
+}
+
+// namespaceToCluster 把集群命名空间与其中的对象映射到 Cluster：命名空间名 matr-cluster-<名>，对象的命名空间同此。
+func namespaceToCluster(_ context.Context, o client.Object) []reconcile.Request {
+	ns := o.GetNamespace()
+	if _, isNamespace := o.(*corev1.Namespace); isNamespace {
+		ns = o.GetName()
+	}
+	name, ok := ClusterNameForNamespace(ns)
+	if !ok {
+		return nil
+	}
+	return []reconcile.Request{{NamespacedName: client.ObjectKey{Name: name}}}
 }
 
 // LocalProber 经 discovery 与节点列表探测 controller-manager 所在的集群（即 hub）。

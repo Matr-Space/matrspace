@@ -1,0 +1,543 @@
+{{- /*
+Copyright 2026 The MatrSpace Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/ -}}
+{{- /*
+多集群在 hub 上的准入策略（v0.3.0 计划 P1.1，多集群规格 MC-03；决定 K-35、XK38）。RBAC 只能说“谁能写哪类对象”，
+这里补“写成什么样、在哪里写”：
+
+- matr-cluster-id、matr-cluster-type、matr-cluster-reserved-labels、matr-cluster-agent-revocation：平台 Cluster 的
+  集群 ID 只由集群控制器写（RFC 0002 §4.1；接管随 v0.6，v0.3.0 创建时一律不能带 ID）；Hub 与 SelfBuilt 只由控制器
+  创建，Hub 不能删，SelfBuilt 只能由控制器删（§8.1、§8.3、§13.3）；cluster.matrspace.com/ 与 matrspace.com/ 前缀的
+  标签只由控制器写（§6.6）；吊销与改档位是高危操作，只经网关的会话（与重新认证）做（§4.5、§8.1；RFC 0001 §6.10）。
+- matr-enrollment-placement、matr-enrollment-writes：Enrollment 只建在集群命名空间（与生命周期的 matr-hosts）；
+  集群命名空间里只有网关与控制器能建，spec.decision 只有控制器（Automatic）或经控制台会话的平台管理员能改
+  （RFC 0002 §4.2 第 8 步）。matr-hosts 里的主机类 Enrollment 归生命周期的 H5（XK38），这里不管。
+- matr-cluster-namespace-guard：集群命名空间 matr-cluster-* 里的 Secret、ConfigMap、ServiceAccount、Role、
+  RoleBinding、ResourceQuota、BundleDeployment、ClusterReport 只由 matr-controller-manager 写（RFC 0002 §5.4、§6.10，
+  RBAC 之外的纵深防御），按决定 K-35 豁免两类写入：RBAC 编译器写带 iam.matrspace.com/compiled: hub 的 RoleBinding
+  （按操作看 object 与 oldObject），本命名空间的 matr-agent 改 BundleDeployment（内容由 matr-hub-agent-finalizer
+  限定）。kube-controller-manager 的命名空间清理与垃圾回收（DELETE）、它在每个命名空间建的 kube-root-ca.crt 与
+  default ServiceAccount 也放行，否则集群命名空间删不掉。
+- matr-hub-agent-finalizer、matr-hub-agent-lease：照抄 RFC 0002 附录 B.5。
+- matr-registration-secrets：matr-registration 里的令牌 Secret 只由网关建、只由控制器改与删（§4.2 第 2 步）；网关建的
+  只能是 jt-<令牌标识> 形状的 join/恢复令牌，不能带控制器的注解（多集群规格 MC-05）。
+- matr-cluster-scaffold-bindings：三个脚手架 ClusterRole（matr:agent、matr:gateway-token:agent、
+  matr:controller-manager:cluster-ns）只能经集群命名空间里的 RoleBinding 授予，不能经 ClusterRoleBinding 或别处的
+  RoleBinding 授予。matr-controller-manager 有这三个角色的 bind 权限，这条把它限在集群命名空间里。
+- matr-cluster-namespace-labels：命名空间上 cluster.matrspace.com/ 前缀的标签只由控制器写，集群命名空间只由控制器
+  删（§6.6）；上面几条都按这个标签选命名空间，改掉它就绕开了它们。
+
+凡带 system:masters 的请求放行（matchConditions），供本地 matrctl、管理员 kubeconfig 与卸载使用。
+admission.requireReauth 为真时，吊销、改档位与改 Enrollment 的决定另要求附加信息 matrspace.com/reauth=true（RFC 0001
+§6.10，决定 K-39）；值由 chart 集成项提供，不设时按假（重新认证随计划 P3.4 落地）。
+
+测试：internal/controllers/cluster 的 envtest 以本模板与 multicluster-rbac.yaml 的渲染结果为输入
+（internal/controllers/cluster/testdata/multicluster.yaml），逐条正反例。改了本模板要重新渲染那份文件，命令见
+internal/controllers/cluster/chart_test.go。
+*/ -}}
+{{- $cm := printf "system:serviceaccount:%s:matr-controller-manager" .Release.Namespace }}
+{{- $gw := printf "system:serviceaccount:%s:matr-apiserver" .Release.Namespace }}
+{{- $compiler := printf "system:serviceaccount:%s:matr-rbac-compiler" .Release.Namespace }}
+{{- $requireReauth := false }}
+{{- with .Values.admission }}{{ if .requireReauth }}{{ $requireReauth = true }}{{ end }}{{ end }}
+{{- $labels := include "matrspace.labels" (dict "root" . "name" "matr-admission" "component" "admission") }}
+{{- range $name := list "matr-cluster-id" "matr-cluster-type" "matr-cluster-reserved-labels" "matr-cluster-agent-revocation" "matr-enrollment-placement" "matr-enrollment-writes" "matr-cluster-namespace-guard" "matr-hub-agent-finalizer" "matr-hub-agent-lease" "matr-registration-secrets" "matr-cluster-scaffold-bindings" "matr-cluster-namespace-labels" }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  policyName: {{ $name }}
+  validationActions: [Deny]
+{{- end }}
+---
+# 集群 ID（RFC 0002 §4.1）：创建时不带；从空写成非空只有集群控制器能做。写入后不可变由 CRD 的 spec 层规则管。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: matr-cluster-id
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["cluster.matrspace.com"]
+        apiVersions: ["*"]
+        resources: ["clusters"]
+        operations: ["CREATE", "UPDATE"]
+  matchConditions:
+    - name: not-system-masters
+      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups)"
+  variables:
+    - name: cm
+      expression: {{ printf "'%s'" $cm | quote }}
+    - name: newID
+      expression: "has(object.spec.clusterID) ? object.spec.clusterID : ''"
+    - name: oldID
+      expression: "request.operation == 'UPDATE' && has(oldObject.spec.clusterID) ? oldObject.spec.clusterID : ''"
+  validations:
+    - expression: "request.operation != 'CREATE' || variables.newID == ''"
+      message: "spec.clusterID is assigned by the cluster controller; creating a Cluster with a clusterID (adoption) is not available in v0.3.0"
+    - expression: "request.operation != 'UPDATE' || variables.oldID != '' || variables.newID == '' || request.userInfo.username == variables.cm"
+      message: "only the cluster controller assigns spec.clusterID"
+---
+# 集群类型（RFC 0002 §8.1、§8.3、§13.3）：用户只建 Managed；Hub 不能删（随内核卸载）；SelfBuilt 只由集群控制器在
+# Cluster API Cluster 删除中时删。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: matr-cluster-type
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["cluster.matrspace.com"]
+        apiVersions: ["*"]
+        resources: ["clusters"]
+        operations: ["CREATE", "DELETE"]
+  matchConditions:
+    - name: not-system-masters
+      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups)"
+  variables:
+    - name: cm
+      expression: {{ printf "'%s'" $cm | quote }}
+  validations:
+    - expression: "request.operation != 'CREATE' || object.spec.type == 'Managed' || request.userInfo.username == variables.cm"
+      message: "only Managed clusters can be created directly; Hub and SelfBuilt clusters are created by the cluster controller"
+    - expression: "request.operation != 'DELETE' || oldObject.spec.type != 'Hub'"
+      message: "the Hub cluster cannot be deleted; it goes away with the kernel uninstall"
+    - expression: "request.operation != 'DELETE' || oldObject.spec.type != 'SelfBuilt' || request.userInfo.username == variables.cm"
+      message: "a SelfBuilt cluster is deleted by deleting its Cluster API Cluster"
+---
+# 保留标签（RFC 0002 §6.6）：cluster.matrspace.com/ 与 matrspace.com/ 前缀的标签只由控制器加、改、删。
+# inventory.matrspace.com/ 等其他前缀照常由平台管理员写（§8.4 的 ClusterProfile 投影复制它们）。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: matr-cluster-reserved-labels
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["cluster.matrspace.com"]
+        apiVersions: ["*"]
+        resources: ["clusters"]
+        operations: ["CREATE", "UPDATE"]
+  matchConditions:
+    - name: not-system-masters
+      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups)"
+  variables:
+    - name: cm
+      expression: {{ printf "'%s'" $cm | quote }}
+    - name: newLabels
+      expression: "has(object.metadata.labels) ? object.metadata.labels : {}"
+    - name: oldLabels
+      expression: "request.operation == 'UPDATE' && has(oldObject.metadata.labels) ? oldObject.metadata.labels : {}"
+  validations:
+    - expression: >-
+        request.userInfo.username == variables.cm ||
+        (variables.newLabels.all(k, !(k.startsWith('cluster.matrspace.com/') || k.startsWith('matrspace.com/')) ||
+          (k in variables.oldLabels && variables.oldLabels[k] == variables.newLabels[k])) &&
+        variables.oldLabels.all(k, !(k.startsWith('cluster.matrspace.com/') || k.startsWith('matrspace.com/')) ||
+          k in variables.newLabels))
+      message: "labels with the prefixes cluster.matrspace.com/ and matrspace.com/ are written by the cluster controller only"
+---
+# 吊销与改档位（RFC 0002 §4.5、§8.1；RFC 0001 §6.10）：spec.agent.certificatesNotBefore 只经网关的会话改（requireReauth
+# 打开时另要重新认证），控制器也不能改；spec.agent.privilegeProfile 经网关同样要会话，控制器可以改。其他身份一律不能改
+# 这两项（system:masters 除外）。privilegeProfile 按生效值比较：不设时是 Full，补上 agent 段时 CRD 填的默认值不算改。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: matr-cluster-agent-revocation
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["cluster.matrspace.com"]
+        apiVersions: ["*"]
+        resources: ["clusters"]
+        operations: ["UPDATE"]
+  matchConditions:
+    - name: not-system-masters
+      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups)"
+  variables:
+    - name: cm
+      expression: {{ printf "'%s'" $cm | quote }}
+    - name: requireReauth
+      expression: {{ $requireReauth | ternary "true" "false" | quote }}
+    - name: newHasNBF
+      expression: "has(object.spec.agent) && has(object.spec.agent.certificatesNotBefore)"
+    - name: oldHasNBF
+      expression: "has(oldObject.spec.agent) && has(oldObject.spec.agent.certificatesNotBefore)"
+    - name: nbfChanged
+      expression: "variables.newHasNBF != variables.oldHasNBF || (variables.newHasNBF && object.spec.agent.certificatesNotBefore != oldObject.spec.agent.certificatesNotBefore)"
+    - name: profileChanged
+      expression: >-
+        (has(object.spec.agent) && has(object.spec.agent.privilegeProfile) ? object.spec.agent.privilegeProfile : 'Full') !=
+        (has(oldObject.spec.agent) && has(oldObject.spec.agent.privilegeProfile) ? oldObject.spec.agent.privilegeProfile : 'Full')
+    - name: viaSession
+      expression: >-
+        request.userInfo.username == 'matr:proxy' && has(request.userInfo.extra) &&
+        'matrspace.com/credential' in request.userInfo.extra &&
+        request.userInfo.extra['matrspace.com/credential'] == ['session']
+    - name: reauthenticated
+      expression: >-
+        !variables.requireReauth || (has(request.userInfo.extra) &&
+        'matrspace.com/reauth' in request.userInfo.extra && request.userInfo.extra['matrspace.com/reauth'] == ['true'])
+  validations:
+    - expression: "!variables.nbfChanged || (variables.viaSession && variables.reauthenticated)"
+      message: "spec.agent.certificatesNotBefore revokes agent certificates; it can only be changed through the gateway with a session credential (and re-authentication when required)"
+    - expression: "!variables.profileChanged || (variables.viaSession && variables.reauthenticated) || request.userInfo.username == variables.cm"
+      message: "spec.agent.privilegeProfile can only be changed through the gateway with a session credential (and re-authentication when required)"
+---
+# Enrollment 的落点（多集群规格 MC-03：网关有集群级的 enrollments create，准入只放行到集群命名空间）。matr-hosts 是
+# 生命周期的主机类 Enrollment 的落点，那里的写入归生命周期规格 §10.4 的 H5（XK38）。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: matr-enrollment-placement
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["cluster.matrspace.com"]
+        apiVersions: ["*"]
+        resources: ["enrollments"]
+        operations: ["CREATE"]
+  matchConditions:
+    - name: not-system-masters
+      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups)"
+  validations:
+    - expression: >-
+        (has(namespaceObject.metadata.labels) && 'cluster.matrspace.com/id' in namespaceObject.metadata.labels) ||
+        namespaceObject.metadata.name == 'matr-hosts'
+      message: "enrollments live in cluster namespaces (matr-cluster-<name>) only"
+---
+# Enrollment 的写入（RFC 0002 §4.2 第 8 步）：集群命名空间里只有网关与控制器能建，建时不能带决定；spec.decision 只有
+# 控制器（Automatic）或经控制台、带会话凭据的平台管理员能改（requireReauth 打开时另要重新认证）。只匹配集群命名空间：
+# matr-hosts 里的主机类归 H5（XK38）。Enrollment 的其余 spec 字段不可变，由 CRD 管。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: matr-enrollment-writes
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: cluster.matrspace.com/id
+          operator: Exists
+    resourceRules:
+      - apiGroups: ["cluster.matrspace.com"]
+        apiVersions: ["*"]
+        resources: ["enrollments"]
+        operations: ["CREATE", "UPDATE"]
+  matchConditions:
+    - name: not-system-masters
+      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups)"
+  variables:
+    - name: cm
+      expression: {{ printf "'%s'" $cm | quote }}
+    - name: gw
+      expression: {{ printf "'%s'" $gw | quote }}
+    - name: requireReauth
+      expression: {{ $requireReauth | ternary "true" "false" | quote }}
+    - name: newDecision
+      expression: "has(object.spec.decision) ? object.spec.decision : 'Pending'"
+    - name: oldDecision
+      expression: "request.operation == 'UPDATE' && has(oldObject.spec.decision) ? oldObject.spec.decision : 'Pending'"
+    - name: extra
+      expression: "has(request.userInfo.extra) ? request.userInfo.extra : {}"
+    - name: consoleAdmin
+      expression: >-
+        request.userInfo.username == 'matr:proxy' &&
+        'matrspace.com/channel' in variables.extra && variables.extra['matrspace.com/channel'] == ['console'] &&
+        'matrspace.com/credential' in variables.extra && variables.extra['matrspace.com/credential'] == ['session'] &&
+        has(request.userInfo.groups) && 'matr:global:platform-admin' in request.userInfo.groups &&
+        (!variables.requireReauth || ('matrspace.com/reauth' in variables.extra && variables.extra['matrspace.com/reauth'] == ['true']))
+  validations:
+    - expression: "request.operation != 'CREATE' || request.userInfo.username == variables.gw || request.userInfo.username == variables.cm"
+      message: "enrollments in cluster namespaces are created by the gateway's machine endpoints only"
+    - expression: "request.operation != 'CREATE' || variables.newDecision == 'Pending' || request.userInfo.username == variables.cm"
+      message: "a new enrollment starts with decision Pending"
+    - expression: "request.operation != 'UPDATE' || variables.newDecision == variables.oldDecision || request.userInfo.username == variables.cm || variables.consoleAdmin"
+      message: "spec.decision is set by the registration controller or by a platform administrator through the console with a session credential (and re-authentication when required)"
+---
+# 集群命名空间护栏（RFC 0002 §5.4、§6.10；决定 K-35）。豁免写成 matchConditions：命中豁免的请求不受本策略约束。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: matr-cluster-namespace-guard
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: cluster.matrspace.com/id
+          operator: Exists
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        resources: ["secrets", "configmaps", "serviceaccounts", "resourcequotas"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+      - apiGroups: ["rbac.authorization.k8s.io"]
+        apiVersions: ["*"]
+        resources: ["roles", "rolebindings"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+      - apiGroups: ["delivery.matrspace.com"]
+        apiVersions: ["*"]
+        resources: ["bundledeployments"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+      - apiGroups: ["cluster.matrspace.com"]
+        apiVersions: ["*"]
+        resources: ["clusterreports"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+  matchConditions:
+    - name: not-system-masters
+      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups)"
+    # K-35：编译器写 hub 的 RoleBinding matr:hub:cluster:<角色>。按操作看标签：CREATE 看 object，UPDATE 要 object 与
+    # oldObject 都带，DELETE 看 oldObject。不用“object 或 oldObject”：那样编译器能先给不带标签的脚手架 RoleBinding
+    # 加上标签，再删掉它。
+    - name: not-compiled-hub-rolebinding
+      expression: >-
+        !(request.userInfo.username == {{ printf "'%s'" $compiler }} &&
+          request.resource.group == 'rbac.authorization.k8s.io' && request.resource.resource == 'rolebindings' &&
+          (request.operation == 'CREATE' ?
+            has(object.metadata.labels) && 'iam.matrspace.com/compiled' in object.metadata.labels &&
+              object.metadata.labels['iam.matrspace.com/compiled'] == 'hub' :
+          request.operation == 'UPDATE' ?
+            has(object.metadata.labels) && 'iam.matrspace.com/compiled' in object.metadata.labels &&
+              object.metadata.labels['iam.matrspace.com/compiled'] == 'hub' &&
+            has(oldObject.metadata.labels) && 'iam.matrspace.com/compiled' in oldObject.metadata.labels &&
+              oldObject.metadata.labels['iam.matrspace.com/compiled'] == 'hub' :
+            has(oldObject.metadata.labels) && 'iam.matrspace.com/compiled' in oldObject.metadata.labels &&
+              oldObject.metadata.labels['iam.matrspace.com/compiled'] == 'hub'))
+    # K-35：本命名空间的 agent 移除 BundleDeployment 上自己的终结器；改动的内容由 matr-hub-agent-finalizer 限定。
+    - name: not-agent-bundledeployment-update
+      expression: >-
+        !(request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':matr-agent' &&
+          request.resource.group == 'delivery.matrspace.com' && request.resource.resource == 'bundledeployments' &&
+          request.operation == 'UPDATE')
+  variables:
+    - name: cm
+      expression: {{ printf "'%s'" $cm | quote }}
+    # kube-controller-manager：不带 --use-service-account-credentials 时是 system:kube-controller-manager，带时是
+    # kube-system 里各控制器自己的 ServiceAccount。
+    - name: kcmCleanup
+      expression: >-
+        request.userInfo.username in ['system:kube-controller-manager',
+          'system:serviceaccount:kube-system:namespace-controller',
+          'system:serviceaccount:kube-system:generic-garbage-collector']
+    - name: kcmRootCA
+      expression: >-
+        request.userInfo.username in ['system:kube-controller-manager',
+          'system:serviceaccount:kube-system:root-ca-cert-publisher']
+    - name: kcmServiceAccounts
+      expression: >-
+        request.userInfo.username in ['system:kube-controller-manager',
+          'system:serviceaccount:kube-system:service-account-controller']
+  validations:
+    - expression: >-
+        request.userInfo.username == variables.cm ||
+        (request.operation == 'DELETE' && variables.kcmCleanup) ||
+        (request.operation != 'DELETE' && request.resource.group == '' && request.resource.resource == 'configmaps' &&
+          object.metadata.name == 'kube-root-ca.crt' && variables.kcmRootCA) ||
+        (request.operation != 'DELETE' && request.resource.group == '' && request.resource.resource == 'serviceaccounts' &&
+          object.metadata.name == 'default' && variables.kcmServiceAccounts)
+      message: "objects in cluster namespaces (matr-cluster-<name>) are written by matr-controller-manager only"
+---
+# agent 的终结器（RFC 0002 附录 B.5，照抄）：只能在对象删除中时移除自己的那一个，别的都不能改。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: matr-hub-agent-finalizer
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["delivery.matrspace.com"]
+        apiVersions: ["*"]
+        operations: ["UPDATE"]
+        resources: ["bundledeployments"]
+  matchConditions:
+    - name: agent-only
+      expression: "request.userInfo.username.startsWith('system:serviceaccount:matr-cluster-') && request.userInfo.username.endsWith(':matr-agent')"
+  validations:
+    - expression: "has(oldObject.metadata.deletionTimestamp)"
+      message: "the agent may only remove its finalizer from a bundle deployment that is being deleted"
+    - expression: "object.spec == oldObject.spec"
+      message: "the agent may not change the spec of a bundle deployment"
+    - expression: "(has(object.metadata.labels) ? object.metadata.labels : {}) == (has(oldObject.metadata.labels) ? oldObject.metadata.labels : {})"
+      message: "the agent may not change the labels of a bundle deployment"
+    - expression: "(has(object.metadata.annotations) ? object.metadata.annotations : {}) == (has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {})"
+      message: "the agent may not change the annotations of a bundle deployment"
+    - expression: "(has(object.metadata.ownerReferences) ? object.metadata.ownerReferences : []) == (has(oldObject.metadata.ownerReferences) ? oldObject.metadata.ownerReferences : [])"
+      message: "the agent may not change the owner references of a bundle deployment"
+    - expression: "(has(oldObject.metadata.finalizers) ? oldObject.metadata.finalizers : []).filter(f, f != 'delivery.matrspace.com/agent-cleanup') == (has(object.metadata.finalizers) ? object.metadata.finalizers : [])"
+      message: "the agent may only remove the finalizer delivery.matrspace.com/agent-cleanup"
+---
+# 心跳 Lease（RFC 0002 附录 B.5，照抄）：持有者必须等于本集群 ID，ID 取自命名空间标签。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: matr-hub-agent-lease
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["coordination.k8s.io"]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["leases"]
+  matchConditions:
+    - name: agent-only
+      expression: "request.userInfo.username.startsWith('system:serviceaccount:matr-cluster-') && request.userInfo.username.endsWith(':matr-agent')"
+  validations:
+    - expression: >-
+        has(object.spec.holderIdentity) && has(namespaceObject.metadata.labels) &&
+        'cluster.matrspace.com/id' in namespaceObject.metadata.labels &&
+        object.spec.holderIdentity == namespaceObject.metadata.labels['cluster.matrspace.com/id']
+      message: "the agent lease must be held by this cluster's ID"
+---
+# 令牌 Secret（RFC 0002 §4.2 第 2 步；多集群规格 MC-05）：网关只建 jt-<令牌标识>、type matrspace.com/join-token、不带
+# registration.matrspace.com/ 注解（consumed-by、failures 只由控制器写）；改与删只由控制器做。
+# 生命周期的主机令牌（matr-host-ssh-bootstrap 建的 ht-*）由生命周期规格的 X3 另行放行时，要改这里（XK38 的退路）。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: matr-registration-secrets
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: matr-registration
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        resources: ["secrets"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+  matchConditions:
+    - name: not-system-masters
+      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups)"
+  variables:
+    - name: cm
+      expression: {{ printf "'%s'" $cm | quote }}
+    - name: gw
+      expression: {{ printf "'%s'" $gw | quote }}
+    - name: gatewayToken
+      expression: >-
+        request.operation == 'CREATE' && request.userInfo.username == variables.gw &&
+        has(object.type) && object.type == 'matrspace.com/join-token' && object.metadata.name.startsWith('jt-') &&
+        (!has(object.metadata.annotations) ||
+          object.metadata.annotations.all(k, !k.startsWith('registration.matrspace.com/')))
+    - name: kcmCleanup
+      expression: >-
+        request.userInfo.username in ['system:kube-controller-manager',
+          'system:serviceaccount:kube-system:namespace-controller',
+          'system:serviceaccount:kube-system:generic-garbage-collector']
+  validations:
+    - expression: >-
+        request.userInfo.username == variables.cm || variables.gatewayToken ||
+        (request.operation == 'DELETE' && variables.kcmCleanup)
+      message: "secrets in matr-registration are join and recovery tokens: created by the gateway (jt-<id>, type matrspace.com/join-token), changed and deleted by the registration controller only"
+---
+# 脚手架角色只经集群命名空间里的 RoleBinding 授予（多集群规格 MC-03 的防提权限制的准入一侧）。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: matr-cluster-scaffold-bindings
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["rbac.authorization.k8s.io"]
+        apiVersions: ["*"]
+        resources: ["rolebindings", "clusterrolebindings"]
+        operations: ["CREATE", "UPDATE"]
+  matchConditions:
+    - name: not-system-masters
+      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups)"
+    - name: scaffold-role
+      expression: >-
+        object.roleRef.kind == 'ClusterRole' &&
+        object.roleRef.name in ['matr:agent', 'matr:gateway-token:agent', 'matr:controller-manager:cluster-ns']
+  validations:
+    - expression: >-
+        request.resource.resource == 'rolebindings' && has(namespaceObject.metadata.labels) &&
+        'cluster.matrspace.com/id' in namespaceObject.metadata.labels
+      message: "matr:agent, matr:gateway-token:agent and matr:controller-manager:cluster-ns are granted by RoleBindings in cluster namespaces only"
+---
+# 命名空间上的集群标签（RFC 0002 §6.6）：cluster.matrspace.com/ 前缀只由控制器写；带集群 ID 标签的命名空间只由控制器
+# 删。前面几条策略按这个标签选命名空间，所以它本身也要护住。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: matr-cluster-namespace-labels
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        resources: ["namespaces"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+  matchConditions:
+    - name: not-system-masters
+      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups)"
+  variables:
+    - name: cm
+      expression: {{ printf "'%s'" $cm | quote }}
+    - name: newLabels
+      expression: "request.operation != 'DELETE' && has(object.metadata.labels) ? object.metadata.labels : {}"
+    - name: oldLabels
+      expression: "request.operation != 'CREATE' && has(oldObject.metadata.labels) ? oldObject.metadata.labels : {}"
+  validations:
+    - expression: >-
+        request.userInfo.username == variables.cm || request.operation == 'DELETE' ||
+        (variables.newLabels.all(k, !k.startsWith('cluster.matrspace.com/') ||
+          (k in variables.oldLabels && variables.oldLabels[k] == variables.newLabels[k])) &&
+        variables.oldLabels.all(k, !k.startsWith('cluster.matrspace.com/') || k in variables.newLabels))
+      message: "namespace labels with the prefix cluster.matrspace.com/ are written by the cluster controller only"
+    - expression: >-
+        request.userInfo.username == variables.cm || request.operation != 'DELETE' ||
+        !('cluster.matrspace.com/id' in variables.oldLabels)
+      message: "cluster namespaces (matr-cluster-<name>) are deleted by the cluster controller when the Cluster is deleted"

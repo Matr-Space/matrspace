@@ -35,6 +35,15 @@
 - apiGroups:
   - cluster.matrspace.com
   resources:
+  - clusterreports
+  - enrollments
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - cluster.matrspace.com
+  resources:
   - clusters
   verbs:
   - create
@@ -53,16 +62,9 @@
   - patch
   - update
 - apiGroups:
-  - cluster.matrspace.com
-  resources:
-  - enrollments
-  verbs:
-  - get
-  - list
-  - watch
-- apiGroups:
   - delivery.matrspace.com
   resources:
+  - bundledeployments
   - bundles
   verbs:
   - get
@@ -76,6 +78,13 @@
   - get
   - patch
   - update
+- apiGroups:
+  - events.k8s.io
+  resources:
+  - events
+  verbs:
+  - create
+  - patch
 - apiGroups:
   - extension.matrspace.com
   resources:
@@ -122,6 +131,13 @@
 - apiGroups:
   - ops.matrspace.com
   resources:
+  - hubepochs
+  verbs:
+  - create
+  - get
+- apiGroups:
+  - ops.matrspace.com
+  resources:
   - supportbundles/status
   verbs:
   - get
@@ -133,6 +149,16 @@
   - admin
   - matr:impersonator:console:environment
   - view
+  resources:
+  - clusterroles
+  verbs:
+  - bind
+- apiGroups:
+  - rbac.authorization.k8s.io
+  resourceNames:
+  - matr:agent
+  - matr:controller-manager:cluster-ns
+  - matr:gateway-token:agent
   resources:
   - clusterroles
   verbs:

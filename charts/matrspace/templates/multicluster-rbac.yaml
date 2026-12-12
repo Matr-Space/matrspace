@@ -1,0 +1,226 @@
+{{- /*
+Copyright 2026 The MatrSpace Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/ -}}
+{{- /*
+多集群在 hub 上的 RBAC（v0.3.0 计划 P1.1，多集群规格 MC-03；RFC 0002 §5.3、§5.4、附录 B.5；RFC 0001 §9.1）。
+
+集群命名空间 matr-cluster-<名> 里的三个脚手架角色。它们由集群控制器在每个集群命名空间里经同名 RoleBinding 授予
+（internal/controllers/cluster/scaffold.go），不经 ClusterRoleBinding：
+- matr:agent：agent 在 hub 上的权限，照抄附录 B.5，去掉 collectiontasks 两行（支持包采集随 v0.6）；
+- matr:gateway-token:agent：网关为本集群的 agent 身份取 M1 令牌（RFC 0002 §5.3；决定 K-71 定名）；
+- matr:controller-manager:cluster-ns：matr-controller-manager 在集群命名空间里的写权限。集群控制器建命名空间后先建
+  RoleBinding matr:controller-manager 绑到它，再建其余对象，所以 matr-controller-manager 不需要全集群的 Secret 读写
+  （matr-capi-* 的管理员 kubeconfig、matr-keys 都在集群范围里，不能放开）。不含 escalate、bind 与 impersonate 类动词。
+matr-controller-manager 对这三个角色有 bind 权限（+kubebuilder:rbac 标记），准入策略 matr-cluster-scaffold-bindings
+把这种绑定限在集群命名空间里的 RoleBinding。
+
+固定命名空间里给 matr-controller-manager（注册控制器）的 Role，resourceNames 逐个列名：
+- matr-pki：三个中间 CA（agent、主机、网关）的 Secret 与根证书的 ConfigMap matr-root-ca（多集群规格 MC-02 的落点表；
+  主机中间 CA 由生命周期用，XK38）；服务端与扩展服务中间 CA 不在这里，注册控制器读不到；
+- matr-registration：令牌 Secret 的全部动词（令牌控制器要列出、作废与回收）；
+- matr-gateway-certs：网关的隧道客户端证书 matr-gateway-tunnel-tls；
+- 内核命名空间：公开 PKI 材料 matr-pki-public。
+create 请求没有对象名，按 resourceNames 授不了，单列一条。
+
+网关（matr-apiserver）在多集群上多出的几行（RFC 0001 §9.1 的权限表）：enrollments create（集群级；准入策略
+matr-enrollment-placement 只放行到集群命名空间与 matr-hosts）与 enrollments/status 的写（firstSeenTime）；
+matr-registration 里 Secret 的 create（签出 join 令牌与恢复令牌；读不到它们，决定 K-73）；隧道客户端证书与入口证书
+的读；matr-pki-public 的读。每个集群命名空间里给网关的 matr:gateway-token:agent RoleBinding 由集群控制器建。
+peering 用的 endpointslices 读随网关多副本启用（决定 K-68），这里不给。
+*/ -}}
+{{- if .Values.rbac.create }}
+{{- $cmLabels := include "matrspace.labels" (dict "root" . "name" "matr-controller-manager" "component" "controller-manager") }}
+{{- $gwLabels := include "matrspace.labels" (dict "root" . "name" "matr-apiserver" "component" "apiserver") }}
+{{- $agentLabels := include "matrspace.labels" (dict "root" . "name" "matr-agent" "component" "agent") }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: "matr:agent"
+  labels:
+    {{- $agentLabels | nindent 4 }}
+rules:
+  # patch 只能移除终结器，由准入策略 matr-hub-agent-finalizer 限定。
+  - apiGroups: ["delivery.matrspace.com"]
+    resources: ["bundledeployments"]
+    verbs: ["get", "list", "watch", "patch"]
+  - apiGroups: ["delivery.matrspace.com"]
+    resources: ["bundledeployments/status"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["configmaps", "secrets"]
+    verbs: ["get", "list", "watch"]
+  # 报告对象与 Lease 在每个集群命名空间里同名，所以 resourceNames 可以写在 ClusterRole 里；list 与 watch 要带
+  # fieldSelector=metadata.name=<名>（RFC 0002 附录 A 第 8 条）。
+  - apiGroups: ["cluster.matrspace.com"]
+    resources: ["clusterreports"]
+    resourceNames: ["report"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["cluster.matrspace.com"]
+    resources: ["clusterreports/status"]
+    resourceNames: ["report"]
+    verbs: ["update", "patch"]
+  # 持有者必须是本集群 ID，由准入策略 matr-hub-agent-lease 限定。
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    resourceNames: ["agent"]
+    verbs: ["get", "list", "watch", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: "matr:gateway-token:agent"
+  labels:
+    {{- $gwLabels | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["serviceaccounts/token"]
+    resourceNames: ["matr-agent"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: "matr:controller-manager:cluster-ns"
+  labels:
+    {{- $cmLabels | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets", "configmaps", "serviceaccounts", "resourcequotas"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["rolebindings"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"]
+  - apiGroups: ["delivery.matrspace.com"]
+    resources: ["bundledeployments"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"]
+  # 生成内容的 ConfigMap 以 BundleDeployment 为属主（决定 K-21）；hub 开了 OwnerReferencesPermissionEnforcement 时，
+  # 带 blockOwnerDeletion 的属主引用要属主的 finalizers 子资源的 update。
+  - apiGroups: ["delivery.matrspace.com"]
+    resources: ["bundledeployments/finalizers"]
+    verbs: ["update"]
+  - apiGroups: ["cluster.matrspace.com"]
+    resources: ["clusterreports", "enrollments"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"]
+{{- range $r := list
+  (dict "ns" "matr-pki" "name" "matr:controller-manager:pki" "rules" (list
+    (dict "apiGroups" (list "") "resources" (list "secrets") "verbs" (list "get" "list" "watch") "resourceNames" (list "matr-ca-agent" "matr-ca-gateway" "matr-ca-host"))
+    (dict "apiGroups" (list "") "resources" (list "configmaps") "verbs" (list "get" "list" "watch") "resourceNames" (list "matr-root-ca"))))
+  (dict "ns" "matr-registration" "name" "matr:controller-manager:registration" "rules" (list
+    (dict "apiGroups" (list "") "resources" (list "secrets") "verbs" (list "get" "list" "watch" "create" "update" "patch" "delete" "deletecollection"))))
+  (dict "ns" "matr-gateway-certs" "name" "matr:controller-manager:gateway-certs" "rules" (list
+    (dict "apiGroups" (list "") "resources" (list "secrets") "verbs" (list "create"))
+    (dict "apiGroups" (list "") "resources" (list "secrets") "verbs" (list "get" "list" "watch" "update" "patch") "resourceNames" (list "matr-gateway-tunnel-tls"))))
+  (dict "ns" $.Release.Namespace "name" "matr:controller-manager:pki-public" "rules" (list
+    (dict "apiGroups" (list "") "resources" (list "configmaps") "verbs" (list "create"))
+    (dict "apiGroups" (list "") "resources" (list "configmaps") "verbs" (list "get" "list" "watch" "update" "patch") "resourceNames" (list "matr-pki-public"))))
+}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $r.name | quote }}
+  namespace: {{ $r.ns }}
+  labels:
+    {{- $cmLabels | nindent 4 }}
+rules:
+  {{- toYaml $r.rules | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $r.name | quote }}
+  namespace: {{ $r.ns }}
+  labels:
+    {{- $cmLabels | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $r.name | quote }}
+subjects:
+  - kind: ServiceAccount
+    name: matr-controller-manager
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: "matr:apiserver:multicluster"
+  labels:
+    {{- $gwLabels | nindent 4 }}
+rules:
+  - apiGroups: ["cluster.matrspace.com"]
+    resources: ["enrollments"]
+    verbs: ["create"]
+  - apiGroups: ["cluster.matrspace.com"]
+    resources: ["enrollments/status"]
+    verbs: ["update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: "matr:apiserver:multicluster"
+  labels:
+    {{- $gwLabels | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: "matr:apiserver:multicluster"
+subjects:
+  - kind: ServiceAccount
+    name: matr-apiserver
+    namespace: {{ .Release.Namespace }}
+{{- range $r := list
+  (dict "ns" "matr-registration" "name" "matr:apiserver:registration" "rules" (list
+    (dict "apiGroups" (list "") "resources" (list "secrets") "verbs" (list "create"))))
+  (dict "ns" "matr-gateway-certs" "name" "matr:apiserver:gateway-certs" "rules" (list
+    (dict "apiGroups" (list "") "resources" (list "secrets") "verbs" (list "get" "list" "watch"))))
+  (dict "ns" "matr-pki-server" "name" "matr:apiserver:ingress-tls" "rules" (list
+    (dict "apiGroups" (list "") "resources" (list "secrets") "verbs" (list "get") "resourceNames" (list "matr-ingress-tls"))))
+  (dict "ns" $.Release.Namespace "name" "matr:apiserver:pki-public" "rules" (list
+    (dict "apiGroups" (list "") "resources" (list "configmaps") "verbs" (list "get" "list" "watch") "resourceNames" (list "matr-pki-public"))))
+}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $r.name | quote }}
+  namespace: {{ $r.ns }}
+  labels:
+    {{- $gwLabels | nindent 4 }}
+rules:
+  {{- toYaml $r.rules | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $r.name | quote }}
+  namespace: {{ $r.ns }}
+  labels:
+    {{- $gwLabels | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $r.name | quote }}
+subjects:
+  - kind: ServiceAccount
+    name: matr-apiserver
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
+{{- end }}

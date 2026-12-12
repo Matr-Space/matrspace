@@ -1,0 +1,948 @@
+# ---- system.about (sha256:779a4cd6c3f6931680cabf215028b7d8f2cd06f5c5e8541bc405ec0083b475c8)
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    api-approved.kubernetes.io: https://github.com/kubernetes/enhancements/pull/3084
+    controller-gen.kubebuilder.io/version: v0.18.0
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.about
+  name: clusterproperties.about.k8s.io
+spec:
+  group: about.k8s.io
+  names:
+    categories:
+    - multicluster
+    kind: ClusterProperty
+    listKind: ClusterPropertyList
+    plural: clusterproperties
+    singular: clusterproperty
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.value
+      name: value
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          ClusterProperty is a resource provides a way to store identification related,
+          cluster scoped information for multi-cluster tools while creating flexibility
+          for implementations.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: ClusterPropertySpec defines the desired state of ClusterProperty.
+            properties:
+              value:
+                description: ClusterProperty value
+                minLength: 1
+                type: string
+            required:
+            - value
+            type: object
+          status:
+            description: ClusterPropertyStatus defines the observed state of ClusterProperty.
+            type: object
+        type: object
+    served: true
+    storage: false
+    subresources:
+      status: {}
+  - additionalPrinterColumns:
+    - jsonPath: .spec.value
+      name: value
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: age
+      type: date
+    name: v1beta1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          ClusterProperty is a resource provides a way to store identification related,
+          cluster scoped information for multi-cluster tools while creating flexibility
+          for implementations.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: ClusterPropertySpec defines the desired state of ClusterProperty.
+            properties:
+              value:
+                description: ClusterProperty value
+                minLength: 1
+                type: string
+            required:
+            - value
+            type: object
+          status:
+            description: ClusterPropertyStatus defines the observed state of ClusterProperty.
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
+# ---- system.admin (sha256:cb07bc1f7fb5e21d078895fdd90b5c3edaefba48094a493ee18c44c7e4b2c5ca)
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.admin
+  name: matr:admin:cluster:admin
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: Group
+  name: matr:cluster:prod:admin
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.admin
+  name: matr:admin:global:platform-admin
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: Group
+  name: matr:global:platform-admin
+# ---- system.guards (sha256:0e6c9d8389279eeca3b985938feb98e3e34457e2bdd6f7b0102e806395fda643)
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.guards
+  name: matr-guard-managed-objects
+spec:
+  failurePolicy: Fail
+  matchConditions:
+  - expression: '!(has(request.userInfo.username) && request.userInfo.username in
+      [''system:serviceaccount:kube-system:generic-garbage-collector'', ''system:serviceaccount:kube-system:namespace-controller'',
+      ''system:serviceaccount:matr-system:matr-applier-system'', ''system:serviceaccount:matr-system:matr-applier-tenant''])'
+    name: not-a-platform-writer
+  matchConstraints:
+    resourceRules:
+    - apiGroups:
+      - rbac.authorization.k8s.io
+      apiVersions:
+      - '*'
+      operations:
+      - CREATE
+      - UPDATE
+      - DELETE
+      resources:
+      - roles
+      - rolebindings
+      - clusterroles
+      - clusterrolebindings
+    - apiGroups:
+      - ""
+      apiVersions:
+      - '*'
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - namespaces
+  validations:
+  - expression: '!variables.isRBAC || (variables.newSource == '''' && variables.oldSource
+      == '''') || variables.installerSource'
+    message: 'RBAC objects labeled delivery.matrspace.com/owner are managed by the
+      platform and only its appliers may write them (RFC 0001 §10.5 #6)'
+    reason: Forbidden
+  - expression: variables.isRBAC || (variables.newOwner == variables.oldOwner && variables.newState
+      == variables.oldState)
+    message: 'only the platform appliers may set or change the labels matrspace.com/owner
+      and matrspace.com/state (RFC 0001 §10.5 #6)'
+    reason: Forbidden
+  - expression: variables.isRBAC || request.operation != 'UPDATE' || variables.oldOwner
+      == '' || ((!has(object.metadata.labels) || object.metadata.labels.all(k, !k.startsWith('pod-security.kubernetes.io/')
+      || (has(oldObject.metadata.labels) && k in oldObject.metadata.labels && oldObject.metadata.labels[k]
+      == object.metadata.labels[k]))) && (!has(oldObject.metadata.labels) || oldObject.metadata.labels.all(k,
+      !k.startsWith('pod-security.kubernetes.io/') || (has(object.metadata.labels)
+      && k in object.metadata.labels))))
+    message: 'only the platform appliers may change the Pod Security labels of a namespace
+      that carries matrspace.com/owner (RFC 0001 §10.5 #6)'
+    reason: Forbidden
+  variables:
+  - expression: request.resource.group == 'rbac.authorization.k8s.io'
+    name: isRBAC
+  - expression: '(object != null && has(object.metadata.labels) && ''delivery.matrspace.com/owner''
+      in object.metadata.labels ? object.metadata.labels[''delivery.matrspace.com/owner'']
+      : '''')'
+    name: newSource
+  - expression: '(oldObject != null && has(oldObject.metadata.labels) && ''delivery.matrspace.com/owner''
+      in oldObject.metadata.labels ? oldObject.metadata.labels[''delivery.matrspace.com/owner'']
+      : '''')'
+    name: oldSource
+  - expression: (has(request.userInfo.username) && request.userInfo.username == 'system:serviceaccount:matr-system:matr-installer')
+      && [variables.newSource, variables.oldSource].all(s, s == '' || s.startsWith('component.')
+      || s.startsWith('extension.'))
+    name: installerSource
+  - expression: '(oldObject != null && has(oldObject.metadata.labels) && ''matrspace.com/owner''
+      in oldObject.metadata.labels ? oldObject.metadata.labels[''matrspace.com/owner'']
+      : '''')'
+    name: oldOwner
+  - expression: '(object != null && has(object.metadata.labels) && ''matrspace.com/owner''
+      in object.metadata.labels ? object.metadata.labels[''matrspace.com/owner'']
+      : '''')'
+    name: newOwner
+  - expression: '(oldObject != null && has(oldObject.metadata.labels) && ''matrspace.com/state''
+      in oldObject.metadata.labels ? oldObject.metadata.labels[''matrspace.com/state'']
+      : '''')'
+    name: oldState
+  - expression: '(object != null && has(object.metadata.labels) && ''matrspace.com/state''
+      in object.metadata.labels ? object.metadata.labels[''matrspace.com/state'']
+      : '''')'
+    name: newState
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.guards
+  name: matr-guard-tenant-namespaces
+spec:
+  failurePolicy: Fail
+  matchConditions:
+  - expression: (has(request.userInfo.username) && request.userInfo.username == 'system:serviceaccount:matr-system:matr-applier-tenant')
+    name: tenant-applier
+  matchConstraints:
+    resourceRules:
+    - apiGroups:
+      - '*'
+      apiVersions:
+      - '*'
+      operations:
+      - CREATE
+      - UPDATE
+      - DELETE
+      - CONNECT
+      resources:
+      - '*/*'
+  validations:
+  - expression: (!has(request.subResource) || request.subResource == '') && ((request.resource.group
+      == '' && request.resource.resource in ['namespaces', 'resourcequotas', 'limitranges'])
+      || (request.resource.group == 'rbac.authorization.k8s.io' && request.resource.resource
+      in ['rolebindings', 'clusterroles', 'clusterrolebindings']) || (request.resource.group
+      == 'networking.k8s.io' && request.resource.resource == 'networkpolicies'))
+    message: matr-applier-tenant may only write namespaces, role bindings, cluster
+      roles, cluster role bindings, resource quotas, limit ranges and network policies
+      (RFC 0002 §7.2 guard 1)
+    reason: Forbidden
+  - expression: '!has(request.namespace) || request.namespace == '''' || variables.isNamespace
+      || (namespaceObject != null && has(namespaceObject.metadata.labels) && ''matrspace.com/owner''
+      in namespaceObject.metadata.labels && namespaceObject.metadata.labels[''matrspace.com/owner'']
+      != '''')'
+    message: matr-applier-tenant may only write in namespaces that carry matrspace.com/owner
+      (RFC 0002 §7.2 guard 1)
+    reason: Forbidden
+  - expression: '!variables.isNamespace || request.operation != ''CREATE'' || variables.newOwner
+      != '''''
+    message: a namespace created by matr-applier-tenant must carry matrspace.com/owner
+      (RFC 0002 §7.2 guard 1)
+    reason: Forbidden
+  - expression: '!variables.isNamespace || request.operation != ''UPDATE'' || (variables.oldOwner
+      != '''' && (variables.newOwner == '''' || variables.newOwner == variables.oldOwner))'
+    message: matr-applier-tenant may only update namespaces it owns, and may not change
+      their owner (RFC 0002 §7.2 guard 1)
+    reason: Forbidden
+  - expression: '!variables.isNamespace || request.operation == ''DELETE'' || variables.newOwner
+      == '''' || (variables.nsName != '''' && !variables.reserved)'
+    message: a reserved namespace never carries matrspace.com/owner, and an owned
+      namespace has a fixed name (RFC 0002 §7.2 guard 1)
+    reason: Forbidden
+  - expression: '!variables.isNamespace || request.operation == ''DELETE'' || variables.oldAllowPrivileged
+      == ''true'' || variables.enforce in [''baseline'', ''restricted'']'
+    message: 'pod-security.kubernetes.io/enforce must be baseline or restricted unless
+      the member cluster administrator annotated the namespace with matrspace.com/allow-privileged:
+      "true" (RFC 0002 §7.2 guard 1)'
+    reason: Forbidden
+  - expression: '!variables.isNamespace || request.operation == ''DELETE'' || variables.newAllowPrivileged
+      == variables.oldAllowPrivileged'
+    message: matr-applier-tenant may not change the annotation matrspace.com/allow-privileged
+      (RFC 0002 §7.2 guard 1)
+    reason: Forbidden
+  - expression: '!variables.isNamespace || request.operation != ''DELETE'' || (variables.oldOwner
+      != '''' && variables.deletionRequested)'
+    message: 'matr-applier-tenant may only delete namespaces it owns that are annotated
+      matrspace.com/deletion: Requested (RFC 0002 §7.2 guard 1)'
+    reason: Forbidden
+  variables:
+  - expression: request.resource.group == '' && request.resource.resource == 'namespaces'
+    name: isNamespace
+  - expression: '(oldObject != null && has(oldObject.metadata.labels) && ''matrspace.com/owner''
+      in oldObject.metadata.labels ? oldObject.metadata.labels[''matrspace.com/owner'']
+      : '''')'
+    name: oldOwner
+  - expression: '(object != null && has(object.metadata.labels) && ''matrspace.com/owner''
+      in object.metadata.labels ? object.metadata.labels[''matrspace.com/owner'']
+      : '''')'
+    name: newOwner
+  - expression: '(object != null && has(object.metadata.labels) && ''pod-security.kubernetes.io/enforce''
+      in object.metadata.labels ? object.metadata.labels[''pod-security.kubernetes.io/enforce'']
+      : '''')'
+    name: enforce
+  - expression: '(oldObject != null && has(oldObject.metadata.annotations) && ''matrspace.com/allow-privileged''
+      in oldObject.metadata.annotations ? oldObject.metadata.annotations[''matrspace.com/allow-privileged'']
+      : '''')'
+    name: oldAllowPrivileged
+  - expression: '(object != null && has(object.metadata.annotations) && ''matrspace.com/allow-privileged''
+      in object.metadata.annotations ? object.metadata.annotations[''matrspace.com/allow-privileged'']
+      : '''')'
+    name: newAllowPrivileged
+  - expression: '(oldObject != null && has(oldObject.metadata.annotations) && ''matrspace.com/deletion''
+      in oldObject.metadata.annotations ? oldObject.metadata.annotations[''matrspace.com/deletion'']
+      : '''') == ''Requested'''
+    name: deletionRequested
+  - expression: 'object != null && has(object.metadata.name) ? object.metadata.name
+      : '''''
+    name: nsName
+  - expression: variables.nsName in ['default', 'monitoring'] || ['cilium', 'kube-',
+      'matr-'].exists(p, variables.nsName.startsWith(p))
+    name: reserved
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.guards
+  name: matr-guard-tenant-roles
+spec:
+  failurePolicy: Fail
+  matchConditions:
+  - expression: (has(request.userInfo.username) && request.userInfo.username == 'system:serviceaccount:matr-system:matr-applier-tenant')
+    name: tenant-applier
+  matchConstraints:
+    resourceRules:
+    - apiGroups:
+      - rbac.authorization.k8s.io
+      apiVersions:
+      - '*'
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - clusterroles
+  validations:
+  - expression: variables.name.startsWith('matr:role:')
+    message: matr-applier-tenant may only write ClusterRoles named matr:role:* (RFC
+      0002 §7.2 guard 3)
+    reason: Forbidden
+  - expression: '!has(object.aggregationRule)'
+    message: tenant roles are flattened and never carry an aggregationRule (RFC 0002
+      §7.2 guard 3)
+    reason: Forbidden
+  - expression: '!has(object.metadata.labels) || !object.metadata.labels.exists(k,
+      k.startsWith(''rbac.authorization.k8s.io/aggregate-to-'') || k == ''agent.matrspace.com/tenant-ceiling'')'
+    message: tenant roles may not carry aggregation labels (RFC 0002 §7.2 guard 3)
+    reason: Forbidden
+  - expression: '!has(object.rules) || object.rules.all(r, (!has(r.verbs) || r.verbs.all(v,
+      v != ''*'' && !(v in [''escalate'', ''bind'', ''impersonate'']) && !v.startsWith(''impersonate:'')
+      && !v.startsWith(''impersonate-on:''))) && (!has(r.apiGroups) || !r.apiGroups.exists(g,
+      g == ''*'')) && (!has(r.resources) || !r.resources.exists(x, x.contains(''*'')))
+      && (!has(r.nonResourceURLs) || !r.nonResourceURLs.exists(u, u.contains(''*''))))'
+    message: tenant roles may not use wildcards, escalate, bind or impersonation verbs
+      (RFC 0002 §7.2 guard 3)
+    reason: Forbidden
+  - expression: '!variables.clusterLevel || !has(object.rules) || object.rules.all(r,
+      (!has(r.verbs) || r.verbs.all(v, v in [''get'', ''list'', ''watch''])) && !((has(r.apiGroups)
+      && r.apiGroups.exists(g, g == '''') && has(r.resources) && r.resources.exists(x,
+      x in [''secrets'', ''pods/exec'', ''pods/attach'', ''pods/portforward'', ''serviceaccounts/token'',
+      ''nodes/proxy'']))))'
+    message: platform and cluster tenant roles are read-only and may not reach secrets,
+      exec, attach, port-forward, service account tokens or node proxy (RFC 0002 §7.2
+      guard 3)
+    reason: Forbidden
+  variables:
+  - expression: 'has(object.metadata.name) ? object.metadata.name : '''''
+    name: name
+  - expression: variables.name.startsWith('matr:role:global:') || variables.name.startsWith('matr:role:cluster:')
+    name: clusterLevel
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.guards
+  name: matr-scope-read-deny-write
+spec:
+  failurePolicy: Fail
+  matchConditions:
+  - expression: has(request.userInfo.extra) && 'matrspace.com/scope' in request.userInfo.extra
+    name: scoped-credential
+  matchConstraints:
+    excludeResourceRules:
+    - apiGroups:
+      - authentication.k8s.io
+      apiVersions:
+      - '*'
+      operations:
+      - '*'
+      resources:
+      - selfsubjectreviews
+    - apiGroups:
+      - authorization.k8s.io
+      apiVersions:
+      - '*'
+      operations:
+      - '*'
+      resources:
+      - selfsubjectaccessreviews
+    - apiGroups:
+      - authorization.k8s.io
+      apiVersions:
+      - '*'
+      operations:
+      - '*'
+      resources:
+      - selfsubjectrulesreviews
+    resourceRules:
+    - apiGroups:
+      - '*'
+      apiVersions:
+      - '*'
+      operations:
+      - CREATE
+      - UPDATE
+      - DELETE
+      - CONNECT
+      resources:
+      - '*/*'
+  validations:
+  - expression: '!(''read'' in request.userInfo.extra[''matrspace.com/scope''])'
+    message: a credential with scope read cannot write (RFC 0001 §6.3, §12.2)
+    reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.guards
+  name: matr-guard-managed-objects
+spec:
+  policyName: matr-guard-managed-objects
+  validationActions:
+  - Deny
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.guards
+  name: matr-guard-tenant-namespaces
+spec:
+  policyName: matr-guard-tenant-namespaces
+  validationActions:
+  - Deny
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.guards
+  name: matr-guard-tenant-roles
+spec:
+  policyName: matr-guard-tenant-roles
+  validationActions:
+  - Deny
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.guards
+  name: matr-scope-read-deny-write
+spec:
+  policyName: matr-scope-read-deny-write
+  validationActions:
+  - Deny
+# ---- system.impersonation (sha256:a5584bbf25a00d67ccd22ea53f5dfac4c25b4f918b365b1b259c6584fccb92e2)
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.impersonation
+  name: matr:impersonator:console:ceiling
+rules:
+- apiGroups:
+  - '*'
+  resources:
+  - '*'
+  verbs:
+  - impersonate-on:user-info:get
+  - impersonate-on:user-info:list
+  - impersonate-on:user-info:watch
+  - impersonate-on:user-info:create
+  - impersonate-on:user-info:update
+  - impersonate-on:user-info:patch
+  - impersonate-on:user-info:delete
+  - impersonate-on:user-info:deletecollection
+- nonResourceURLs:
+  - /api
+  - /api/*
+  - /apis
+  - /apis/*
+  - /openapi
+  - /openapi/*
+  - /version
+  - /version/
+  verbs:
+  - impersonate-on:user-info:get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.impersonation
+    iam.matrspace.com/impersonator-groups: member
+  name: matr:impersonator:console:groups:platform
+rules:
+- apiGroups:
+  - authentication.k8s.io
+  resourceNames:
+  - matr:authenticated
+  - matr:cluster:prod:admin
+  - matr:cluster:prod:viewer
+  - matr:global:platform-admin
+  - matr:global:platform-viewer
+  resources:
+  - groups
+  verbs:
+  - impersonate:user-info
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.impersonation
+    iam.matrspace.com/impersonator-groups: member
+  name: matr:impersonator:console:groups:ws:shop
+rules:
+- apiGroups:
+  - authentication.k8s.io
+  resourceNames:
+  - matr:project:shop:web:developer
+  - matr:workspace:shop:admin
+  resources:
+  - groups
+  verbs:
+  - impersonate:user-info
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.impersonation
+  name: matr:impersonator:console:identity
+rules:
+- apiGroups:
+  - authentication.k8s.io
+  resourceNames:
+  - matr:proxy
+  resources:
+  - users
+  verbs:
+  - impersonate:user-info
+- apiGroups:
+  - authentication.k8s.io
+  resources:
+  - uids
+  verbs:
+  - impersonate:user-info
+- apiGroups:
+  - authentication.k8s.io
+  resourceNames:
+  - console
+  resources:
+  - userextras/matrspace.com/channel
+  verbs:
+  - impersonate:user-info
+- apiGroups:
+  - authentication.k8s.io
+  resourceNames:
+  - session
+  - oidc
+  - pat
+  - serviceaccount
+  resources:
+  - userextras/matrspace.com/credential
+  verbs:
+  - impersonate:user-info
+- apiGroups:
+  - authentication.k8s.io
+  resourceNames:
+  - read
+  - write
+  - admin
+  resources:
+  - userextras/matrspace.com/scope
+  verbs:
+  - impersonate:user-info
+- apiGroups:
+  - authentication.k8s.io
+  resourceNames:
+  - member
+  resources:
+  - userextras/matrspace.com/path
+  verbs:
+  - impersonate:user-info
+- apiGroups:
+  - authentication.k8s.io
+  resources:
+  - userextras/matrspace.com/user
+  verbs:
+  - impersonate:user-info
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.impersonation
+  name: matr:impersonator:mcp:ceiling
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - configmaps
+  - events
+  - namespaces
+  - nodes
+  - pods
+  - pods/log
+  - services
+  verbs:
+  - impersonate-on:user-info:get
+  - impersonate-on:user-info:list
+  - impersonate-on:user-info:watch
+- apiGroups:
+  - apps
+  resources:
+  - daemonsets
+  - deployments
+  - replicasets
+  - statefulsets
+  verbs:
+  - impersonate-on:user-info:get
+  - impersonate-on:user-info:list
+  - impersonate-on:user-info:watch
+- nonResourceURLs:
+  - /api
+  - /api/*
+  - /apis
+  - /apis/*
+  - /openapi
+  - /openapi/*
+  - /version
+  verbs:
+  - impersonate-on:user-info:get
+- apiGroups:
+  - authentication.k8s.io
+  resources:
+  - selfsubjectreviews
+  verbs:
+  - impersonate-on:user-info:create
+- apiGroups:
+  - authorization.k8s.io
+  resources:
+  - selfsubjectaccessreviews
+  - selfsubjectrulesreviews
+  verbs:
+  - impersonate-on:user-info:create
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.impersonation
+    iam.matrspace.com/impersonator-groups: member
+  name: matr:impersonator:mcp:groups:platform
+rules:
+- apiGroups:
+  - authentication.k8s.io
+  resourceNames:
+  - matr:authenticated
+  - matr:cluster:prod:admin
+  - matr:cluster:prod:viewer
+  - matr:global:platform-admin
+  - matr:global:platform-viewer
+  resources:
+  - groups
+  verbs:
+  - impersonate:user-info
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.impersonation
+    iam.matrspace.com/impersonator-groups: member
+  name: matr:impersonator:mcp:groups:ws:shop
+rules:
+- apiGroups:
+  - authentication.k8s.io
+  resourceNames:
+  - matr:project:shop:web:developer
+  - matr:workspace:shop:admin
+  resources:
+  - groups
+  verbs:
+  - impersonate:user-info
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.impersonation
+  name: matr:impersonator:mcp:identity
+rules:
+- apiGroups:
+  - authentication.k8s.io
+  resourceNames:
+  - matr:proxy
+  resources:
+  - users
+  verbs:
+  - impersonate:user-info
+- apiGroups:
+  - authentication.k8s.io
+  resources:
+  - uids
+  verbs:
+  - impersonate:user-info
+- apiGroups:
+  - authentication.k8s.io
+  resourceNames:
+  - mcp
+  resources:
+  - userextras/matrspace.com/channel
+  verbs:
+  - impersonate:user-info
+- apiGroups:
+  - authentication.k8s.io
+  resourceNames:
+  - oidc
+  resources:
+  - userextras/matrspace.com/credential
+  verbs:
+  - impersonate:user-info
+- apiGroups:
+  - authentication.k8s.io
+  resourceNames:
+  - read
+  resources:
+  - userextras/matrspace.com/scope
+  verbs:
+  - impersonate:user-info
+- apiGroups:
+  - authentication.k8s.io
+  resourceNames:
+  - member
+  resources:
+  - userextras/matrspace.com/path
+  verbs:
+  - impersonate:user-info
+- apiGroups:
+  - authentication.k8s.io
+  resources:
+  - userextras/matrspace.com/user
+  - userextras/matrspace.com/mcp-client
+  - userextras/matrspace.com/mcp-tool
+  verbs:
+  - impersonate:user-info
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.impersonation
+  name: matr:impersonator:console:ceiling
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: matr:impersonator:console:ceiling
+subjects:
+- kind: ServiceAccount
+  name: matr-impersonator-console
+  namespace: matr-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.impersonation
+  name: matr:impersonator:console:groups:platform
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: matr:impersonator:console:groups:platform
+subjects:
+- kind: ServiceAccount
+  name: matr-impersonator-console
+  namespace: matr-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.impersonation
+  name: matr:impersonator:console:groups:ws:shop
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: matr:impersonator:console:groups:ws:shop
+subjects:
+- kind: ServiceAccount
+  name: matr-impersonator-console
+  namespace: matr-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.impersonation
+  name: matr:impersonator:console:identity
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: matr:impersonator:console:identity
+subjects:
+- kind: ServiceAccount
+  name: matr-impersonator-console
+  namespace: matr-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.impersonation
+  name: matr:impersonator:mcp:ceiling
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: matr:impersonator:mcp:ceiling
+subjects:
+- kind: ServiceAccount
+  name: matr-impersonator-mcp
+  namespace: matr-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.impersonation
+  name: matr:impersonator:mcp:groups:platform
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: matr:impersonator:mcp:groups:platform
+subjects:
+- kind: ServiceAccount
+  name: matr-impersonator-mcp
+  namespace: matr-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.impersonation
+  name: matr:impersonator:mcp:groups:ws:shop
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: matr:impersonator:mcp:groups:ws:shop
+subjects:
+- kind: ServiceAccount
+  name: matr-impersonator-mcp
+  namespace: matr-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.impersonation
+  name: matr:impersonator:mcp:identity
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: matr:impersonator:mcp:identity
+subjects:
+- kind: ServiceAccount
+  name: matr-impersonator-mcp
+  namespace: matr-system
+# ---- system.registration (sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945)
+# (no objects)

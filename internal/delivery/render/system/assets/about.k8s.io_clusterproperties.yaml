@@ -1,0 +1,129 @@
+# Kubernetes About API（KEP-2149）的 ClusterProperty CRD，取自 sigs.k8s.io/about-api。
+#
+#   模块：sigs.k8s.io/about-api v0.0.0-20260914182119-93309ed4a603（提交 93309ed4a603；
+#         上游仓库没有发布标签，取当时最新的提交）
+#   文件：config/crd/bases/about.k8s.io_clusterproperties.yaml，并按 kustomize 补丁
+#         config/crd/patches/annotation_for_clusterproperties.yaml 加上 api-approved.kubernetes.io 注解
+#         （*.k8s.io 组的 CRD 不带它，kube-apiserver 拒绝创建）
+#   许可：Apache License 2.0，见本目录的 LICENSE.about-api
+#
+# 由 system.about 原样下发（RFC 0002 §6.3）。更新时从新版本的模块复制这两个文件，把注解并进
+# metadata.annotations，并改上面的版本。
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    api-approved.kubernetes.io: "https://github.com/kubernetes/enhancements/pull/3084"
+    controller-gen.kubebuilder.io/version: v0.18.0
+  name: clusterproperties.about.k8s.io
+spec:
+  group: about.k8s.io
+  names:
+    categories:
+    - multicluster
+    kind: ClusterProperty
+    listKind: ClusterPropertyList
+    plural: clusterproperties
+    singular: clusterproperty
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.value
+      name: value
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          ClusterProperty is a resource provides a way to store identification related,
+          cluster scoped information for multi-cluster tools while creating flexibility
+          for implementations.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: ClusterPropertySpec defines the desired state of ClusterProperty.
+            properties:
+              value:
+                description: ClusterProperty value
+                minLength: 1
+                type: string
+            required:
+            - value
+            type: object
+          status:
+            description: ClusterPropertyStatus defines the observed state of ClusterProperty.
+            type: object
+        type: object
+    served: true
+    storage: false
+    subresources:
+      status: {}
+  - additionalPrinterColumns:
+    - jsonPath: .spec.value
+      name: value
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: age
+      type: date
+    name: v1beta1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          ClusterProperty is a resource provides a way to store identification related,
+          cluster scoped information for multi-cluster tools while creating flexibility
+          for implementations.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: ClusterPropertySpec defines the desired state of ClusterProperty.
+            properties:
+              value:
+                description: ClusterProperty value
+                minLength: 1
+                type: string
+            required:
+            - value
+            type: object
+          status:
+            description: ClusterPropertyStatus defines the observed state of ClusterProperty.
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

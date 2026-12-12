@@ -1,0 +1,183 @@
+# ---- system.impersonation (sha256:8ce7c4299ac3d95ca2d08322abaa8ede7cb0b120b135691b8eca713b668e86d0)
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.impersonation
+    iam.matrspace.com/impersonator-groups: member
+  name: matr:impersonator:console:groups:platform
+rules:
+- apiGroups:
+  - authentication.k8s.io
+  resourceNames:
+  - matr:authenticated
+  - matr:cluster:host:admin
+  - matr:cluster:host:viewer
+  - matr:global:platform-admin
+  - matr:global:platform-viewer
+  resources:
+  - groups
+  verbs:
+  - impersonate:user-info
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.impersonation
+    iam.matrspace.com/impersonator-groups: member
+  name: matr:impersonator:console:groups:ws:shop
+rules:
+- apiGroups:
+  - authentication.k8s.io
+  resourceNames:
+  - matr:project:shop:web:developer
+  - matr:workspace:shop:admin
+  resources:
+  - groups
+  verbs:
+  - impersonate:user-info
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.impersonation
+    iam.matrspace.com/impersonator-groups: member
+  name: matr:impersonator:mcp:groups:platform
+rules:
+- apiGroups:
+  - authentication.k8s.io
+  resourceNames:
+  - matr:authenticated
+  - matr:cluster:host:admin
+  - matr:cluster:host:viewer
+  - matr:global:platform-admin
+  - matr:global:platform-viewer
+  resources:
+  - groups
+  verbs:
+  - impersonate:user-info
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.impersonation
+    iam.matrspace.com/impersonator-groups: member
+  name: matr:impersonator:mcp:groups:ws:shop
+rules:
+- apiGroups:
+  - authentication.k8s.io
+  resourceNames:
+  - matr:project:shop:web:developer
+  - matr:workspace:shop:admin
+  resources:
+  - groups
+  verbs:
+  - impersonate:user-info
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.impersonation
+  name: matr:impersonator:console:groups:platform
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: matr:impersonator:console:groups:platform
+subjects:
+- kind: ServiceAccount
+  name: matr-impersonator-console
+  namespace: matr-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.impersonation
+  name: matr:impersonator:console:groups:ws:shop
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: matr:impersonator:console:groups:ws:shop
+subjects:
+- kind: ServiceAccount
+  name: matr-impersonator-console
+  namespace: matr-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.impersonation
+  name: matr:impersonator:mcp:groups:platform
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: matr:impersonator:mcp:groups:platform
+subjects:
+- kind: ServiceAccount
+  name: matr-impersonator-mcp
+  namespace: matr-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.impersonation
+  name: matr:impersonator:mcp:groups:ws:shop
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: matr:impersonator:mcp:groups:ws:shop
+subjects:
+- kind: ServiceAccount
+  name: matr-impersonator-mcp
+  namespace: matr-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.impersonation
+  name: matr:impersonator:console:environment
+  namespace: shop-web-dev
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: matr:impersonator:console:environment
+subjects:
+- kind: ServiceAccount
+  name: matr-impersonator-console
+  namespace: matr-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.impersonation
+  name: matr:impersonator:console:environment
+  namespace: shop-web-prod
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: matr:impersonator:console:environment
+subjects:
+- kind: ServiceAccount
+  name: matr-impersonator-console
+  namespace: matr-system
+# ---- system.registration (sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945)
+# (no objects)

@@ -42,6 +42,7 @@ func TestOptionsFlagsUnchanged(t *testing.T) {
 		"tls-private-key-file":     "",
 		"insecure-serve-plaintext": "false",
 		"external-url":             "",
+		"auth-url":                 "",
 		"dev-allowed-origins":      "",
 		"console-assets-dir":       console.DefaultAssetsDir,
 		"shutdown-timeout":         (30 * time.Second).String(),

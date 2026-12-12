@@ -35,7 +35,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
@@ -133,9 +132,9 @@ func dcBundle(name string, mut func(*deliveryv1alpha1.BundleSpec)) *deliveryv1al
 			},
 			Targets: deliveryv1alpha1.BundleTargets{ClusterSelector: &metav1.LabelSelector{}, ExcludeClusters: []string{"edge-3"}},
 			ApplyOptions: &deliveryv1alpha1.ApplyOptions{
-				ForceConflicts: ptr.To(true), DriftCorrection: deliveryv1alpha1.DriftCorrectionEnabled,
+				ForceConflicts: new(true), DriftCorrection: deliveryv1alpha1.DriftCorrectionEnabled,
 				DeletionPolicy: deliveryv1alpha1.DeletionPolicyDelete, Timeout: &metav1.Duration{Duration: deliveryv1alpha1.DefaultComponentTimeout},
-				HealthChecks: deliveryv1alpha1.HealthChecksDefault, RollbackOnFailure: ptr.To(true),
+				HealthChecks: deliveryv1alpha1.HealthChecksDefault, RollbackOnFailure: new(true),
 			},
 			Rollout: &deliveryv1alpha1.RolloutSpec{Strategy: deliveryv1alpha1.RolloutAllAtOnce},
 		},
@@ -449,7 +448,7 @@ func dcTestComponentBD(ctx context.Context, t *testing.T, c client.Client) {
 					ReleaseName: b + deliveryv1alpha1.ClusterReleaseSuffix, Namespace: deliveryv1alpha1.ExtensionNamespacePrefix + b,
 					ValuesDigest: vd, ValuesSecretRef: deliveryv1alpha1.ValuesSecretPrefix + b + "-" + vd[7:19],
 				},
-				ApplyOptions:  &deliveryv1alpha1.ApplyOptions{ForceConflicts: ptr.To(true), Timeout: &metav1.Duration{Duration: 20 * time.Minute}},
+				ApplyOptions:  &deliveryv1alpha1.ApplyOptions{ForceConflicts: new(true), Timeout: &metav1.Duration{Duration: 20 * time.Minute}},
 				Priority:      10,
 				Compatibility: &deliveryv1alpha1.Compatibility{AgentContract: 1, KubernetesVersions: ">=1.36.0-0 <1.38.0-0"},
 			},
@@ -512,7 +511,7 @@ func dcTestComponentBD(ctx context.Context, t *testing.T, c client.Client) {
 		{"tenant with apply options", &deliveryv1alpha1.BundleDeployment{
 			ObjectMeta: metav1.ObjectMeta{Name: deliveryv1alpha1.TenantRoles, Namespace: ns},
 			Spec: deliveryv1alpha1.BundleDeploymentSpec{Class: deliveryv1alpha1.BundleClassTenant, Epoch: epoch,
-				Source: deliveryv1alpha1.BundleSource{Generated: generated}, ApplyOptions: &deliveryv1alpha1.ApplyOptions{ForceConflicts: ptr.To(true)}},
+				Source: deliveryv1alpha1.BundleSource{Generated: generated}, ApplyOptions: &deliveryv1alpha1.ApplyOptions{ForceConflicts: new(true)}},
 		}, "helm, bundleRef, applyOptions and dependsOn are for Component and Extension"},
 		{"tenant with a bundleRef", &deliveryv1alpha1.BundleDeployment{
 			ObjectMeta: metav1.ObjectMeta{Name: deliveryv1alpha1.TenantCluster, Namespace: ns},

@@ -29,6 +29,8 @@
 #   html 的 <!doctype html>，以及空行。
 # - 跳过 bin/、.git/、docs/、node_modules/、vendor/、testdata/、dist/、coverage/ 与 test/e2e/_artifacts/，
 #   以及 .claude/（本机工具的目录，已在 .gitignore，里面可能放着整个仓库的 git worktree）。
+# - 跳过 third_party/：那里是上游代码的补丁版，保留上游的许可与版权声明，不套本项目的许可头
+#   （third_party/remotedialer/MATRSPACE.md）。
 #
 # LICENSE 副本：两个 chart（以 OCI chart 发布）与 console/packages/sdk、ui（RFC 0003 §9.3 计划发布到 npm）
 # 的目录里各有一份与根目录逐字相同的 LICENSE：helm package 与 npm pack 只打包本目录。
@@ -106,7 +108,8 @@ list_files() {
     set -- .
   fi
   (cd "${ROOT_DIR}" && find "$@" \
-    \( -path ./bin -o -path ./docs -o -path ./.claude -o -path ./test/e2e/_artifacts -o -name .git -o -name node_modules \
+    \( -path ./bin -o -path ./docs -o -path ./.claude -o -path ./test/e2e/_artifacts -o -path ./third_party \
+       -o -name .git -o -name node_modules \
        -o -name vendor -o -name testdata -o -name dist -o -name coverage -o -name playwright-report \
        -o -name test-results \) -prune \
     -o -type f -print) | sed 's|^\./||'

@@ -71,7 +71,8 @@ type Input struct {
 	// ClusterRole 由 MCPAccessPolicy 控制器直接写。
 	MCPCeiling []rbacv1.PolicyRule
 	// ReservedNamespaces 是平台管理员在 hub 上追加的保留命名空间（matr-platform/matr-reserved-namespaces），
-	// 编进完整档的护栏；内置的 default、kube-*、matr-* 总在其中。
+	// 编进完整档的护栏；内置的 default、kube-*、matr-* 总在其中。Hub 档不用它：hub 的护栏随 hub chart 安装，
+	// 直接读那个 ConfigMap（K-27）。
 	ReservedNamespaces ReservedNamespaces
 }
 
@@ -143,9 +144,6 @@ func validateInput(in Input) error {
 		}
 		if len(in.MCPCeiling) > 0 {
 			return fmt.Errorf("%w: the Hub cluster's mcp ceiling is written by the MCPAccessPolicy controller (K-24)", ErrInvalidInput)
-		}
-		if len(in.ReservedNamespaces.Names) > 0 || len(in.ReservedNamespaces.Prefixes) > 0 {
-			return fmt.Errorf("%w: the Hub cluster's guards are installed by the hub chart (K-27)", ErrInvalidInput)
 		}
 	} else if len(in.Tenant.HubEnvironmentNamespaces) > 0 {
 		return fmt.Errorf("%w: environment bindings for the impersonator are only for Hub clusters", ErrInvalidInput)

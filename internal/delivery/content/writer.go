@@ -71,8 +71,9 @@ var (
 // ConfigMap 带每个引用它的 BundleDeployment 的 ownerReference；回收时只去掉自己的那条，没有别的属主时才删。
 // BundleDeployment 被删除后，Kubernetes 的垃圾回收按 ownerReference 删掉只属于它的片。
 //
-// 权限（hub 的 controller-manager，按集群命名空间的 RoleBinding，K-36）：configmaps 的 get、list、create、
-// patch、delete；bundledeployments 的 get、create、update；hubepochs 的 get。
+// 权限（hub 的 controller-manager）：集群命名空间里 configmaps 的 get、list、create、patch、delete（按集群
+// 命名空间的 RoleBinding，K-36）；bundledeployments 的 get、create、update；hubepochs 的 get。Client 带缓存时
+// 另要 bundledeployments 与 hubepochs 的 list、watch（内容控制器本来就 watch 它们）。
 type Writer struct {
 	// Client 用于写，以及读 BundleDeployment 与 HubEpoch（可以是带缓存的 client：读到旧值时写入会因
 	// resourceVersion 冲突失败，调用方重试）。

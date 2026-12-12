@@ -439,7 +439,6 @@ func TestRenderRejects(t *testing.T) {
 			in.Tenant.AdminObjects = fixtureInput(t, tenant.ProfileFull).Tenant.AdminObjects
 		}},
 		{"mcp ceiling on hub", tenant.ProfileHub, func(in *Input) { in.MCPCeiling = mcpCeiling() }},
-		{"reserved namespaces on hub", tenant.ProfileHub, func(in *Input) { in.ReservedNamespaces.Names = []string{"x"} }},
 		{"hub environments on a member", tenant.ProfileFull, func(in *Input) { in.Tenant.HubEnvironmentNamespaces = []string{"a"} }},
 		{"cluster-admin for a service account", tenant.ProfileFull, func(in *Input) {
 			in.Tenant.AdminObjects = append(in.Tenant.AdminObjects, toU(t, &rbacv1.ClusterRoleBinding{

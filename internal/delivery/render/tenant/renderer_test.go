@@ -257,14 +257,17 @@ func TestValidateRejects(t *testing.T) {
 			o.Workspaces[0].Objects = append(o.Workspaces[0].Objects, rb(t, "kube-system", "matr:workspace:admin", "matr:role:workspace:admin", group(names.WorkspaceGroup("shop", "admin"))))
 		}, "not in a namespace of this shard"},
 		{"reserved namespace", ProfileFull, func(t testing.TB, o *Output) {
-			o.Workspaces[0].Objects = append(o.Workspaces[0].Objects, namespace(t, "kube-system", map[string]string{names.LabelNamespaceOwner: "x"}))
+			o.Workspaces[0].Objects = append(o.Workspaces[0].Objects, namespace(t, "kube-system", map[string]string{names.LabelNamespaceOwner: "x", "pod-security.kubernetes.io/enforce": "baseline"}))
 		}, "reserved"},
 		{"namespace without owner", ProfileFull, func(t testing.TB, o *Output) {
 			o.Workspaces[0].Objects = append(o.Workspaces[0].Objects, namespace(t, "shop-web-dev", nil))
 		}, "no matrspace.com/owner"},
+		{"namespace without enforce", ProfileFull, func(t testing.TB, o *Output) {
+			o.Workspaces[0].Objects = append(o.Workspaces[0].Objects, namespace(t, "shop-web-dev", map[string]string{names.LabelNamespaceOwner: "x"}))
+		}, "no pod-security.kubernetes.io/enforce"},
 		{"namespace in two shards", ProfileFull, func(t testing.TB, o *Output) {
 			o.Workspaces = append(o.Workspaces, WorkspaceShard{Workspace: "other", WorkspaceUID: "u2",
-				Objects: []*unstructured.Unstructured{namespace(t, "shop-web-prod", map[string]string{names.LabelNamespaceOwner: "x"})}})
+				Objects: []*unstructured.Unstructured{namespace(t, "shop-web-prod", map[string]string{names.LabelNamespaceOwner: "x", "pod-security.kubernetes.io/enforce": "baseline"})}})
 		}, "in both"},
 		{"duplicate shard", ProfileFull, func(t testing.TB, o *Output) { o.Workspaces = append(o.Workspaces, o.Workspaces[0]) }, "twice"},
 		{"shard without uid", ProfileFull, func(t testing.TB, o *Output) { o.Workspaces[0].WorkspaceUID = "" }, "owner label"},

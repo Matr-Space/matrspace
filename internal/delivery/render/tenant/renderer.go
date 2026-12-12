@@ -163,6 +163,9 @@ func Bucket(namespace string, buckets int) int {
 	return int(h.Sum32() & uint32(buckets-1))
 }
 
+// labelPSAEnforce 是 Pod 安全准入的 enforce 级别标签。
+const labelPSAEnforce = "pod-security.kubernetes.io/enforce"
+
 // MaxShardNames 是一个组清单分片至多列几个组名（RFC 0001 §10.3、tenancy 规格 §10）。分片的 ClusterRole
 // 每多一个名字，apiserver 对每个带组的模拟请求就多一次授权检查（RFC 0001 附录 A 第 2 条），所以单片要小。
 const MaxShardNames = 1000
@@ -196,7 +199,8 @@ func IsReservedNamespace(ns string) bool {
 //     只有该角色的组；
 //   - AdminObjects：见 ValidateAdminObjects；Hub 档必须为空；
 //   - Workspaces：分片名不重复；对象只有 Namespace、RoleBinding、ResourceQuota、LimitRange、NetworkPolicy；
-//     命名空间带归属标签、不是保留命名空间、不出现在两个分片里；命名空间级对象落在本分片的命名空间里；
+//     命名空间带归属标签与 Pod 安全的 enforce 标签、不是保留命名空间、不出现在两个分片里；命名空间级对象
+//     落在本分片的命名空间里；
 //     RoleBinding 引用 Roles 里同级同名的角色，主体是本企业空间的组或平台级的组（globalRoleSubjects）；
 //   - ImpersonationGroups、HubEnvironmentNamespaces：见对应的 Validate* 函数。
 func (o *Output) Validate(in Input) error {
@@ -306,6 +310,11 @@ func (o *Output) validateWorkspaces(roles map[string]names.Level) error {
 			}
 			if u.GetLabels()[names.LabelNamespaceOwner] == "" {
 				return fmt.Errorf("%s: namespace %q has no %s label", name, ns, names.LabelNamespaceOwner)
+			}
+			// 级别由渲染器定（项目要求更宽的级别时可以写 privileged，成员集群管理员加了允许特权的注解才生效），
+			// 但不能不写：不写就落到集群的默认级别，成员集群上的护栏 1 也会拒绝。
+			if u.GetLabels()[labelPSAEnforce] == "" {
+				return fmt.Errorf("%s: namespace %q has no %s label", name, ns, labelPSAEnforce)
 			}
 			if other, dup := owned[ns]; dup {
 				return fmt.Errorf("namespace %q is in both %s and %s", ns, other, name)

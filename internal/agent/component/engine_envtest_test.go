@@ -1,0 +1,583 @@
+/*
+Copyright 2026 The MatrSpace Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package component_test
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	rcommon "helm.sh/helm/v4/pkg/release/common"
+	release "helm.sh/helm/v4/pkg/release/v1"
+	"helm.sh/helm/v4/pkg/storage"
+	"helm.sh/helm/v4/pkg/storage/driver"
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/rest"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/envtest"
+
+	deliveryv1alpha1 "matrspace.com/matrspace/api/delivery/v1alpha1"
+	"matrspace.com/matrspace/internal/agent/component"
+	"matrspace.com/matrspace/internal/delivery/componentname"
+	"matrspace.com/matrspace/internal/delivery/helmx"
+	"matrspace.com/matrspace/internal/envtestutil"
+)
+
+var (
+	engCRDGVK   = schema.GroupVersionKind{Group: "apiextensions.k8s.io", Version: "v1", Kind: "CustomResourceDefinition"}
+	engProbeGVK = schema.GroupVersionKind{Group: "e2e.matrspace.com", Version: "v1alpha1", Kind: "Probe"}
+)
+
+const engCRDName = "probes.e2e.matrspace.com"
+
+// engProgress 记下 Progress 的调用。
+type engProgress struct {
+	mu    sync.Mutex
+	marks []string
+}
+
+func (p *engProgress) record(_ context.Context, bd string, m *component.InProgress) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if m == nil {
+		p.marks = append(p.marks, bd+":clear")
+	} else {
+		p.marks = append(p.marks, bd+":"+m.Action)
+	}
+	return nil
+}
+
+func (p *engProgress) take() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := p.marks
+	p.marks = nil
+	return out
+}
+
+// TestEngineEnvtest 在真实的 kube-apiserver（envtest 1.37）上走一遍组件的生命周期（实现规格 X3 §13.2）：
+// 安装、输入不变时不执行 Helm、升级、升级失败后回滚、后渲染器拒绝、CRD 存储版本守卫、漂移纠正、
+// pending 不自动解锁、卸载与重装、hub 侧的 release、CRD 归属冲突。envtest 里没有控制器，所以 chart 只用
+// kstatus 下立即就绪的种类。
+func TestEngineEnvtest(t *testing.T) {
+	envtestutil.Assets(t)
+	env := &envtest.Environment{}
+	cfg, err := env.Start()
+	if err != nil {
+		t.Fatalf("start envtest: %v", err)
+	}
+	t.Cleanup(func() { _ = env.Stop() })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	c, err := client.New(cfg, client.Options{Scheme: scheme.Scheme})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs := kubernetes.NewForConfigOrDie(cfg)
+
+	ep := engLayout(t)
+	v1Digest := engPushChart(t, ep, engRepo, engChartArchive(t, engProbeChart()))
+	failing := engProbeChart()
+	// apiserver 拒绝 data 键里的“/”；OpenAPI 校验看不出来，所以 Helm 在写对象时才失败（前面的对象已经写了）。
+	failing["e2e-probe/templates/zz-bad.yaml"] = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: probe-bad\ndata:\n  bad/key: x\n"
+	failingDigest := engPushChart(t, ep, engRepo, engChartArchive(t, failing))
+	unpinned := engProbeChart()
+	unpinned["e2e-probe/templates/cronjob.yaml"] = strings.Replace(unpinned["e2e-probe/templates/cronjob.yaml"],
+		`image: "{{ .Values.matrspace.imageRegistry }}/registry.k8s.io/pause@{{ .Values.pause.digest }}"`, `image: "registry.k8s.io/pause:3.10.1"`, 1)
+	unpinnedDigest := engPushChart(t, ep, engRepo, engChartArchive(t, unpinned))
+	v1only := engProbeChart()
+	v1only["e2e-probe/crds/probes.yaml"] = engCRDv1Only
+	v1only["e2e-probe/templates/probe.yaml"] = strings.Replace(v1only["e2e-probe/templates/probe.yaml"], "v1alpha1", "v1", 1)
+	v1onlyDigest := engPushChart(t, ep, engRepo, engChartArchive(t, v1only))
+
+	var vals engValues
+	fetcher := &engFetcher{ep: ep}
+	verifyCalls := 0
+	var progress engProgress
+	pullSecret := []byte(`{"auths":{"registry.matr.test:5000":{"auth":"bWF0ci1yZWFkZXI6eA=="}}}`)
+	registry := func(context.Context) (string, []byte, error) { return engEndpoint, pullSecret, nil }
+	installer := func(context.Context) (*rest.Config, error) { return rest.CopyConfig(cfg), nil }
+	member, err := component.New(component.Options{
+		Side: component.SideMember, Installer: installer,
+		Registry: func(ctx context.Context) (string, []byte, error) { return registry(ctx) },
+		Fetch:    fetcher.fetch,
+		Verify: func(_ context.Context, repo string, m ocispec.Descriptor, bundle string) error {
+			verifyCalls++
+			// 验签的 subject 是 chart 制品的 manifest，bundle 是 BundleDeployment 名里的 Bundle（签名者的
+			// names 按它匹配）。
+			if repo != "charts/"+bundle || m.MediaType != ocispec.MediaTypeImageManifest {
+				return fmt.Errorf("verify called with %s %s %s", repo, bundle, m.MediaType)
+			}
+			return nil
+		},
+		Values: vals.get, Progress: progress.record, Metrics: component.NewMetrics("matr_agent_envtest"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const ns = "matr-ext-e2e-probe"
+	const rel = "e2e-probe-cluster"
+	facts := engMemberFacts()
+	req := func(chartDigest string, user map[string]any) component.Request {
+		d, s := vals.put(t, engBundle, facts, engEndpoint, helmx.PodSecurityRestricted, user)
+		r := engRequest(engBundle, chartDigest, d, s, false)
+		// envtest 里没有控制器：健康检查关掉（Ready 报 HealthChecksDisabled）。回滚仍开着，Helm 会改用
+		// kstatus 等待，上面这些种类都立即就绪。
+		r.Options.HealthChecks = false
+		r.Options.Timeout = time.Minute
+		return r
+	}
+	configMapData := func() map[string]string {
+		t.Helper()
+		var cm corev1.ConfigMap
+		if err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: "probe-config"}, &cm); err != nil {
+			t.Fatalf("get probe-config: %v", err)
+		}
+		return cm.Data
+	}
+	history := func() []string {
+		t.Helper()
+		st := storage.Init(driver.NewSecrets(cs.CoreV1().Secrets(ns)))
+		h, err := st.History(rel)
+		if err != nil {
+			return nil
+		}
+		var out []string
+		for _, r := range h {
+			rr := r.(*release.Release)
+			out = append(out, fmt.Sprintf("%d:%s", rr.Version, rr.Info.Status))
+		}
+		slices.Sort(out)
+		return out
+	}
+
+	// --- 1. 安装 ---
+	r1 := req(v1Digest, map[string]any{"message": "hello"})
+	res, err := member.Apply(ctx, r1, nil)
+	if err != nil {
+		t.Fatalf("install: %v (%+v)", err, res.Conditions)
+	}
+	if res.Phase != deliveryv1alpha1.BundleDeploymentApplied || res.HelmRevision != 1 || res.AppliedDigest != v1Digest || res.AppliedRevision != r1.Revision {
+		t.Fatalf("install result = %+v", res)
+	}
+	engAssertCond(t, res, component.ConditionVerified, metav1.ConditionTrue, component.ReasonSignatureValid)
+	engAssertCond(t, res, deliveryv1alpha1.ConditionApplied, metav1.ConditionTrue, component.ReasonApplied)
+	engAssertCond(t, res, deliveryv1alpha1.ConditionReady, metav1.ConditionTrue, component.ReasonHealthChecksDisabled)
+	if res.Summary == nil || res.Summary.Objects != 5 {
+		t.Fatalf("summary = %+v, want 5 objects (hook excluded)", res.Summary)
+	}
+	if got := progress.take(); !slices.Equal(got, []string{"component.e2e-probe:install", "component.e2e-probe:clear"}) {
+		t.Fatalf("progress marks = %v", got)
+	}
+	rec := res.Record
+	if rec.HelmRevision != 1 || !slices.Equal(rec.CRDs, []string{engCRDName}) || !slices.Equal(rec.Verified, []string{v1Digest}) || rec.InProgress != nil {
+		t.Fatalf("record = %+v", rec)
+	}
+	engCheckInstalled(ctx, t, c, ns)
+	if got := configMapData(); got["message"] != "hello" || got["bundle"] != engBundle || got["fromGlobal"] != engBundle {
+		t.Fatalf("probe-config data = %v", got)
+	}
+
+	// --- 2. 输入不变：不取 chart、不验签、不执行 Helm ---
+	fetches, verifies := fetcher.count(), verifyCalls
+	res, err = member.Apply(ctx, r1, rec)
+	if err != nil || !res.NoOp || res.HelmRevision != 1 {
+		t.Fatalf("no-op apply = %+v, %v", res, err)
+	}
+	if fetcher.count() != fetches || verifyCalls != verifies || len(progress.take()) != 0 {
+		t.Fatal("an unchanged bundle deployment fetched, verified or ran Helm")
+	}
+	if got := history(); !slices.Equal(got, []string{"1:deployed"}) {
+		t.Fatalf("history after no-op = %v", got)
+	}
+
+	// --- 3. 升级（values 变了；开健康检查，Ready 由 kstatus 计算） ---
+	r2 := req(v1Digest, map[string]any{"message": "changed"})
+	r2.Options.HealthChecks = true
+	res, err = member.Apply(ctx, r2, res.Record)
+	if err != nil || res.HelmRevision != 2 {
+		t.Fatalf("upgrade = %+v, %v", res, err)
+	}
+	engAssertCond(t, res, deliveryv1alpha1.ConditionReady, metav1.ConditionTrue, component.ReasonReady)
+	if verifyCalls != verifies {
+		t.Fatal("an already verified chart digest was verified again")
+	}
+	if configMapData()["message"] != "changed" {
+		t.Fatal("upgrade did not change probe-config")
+	}
+	rec = res.Record
+	if rec.ValuesDigest != r2.ValuesDigest || rec.HelmRevision != 2 {
+		t.Fatalf("record after upgrade = %+v", rec)
+	}
+
+	// --- 4. 升级失败：回滚到上一版 ---
+	r3 := req(failingDigest, map[string]any{"message": "broken"})
+	res, err = member.Apply(ctx, r3, rec)
+	if component.ReasonFor(err) != component.ReasonRolledBack || res.Phase != deliveryv1alpha1.BundleDeploymentFailed {
+		t.Fatalf("failing upgrade = %v, %+v", err, res)
+	}
+	engAssertCond(t, res, deliveryv1alpha1.ConditionApplied, metav1.ConditionFalse, component.ReasonRolledBack)
+	engAssertCond(t, res, component.ConditionVerified, metav1.ConditionTrue, component.ReasonSignatureValid)
+	if res.HelmRevision != 4 {
+		t.Fatalf("HelmRevision after rollback = %d, want 4 (the rollback revision)", res.HelmRevision)
+	}
+	if got := history(); !slices.Equal(got, []string{"1:superseded", "2:superseded", "3:failed", "4:deployed"}) {
+		t.Fatalf("history after rollback = %v", got)
+	}
+	if configMapData()["message"] != "changed" {
+		t.Fatal("live objects are not those of revision 2 after the rollback")
+	}
+	if err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: "probe-bad"}, &corev1.ConfigMap{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("probe-bad exists after the failed upgrade: %v", err)
+	}
+	rec = res.Record
+	if rec.HelmRevision != 4 || rec.ValuesDigest != r2.ValuesDigest || !slices.Contains(rec.Verified, failingDigest) {
+		t.Fatalf("record after rollback = %+v", rec)
+	}
+	// 回滚后部署着的就是 r2 的内容，再交 r2 不执行 Helm。
+	if res, err := member.Apply(ctx, r2, rec); err != nil || !res.NoOp {
+		t.Fatalf("r2 after rollback = %+v, %v", res, err)
+	}
+
+	// --- 5. 后渲染器拒绝：tag 形式的镜像，集群不变 ---
+	r5 := req(unpinnedDigest, map[string]any{"message": "unpinned"})
+	res, err = member.Apply(ctx, r5, rec)
+	if component.ReasonFor(err) != component.ReasonPostRenderRejected {
+		t.Fatalf("unpinned image = %v", err)
+	}
+	if c := engCond(res, deliveryv1alpha1.ConditionApplied); c == nil || !strings.Contains(c.Message, helmx.RejectImageNotPinned) {
+		t.Fatalf("condition does not name the rule: %+v", c)
+	}
+	if got := history(); len(got) != 4 || configMapData()["message"] != "changed" {
+		t.Fatalf("post-render rejection changed the cluster: %v", got)
+	}
+
+	// --- 6. CRD 去掉了存储中的版本：拒绝，什么都不写 ---
+	r6 := req(v1onlyDigest, map[string]any{"message": "v1"})
+	res, err = member.Apply(ctx, r6, rec)
+	if component.ReasonFor(err) != component.ReasonCRDStoredVersionRemoved {
+		t.Fatalf("stored version removal = %v", err)
+	}
+	crd := &unstructured.Unstructured{}
+	crd.SetGroupVersionKind(engCRDGVK)
+	if err := c.Get(ctx, types.NamespacedName{Name: engCRDName}, crd); err != nil {
+		t.Fatal(err)
+	}
+	if vs, _, _ := unstructured.NestedSlice(crd.Object, "spec", "versions"); len(vs) != 1 || vs[0].(map[string]any)["name"] != "v1alpha1" {
+		t.Fatalf("CRD versions changed: %v", vs)
+	}
+	if got := history(); len(got) != 4 {
+		t.Fatalf("history changed: %v", got)
+	}
+
+	// --- 7. 漂移：删掉 ConfigMap，只报告；再纠正 ---
+	if err := c.Delete(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "probe-config"}}); err != nil {
+		t.Fatal(err)
+	}
+	cr, err := member.Check(ctx, rec, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := engFind(cr.Conditions, deliveryv1alpha1.ConditionDrifted); d == nil || d.Status != metav1.ConditionTrue || d.Reason != component.ReasonObjectsMissing {
+		t.Fatalf("drift = %+v", cr.Conditions)
+	}
+	if len(cr.Missing) != 1 || !strings.Contains(cr.Missing[0], "probe-config") || cr.Corrected {
+		t.Fatalf("missing = %v corrected %v", cr.Missing, cr.Corrected)
+	}
+	cr, err = member.Check(ctx, rec, true)
+	if err != nil {
+		t.Fatalf("correct: %v", err)
+	}
+	if d := engFind(cr.Conditions, deliveryv1alpha1.ConditionDrifted); d == nil || d.Status != metav1.ConditionFalse || d.Reason != component.ReasonCorrected || !cr.Corrected {
+		t.Fatalf("correction = %+v", cr.Conditions)
+	}
+	if configMapData()["message"] != "changed" || cr.Record.HelmRevision != 5 {
+		t.Fatalf("probe-config not re-created from the stored values, or revision %d", cr.Record.HelmRevision)
+	}
+	rec = cr.Record
+	if cr, err := member.Check(ctx, rec, true); err != nil || engFind(cr.Conditions, deliveryv1alpha1.ConditionDrifted).Reason != component.ReasonNoDrift {
+		t.Fatalf("check without drift = %+v, %v", cr.Conditions, err)
+	}
+
+	// --- 8. 卡在 pending-upgrade：不自动解锁，消息点名 release 与被打断的动作 ---
+	st := storage.Init(driver.NewSecrets(cs.CoreV1().Secrets(ns)))
+	setStatus := func(s rcommon.Status) {
+		t.Helper()
+		last, err := st.Last(rel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lr := last.(*release.Release)
+		lr.Info.Status = s
+		if err := st.Update(lr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setStatus(rcommon.StatusPendingUpgrade)
+	interrupted := *rec
+	interrupted.InProgress = &component.InProgress{Action: "upgrade", StartedAt: metav1.NewTime(time.Date(2026, 12, 12, 8, 0, 0, 0, time.UTC))}
+	res, err = member.Apply(ctx, req(v1Digest, map[string]any{"message": "pending"}), &interrupted)
+	if component.ReasonFor(err) != component.ReasonHelmPending {
+		t.Fatalf("pending release = %v", err)
+	}
+	msg := engCond(res, deliveryv1alpha1.ConditionApplied).Message
+	for _, s := range []string{"matr-ext-e2e-probe/e2e-probe-cluster", "pending-upgrade", "interrupted during upgrade", "helm rollback"} {
+		if !strings.Contains(msg, s) {
+			t.Errorf("HelmPending message %q lacks %q", msg, s)
+		}
+	}
+	if cr, err := member.Check(ctx, &interrupted, true); err != nil || len(cr.Conditions) != 0 {
+		t.Fatalf("check with an in-progress marker = %+v, %v", cr.Conditions, err)
+	}
+	if got := history(); len(got) != 5 || configMapData()["message"] != "changed" {
+		t.Fatalf("a pending release was touched: %v", got)
+	}
+	setStatus(rcommon.StatusDeployed)
+
+	// --- 9. 凭据撤掉之后拉取凭据也删掉 ---
+	registry = func(context.Context) (string, []byte, error) { return engEndpoint, nil, nil }
+	res, err = member.Apply(ctx, req(v1Digest, map[string]any{"message": "no-credentials"}), rec)
+	if err != nil {
+		t.Fatalf("apply without credentials: %v", err)
+	}
+	rec = res.Record
+	if err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: helmx.RegistryPullSecretName}, &corev1.Secret{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("stale pull secret: %v", err)
+	}
+	registry = func(context.Context) (string, []byte, error) { return engEndpoint, pullSecret, nil }
+
+	// --- 10. 卸载：release 与对象删除，CRD 与命名空间保留 ---
+	rDel := req(v1Digest, map[string]any{"message": "no-credentials"})
+	if err := member.Delete(ctx, rDel, rec); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if got := history(); len(got) != 0 {
+		t.Fatalf("release records left: %v", got)
+	}
+	for _, o := range []client.Object{
+		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "probe-config"}},
+		&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "matr-e2e-probe-" + ns}},
+		&batchv1.CronJob{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "probe"}},
+	} {
+		if err := c.Get(ctx, client.ObjectKeyFromObject(o), o); !apierrors.IsNotFound(err) {
+			t.Errorf("%T %s survived the uninstall: %v", o, o.GetName(), err)
+		}
+	}
+	if err := c.Get(ctx, types.NamespacedName{Name: engCRDName}, crd); err != nil {
+		t.Fatalf("CRD removed by the uninstall: %v", err)
+	}
+	var nsObj corev1.Namespace
+	if err := c.Get(ctx, types.NamespacedName{Name: ns}, &nsObj); err != nil {
+		t.Fatalf("namespace removed by the uninstall: %v", err)
+	}
+	if nsObj.Labels[helmx.LabelExtensionState] != helmx.StateUninstalled {
+		t.Fatalf("namespace labels after uninstall = %v", nsObj.Labels)
+	}
+	if err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: helmx.RegistryPullSecretName}, &corev1.Secret{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("pull secret survived the uninstall: %v", err)
+	}
+	// 再删一次（清单丢了）：release 不存在，什么也不做。
+	if err := member.Delete(ctx, rDel, nil); err != nil {
+		t.Fatalf("second delete: %v", err)
+	}
+	// Orphan 策略什么都不动。
+	orphan := rDel
+	orphan.Options.DeletionPolicy = component.DeletionPolicyOrphan
+	if err := member.Delete(ctx, orphan, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// --- 11. 重装：命名空间的 uninstalled 标签去掉 ---
+	res, err = member.Apply(ctx, r1, nil)
+	if err != nil || res.HelmRevision != 1 {
+		t.Fatalf("reinstall = %+v, %v", res, err)
+	}
+	if err := c.Get(ctx, types.NamespacedName{Name: ns}, &nsObj); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := nsObj.Labels[helmx.LabelExtensionState]; ok {
+		t.Fatalf("namespace still labelled after the reinstall: %v", nsObj.Labels)
+	}
+
+	// --- 12. hub 侧：同一个组件在 hub 这个集群上的成员侧 release，不验签 ---
+	hub, err := component.New(component.Options{
+		Side: component.SideHub, Installer: installer, Registry: registry, Fetch: fetcher.fetch, Values: vals.get,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hd, hs := vals.put(t, engBundle, helmx.ClusterFacts{Name: "hub", ID: "c-hub", Type: helmx.ClusterTypeHub}, engEndpoint, "", nil)
+	hreq := engRequest(engBundle, v1Digest, hd, hs, true)
+	hreq.Options.HealthChecks = false
+	res, err = hub.Apply(ctx, hreq, nil)
+	if err != nil {
+		t.Fatalf("hub apply: %v", err)
+	}
+	engAssertCond(t, res, component.ConditionVerified, metav1.ConditionUnknown, component.ReasonNotRequiredOnHub)
+	if len(res.Record.Verified) != 0 {
+		t.Fatalf("hub recorded verified digests: %v", res.Record.Verified)
+	}
+	if err := c.Get(ctx, types.NamespacedName{Namespace: "matr-ext-e2e-probe-cluster", Name: "probe-config"}, &corev1.ConfigMap{}); err != nil {
+		t.Fatalf("hub release objects: %v", err)
+	}
+	// 成员侧的身份在 hub 上不被接受。
+	if _, err := hub.Apply(ctx, engRequest(engBundle, v1Digest, hd, hs, false), nil); component.ReasonFor(err) != component.ReasonReleaseIdentityMismatch {
+		t.Fatalf("member identity on the hub = %v", err)
+	}
+
+	// --- 13. 另一个组件带来同名 CRD：拒绝改写别人的 CRD ---
+	const other = "e2e-other"
+	otherChart := engProbeChart()
+	for k, v := range otherChart {
+		delete(otherChart, k)
+		otherChart[strings.Replace(k, "e2e-probe/", "e2e-other/", 1)] = strings.ReplaceAll(v, "name: e2e-probe", "name: e2e-other")
+	}
+	otherDigest := engPushChart(t, ep, "charts/e2e-other", engChartArchive(t, otherChart))
+	od, osec := vals.put(t, other, facts, engEndpoint, "", nil)
+	oreq := engRequest(other, otherDigest, od, osec, false)
+	oreq.Repository = "charts/e2e-other"
+	res, err = member.Apply(ctx, oreq, nil)
+	if component.ReasonFor(err) != component.ReasonCRDConflict {
+		t.Fatalf("CRD of another component = %v (%+v)", err, res.Conditions)
+	}
+}
+
+// engCheckInstalled 核对安装后集群里的对象：CRD、命名空间、拉取凭据、chart 对象的标签、镜像与字段管理者、
+// release 记录。
+func engCheckInstalled(ctx context.Context, t *testing.T, c client.Client, ns string) {
+	t.Helper()
+	crd := &unstructured.Unstructured{}
+	crd.SetGroupVersionKind(engCRDGVK)
+	if err := c.Get(ctx, types.NamespacedName{Name: engCRDName}, crd); err != nil {
+		t.Fatalf("CRD: %v", err)
+	}
+	if crd.GetLabels()[helmx.LabelExtensionName] != engBundle || crd.GetAnnotations()[helmx.AnnotationInstallationUID] != "stage1:"+engBundle {
+		t.Errorf("CRD metadata = %v %v", crd.GetLabels(), crd.GetAnnotations())
+	}
+	if !engManagedBy(crd.GetManagedFields(), helmx.FieldManagerExtension, metav1.ManagedFieldsOperationApply) {
+		t.Errorf("CRD managers = %v", engManagers(crd.GetManagedFields()))
+	}
+	if engManagedBy(crd.GetManagedFields(), helmx.FieldManagerHelm, "") {
+		t.Error("Helm wrote the CRD (SkipCRDs is not in effect)")
+	}
+
+	var nsObj corev1.Namespace
+	if err := c.Get(ctx, types.NamespacedName{Name: ns}, &nsObj); err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range map[string]string{
+		helmx.LabelExtensionName:             engBundle,
+		"pod-security.kubernetes.io/enforce": helmx.PodSecurityRestricted,
+		"pod-security.kubernetes.io/warn":    helmx.PodSecurityRestricted,
+	} {
+		if nsObj.Labels[k] != v {
+			t.Errorf("namespace label %s = %q, want %q", k, nsObj.Labels[k], v)
+		}
+	}
+	var pull corev1.Secret
+	if err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: helmx.RegistryPullSecretName}, &pull); err != nil {
+		t.Fatalf("pull secret: %v", err)
+	}
+	if pull.Type != corev1.SecretTypeDockerConfigJson || len(pull.Data[corev1.DockerConfigJsonKey]) == 0 {
+		t.Errorf("pull secret = %s %v", pull.Type, pull.Data)
+	}
+
+	owner := componentname.BDName(engBundle)
+	checkLabels := func(o client.Object) {
+		t.Helper()
+		if err := c.Get(ctx, client.ObjectKeyFromObject(o), o); err != nil {
+			t.Fatalf("%T %s: %v", o, o.GetName(), err)
+		}
+		if o.GetLabels()[helmx.LabelExtensionName] != engBundle || o.GetLabels()[helmx.LabelOwner] != owner {
+			t.Errorf("%T %s labels = %v", o, o.GetName(), o.GetLabels())
+		}
+	}
+	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "probe-config"}}
+	checkLabels(cm)
+	if !engManagedBy(cm.GetManagedFields(), helmx.FieldManagerHelm, metav1.ManagedFieldsOperationApply) {
+		t.Errorf("ConfigMap managers = %v", engManagers(cm.GetManagedFields()))
+	}
+	checkLabels(&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "matr-e2e-probe-" + ns}})
+	checkLabels(&rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "matr-e2e-probe-" + ns}})
+	checkLabels(&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "probe-hook"}})
+	probe := &unstructured.Unstructured{}
+	probe.SetGroupVersionKind(engProbeGVK)
+	probe.SetNamespace(ns)
+	probe.SetName("probe")
+	checkLabels(probe)
+	cj := &batchv1.CronJob{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "probe"}}
+	checkLabels(cj)
+	pod := cj.Spec.JobTemplate.Spec.Template.Spec
+	if want := engEndpoint + "/images/registry.k8s.io/pause@" + engPauseImage; len(pod.Containers) != 1 || pod.Containers[0].Image != want {
+		t.Errorf("CronJob image = %v, want %s", pod.Containers, want)
+	}
+	if len(pod.ImagePullSecrets) != 1 || pod.ImagePullSecrets[0].Name != helmx.RegistryPullSecretName {
+		t.Errorf("CronJob imagePullSecrets = %v", pod.ImagePullSecrets)
+	}
+	if _, ok := cj.Spec.JobTemplate.Spec.Template.Labels[helmx.LabelExtensionName]; ok {
+		t.Error("pod template labels were changed")
+	}
+
+	var relSecret corev1.Secret
+	if err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: "sh.helm.release.v1.e2e-probe-cluster.v1"}, &relSecret); err != nil {
+		t.Fatalf("release record: %v", err)
+	}
+	if relSecret.Labels[helmx.LabelBundleDeployment] != owner || relSecret.Labels[helmx.LabelExtensionName] != engBundle {
+		t.Errorf("release record labels = %v", relSecret.Labels)
+	}
+}
+
+func engManagedBy(mf []metav1.ManagedFieldsEntry, manager string, op metav1.ManagedFieldsOperationType) bool {
+	for _, m := range mf {
+		if m.Manager == manager && (op == "" || m.Operation == op) {
+			return true
+		}
+	}
+	return false
+}
+
+func engManagers(mf []metav1.ManagedFieldsEntry) []string {
+	var out []string
+	for _, m := range mf {
+		out = append(out, m.Manager+"/"+string(m.Operation))
+	}
+	return out
+}
+
+func engFind(cs []metav1.Condition, t string) *metav1.Condition {
+	for i := range cs {
+		if cs[i].Type == t {
+			return &cs[i]
+		}
+	}
+	return nil
+}

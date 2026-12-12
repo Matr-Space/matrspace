@@ -168,62 +168,101 @@ export function mockSeed(now: number = Date.now()): MockSeed {
     status: { phase: 'Active' },
   });
 
+  /** 属主：控制它的工作负载（uid 用种子里约定的写法，与下面各工作负载的 uid 一致）。 */
+  interface Owner {
+    kind: string;
+    name: string;
+    uid?: string;
+  }
   interface PodSpec {
-    containers: string[];
+    /** 容器：名字，或名字加镜像（不给镜像时用 image）。 */
+    containers: (string | { name: string; image: string })[];
     image: string;
     ready?: boolean;
     restarts?: number;
     waiting?: string;
-    owner?: { kind: string; name: string };
+    /** 已正常结束（Job 的 Pod）。 */
+    completed?: boolean;
+    owner?: Owner;
     app?: string;
+    labels?: Record<string, string>;
   }
   let ip = 10;
   const pod = (ns: string, name: string, spec: PodSpec, age = 4 * day): Obj => {
     ip += 1;
-    const isReady = spec.ready ?? true;
+    const isReady = spec.completed !== true && (spec.ready ?? true);
+    const containers = spec.containers.map((c) => (typeof c === 'string' ? { name: c, image: spec.image } : c));
     return {
       apiVersion: 'v1',
       kind: 'Pod',
       metadata: meta(name, ns, age, {
-        labels: spec.app === undefined ? {} : { app: spec.app },
+        labels: { ...(spec.app === undefined ? {} : { app: spec.app }), ...spec.labels },
         ...(spec.owner === undefined
           ? {}
           : {
               ownerReferences: [
-                { apiVersion: 'apps/v1', kind: spec.owner.kind, name: spec.owner.name, uid: `uid-${spec.owner.name}`, controller: true },
+                {
+                  apiVersion: spec.owner.kind === 'Job' ? 'batch/v1' : 'apps/v1',
+                  kind: spec.owner.kind,
+                  name: spec.owner.name,
+                  uid: spec.owner.uid ?? `uid-${spec.owner.name}`,
+                  controller: true,
+                },
               ],
             }),
       }),
-      spec: {
-        nodeName: 'matr-node-1',
-        containers: spec.containers.map((c) => ({ name: c, image: spec.image })),
-      },
+      spec: { nodeName: 'matr-node-1', containers },
       status: {
-        phase: 'Running',
+        phase: spec.completed === true ? 'Succeeded' : 'Running',
         podIP: `10.244.0.${ip}`,
         conditions: [{ type: 'Ready', status: isReady ? 'True' : 'False' }],
-        containerStatuses: spec.containers.map((c) => ({
-          name: c,
-          image: spec.image,
+        containerStatuses: containers.map((c) => ({
+          name: c.name,
+          image: c.image,
           ready: isReady,
           restartCount: spec.restarts ?? 0,
           state:
-            spec.waiting === undefined
-              ? { running: { startedAt: ago(age - 10) } }
-              : { waiting: { reason: spec.waiting, message: 'back-off 5m0s restarting failed container' } },
+            spec.completed === true
+              ? { terminated: { exitCode: 0, reason: 'Completed' } }
+              : spec.waiting === undefined
+                ? { running: { startedAt: ago(age - 10) } }
+                : { waiting: { reason: spec.waiting, message: 'back-off 5m0s restarting failed container' } },
         })),
       },
     };
   };
 
-  const deployment = (ns: string, name: string, replicas: number, readyReplicas: number, image: string): Obj => ({
+  const podTemplate = (labels: Record<string, string>, containers: { name: string; image: string }[]) => ({
+    metadata: { labels },
+    spec: { containers },
+  });
+
+  /** Deployment 的 uid（ReplicaSet 的属主引用要用）。 */
+  const deploymentUid = (ns: string, name: string) => `uid-deployment-${ns}-${name}`;
+
+  const deployment = (
+    ns: string,
+    name: string,
+    replicas: number,
+    readyReplicas: number,
+    image: string,
+    extra: { revision?: number; changeCause?: string } = {},
+  ): Obj => ({
     apiVersion: 'apps/v1',
     kind: 'Deployment',
-    metadata: meta(name, ns, 4 * day, { generation: 1, labels: { app: name } }),
+    metadata: meta(name, ns, 4 * day, {
+      uid: deploymentUid(ns, name),
+      generation: 1,
+      labels: { app: name },
+      annotations: {
+        'deployment.kubernetes.io/revision': String(extra.revision ?? 1),
+        ...(extra.changeCause === undefined ? {} : { 'kubernetes.io/change-cause': extra.changeCause }),
+      },
+    }),
     spec: {
       replicas,
       selector: { matchLabels: { app: name } },
-      template: { metadata: { labels: { app: name } }, spec: { containers: [{ name, image }] } },
+      template: podTemplate({ app: name }, [{ name, image }]),
     },
     status: {
       observedGeneration: 1,
@@ -232,6 +271,63 @@ export function mockSeed(now: number = Date.now()): MockSeed {
       updatedReplicas: replicas,
       availableReplicas: readyReplicas,
     },
+  });
+
+  /** Deployment 的一个历史版本：名字 <deployment>-<hash>，uid 为 uid-<名字>（种子里 Pod 的属主引用按此写）。 */
+  const replicaSet = (
+    ns: string,
+    deploymentName: string,
+    hash: string,
+    revision: number,
+    image: string,
+    replicas: number,
+    age: number,
+    changeCause?: string,
+  ): Obj => {
+    const name = `${deploymentName}-${hash}`;
+    const labels = { app: deploymentName, 'pod-template-hash': hash };
+    return {
+      apiVersion: 'apps/v1',
+      kind: 'ReplicaSet',
+      metadata: meta(name, ns, age, {
+        uid: `uid-${name}`,
+        labels,
+        annotations: {
+          'deployment.kubernetes.io/revision': String(revision),
+          'deployment.kubernetes.io/desired-replicas': String(replicas),
+          ...(changeCause === undefined ? {} : { 'kubernetes.io/change-cause': changeCause }),
+        },
+        ownerReferences: [
+          { apiVersion: 'apps/v1', kind: 'Deployment', name: deploymentName, uid: deploymentUid(ns, deploymentName), controller: true },
+        ],
+      }),
+      spec: {
+        replicas,
+        selector: { matchLabels: labels },
+        template: podTemplate(labels, [{ name: deploymentName, image }]),
+      },
+      status: { replicas, readyReplicas: replicas, availableReplicas: replicas, observedGeneration: 1 },
+    };
+  };
+
+  /** StatefulSet、DaemonSet 的一个历史版本：data 是控制器写入的策略合并补丁。 */
+  const controllerRevision = (
+    ns: string,
+    owner: Required<Owner>,
+    hash: string,
+    revision: number,
+    template: Record<string, unknown>,
+    age: number,
+    selectorLabels: Record<string, string>,
+  ): Obj => ({
+    apiVersion: 'apps/v1',
+    kind: 'ControllerRevision',
+    metadata: meta(`${owner.name}-${hash}`, ns, age, {
+      labels: { ...selectorLabels, 'controller.kubernetes.io/hash': hash },
+      ownerReferences: [{ apiVersion: 'apps/v1', kind: owner.kind, name: owner.name, uid: owner.uid, controller: true }],
+    }),
+    revision,
+    data: { spec: { template: { ...template, $patch: 'replace' } } },
   });
 
   const service = (ns: string, name: string, spec: Record<string, unknown>): Obj => ({
@@ -315,38 +411,89 @@ export function mockSeed(now: number = Date.now()): MockSeed {
     ),
 
     deployment('kube-system', 'coredns', 2, 2, 'registry.k8s.io/coredns/coredns:v1.13.1'),
+    replicaSet('kube-system', 'coredns', '7db6d8ff4d', 1, 'registry.k8s.io/coredns/coredns:v1.13.1', 2, 4 * day),
     deployment('matr-system', 'matr-apiserver', 1, 1, 'ghcr.io/matrspace/matr-apiserver:v0.3.0-alpha.1'),
+    replicaSet('matr-system', 'matr-apiserver', '6c9f8b7d5', 1, 'ghcr.io/matrspace/matr-apiserver:v0.3.0-alpha.1', 1, 4 * day),
     deployment('matr-system', 'matr-controller-manager', 1, 1, 'ghcr.io/matrspace/matr-controller-manager:v0.3.0-alpha.1'),
-    deployment(env, 'web', 2, 2, 'nginx:1.29'),
+    replicaSet('matr-system', 'matr-controller-manager', '5d8c7f9b4', 1, 'ghcr.io/matrspace/matr-controller-manager:v0.3.0-alpha.1', 1, 4 * day),
+    // web 有三个版本（1.27 → 1.28 → 1.29），供版本记录与回滚。
+    deployment(env, 'web', 2, 2, 'nginx:1.29', { revision: 3, changeCause: 'kubectl set image deployment/web web=nginx:1.29' }),
+    replicaSet(env, 'web', '6b8f4c9d7', 1, 'nginx:1.27', 0, 4 * day, 'kubectl create deployment web --image=nginx:1.27'),
+    replicaSet(env, 'web', '7d5c8f6b9', 2, 'nginx:1.28', 0, 3 * day, 'kubectl set image deployment/web web=nginx:1.28'),
+    replicaSet(env, 'web', '5f7d9c8b6', 3, 'nginx:1.29', 2, 2 * day, 'kubectl set image deployment/web web=nginx:1.29'),
     deployment(env, 'worker', 1, 0, 'busybox:1.37'),
-    pod('kube-system', 'coredns-7db6d8ff4d-5kq2x', { containers: ['coredns'], image: 'registry.k8s.io/coredns/coredns:v1.13.1', owner: { kind: 'ReplicaSet', name: 'coredns-7db6d8ff4d' } }),
-    pod('kube-system', 'coredns-7db6d8ff4d-v8w9n', { containers: ['coredns'], image: 'registry.k8s.io/coredns/coredns:v1.13.1', owner: { kind: 'ReplicaSet', name: 'coredns-7db6d8ff4d' } }),
+    replicaSet(env, 'worker', '8c4b6d9f7', 1, 'busybox:1.37', 1, 3600),
+    pod('kube-system', 'coredns-7db6d8ff4d-5kq2x', { containers: ['coredns'], image: 'registry.k8s.io/coredns/coredns:v1.13.1', app: 'coredns', labels: { 'pod-template-hash': '7db6d8ff4d' }, owner: { kind: 'ReplicaSet', name: 'coredns-7db6d8ff4d' } }),
+    pod('kube-system', 'coredns-7db6d8ff4d-v8w9n', { containers: ['coredns'], image: 'registry.k8s.io/coredns/coredns:v1.13.1', app: 'coredns', labels: { 'pod-template-hash': '7db6d8ff4d' }, owner: { kind: 'ReplicaSet', name: 'coredns-7db6d8ff4d' } }),
     pod('kube-system', 'kube-apiserver-matr-node-1', { containers: ['kube-apiserver'], image: 'registry.k8s.io/kube-apiserver:v1.36.6' }, 5 * day),
     pod('kube-system', 'etcd-matr-node-1', { containers: ['etcd'], image: 'registry.k8s.io/etcd:3.6.6-0' }, 5 * day),
-    pod('kube-system', 'cilium-x7k2p', { containers: ['cilium-agent'], image: 'quay.io/cilium/cilium:v1.20.0', owner: { kind: 'DaemonSet', name: 'cilium' } }, 5 * day),
-    pod('matr-system', 'matr-apiserver-6c9f8b7d5-qwz8r', { containers: ['apiserver'], image: 'ghcr.io/matrspace/matr-apiserver:v0.3.0-alpha.1', owner: { kind: 'ReplicaSet', name: 'matr-apiserver-6c9f8b7d5' } }),
-    pod('matr-system', 'matr-controller-manager-5d8c7f9b4-m2n4p', { containers: ['manager'], image: 'ghcr.io/matrspace/matr-controller-manager:v0.3.0-alpha.1', owner: { kind: 'ReplicaSet', name: 'matr-controller-manager-5d8c7f9b4' } }),
-    pod(env, 'web-5f7d9c8b6-2xkzq', { containers: ['web'], image: 'nginx:1.29', app: 'web', owner: { kind: 'ReplicaSet', name: 'web-5f7d9c8b6' } }, 2 * day),
-    pod(env, 'web-5f7d9c8b6-h8m4t', { containers: ['web'], image: 'nginx:1.29', app: 'web', restarts: 2, owner: { kind: 'ReplicaSet', name: 'web-5f7d9c8b6' } }, 2 * day),
-    pod(env, 'worker-8c4b6d9f7-p5r2w', { containers: ['worker'], image: 'busybox:1.37', app: 'worker', ready: false, restarts: 14, waiting: 'CrashLoopBackOff', owner: { kind: 'ReplicaSet', name: 'worker-8c4b6d9f7' } }, 3600),
-    pod(env, 'redis-0', { containers: ['redis', 'exporter'], image: 'redis:8.2', app: 'redis', owner: { kind: 'StatefulSet', name: 'redis' } }, 2 * day),
+    pod('kube-system', 'cilium-x7k2p', { containers: ['cilium-agent'], image: 'quay.io/cilium/cilium:v1.20.0', labels: { 'k8s-app': 'cilium', 'controller-revision-hash': '6d8f5b7c9' }, owner: { kind: 'DaemonSet', name: 'cilium', uid: 'uid-daemonset-kube-system-cilium' } }, 5 * day),
+    pod('matr-system', 'matr-apiserver-6c9f8b7d5-qwz8r', { containers: ['apiserver'], image: 'ghcr.io/matrspace/matr-apiserver:v0.3.0-alpha.1', app: 'matr-apiserver', labels: { 'pod-template-hash': '6c9f8b7d5' }, owner: { kind: 'ReplicaSet', name: 'matr-apiserver-6c9f8b7d5' } }),
+    pod('matr-system', 'matr-controller-manager-5d8c7f9b4-m2n4p', { containers: ['manager'], image: 'ghcr.io/matrspace/matr-controller-manager:v0.3.0-alpha.1', app: 'matr-controller-manager', labels: { 'pod-template-hash': '5d8c7f9b4' }, owner: { kind: 'ReplicaSet', name: 'matr-controller-manager-5d8c7f9b4' } }),
+    pod(env, 'web-5f7d9c8b6-2xkzq', { containers: ['web'], image: 'nginx:1.29', app: 'web', labels: { 'pod-template-hash': '5f7d9c8b6' }, owner: { kind: 'ReplicaSet', name: 'web-5f7d9c8b6' } }, 2 * day),
+    pod(env, 'web-5f7d9c8b6-h8m4t', { containers: ['web'], image: 'nginx:1.29', app: 'web', restarts: 2, labels: { 'pod-template-hash': '5f7d9c8b6' }, owner: { kind: 'ReplicaSet', name: 'web-5f7d9c8b6' } }, 2 * day),
+    pod(env, 'worker-8c4b6d9f7-p5r2w', { containers: ['worker'], image: 'busybox:1.37', app: 'worker', ready: false, restarts: 14, waiting: 'CrashLoopBackOff', labels: { 'pod-template-hash': '8c4b6d9f7' }, owner: { kind: 'ReplicaSet', name: 'worker-8c4b6d9f7' } }, 3600),
+    pod(env, 'redis-0', { containers: [{ name: 'redis', image: 'redis:8.2' }, { name: 'exporter', image: 'oliver006/redis_exporter:v1.80.0' }], image: 'redis:8.2', app: 'redis', labels: { 'controller-revision-hash': 'redis-5d4f8b7c6', 'statefulset.kubernetes.io/pod-name': 'redis-0' }, owner: { kind: 'StatefulSet', name: 'redis', uid: `uid-statefulset-${env}-redis` } }, 2 * day),
+    // redis 有两个版本（8.0 → 8.2）。
     {
       apiVersion: 'apps/v1',
       kind: 'StatefulSet',
-      metadata: meta('redis', env, 2 * day, { generation: 1 }),
+      metadata: meta('redis', env, 3 * day, {
+        uid: `uid-statefulset-${env}-redis`,
+        generation: 2,
+        annotations: { 'kubernetes.io/change-cause': 'upgrade redis to 8.2' },
+      }),
       spec: {
         replicas: 1,
         serviceName: 'redis',
         selector: { matchLabels: { app: 'redis' } },
-        template: { metadata: { labels: { app: 'redis' } }, spec: { containers: [{ name: 'redis', image: 'redis:8.2' }] } },
+        template: podTemplate({ app: 'redis' }, [
+          { name: 'redis', image: 'redis:8.2' },
+          { name: 'exporter', image: 'oliver006/redis_exporter:v1.80.0' },
+        ]),
       },
-      status: { observedGeneration: 1, replicas: 1, readyReplicas: 1, updatedReplicas: 1, availableReplicas: 1 },
+      status: {
+        observedGeneration: 2,
+        replicas: 1,
+        readyReplicas: 1,
+        updatedReplicas: 1,
+        availableReplicas: 1,
+        currentRevision: 'redis-5d4f8b7c6',
+        updateRevision: 'redis-5d4f8b7c6',
+      },
     },
+    controllerRevision(
+      env,
+      { kind: 'StatefulSet', name: 'redis', uid: `uid-statefulset-${env}-redis` },
+      '7b9c5d8f4',
+      1,
+      podTemplate({ app: 'redis' }, [
+        { name: 'redis', image: 'redis:8.0' },
+        { name: 'exporter', image: 'oliver006/redis_exporter:v1.80.0' },
+      ]),
+      3 * day,
+      { app: 'redis' },
+    ),
+    controllerRevision(
+      env,
+      { kind: 'StatefulSet', name: 'redis', uid: `uid-statefulset-${env}-redis` },
+      '5d4f8b7c6',
+      2,
+      podTemplate({ app: 'redis' }, [
+        { name: 'redis', image: 'redis:8.2' },
+        { name: 'exporter', image: 'oliver006/redis_exporter:v1.80.0' },
+      ]),
+      2 * day,
+      { app: 'redis' },
+    ),
     {
       apiVersion: 'apps/v1',
       kind: 'DaemonSet',
-      metadata: meta('cilium', 'kube-system', 5 * day),
-      spec: { selector: { matchLabels: { 'k8s-app': 'cilium' } } },
+      metadata: meta('cilium', 'kube-system', 5 * day, { uid: 'uid-daemonset-kube-system-cilium' }),
+      spec: {
+        selector: { matchLabels: { 'k8s-app': 'cilium' } },
+        template: podTemplate({ 'k8s-app': 'cilium' }, [{ name: 'cilium-agent', image: 'quay.io/cilium/cilium:v1.20.0' }]),
+      },
       status: {
         desiredNumberScheduled: 1,
         currentNumberScheduled: 1,
@@ -355,11 +502,28 @@ export function mockSeed(now: number = Date.now()): MockSeed {
         numberAvailable: 1,
       },
     },
+    controllerRevision(
+      'kube-system',
+      { kind: 'DaemonSet', name: 'cilium', uid: 'uid-daemonset-kube-system-cilium' },
+      '6d8f5b7c9',
+      1,
+      podTemplate({ 'k8s-app': 'cilium' }, [{ name: 'cilium-agent', image: 'quay.io/cilium/cilium:v1.20.0' }]),
+      5 * day,
+      { 'k8s-app': 'cilium' },
+    ),
     {
       apiVersion: 'batch/v1',
       kind: 'Job',
-      metadata: meta('db-migrate', env, 2 * day),
-      spec: { completions: 1, parallelism: 1 },
+      metadata: meta('db-migrate', env, 2 * day, { uid: 'uid-job-db-migrate' }),
+      spec: {
+        completions: 1,
+        parallelism: 1,
+        selector: { matchLabels: { 'batch.kubernetes.io/controller-uid': 'uid-job-db-migrate' } },
+        template: podTemplate(
+          { 'batch.kubernetes.io/controller-uid': 'uid-job-db-migrate', 'batch.kubernetes.io/job-name': 'db-migrate' },
+          [{ name: 'migrate', image: 'ghcr.io/example/shop-migrate:1.4.0' }],
+        ),
+      },
       status: {
         succeeded: 1,
         startTime: ago(2 * day),
@@ -367,6 +531,13 @@ export function mockSeed(now: number = Date.now()): MockSeed {
         conditions: [{ type: 'Complete', status: 'True' }],
       },
     },
+    pod(env, 'db-migrate-x7k2p', {
+      containers: ['migrate'],
+      image: 'ghcr.io/example/shop-migrate:1.4.0',
+      completed: true,
+      labels: { 'batch.kubernetes.io/controller-uid': 'uid-job-db-migrate', 'batch.kubernetes.io/job-name': 'db-migrate' },
+      owner: { kind: 'Job', name: 'db-migrate', uid: 'uid-job-db-migrate' },
+    }, 2 * day),
     {
       apiVersion: 'batch/v1',
       kind: 'CronJob',
@@ -474,9 +645,12 @@ export function mockSeed(now: number = Date.now()): MockSeed {
     namespace('matr-system', {}, 2 * day),
     namespace('payments', {}, day),
     deployment('kube-system', 'coredns', 2, 2, 'registry.k8s.io/coredns/coredns:v1.12.1'),
+    replicaSet('kube-system', 'coredns', '6f9d7c5b8', 1, 'registry.k8s.io/coredns/coredns:v1.12.1', 2, 2 * day),
     deployment('payments', 'api', 1, 1, 'ghcr.io/example/payments-api:2.4.0'),
-    pod('kube-system', 'coredns-6f9d7c5b8-4tq7x', { containers: ['coredns'], image: 'registry.k8s.io/coredns/coredns:v1.12.1', app: 'coredns', owner: { kind: 'ReplicaSet', name: 'coredns-6f9d7c5b8' } }, 2 * day),
-    pod('payments', 'api-7c9b8d6f5-k2m8z', { containers: ['api'], image: 'ghcr.io/example/payments-api:2.4.0', app: 'api', owner: { kind: 'ReplicaSet', name: 'api-7c9b8d6f5' } }, day),
+    replicaSet('payments', 'api', '7c9b8d6f5', 1, 'ghcr.io/example/payments-api:2.4.0', 1, day),
+    pod('kube-system', 'coredns-6f9d7c5b8-4tq7x', { containers: ['coredns'], image: 'registry.k8s.io/coredns/coredns:v1.12.1', app: 'coredns', labels: { 'pod-template-hash': '6f9d7c5b8' }, owner: { kind: 'ReplicaSet', name: 'coredns-6f9d7c5b8' } }, 2 * day),
+    pod('kube-system', 'coredns-6f9d7c5b8-9wq2l', { containers: ['coredns'], image: 'registry.k8s.io/coredns/coredns:v1.12.1', app: 'coredns', labels: { 'pod-template-hash': '6f9d7c5b8' }, owner: { kind: 'ReplicaSet', name: 'coredns-6f9d7c5b8' } }, 2 * day),
+    pod('payments', 'api-7c9b8d6f5-k2m8z', { containers: ['api'], image: 'ghcr.io/example/payments-api:2.4.0', app: 'api', labels: { 'pod-template-hash': '7c9b8d6f5' }, owner: { kind: 'ReplicaSet', name: 'api-7c9b8d6f5' } }, day),
     service('payments', 'api', {
       type: 'ClusterIP',
       clusterIP: '10.97.14.3',

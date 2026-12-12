@@ -14,10 +14,12 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { ApiError, createApiClient, createHttpClient } from '@matrspace/sdk';
+import { ApiError, createApiClient, createHttpClient, type KubeObject } from '@matrspace/sdk';
 import { describe, expect, it } from 'vitest';
 
-import { createMockGateway, mergePatch } from './mock-gateway';
+import { labelSelectorString } from '../resources/selector';
+import { planControllerRevisionRollback, planDeploymentRollback } from '../resources/rollout';
+import { createMockGateway } from './mock-gateway';
 
 function client(options: Parameters<typeof createMockGateway>[0] = {}, csrf = true) {
   const gateway = createMockGateway(options);
@@ -103,9 +105,140 @@ describe('模拟网关', () => {
   });
 });
 
-describe('merge patch', () => {
-  it('RFC 7386', () => {
-    expect(mergePatch({ a: 1, b: { c: 2, d: 3 } }, { b: { c: null, e: 4 }, f: [1] })).toEqual({ a: 1, b: { d: 3, e: 4 }, f: [1] });
-    expect(mergePatch({ a: 1 }, 'x')).toBe('x');
+const env = 'shop-storefront-dev';
+const ref = (group: string, resource: string, name?: string) => ({
+  cluster: 'host',
+  group,
+  version: 'v1',
+  resource,
+  namespace: env,
+  ...(name === undefined ? {} : { name }),
+});
+type Workload = KubeObject & {
+  spec: { selector: { matchLabels: Record<string, string> }; template: { spec: { containers: { image: string }[] } } };
+  status?: { currentRevision?: string; updateRevision?: string };
+};
+const images = (o: Workload) => o.spec.template.spec.containers.map((c) => c.image);
+
+describe('模拟网关的工作负载控制器与 PATCH', () => {
+  it('Deployment 回滚：按 kubectl 的 JSON 补丁回到版本 2，旧 ReplicaSet 沿用并成为版本 4，Pod 换成旧镜像', async () => {
+    const { api, gateway } = client();
+    const d = await api.resources.get<Workload>(ref('apps', 'deployments', 'web'));
+    const selector = labelSelectorString(d.spec.selector) ?? '';
+    const replicaSets = await api.resources.list(ref('apps', 'replicasets'), { labelSelector: selector });
+    const plan = planDeploymentRollback(d, replicaSets.items);
+    expect(plan).toMatchObject({ kind: 'patch', from: 3, to: 2 });
+    if (plan.kind !== 'patch') {
+      return;
+    }
+    await api.resources.patch(ref('apps', 'deployments', 'web'), plan.patch, { type: plan.type });
+    const after = await api.resources.get<Workload>(ref('apps', 'deployments', 'web'));
+    expect(images(after)).toEqual(['nginx:1.28']);
+    expect(after.metadata.annotations).toMatchObject({
+      'deployment.kubernetes.io/revision': '4',
+      'kubernetes.io/change-cause': 'kubectl set image deployment/web web=nginx:1.28',
+    });
+    const rs = gateway.store.get('host', 'apps', 'replicasets', env, 'web-7d5c8f6b9') as Workload & { spec: { replicas: number } };
+    expect(rs.metadata.annotations).toMatchObject({
+      'deployment.kubernetes.io/revision': '4',
+      'deployment.kubernetes.io/revision-history': '2',
+    });
+    expect(rs.spec.replicas).toBe(2);
+    expect((gateway.store.get('host', 'apps', 'replicasets', env, 'web-5f7d9c8b6') as { spec: { replicas: number } }).spec.replicas).toBe(0);
+    const pods = gateway.store.list('host', '', 'pods', env).filter((p) => p.metadata.labels?.app === 'web') as (KubeObject & {
+      spec: { containers: { image: string }[] };
+    })[];
+    expect(pods.map((p) => p.spec.containers.map((c) => c.image))).toEqual([
+      ['nginx:1.28'],
+      ['nginx:1.28'],
+    ]);
+    // 回滚之后再回滚到上一个版本（版本 3 的 1.29）：kubectl 的“第二大”此时是 3。
+    const again = planDeploymentRollback(after, (await api.resources.list(ref('apps', 'replicasets'), { labelSelector: selector })).items);
+    expect(again).toMatchObject({ kind: 'patch', from: 4, to: 3 });
+  });
+
+  it('补丁带的 resourceVersion 不是当前的：409，对象不变', async () => {
+    const { api, gateway } = client();
+    const d = await api.resources.get<Workload>(ref('apps', 'deployments', 'web'));
+    const replicaSets = await api.resources.list(ref('apps', 'replicasets'), { labelSelector: 'app=web' });
+    const plan = planDeploymentRollback(d, replicaSets.items, 1);
+    // 别人先改了一次。
+    await api.resources.patch(ref('apps', 'deployments', 'web'), { metadata: { labels: { touched: 'yes' } } });
+    if (plan.kind !== 'patch') {
+      throw new Error('expected a patch');
+    }
+    await expect(api.resources.patch(ref('apps', 'deployments', 'web'), plan.patch, { type: 'json' })).rejects.toMatchObject({
+      status: 409,
+      reason: 'Conflict',
+    });
+    expect(images(gateway.store.get('host', 'apps', 'deployments', env, 'web') as Workload)).toEqual(['nginx:1.29']);
+  });
+
+  it('改镜像（merge patch）生成新的 ReplicaSet，版本号加一', async () => {
+    const { api, gateway } = client();
+    await api.resources.patch(ref('apps', 'deployments', 'web'), {
+      spec: { template: { spec: { containers: [{ name: 'web', image: 'nginx:1.30' }] } } },
+    });
+    const owned = gateway.store
+      .list('host', 'apps', 'replicasets', env)
+      .filter((rs) => rs.metadata.ownerReferences?.[0]?.name === 'web')
+      .map((rs) => [rs.metadata.annotations?.['deployment.kubernetes.io/revision'], images(rs as Workload)]);
+    expect(owned).toContainEqual(['4', ['nginx:1.30']]);
+    expect(owned).toHaveLength(4);
+  });
+
+  it('StatefulSet 回滚：策略合并补丁，旧的 ControllerRevision 成为版本 3，Pod 按新模板重建', async () => {
+    const { api, gateway } = client();
+    const sts = await api.resources.get<Workload>(ref('apps', 'statefulsets', 'redis'));
+    const revs = await api.resources.list(ref('apps', 'controllerrevisions'), { labelSelector: labelSelectorString(sts.spec.selector) });
+    const plan = planControllerRevisionRollback(sts, revs.items);
+    expect(plan).toMatchObject({ kind: 'patch', type: 'strategic', from: 2, to: 1 });
+    if (plan.kind !== 'patch') {
+      return;
+    }
+    await api.resources.patch(ref('apps', 'statefulsets', 'redis'), plan.patch, { type: 'strategic' });
+    const after = await api.resources.get<Workload>(ref('apps', 'statefulsets', 'redis'));
+    expect(images(after)).toEqual(['redis:8.0', 'oliver006/redis_exporter:v1.80.0']);
+    expect(after.status?.updateRevision).toBe('redis-7b9c5d8f4');
+    expect((gateway.store.get('host', 'apps', 'controllerrevisions', env, 'redis-7b9c5d8f4') as { revision: number }).revision).toBe(3);
+    const pod = gateway.store.get('host', '', 'pods', env, 'redis-0') as KubeObject & { spec: { containers: { image: string }[] } };
+    expect(pod.spec.containers[0]?.image).toBe('redis:8.0');
+    expect(pod.metadata.labels?.['controller-revision-hash']).toBe('redis-7b9c5d8f4');
+  });
+
+  it('不认识的补丁类型 415，补丁本身出错 422', async () => {
+    const { http } = client();
+    const path = '/clusters/host/apis/apps/v1/namespaces/shop-storefront-dev/deployments/web';
+    await expect(http.request('PATCH', path, { body: {}, contentType: 'application/apply-patch+yaml' })).rejects.toMatchObject({
+      status: 415,
+    });
+    await expect(
+      http.request('PATCH', path, { body: [{ op: 'remove', path: '/spec/nope' }], contentType: 'application/json-patch+json' }),
+    ).rejects.toMatchObject({ status: 422 });
+  });
+
+  it('labelSelector 支持集合写法；写错时 400', async () => {
+    const { api } = client();
+    const pods = await api.resources.list(ref('', 'pods'), { labelSelector: 'app in (web,redis),pod-template-hash!=nope' });
+    expect(pods.items.map((p) => p.metadata.name)).toEqual(['redis-0', 'web-5f7d9c8b6-2xkzq', 'web-5f7d9c8b6-h8m4t']);
+    await expect(api.resources.list(ref('', 'pods'), { labelSelector: 'app in (web' })).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('删除 Deployment 时连同 ReplicaSet 与 Pod 回收', async () => {
+    const { api, gateway } = client();
+    await api.resources.delete(ref('apps', 'deployments', 'web') as never);
+    expect(gateway.store.list('host', 'apps', 'replicasets', env).filter((rs) => rs.metadata.name.startsWith('web-'))).toEqual([]);
+    expect(gateway.store.list('host', '', 'pods', env).filter((p) => p.metadata.name.startsWith('web-'))).toEqual([]);
+  });
+
+  it('自查（SelfSubjectAccessReview）按同一个授权函数回答', async () => {
+    const { api } = client();
+    await expect(
+      api.authorization.review({ cluster: 'host', namespace: env, group: 'apps', resource: 'deployments', verb: 'patch', name: 'web' }),
+    ).resolves.toBe(true);
+    await expect(
+      api.authorization.review({ cluster: 'host', namespace: 'kube-system', group: 'apps', resource: 'deployments', verb: 'patch' }),
+    ).resolves.toBe(false);
+    await expect(api.authorization.review({ cluster: 'member-1', group: '', resource: 'nodes', verb: 'delete' })).resolves.toBe(true);
   });
 });

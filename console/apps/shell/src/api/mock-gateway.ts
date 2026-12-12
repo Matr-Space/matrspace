@@ -18,8 +18,11 @@ import type { AccessReviewAttributes, KubeObject, SelfSubjectAccessReview, Statu
 
 import { lookupKind, lookupResource, splitApiVersion } from '../resources/manifest';
 import type { UserInfo } from './iam';
+import { matchesSelectorTerms, parseLabelSelector } from '../resources/selector';
 import { defaultMockAuthorizer, forbiddenMessage, type MockAccessContext, type MockAuthorizer } from './mock-access';
+import { collectWorkload, syncDaemonSet, syncDeployment, syncStatefulSet, type ControllerStore } from './mock-controllers';
 import { mockSeed, mockUser, type MockSeed } from './mock-data';
+import { applyJsonPatch, mergePatch, PatchError, strategicMergePatch } from './mock-patch';
 import {
   isEnvironmentNamespace,
   labelEnvironment,
@@ -40,7 +43,10 @@ import {
  * - /apis/<组>/<版本>/... 只放行 *.matrspace.com 的白名单组；
  * - /clusters/<集群>/... 的授权见 mock-access.ts：host（hub）按“hub 集群在成员路径上的权限”，成员集群
  *   member-1 上平台管理员是 cluster-admin；SelfSubjectAccessReview 由同一个授权函数回答；
- * - PUT 按 resourceVersion 检查冲突（409），PATCH 只接受 merge patch，/scale 子资源改 spec.replicas；
+ * - PUT 按 resourceVersion 检查冲突（409）；PATCH 接受 merge patch、JSON patch 与策略合并补丁（近似，见
+ *   mock-patch.ts），补丁结果的 resourceVersion 与当前不等时 409；/scale 子资源改 spec.replicas；
+ * - 工作负载的“控制器”：Deployment 的 ReplicaSet、StatefulSet 与 DaemonSet 的 ControllerRevision、Pod
+ *   （mock-controllers.ts），供版本记录、回滚与容器组页签；labelSelector 支持完整的写法；
  * - 创建企业空间、项目时代替控制器补上 status 与命名空间；
  * - Pod 日志是 text/plain 的流，follow 时每秒追加一行，直到请求中止。
  */
@@ -87,7 +93,7 @@ function resourceOfObject(scope: string, object: KubeObject): string | undefined
 }
 
 /** 内存里的对象仓库。键：作用域（hub 或集群名）、组、资源、命名空间、名字。 */
-export class MockStore {
+export class MockStore implements ControllerStore {
   private readonly objects = new Map<string, KubeObject>();
   private revision = 1000;
 
@@ -114,9 +120,14 @@ export class MockStore {
     this.set(scope, group, resource, object);
   }
 
+  /** 对象没有 uid 时写入会给它的 uid（确定的，便于测试）。 */
+  uidFor(scope: string, resource: string, object: KubeObject): string {
+    return object.metadata.uid ?? `uid-${scope}-${resource}-${object.metadata.namespace ?? ''}-${object.metadata.name}`;
+  }
+
   set(scope: string, group: string, resource: string, object: KubeObject): KubeObject {
     const stored = structuredClone(object);
-    stored.metadata.uid ??= `uid-${scope}-${resource}-${stored.metadata.namespace ?? ''}-${stored.metadata.name}`;
+    stored.metadata.uid = this.uidFor(scope, resource, stored);
     stored.metadata.resourceVersion = this.nextRevision();
     this.objects.set(MockStore.key(scope, group, resource, stored.metadata.namespace ?? '', stored.metadata.name), stored);
     return structuredClone(stored);
@@ -203,34 +214,6 @@ const verbs: Readonly<Record<string, string>> = { POST: 'create', PUT: 'update',
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-/** RFC 7386 的 JSON merge patch。 */
-export function mergePatch(target: unknown, patch: unknown): unknown {
-  if (!isRecord(patch)) {
-    return structuredClone(patch);
-  }
-  const result: Record<string, unknown> = isRecord(target) ? { ...target } : {};
-  for (const [key, value] of Object.entries(patch)) {
-    if (value === null) {
-      // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- merge patch 的 null 表示删除该键
-      delete result[key];
-    } else {
-      result[key] = mergePatch(result[key], value);
-    }
-  }
-  return result;
-}
-
-function matchesLabels(object: KubeObject, selector: string | null): boolean {
-  if (selector === null || selector === '') {
-    return true;
-  }
-  return selector.split(',').every((term) => {
-    const [key = '', value] = term.split('=').map((s) => s.trim());
-    const labels = object.metadata.labels ?? {};
-    return value === undefined ? key in labels : labels[key] === value;
-  });
 }
 
 /** 创建模拟网关。 */
@@ -327,8 +310,9 @@ export function createMockGateway(options: MockGatewayOptions = {}): MockGateway
       });
       o.status = { conditions: [ready], environments };
     }
-    if (scope !== HUB && (resource === 'deployments' || resource === 'statefulsets')) {
+    if (scope !== HUB && resource === 'deployments') {
       const replicas = ((o.spec ?? {}) as { replicas?: number }).replicas ?? 1;
+      syncDeployment(store, scope, o);
       o.status = {
         observedGeneration: object.metadata.generation,
         replicas,
@@ -337,11 +321,20 @@ export function createMockGateway(options: MockGatewayOptions = {}): MockGateway
         availableReplicas: replicas,
       };
     }
+    if (scope !== HUB && resource === 'statefulsets') {
+      syncStatefulSet(store, scope, o);
+    }
+    if (scope !== HUB && resource === 'daemonsets') {
+      syncDaemonSet(store, scope, o);
+    }
     return object;
   }
 
   /** 删除时的级联：命名空间连同其中的对象，企业空间连同项目与环境命名空间，项目连同环境命名空间。 */
   function cascade(scope: string, resource: string, object: KubeObject): void {
+    if (scope !== HUB && (resource === 'deployments' || resource === 'statefulsets' || resource === 'daemonsets')) {
+      collectWorkload(store, scope, object);
+    }
     if (resource === 'namespaces') {
       store.deleteNamespaceContents(scope, object.metadata.name);
     }
@@ -493,9 +486,13 @@ export function createMockGateway(options: MockGatewayOptions = {}): MockGateway
     // 集合
     if (name === undefined) {
       if (method === 'GET') {
+        const selector = parseLabelSelector(url.searchParams.get('labelSelector') ?? '');
+        if (selector === undefined) {
+          return statusResponse(400, 'BadRequest', `unable to parse requirement: ${url.searchParams.get('labelSelector') ?? ''}`);
+        }
         const all = store
           .list(scope, group, resource, info.namespaced ? namespace : undefined)
-          .filter((o) => matchesLabels(o, url.searchParams.get('labelSelector')));
+          .filter((o) => matchesSelectorTerms(o.metadata.labels, selector));
         const limit = Number(url.searchParams.get('limit') ?? '0');
         const offset = Number(url.searchParams.get('continue') ?? '0');
         const items = limit > 0 ? all.slice(offset, offset + limit) : all;
@@ -607,11 +604,38 @@ export function createMockGateway(options: MockGatewayOptions = {}): MockGateway
       return json(200, store.set(scope, group, resource, reconcile(scope, resource, object)));
     }
     if (method === 'PATCH') {
-      if (!(headers.get('Content-Type') ?? '').startsWith('application/merge-patch+json')) {
-        return statusResponse(415, 'UnsupportedMediaType', 'the body of the request was in an unknown format');
+      const contentType = (headers.get('Content-Type') ?? '').split(';')[0]?.trim() ?? '';
+      let patched: KubeObject;
+      try {
+        if (contentType === 'application/merge-patch+json') {
+          patched = mergePatch(existing, body) as KubeObject;
+        } else if (contentType === 'application/json-patch+json') {
+          patched = applyJsonPatch(existing, body) as KubeObject;
+        } else if (contentType === 'application/strategic-merge-patch+json') {
+          patched = strategicMergePatch(existing, body) as KubeObject;
+        } else {
+          return statusResponse(415, 'UnsupportedMediaType', `the body of the request was in an unknown format - accepted media types include: application/json-patch+json, application/merge-patch+json, application/strategic-merge-patch+json`);
+        }
+      } catch (error) {
+        if (error instanceof PatchError) {
+          return statusResponse(422, 'Invalid', error.message);
+        }
+        throw error;
       }
-      const patched = mergePatch(existing, body) as KubeObject;
+      if (!isRecord(patched) || !isRecord(patched.metadata)) {
+        return statusResponse(422, 'Invalid', 'the patched object is not a Kubernetes object');
+      }
+      // 补丁可以带 resourceVersion（回滚的乐观并发项）：与当前不等时 409，与 kube-apiserver 一致。
+      if (patched.metadata.resourceVersion !== undefined && patched.metadata.resourceVersion !== existing.metadata.resourceVersion) {
+        return statusResponse(
+          409,
+          'Conflict',
+          `Operation cannot be fulfilled on ${groupResource} "${name}": the object has been modified; please apply your changes to the latest version and try again`,
+        );
+      }
       patched.metadata.name = name;
+      patched.metadata.namespace = existing.metadata.namespace;
+      patched.metadata.uid = existing.metadata.uid;
       patched.metadata.generation = (existing.metadata.generation ?? 1) + 1;
       return json(200, store.set(scope, group, resource, reconcile(scope, resource, patched)));
     }

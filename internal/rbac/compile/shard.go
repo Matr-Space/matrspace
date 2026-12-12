@@ -17,6 +17,7 @@ limitations under the License.
 package compile
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -40,10 +41,19 @@ const shardOverheadBytes = 1 << 10
 // nameBytes 是一个组名在 resourceNames 里占的字节：名字加两个引号与一个逗号。
 func nameBytes(g string) int { return len(g) + 3 }
 
+// ErrShardLimit：平台分片超过单个分片的名字数上限（MaxShardNames）或体积上限（MaxShardBytes）。Hub 与 Cluster
+// 返回的错误包着它，错误文本写明分片、名字数与体积；编译控制器据此在状态里置条件。失败即关：不出这一版，
+// 新的授权不生效，已应用的产物不动。删掉的绑定照样立即失效（网关的组展开不再带这个组，tenancy 规格 §11.2），
+// 角色内容的收窄则要等分片回到上限之内才下发。
+var ErrShardLimit = errors.New("group shard exceeds its limit")
+
 // shardGroups 把组分片（tenancy 规格 §10）：
 //
-//   - platform：matr:authenticated、平台级与集群级的组。不再拆：它的名字只随角色数与集群数增长，v0.3.0 的
-//     规模到不了上限；超过体积上限时返回错误，不悄悄截断（截断会让这些组的用户在目标上什么都做不了）。
+//   - platform：matr:authenticated、平台级与集群级的组。不拆：K-25 定的分片名里没有平台分片的续片。超过名字数
+//     或体积上限时返回包着 ErrShardLimit 的错误，不悄悄截断（截断会让这些组的用户在目标上什么都做不了），
+//     也不悄悄超限。成员一侧的平台分片只有本集群的集群级组，到不了上限；hub 一侧放全部集群的集群级组，
+//     集群数 × 每个集群在用的集群角色数接近 MaxShardNames（初值 1,000）时会到。RFC 0001 §10.3 说任何一片超过
+//     1,000 个名字都要再拆，平台分片续片的名字要补进决定记录（跟进项），之后改成与企业空间分片一样按序切分。
 //   - ws:<企业空间>：每个企业空间一片，放企业空间与其中项目的组。组名排序后按顺序装，名字数到
 //     MaxShardNames 或体积到 MaxShardBytes 时开下一片 ws:<企业空间>:1、:2……同样的输入得到同样的切分。
 //
@@ -54,8 +64,9 @@ func shardGroups(platform []string, workspaces map[string][]string, o Options) (
 	for _, g := range p {
 		size += nameBytes(g)
 	}
-	if size > o.MaxShardBytes {
-		return nil, fmt.Errorf("group shard %s would be %d bytes with %d names, more than %d", names.ShardPlatform, size, len(p), o.MaxShardBytes)
+	if len(p) > o.MaxShardNames || size > o.MaxShardBytes {
+		return nil, fmt.Errorf("%w: shard %s would have %d names (limit %d) and %d bytes (limit %d)",
+			ErrShardLimit, names.ShardPlatform, len(p), o.MaxShardNames, size, o.MaxShardBytes)
 	}
 	out := []GroupShard{{Name: names.ShardPlatform, Groups: p}}
 	for _, ws := range slices.Sorted(maps.Keys(workspaces)) {

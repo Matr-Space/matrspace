@@ -17,6 +17,7 @@ limitations under the License.
 package compile
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -26,6 +27,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	"sigs.k8s.io/yaml"
 
+	clusterv1alpha1 "matrspace.com/matrspace/api/cluster/v1alpha1"
 	"matrspace.com/matrspace/internal/rbac/names"
 )
 
@@ -111,8 +113,44 @@ func TestShardGroups(t *testing.T) {
 	t.Run("platform shard over the byte limit is an error", func(t *testing.T) {
 		o := DefaultOptions()
 		o.MaxShardBytes = minShardBytes
-		if _, err := shardGroups(groupsN("matr:cluster:"+strings.Repeat("c", 50)+":r", 100), nil, o); err == nil {
-			t.Error("expected an error, got none")
+		_, err := shardGroups(groupsN("matr:cluster:"+strings.Repeat("c", 50)+":r", 100), nil, o)
+		if !errors.Is(err, ErrShardLimit) || !strings.Contains(err.Error(), "shard platform would have 100 names") {
+			t.Errorf("err = %v, want ErrShardLimit naming the platform shard and its size", err)
+		}
+	})
+
+	// 平台分片不拆（K-25 的分片名里没有它的续片），名字数超过上限与体积一样报错，不悄悄超限（RFC 0001 §10.3）。
+	t.Run("platform shard over the name limit is an error", func(t *testing.T) {
+		o := DefaultOptions()
+		o.MaxShardNames = 3
+		_, err := shardGroups(groupsN("matr:cluster:c:r", 4), nil, o)
+		if !errors.Is(err, ErrShardLimit) || !strings.Contains(err.Error(), "shard platform would have 4 names (limit 3)") {
+			t.Errorf("err = %v, want ErrShardLimit naming the platform shard and its count", err)
+		}
+		if got, err := shardGroups(groupsN("matr:cluster:c:r", 3), nil, o); err != nil || len(got[0].Groups) != 3 {
+			t.Errorf("a platform shard at the limit: %v, %v", shardNames(got), err)
+		}
+	})
+
+	// hub 的平台分片放全部集群的集群级组：集群多到超过上限时 Hub 报错，Cluster 只看本集群的组，照常编译。
+	t.Run("hub platform shard grows with the number of clusters", func(t *testing.T) {
+		f := newFixture(t)
+		for i := range 3 {
+			name := fmt.Sprintf("m%d", i)
+			f.cluster(name, clusterv1alpha1.ClusterTypeManaged, fmt.Sprintf("c-%012d", i))
+			f.mcrb(name, "viewers", "viewer", "sre")
+		}
+		o := DefaultOptions()
+		o.MaxShardNames = 3 // matr:authenticated 加三个集群的 viewer 组是 4 个
+		c, err := Compile(f.s, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Hub(); !errors.Is(err, ErrShardLimit) {
+			t.Errorf("Hub: err = %v, want ErrShardLimit", err)
+		}
+		if _, err := c.Cluster("m0"); err != nil {
+			t.Errorf("Cluster(m0): %v", err)
 		}
 	})
 }

@@ -92,7 +92,7 @@ func (h *HubProducts) Objects() []runtime.Object {
 //     里的 Role 加 RoleBinding matr:hub:project:<项目>:<角色>，只覆盖本项目的 Project 对象（RFC 0001 §10.1）。
 //   - 组清单：分片 platform 放 matr:authenticated、平台级与集群级的组；每个企业空间一片放企业空间与项目的组。
 //
-// 只在组清单分片超过体积上限时返回错误（见 shardGroups）。
+// 只在平台分片超过名字数或体积上限时返回错误（包着 ErrShardLimit，见 shardGroups）。
 func (c *Compiled) Hub() (*HubProducts, error) {
 	h := &HubProducts{GroupNameBudget: c.opts.GroupListBudget}
 	used := map[RoleKey]bool{} // 要出 matr:hub:role:* 的角色

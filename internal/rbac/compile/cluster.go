@@ -174,8 +174,8 @@ type memberPlan struct {
 }
 
 // Cluster 渲染集群 name 成员一侧的产物（tenancy 规格 §6.5）。集群不存在、在删除、还没有集群 ID 或 UID 时
-// 返回错误（内容控制器跳过这类集群，tenancy 规格 §7.5）；受限档返回 ErrRestrictedProfile；组清单分片超过
-// 体积上限时返回错误。
+// 返回错误（内容控制器跳过这类集群，tenancy 规格 §7.5）；受限档返回 ErrRestrictedProfile；平台分片超过
+// 名字数或体积上限时返回包着 ErrShardLimit 的错误。
 func (c *Compiled) Cluster(name string) (*ClusterProducts, error) {
 	pl, err := c.plan(name)
 	if err != nil {

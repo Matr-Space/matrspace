@@ -18,6 +18,7 @@ package compile
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"reflect"
@@ -212,6 +213,18 @@ func TestRandomSnapshots(t *testing.T) {
 				t.Fatal(err)
 			}
 			h, err := c.Hub()
+			if errors.Is(err, ErrShardLimit) {
+				// hub 的平台分片（matr:authenticated、全部平台级与集群级的组）超过 4 个名字：放宽上限重编，核对它
+				// 确实超过，其余不变式在放宽的参数下核对。
+				seen["platform shard over the limit"]++
+				o.MaxShardNames = DefaultMaxShardNames
+				if c, err = Compile(s, o); err != nil {
+					t.Fatal(err)
+				}
+				if h, err = c.Hub(); err == nil && len(h.GroupShards[0].Groups) <= 4 {
+					t.Errorf("Hub reported ErrShardLimit for a platform shard of %d names", len(h.GroupShards[0].Groups))
+				}
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -220,6 +233,10 @@ func TestRandomSnapshots(t *testing.T) {
 			seen["hub scope-object role"] += len(h.Roles)
 			for _, cl := range s.Clusters {
 				p, err := c.Cluster(cl.Name)
+				if errors.Is(err, ErrShardLimit) {
+					// 成员一侧的平台分片是 hub 的子集（本集群的集群级组），hub 没超过它就不会超过。
+					t.Errorf("cluster %s: %v although the hub platform shard fits", cl.Name, err)
+				}
 				if err != nil {
 					continue
 				}
@@ -242,7 +259,7 @@ func TestRandomSnapshots(t *testing.T) {
 		})
 	}
 	for _, k := range []string{"hub scope-object role", "tenant.roles", "system.admin", "undelivered", "skipped",
-		"split shard", "environment binding", "namespace deletion", "deleting workspace namespace"} {
+		"split shard", "environment binding", "namespace deletion", "deleting workspace namespace", "platform shard over the limit"} {
 		if seen[k] == 0 {
 			t.Errorf("the random snapshots never produced a %s; the generator no longer covers that path", k)
 		}
@@ -292,7 +309,7 @@ func checkShards(t *testing.T, what string, shards []GroupShard, o Options) map[
 			t.Errorf("%s: shard %s twice", what, s.Name)
 		}
 		seen[s.Name] = true
-		if s.Name != names.ShardPlatform && len(s.Groups) > o.MaxShardNames {
+		if len(s.Groups) > o.MaxShardNames {
 			t.Errorf("%s: shard %s has %d names", what, s.Name, len(s.Groups))
 		}
 		for _, g := range s.Groups {

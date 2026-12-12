@@ -72,6 +72,22 @@ export {
   type SelfSubjectAccessReview,
 } from './api/access';
 export {
+  DISCOVERY_ACCEPT,
+  DiscoveryError,
+  parseAggregatedDiscovery,
+  parseApiResourceList,
+  type ApiResource,
+} from './api/discovery';
+export {
+  TABLE_ACCEPT,
+  TableFormatError,
+  toResourceTable,
+  type ResourceTable,
+  type ResourceTableColumn,
+  type ResourceTableRow,
+  type TableOptions,
+} from './api/table';
+export {
   ApiError,
   createHttpClient,
   CSRF_COOKIE_NAME,

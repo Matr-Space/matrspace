@@ -155,6 +155,29 @@ describe('API 客户端', () => {
     });
   });
 
+  it('Table 列表：Accept 要 Table，limit 默认 100，带 continue 与 labelSelector', async () => {
+    const calls: { path: string; options: RequestOptions | undefined }[] = [];
+    const http: HttpClient = {
+      request: () => Promise.reject(new Error('unexpected')),
+      get: <T,>(path: string, options?: RequestOptions) => {
+        calls.push({ path, options });
+        return Promise.resolve({ kind: 'Table', apiVersion: 'meta.k8s.io/v1', metadata: {}, columnDefinitions: [], rows: [] } as T);
+      },
+      raw: () => Promise.reject(new Error('unexpected')),
+    };
+    const client = createApiClient(http);
+    const ref = { cluster: 'host', group: 'apps', version: 'v1', resource: 'replicasets', namespace: 'shop' };
+    await expect(client.resources.table(ref)).resolves.toMatchObject({ kind: 'Table', rows: [] });
+    await client.resources.table(ref, { limit: 20, continue: 'tok', labelSelector: 'app=web' });
+    expect(calls.map((c) => c.path)).toEqual([
+      '/clusters/host/apis/apps/v1/namespaces/shop/replicasets',
+      '/clusters/host/apis/apps/v1/namespaces/shop/replicasets',
+    ]);
+    expect(calls[0]?.options?.accept).toBe('application/json;as=Table;v=v1;g=meta.k8s.io,application/json;q=0.9');
+    expect(calls[0]?.options?.query).toEqual({ limit: 100, continue: undefined, labelSelector: undefined });
+    expect(calls[1]?.options?.query).toEqual({ limit: 20, continue: 'tok', labelSelector: 'app=web' });
+  });
+
   it('useApiClient 返回宿主提供的客户端，提供者之外调用时抛错', () => {
     const client = createApiClient(recordingHttp().http);
     function Wrapper({ children }: { children: ReactNode }) {

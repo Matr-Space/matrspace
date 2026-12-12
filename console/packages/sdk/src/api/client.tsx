@@ -17,9 +17,11 @@ limitations under the License.
 import { createContext, useContext, type ReactNode } from 'react';
 
 import { selfSubjectAccessReview, type AccessReviewAttributes, type SelfSubjectAccessReview } from './access';
+import { discoverResources, type ApiResource } from './discovery';
 import type { HttpClient } from './http';
 import { readLines } from './lines';
 import { gatewayPaths } from './paths';
+import { TABLE_ACCEPT, toResourceTable, type ResourceTable, type TableOptions } from './table';
 import type { KubeObject, ListOptions, ObjectList, PodList } from './types';
 
 /**
@@ -115,6 +117,16 @@ export interface ApiClient {
     update<T extends KubeObject>(ref: ObjectRef, object: T): Promise<T>;
     patch<T>(ref: ObjectRef, patch: unknown, options?: PatchOptions): Promise<T>;
     delete(ref: ObjectRef, options?: DeleteOptions): Promise<unknown>;
+    /**
+     * 以 Table 形式列出（Accept 带 as=Table，见 table.ts）：服务端按资源自己的打印列返回，任意资源（含 CRD）
+     * 都有列表。limit 默认 100，下一页用返回的 metadata.continue。
+     */
+    table(ref: ResourceRef, options?: TableOptions): Promise<ResourceTable>;
+  };
+  /** 成员集群的 API 发现（见 discovery.ts）。 */
+  readonly discovery: {
+    /** 这个集群上全部可以列出的资源（各组的首选版本）：/clusters/<集群>/api 与 /apis。 */
+    resources(cluster: string): Promise<ApiResource[]>;
   };
   /**
    * 访问检查（SelfSubjectAccessReview）。结果只决定界面上显示哪些操作，不是授权，见 access.ts。
@@ -195,6 +207,16 @@ export function createApiClient(http: HttpClient): ApiClient {
             ? {}
             : { body: { kind: 'DeleteOptions', apiVersion: 'v1', propagationPolicy: options.propagationPolicy } },
         ),
+      table: async (ref: ResourceRef, options: TableOptions = {}) =>
+        toResourceTable(
+          await http.get<unknown>(resourcePath(ref), {
+            accept: TABLE_ACCEPT,
+            query: { limit: options.limit ?? 100, continue: options.continue, labelSelector: options.labelSelector },
+          }),
+        ),
+    },
+    discovery: {
+      resources: (cluster: string) => discoverResources(http, cluster),
     },
     authorization: {
       review: async (attrs) => {

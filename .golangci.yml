@@ -19,7 +19,9 @@
 #   - forbidigo：身份类请求头只能由网关的 hub 代理包、agent 的 impersonation 包写入（RFC 0001 §5.1 第 3 点）。
 #     forbidigo 管不到字符串字面量，字面量由 hack/verify-identity-headers.sh 检查。
 #   - depguard：包之间的依赖方向（hub 侧与成员集群侧互不引用，只经 internal/assertion、internal/tunnel、
-#     internal/requestinfo、internal/proxyhdr 共用；内核不引用系统扩展；测试工具不进产品代码）。
+#     internal/requestinfo、internal/proxyhdr、internal/observability/relay 共用；agent 在 hub 侧的可观测、
+#     交付与供应链包里只引用列出的几个；内核不引用系统扩展，主机 agent 只例外引用主机 provider 的 API
+#     类型；测试工具不进产品代码）。
 version: "2"
 
 run:
@@ -60,19 +62,37 @@ linters:
             - "**/internal/authserver/**"
           deny:
             - pkg: matrspace.com/matrspace/internal/agent
-              desc: 网关与 agent 只共用 internal/assertion、internal/tunnel、internal/requestinfo、internal/proxyhdr
+              desc: 网关与 agent 只共用 internal/assertion、internal/tunnel、internal/requestinfo、internal/proxyhdr、internal/observability/relay
             - pkg: matrspace.com/matrspace/internal/controllers
               desc: 网关不引用控制器
-        # 成员集群侧不引用 hub 侧。
+        # 成员集群侧不引用 hub 侧。可观测、交付与供应链三棵树里 hub 侧的包与两侧共用的库并存，agent 只能
+        # 引用其中列出的几个（决定 XK16，K-7 改为白名单）：可观测的中继、生成内容的编解码、Helm 安装引擎与
+        # 组件命名、制品的拉取与验签。其余（写入代理、查询、渲染、签名私钥、发布清单等）只在 hub 侧。
+        # depguard 的 lax 模式下 allow 比 deny 更长（更具体）时放行；同一列表里不要写互为前缀的项，
+        # depguard 只拿排序后紧挨在导入路径之前的那一项比前缀。
         member-side:
           list-mode: lax
           files:
             - "**/internal/agent/**"
+          allow:
+            - matrspace.com/matrspace/internal/observability/relay
+            - matrspace.com/matrspace/internal/delivery/content
+            - matrspace.com/matrspace/internal/delivery/helmx
+            - matrspace.com/matrspace/internal/delivery/componentname
+            - matrspace.com/matrspace/internal/supplychain/oci
+            - matrspace.com/matrspace/internal/supplychain/sigverify
+            - matrspace.com/matrspace/internal/supplychain/trust
           deny:
             - pkg: matrspace.com/matrspace/internal/gateway
-              desc: agent 与网关只共用 internal/assertion、internal/tunnel、internal/requestinfo、internal/proxyhdr
+              desc: agent 与网关只共用 internal/assertion、internal/tunnel、internal/requestinfo、internal/proxyhdr、internal/observability/relay
             - pkg: matrspace.com/matrspace/internal/authserver
-              desc: agent 与网关只共用 internal/assertion、internal/tunnel、internal/requestinfo、internal/proxyhdr
+              desc: agent 与网关只共用 internal/assertion、internal/tunnel、internal/requestinfo、internal/proxyhdr、internal/observability/relay
+            - pkg: matrspace.com/matrspace/internal/observability
+              desc: agent 在可观测的包里只引用 internal/observability/relay（决定 XK16）
+            - pkg: matrspace.com/matrspace/internal/delivery
+              desc: agent 在交付的包里只引用 internal/delivery/{content,helmx,componentname}（决定 XK16）
+            - pkg: matrspace.com/matrspace/internal/supplychain
+              desc: agent 在供应链的包里只引用 internal/supplychain/{oci,sigverify,trust}（决定 XK16）
         # 网关与 agent 共用的请求解析与出站请求头（决定 K-7、K-8）：两侧都引用它们，所以它们不引用
         # 任何一侧，否则 agent 经它们间接带进网关的代码。
         shared-request:
@@ -89,14 +109,58 @@ linters:
               desc: internal/requestinfo 与 internal/proxyhdr 由网关与 agent 共用，不引用任何一侧
             - pkg: matrspace.com/matrspace/internal/controllers
               desc: internal/requestinfo 与 internal/proxyhdr 由网关与 agent 共用，不引用任何一侧
-        # 内核不引用系统扩展（总体设计 3.2；RFC 0004 §17.7）。
+        # 可观测的中继（规格 X2 §4.3）跑在网关里，也跑在成员集群的 agent 里，所以同上面两个包一样不引用
+        # 任何一侧；它也不引用 hub 侧的可观测包（写入代理、查询、后端客户端等），否则 agent 经它带进
+        # hub 侧的代码。
+        observability-relay:
+          list-mode: lax
+          files:
+            - "**/internal/observability/relay/**"
+          allow:
+            - matrspace.com/matrspace/internal/observability/relay
+          deny:
+            - pkg: matrspace.com/matrspace/internal/gateway
+              desc: internal/observability/relay 由网关与 agent 共用，不引用任何一侧
+            - pkg: matrspace.com/matrspace/internal/authserver
+              desc: internal/observability/relay 由网关与 agent 共用，不引用任何一侧
+            - pkg: matrspace.com/matrspace/internal/agent
+              desc: internal/observability/relay 由网关与 agent 共用，不引用任何一侧
+            - pkg: matrspace.com/matrspace/internal/controllers
+              desc: internal/observability/relay 由网关与 agent 共用，不引用任何一侧
+            - pkg: matrspace.com/matrspace/internal/observability
+              desc: internal/observability/relay 不引用 hub 侧的可观测包（write、query、access、backend、catalog 与根包）
+        # 可观测的其余包在 hub 侧，由网关引用（规格 X2 §4）：同网关一样不引用 agent 与控制器。
+        observability-hub:
+          list-mode: lax
+          files:
+            - "**/internal/observability/**"
+            - "!**/internal/observability/relay/**"
+          deny:
+            - pkg: matrspace.com/matrspace/internal/agent
+              desc: hub 侧的可观测包由网关引用，与 agent 只经 internal/observability/relay 共用
+            - pkg: matrspace.com/matrspace/internal/controllers
+              desc: hub 侧的可观测包由网关引用，同网关一样不引用控制器
+        # 内核不引用系统扩展（总体设计 3.2；RFC 0004 §17.7）：hub 内核在没有集群生命周期扩展时也要能构建
+        # 与运行（RFC 0002 §11.6）。内核里读主机 provider 的对象一律按 unstructured 读（决定 XK25）。
         kernel:
           list-mode: lax
           files:
             - "**/internal/**"
+            - "!**/internal/hostagent/**"
           deny:
             - pkg: matrspace.com/matrspace/providers
-              desc: 已有主机 provider 属于集群生命周期系统扩展，内核不依赖它
+              desc: 已有主机 provider 属于集群生命周期系统扩展，内核不依赖它；要读它的对象用 unstructured（决定 XK25）
+        # 主机 agent 是主机侧的制品，不属于扩展（RFC 0004 §17.7），又是 HostTask 唯一的客户端（RFC 0004
+        # §5.5），所以只例外引用主机 provider 的 API 类型，providers 下别的包仍不引用（决定 XK25）。
+        hostagent:
+          list-mode: lax
+          files:
+            - "**/internal/hostagent/**"
+          allow:
+            - matrspace.com/matrspace/providers/host/api/
+          deny:
+            - pkg: matrspace.com/matrspace/providers
+              desc: 主机 agent 只引用主机 provider 的 API 类型（providers/host/api/...，决定 XK25）
         # 测试用的内存隧道不进产品代码。
         no-test-doubles-in-product:
           list-mode: lax

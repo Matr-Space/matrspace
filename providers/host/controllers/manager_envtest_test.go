@@ -94,7 +94,14 @@ func TestManagerStartsOnEnvtest(t *testing.T) {
 		t.Fatal("缓存没有在 1 分钟内同步")
 	}
 
-	host := &infrav1alpha1.Host{ObjectMeta: metav1.ObjectMeta{Name: "envtest-host"}}
+	host := &infrav1alpha1.Host{
+		ObjectMeta: metav1.ObjectMeta{Name: "envtest-host"},
+		Spec: infrav1alpha1.HostSpec{
+			Hostname:  "envtest-host",
+			Pool:      "envtest",
+			Bootstrap: infrav1alpha1.HostBootstrap{Method: infrav1alpha1.BootstrapScript},
+		},
+	}
 	if err := mgr.GetClient().Create(ctx, host); err != nil {
 		t.Fatalf("创建 Host 失败：%v", err)
 	}

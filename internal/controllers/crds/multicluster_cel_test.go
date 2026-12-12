@@ -432,6 +432,11 @@ func mcTestEnrollment(ctx context.Context, t *testing.T, c client.Client, ns str
 		}
 		return obj
 	}
+	// Host 的 Initial 请求必带主机的事实（生命周期规格 §6.7，X1-1 加的规则；那里另有完整的用例）。
+	hostFacts := &clusterv1alpha1.EnrollmentFacts{Host: &clusterv1alpha1.HostEnrollmentFacts{
+		Pool: "general-x86", Hostname: "rack3-node07", MachineID: "4f1c9e2d7a3b4c5d6e7f8091a2b3c4e2",
+		ProductUUID: "2b5e1c3d-4f6a-4b8c-9d0e-1f2a3b4c5d91", MACs: []string{"52:54:00:3a:7c:11"},
+	}}
 
 	cases := []struct {
 		name string
@@ -469,11 +474,12 @@ func mcTestEnrollment(ctx context.Context, t *testing.T, c client.Client, ns str
 			"an Agent subject names a clusterID and no hostID"},
 		// RFC 0002 §11.2：主机首次入网时还没有主机 ID，批准时才分配（写在 status.hostID）。
 		{"Host Initial without hostID is accepted", initial("host-initial-ok", func(s *clusterv1alpha1.EnrollmentSpec) {
-			s.Subject = clusterv1alpha1.EnrollmentSubject{Kind: clusterv1alpha1.SubjectHost}
+			s.Subject, s.Reported = clusterv1alpha1.EnrollmentSubject{Kind: clusterv1alpha1.SubjectHost}, hostFacts.DeepCopy()
 		}), ""},
 		// §11.3：带原主机 ID 重新入网。
 		{"Host re-enrollment with the original hostID", initial("host-reenroll-ok", func(s *clusterv1alpha1.EnrollmentSpec) {
 			s.Subject = clusterv1alpha1.EnrollmentSubject{Kind: clusterv1alpha1.SubjectHost, HostID: "6a0e3d52-7c1b-4f2e-9b8d-1e4a5c6f7d80"}
+			s.Reported = hostFacts.DeepCopy()
 		}), ""},
 		{"Host subject with a cluster ID", initial("bad-host-cluster", func(s *clusterv1alpha1.EnrollmentSpec) {
 			s.Subject.Kind = clusterv1alpha1.SubjectHost
@@ -537,7 +543,7 @@ func mcTestEnrollment(ctx context.Context, t *testing.T, c client.Client, ns str
 
 	// Host 首次入网：subject 不可变，批准时分配的主机 ID 写进 status.hostID。
 	host := initial("host-initial-approve", func(s *clusterv1alpha1.EnrollmentSpec) {
-		s.Subject = clusterv1alpha1.EnrollmentSubject{Kind: clusterv1alpha1.SubjectHost}
+		s.Subject, s.Reported = clusterv1alpha1.EnrollmentSubject{Kind: clusterv1alpha1.SubjectHost}, hostFacts.DeepCopy()
 	})
 	if err := c.Create(ctx, host); err != nil {
 		t.Fatal(err)

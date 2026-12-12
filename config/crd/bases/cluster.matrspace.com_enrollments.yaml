@@ -99,6 +99,85 @@ spec:
                     description: AgentVersion 是 agent 的版本。
                     maxLength: 64
                     type: string
+                  host:
+                    description: Host 是主机 agent 上报的事实（生命周期规格 §6.7、§7.4）。Initial 的
+                      Host 请求必带。
+                    properties:
+                      addresses:
+                        description: Addresses 是主机上的 IP 地址，至多 16 个。
+                        items:
+                          maxLength: 45
+                          type: string
+                          x-kubernetes-validations:
+                          - message: addresses must be IP addresses
+                            rule: isIP(self)
+                        maxItems: 16
+                        type: array
+                      arch:
+                        description: Arch 是 Go 的架构名（amd64）。
+                        maxLength: 32
+                        type: string
+                      hostname:
+                        description: Hostname 是主机的实际主机名。
+                        maxLength: 64
+                        minLength: 1
+                        type: string
+                      kernel:
+                        description: Kernel 是 uname -r。
+                        maxLength: 64
+                        type: string
+                      machineID:
+                        description: MachineID 是 /etc/machine-id：32 位小写十六进制。
+                        pattern: ^[0-9a-f]{32}$
+                        type: string
+                      macs:
+                        description: MACs 是物理网卡的硬件地址（小写；以太网 6 个八位组，InfiniBand 20 个），1
+                          至 16 个。
+                        items:
+                          maxLength: 59
+                          pattern: ^[0-9a-f]{2}(:[0-9a-f]{2}){5,19}$
+                          type: string
+                        maxItems: 16
+                        minItems: 1
+                        type: array
+                        x-kubernetes-list-type: set
+                      osID:
+                        description: OSID 是 /etc/os-release 的 ID。
+                        maxLength: 64
+                        type: string
+                      osVersionID:
+                        description: OSVersionID 是 /etc/os-release 的 VERSION_ID。
+                        maxLength: 64
+                        type: string
+                      pool:
+                        description: Pool 是 HostPool 的名字，网关从令牌 mht1.<池>.<id>.<密文>
+                          取得。
+                        maxLength: 63
+                        minLength: 1
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                        type: string
+                      productUUID:
+                        description: ProductUUID 是 /sys/class/dmi/id/product_uuid（内核按
+                          SMBIOS 版本输出大写或小写）。
+                        pattern: ^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$
+                        type: string
+                      sshHostKeys:
+                        description: |-
+                          SSHHostKeys 是 SSH 主机密钥的指纹："SHA256:<无填充 base64>"，至多 8 个。SSH 入网时注册控制器拿它与
+                          Host.spec.bootstrap.ssh.hostKeyFingerprints 比对后才自动批准。
+                        items:
+                          pattern: ^SHA256:[A-Za-z0-9+/]{43}$
+                          type: string
+                        maxItems: 8
+                        type: array
+                        x-kubernetes-list-type: set
+                    required:
+                    - hostname
+                    - machineID
+                    - macs
+                    - pool
+                    - productUUID
+                    type: object
                   kubeSystemUID:
                     description: KubeSystemUID 是成员集群 kube-system 命名空间的 UID。
                     maxLength: 64
@@ -216,6 +295,11 @@ spec:
                 || has(self.proof)
             - message: a RecoveryWindow carries expiresAt
               rule: self.type != 'RecoveryWindow' || has(self.expiresAt)
+            - message: an Initial Host request carries reported.host
+              rule: self.subject.kind != 'Host' || self.type != 'Initial' || (has(self.reported)
+                && has(self.reported.host))
+            - message: only Host requests carry reported.host
+              rule: self.subject.kind == 'Host' || !has(self.reported) || !has(self.reported.host)
           status:
             description: Status 是处理结果。
             properties:
@@ -296,6 +380,15 @@ spec:
                 description: |-
                   HostID 是 Host 主体批准时分配（或带原 ID 重新入网时保留）的主机 ID，证书按它签发；provider 据此
                   创建或更新主机对象（RFC 0002 §11.2 第 6 步）。Agent 主体不用。
+                maxLength: 63
+                minLength: 1
+                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                type: string
+              hostName:
+                description: |-
+                  HostName 是这个 Enrollment 所属的 Host 的名字，由注册控制器写（生命周期规格 §6.7、§7.2）：SSH
+                  入网是令牌绑定的 Host，脚本入网是按上报的主机名新建的 Host。provider 据此关联（§8.4.5）。
+                  Agent 主体不用。
                 maxLength: 63
                 minLength: 1
                 pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$

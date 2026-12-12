@@ -19,8 +19,8 @@ spec:
   scope: Namespaced
   versions:
   - additionalPrinterColumns:
-    - jsonPath: .status.conditions[?(@.type=="Ready")].status
-      name: Ready
+    - jsonPath: .spec.template.spec.selector.pool
+      name: Pool
       type: string
     - jsonPath: .metadata.creationTimestamp
       name: Age
@@ -29,15 +29,14 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          HostMachineTemplate 是本 provider 的 InfraMachineTemplate：节点池的主机选择条件，
-          不带任何按主机的数据；spec 创建后不可变，改动走“新建模板 + 改引用”。
+          HostMachineTemplate 是本 provider 的 InfraMachineTemplate：节点池的主机选择条件。
+
+          没有 status：模板没有控制器调谐，Cluster API v1beta2 契约里模板的 status（自动扩缩用的
+          capacity）在 v0.3.0 不提供。
 
           范围：带命名空间，放在 matr-capi-<集群名>（RFC 0004 §4.1）。
 
-          依据：总体设计 4.5；RFC 0004 §4.1、§4.2、§4.5、§21。
-
-          名称已按 RFC 定稿（RFC 0004 §24 第 2 条，决定 H-2）；字段与短名（hmt）随实现写定，以 RFC 定稿文本
-          为准。
+          依据：总体设计 4.5；RFC 0004 §4.1、§4.2、§4.5、§21；生命周期规格 §6.5。
         properties:
           apiVersion:
             description: |-
@@ -57,90 +56,102 @@ spec:
           metadata:
             type: object
           spec:
-            description: Spec 是期望状态。
+            description: Spec 是期望状态。必填：spec 层的转换规则只在新旧两边都有 spec 时求值。
             properties:
               template:
-                description: Template 是据以创建 HostMachine 的模板（Cluster API 契约要求的 spec.template.spec）。
+                description: Template 是据以创建 HostMachine 的模板（Cluster API 契约的 spec.template）。
                 properties:
+                  metadata:
+                    description: ObjectMeta 是按本模板创建的 HostMachine 带的标签与注解（Cluster API
+                      契约）。
+                    properties:
+                      annotations:
+                        additionalProperties:
+                          type: string
+                        description: Annotations 是注解。
+                        maxProperties: 32
+                        type: object
+                      labels:
+                        additionalProperties:
+                          type: string
+                        description: Labels 是标签。
+                        maxProperties: 32
+                        type: object
+                    type: object
                   spec:
                     description: Spec 是按本模板创建的 HostMachine 的 spec。
+                    properties:
+                      hostRef:
+                        description: HostRef 是认领到的 Host，由 provider 在写好 Host.spec.claim
+                          之后写入。
+                        properties:
+                          name:
+                            description: Name 是 Host 的名字。
+                            maxLength: 63
+                            minLength: 1
+                            pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                            type: string
+                          uid:
+                            description: UID 是 Host 的 metadata.uid。
+                            pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                            type: string
+                        required:
+                        - name
+                        - uid
+                        type: object
+                      providerID:
+                        description: |-
+                          ProviderID 是 Cluster API 契约的 providerID：matr-host://<主机 ID>（ProviderIDForHost）。主机 agent
+                          在引导时把同一个值作为 kubelet 的 --provider-id。由 provider 在 Bootstrap 成功后写入。
+                        pattern: ^matr-host://[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                        type: string
+                      selector:
+                        description: Selector 是主机选择条件，来自模板。
+                        properties:
+                          matchLabels:
+                            additionalProperties:
+                              type: string
+                            description: MatchLabels 是 Host 必须带的标签，至多 16 个。
+                            maxProperties: 16
+                            type: object
+                          pool:
+                            description: Pool 是 HostPool 的名字。
+                            maxLength: 63
+                            minLength: 1
+                            pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                            type: string
+                        required:
+                        - pool
+                        type: object
+                    required:
+                    - selector
                     type: object
+                    x-kubernetes-validations:
+                    - message: providerID is immutable once set
+                      rule: '!has(oldSelf.providerID) || (has(self.providerID) &&
+                        self.providerID == oldSelf.providerID)'
+                    - message: hostRef is immutable once set
+                      rule: '!has(oldSelf.hostRef) || (has(self.hostRef) && self.hostRef
+                        == oldSelf.hostRef)'
+                    - message: providerID is written after hostRef
+                      rule: '!has(self.providerID) || has(self.hostRef)'
+                    - message: selector is immutable
+                      rule: self.selector == oldSelf.selector
                 required:
                 - spec
                 type: object
+                x-kubernetes-validations:
+                - message: a template carries no providerID or hostRef
+                  rule: '!has(self.spec.providerID) && !has(self.spec.hostRef)'
             required:
             - template
             type: object
-          status:
-            description: Status 是观测状态。
-            properties:
-              conditions:
-                description: Conditions 是标准条件，按 type 合并。
-                items:
-                  description: Condition contains details for one aspect of the current
-                    state of this API Resource.
-                  properties:
-                    lastTransitionTime:
-                      description: |-
-                        lastTransitionTime is the last time the condition transitioned from one status to another.
-                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
-                      format: date-time
-                      type: string
-                    message:
-                      description: |-
-                        message is a human readable message indicating details about the transition.
-                        This may be an empty string.
-                      maxLength: 32768
-                      type: string
-                    observedGeneration:
-                      description: |-
-                        observedGeneration represents the .metadata.generation that the condition was set based upon.
-                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-                        with respect to the current state of the instance.
-                      format: int64
-                      minimum: 0
-                      type: integer
-                    reason:
-                      description: |-
-                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
-                        Producers of specific condition types may define expected values and meanings for this field,
-                        and whether the values are considered a guaranteed API.
-                        The value should be a CamelCase string.
-                        This field may not be empty.
-                      maxLength: 1024
-                      minLength: 1
-                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
-                      type: string
-                    status:
-                      description: status of the condition, one of True, False, Unknown.
-                      enum:
-                      - "True"
-                      - "False"
-                      - Unknown
-                      type: string
-                    type:
-                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
-                      maxLength: 316
-                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
-                      type: string
-                  required:
-                  - lastTransitionTime
-                  - message
-                  - reason
-                  - status
-                  - type
-                  type: object
-                type: array
-                x-kubernetes-list-map-keys:
-                - type
-                x-kubernetes-list-type: map
-              observedGeneration:
-                description: ObservedGeneration 是控制器最近一次处理的 metadata.generation。
-                format: int64
-                type: integer
-            type: object
+            x-kubernetes-validations:
+            - message: spec is immutable; create a new template and change the reference
+              rule: self == oldSelf
+        required:
+        - spec
         type: object
     served: true
     storage: true
-    subresources:
-      status: {}
+    subresources: {}

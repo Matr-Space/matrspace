@@ -14,14 +14,26 @@ spec:
     listKind: HostPoolList
     plural: hostpools
     shortNames:
-    - hp
+    - hpl
     singular: hostpool
   scope: Cluster
   versions:
   - additionalPrinterColumns:
-    - jsonPath: .status.conditions[?(@.type=="Ready")].status
-      name: Ready
+    - jsonPath: .spec.enrollment.approval
+      name: Approval
       type: string
+    - jsonPath: .spec.reuseAcrossClusters
+      name: Reuse
+      type: string
+    - jsonPath: .spec.reclaimPolicy
+      name: Reclaim
+      type: string
+    - jsonPath: .status.hosts.total
+      name: Hosts
+      type: integer
+    - jsonPath: .status.hosts.available
+      name: Available
+      type: integer
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
@@ -29,14 +41,13 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          HostPool 是一组主机及其入网、认领、复用、回收、修复策略；一台主机只属于一个池。
+          HostPool 是一组主机及其入网、认领、复用、回收策略；一台主机只属于一个池。
 
-          范围：集群级（RFC 0004 §4.1）。
+          范围：集群级（RFC 0004 §4.1）。名字是小写 DNS 标签、至多 63 个字符：它是主机入网令牌
+          mht1.<池>.<id>.<密文> 的一段（以点分隔），也作为标签值 hosts.matrspace.com/pool 写在令牌 Secret 上
+          （决定 L-7）。
 
-          依据：总体设计 4.5；RFC 0004 §4.1、§4.4、§21、附录 B.2。
-
-          名称已按 RFC 定稿（RFC 0004 §24 第 2 条，决定 H-2）；字段与短名（hp）随实现写定，以 RFC 定稿文本
-          为准。
+          依据：总体设计 4.5；RFC 0004 §4.1、§4.4、§21、附录 B.2；生命周期规格 §6.2。
         properties:
           apiVersion:
             description: |-
@@ -56,7 +67,138 @@ spec:
           metadata:
             type: object
           spec:
-            description: Spec 是期望状态。
+            default: {}
+            description: Spec 是期望状态。不写时按 {} 补全，各字段再取默认值。
+            properties:
+              allowedClusters:
+                description: |-
+                  AllowedClusters 选择哪些集群能从本池认领，对 Cluster API Cluster 上的标签求值，键只能用
+                  access.lifecycle.matrspace.com/ 前缀（RFC 0004 §4.1）。不设即不允许任何集群。设了就至少要有
+                  一条条件：空的选择器按 Kubernetes 的语义选中全部集群，一个误写的 {} 会把池开放给所有集群。
+                  扩展的准入策略 P3 另外检查同一条前缀规则。
+                properties:
+                  matchExpressions:
+                    description: matchExpressions is a list of label selector requirements.
+                      The requirements are ANDed.
+                    items:
+                      description: |-
+                        A label selector requirement is a selector that contains values, a key, and an operator that
+                        relates the key and values.
+                      properties:
+                        key:
+                          description: key is the label key that the selector applies
+                            to.
+                          type: string
+                        operator:
+                          description: |-
+                            operator represents a key's relationship to a set of values.
+                            Valid operators are In, NotIn, Exists and DoesNotExist.
+                          type: string
+                        values:
+                          description: |-
+                            values is an array of string values. If the operator is In or NotIn,
+                            the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                            the values array must be empty. This array is replaced during a strategic
+                            merge patch.
+                          items:
+                            type: string
+                          type: array
+                          x-kubernetes-list-type: atomic
+                      required:
+                      - key
+                      - operator
+                      type: object
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  matchLabels:
+                    additionalProperties:
+                      type: string
+                    description: |-
+                      matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                      map is equivalent to an element of matchExpressions, whose key field is "key", the
+                      operator is "In", and the values array contains only "value". The requirements are ANDed.
+                    type: object
+                type: object
+                x-kubernetes-map-type: atomic
+                x-kubernetes-validations:
+                - message: allowedClusters needs at least one requirement; leave it
+                    unset to allow no cluster
+                  rule: (has(self.matchLabels) && size(self.matchLabels) > 0) || (has(self.matchExpressions)
+                    && size(self.matchExpressions) > 0)
+                - message: allowedClusters keys must start with access.lifecycle.matrspace.com/
+                  rule: (!has(self.matchLabels) || self.matchLabels.all(k, k.startsWith('access.lifecycle.matrspace.com/')))
+                    && (!has(self.matchExpressions) || self.matchExpressions.all(e,
+                    e.key.startsWith('access.lifecycle.matrspace.com/')))
+              bootstrap:
+                default: {}
+                description: Bootstrap 是主机一侧对引导数据的放行。
+                properties:
+                  allowCustomCommands:
+                    description: |-
+                      AllowCustomCommands 表示主机一侧是否接受引导数据里的用户命令与用户文件（RFC 0004 §5.6）。
+                      v0.3.0 只支持 false：用户命令要 hub（命名空间标签）与主机两处同时放行，hub 一侧没有实现。
+                    type: boolean
+                    x-kubernetes-validations:
+                    - message: allowCustomCommands is not supported in v0.3.0
+                      rule: '!self'
+                type: object
+              enrollment:
+                default: {}
+                description: Enrollment 是脚本入网的批准策略。SSH 入网按事先核对的主机密钥自动批准，不看它（RFC 0002
+                  §11.2）。
+                properties:
+                  approval:
+                    default: Manual
+                    description: Approval 是脚本入网的批准策略。
+                    enum:
+                    - Manual
+                    - Automatic
+                    type: string
+                type: object
+              network:
+                description: Network 是本池主机所在二层上的网络授权。
+                properties:
+                  vipRanges:
+                    description: |-
+                      VIPRanges 是本池主机所在二层上允许用作控制面 VIP 的地址段（IPv4 CIDR，网络地址形式，至多
+                      16 个）。为空即本池的集群不能用 kube-vip（RFC 0004 §9.1）。
+                    items:
+                      maxLength: 18
+                      type: string
+                      x-kubernetes-validations:
+                      - message: vipRanges must be IPv4 CIDRs in network form, such
+                          as 10.20.0.48/29
+                        rule: isCIDR(self) && cidr(self).ip().family() == 4 && cidr(self)
+                          == cidr(self).masked()
+                    maxItems: 16
+                    type: array
+                    x-kubernetes-list-type: set
+                type: object
+              preflight:
+                description: Preflight 是本池的预检放宽。
+                properties:
+                  allowOutOfMatrix:
+                    description: |-
+                      AllowOutOfMatrix 让矩阵外的系统降为尽力支持（O-01 由拒绝降为告警，总体设计 7.2）；不放宽 K-01、
+                      K-02。
+                    type: boolean
+                type: object
+              reclaimPolicy:
+                default: ConfirmWipe
+                description: ReclaimPolicy 是下线回池时怎样处理数据。
+                enum:
+                - ConfirmWipe
+                - AutoWipe
+                - Retain
+                type: string
+              reuseAcrossClusters:
+                default: Reenroll
+                description: ReuseAcrossClusters 是主机从集群 A 释放后被集群 B 认领时怎样处理（RFC 0004
+                  §4.4“跨集群复用”）。
+                enum:
+                - Reenroll
+                - Direct
+                type: string
             type: object
           status:
             description: Status 是观测状态。
@@ -117,16 +259,52 @@ spec:
                   - status
                   - type
                   type: object
+                maxItems: 16
                 type: array
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              hosts:
+                description: Hosts 是本池主机按阶段的计数。
+                properties:
+                  available:
+                    description: Available 是可认领的主机数。
+                    format: int32
+                    type: integer
+                  claimed:
+                    description: Claimed 是被认领的主机数（Provisioning、Provisioned、Releasing）。
+                    format: int32
+                    type: integer
+                  pendingDecision:
+                    description: PendingDecision 是等人决定的主机数。
+                    format: int32
+                    type: integer
+                  pendingReclaim:
+                    description: PendingReclaim 是待回收的主机数（含 Reclaiming）。
+                    format: int32
+                    type: integer
+                  reserved:
+                    description: Reserved 是预留中的主机数。
+                    format: int32
+                    type: integer
+                  retired:
+                    description: Retired 是已报废的主机数。
+                    format: int32
+                    type: integer
+                  total:
+                    description: Total 是全部主机数。
+                    format: int32
+                    type: integer
+                type: object
               observedGeneration:
-                description: ObservedGeneration 是控制器最近一次处理的 metadata.generation。
+                description: ObservedGeneration 是 provider 最近一次处理的 metadata.generation。
                 format: int64
                 type: integer
             type: object
         type: object
+        x-kubernetes-validations:
+        - message: pool name must be a DNS label of at most 63 characters
+          rule: size(self.metadata.name) <= 63 && self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')
     served: true
     storage: true
     subresources:

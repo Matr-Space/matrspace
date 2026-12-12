@@ -17,6 +17,9 @@ limitations under the License.
 package v1alpha1
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -93,7 +96,7 @@ const (
 )
 
 // EnrollmentFacts 是 agent 自报的事实，只用于核对与展示（RFC 0002 §4.2 第 5、8 步；§5.6）。
-// SourceAddress 由网关取连接对端，不是自报。
+// SourceAddress 由网关取连接对端，不是自报。Host 是主机 agent 的事实，只出现在 Host 主体的请求上。
 type EnrollmentFacts struct {
 	// KubeSystemUID 是成员集群 kube-system 命名空间的 UID。
 	// +kubebuilder:validation:MaxLength=64
@@ -126,11 +129,87 @@ type EnrollmentFacts struct {
 	// +kubebuilder:validation:MaxLength=64
 	// +optional
 	SourceAddress string `json:"sourceAddress,omitempty"`
+
+	// Host 是主机 agent 上报的事实（生命周期规格 §6.7、§7.4）。Initial 的 Host 请求必带。
+	// +optional
+	Host *HostEnrollmentFacts `json:"host,omitempty"`
+}
+
+// HostEnrollmentFacts 是主机首次入网时上报的事实（RFC 0002 §11.2；生命周期规格 §6.7、§7.4）。
+//
+// pool 由网关从入网令牌取，不是自报。machineID、productUUID、macs、sshHostKeys 批准后成为
+// Host.spec.identity（provider 原样抄写），所以按身份指纹的格式校验：格式不对的身份在这里就被拒，
+// 不会等到签发证书之后才在 provider 写 Host 时失败。其余几项只用于核对与展示，只按长度设界：
+// 例如新装的 Rocky 主机名常是 localhost.localdomain，SSH 入网的主机名由预检 N-05 修复，不该挡住入网；
+// 脚本入网用它作 Host 的名字，是否是合法的 DNS 标签由注册控制器判并给出原因。
+type HostEnrollmentFacts struct {
+	// Pool 是 HostPool 的名字，网关从令牌 mht1.<池>.<id>.<密文> 取得。
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	Pool string `json:"pool"`
+
+	// Hostname 是主机的实际主机名。
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=64
+	Hostname string `json:"hostname"`
+
+	// MachineID 是 /etc/machine-id：32 位小写十六进制。
+	// +kubebuilder:validation:Pattern=`^[0-9a-f]{32}$`
+	MachineID string `json:"machineID"`
+
+	// ProductUUID 是 /sys/class/dmi/id/product_uuid（内核按 SMBIOS 版本输出大写或小写）。
+	// +kubebuilder:validation:Pattern=`^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$`
+	ProductUUID string `json:"productUUID"`
+
+	// OSID 是 /etc/os-release 的 ID。
+	// +kubebuilder:validation:MaxLength=64
+	// +optional
+	OSID string `json:"osID,omitempty"`
+
+	// OSVersionID 是 /etc/os-release 的 VERSION_ID。
+	// +kubebuilder:validation:MaxLength=64
+	// +optional
+	OSVersionID string `json:"osVersionID,omitempty"`
+
+	// Kernel 是 uname -r。
+	// +kubebuilder:validation:MaxLength=64
+	// +optional
+	Kernel string `json:"kernel,omitempty"`
+
+	// Arch 是 Go 的架构名（amd64）。
+	// +kubebuilder:validation:MaxLength=32
+	// +optional
+	Arch string `json:"arch,omitempty"`
+
+	// MACs 是物理网卡的硬件地址（小写；以太网 6 个八位组，InfiniBand 20 个），1 至 16 个。
+	// +listType=set
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:MaxLength=59
+	// +kubebuilder:validation:items:Pattern=`^[0-9a-f]{2}(:[0-9a-f]{2}){5,19}$`
+	MACs []string `json:"macs"`
+
+	// Addresses 是主机上的 IP 地址，至多 16 个。
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:MaxLength=45
+	// +kubebuilder:validation:items:XValidation:rule="isIP(self)",message="addresses must be IP addresses"
+	// +optional
+	Addresses []string `json:"addresses,omitempty"`
+
+	// SSHHostKeys 是 SSH 主机密钥的指纹："SHA256:<无填充 base64>"，至多 8 个。SSH 入网时注册控制器拿它与
+	// Host.spec.bootstrap.ssh.hostKeyFingerprints 比对后才自动批准。
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=8
+	// +kubebuilder:validation:items:Pattern=`^SHA256:[A-Za-z0-9+/]{43}$`
+	// +optional
+	SSHHostKeys []string `json:"sshHostKeys,omitempty"`
 }
 
 // EnrollmentSpec 是请求本身，由网关创建（RecoveryWindow 由平台管理员创建）。除 decision 外创建后都
 // 不可变；规则放在 spec 这一层，不放在各字段上：可选字段上的转换规则不作用于设置或删除这个字段的更新
-// （RFC 0002 附录 A 第 19 条）。decision 一旦离开 Pending 就不再改。
+// （RFC 0002 附录 A 第 19 条）。decision 一旦离开 Pending 就不再改。Host 的 Initial 请求必带 reported.host：批准后 provider
+// 按它写 Host 的身份指纹（生命周期规格 §6.7）；Agent 的请求不带它。
 //
 // +kubebuilder:validation:XValidation:rule="self.type == oldSelf.type && self.subject == oldSelf.subject",message="type and subject are immutable"
 // +kubebuilder:validation:XValidation:rule="has(self.requestID) == has(oldSelf.requestID) && (!has(self.requestID) || self.requestID == oldSelf.requestID) && has(self.tokenID) == has(oldSelf.tokenID) && (!has(self.tokenID) || self.tokenID == oldSelf.tokenID) && has(self.tokenSecretHash) == has(oldSelf.tokenSecretHash) && (!has(self.tokenSecretHash) || self.tokenSecretHash == oldSelf.tokenSecretHash)",message="requestID, tokenID and tokenSecretHash are immutable"
@@ -142,6 +221,8 @@ type EnrollmentFacts struct {
 // +kubebuilder:validation:XValidation:rule="self.type != 'Renewal' || has(self.proof)",message="a Renewal request carries a proof of possession"
 // +kubebuilder:validation:XValidation:rule="self.type != 'Recovery' || (has(self.tokenID) && has(self.tokenSecretHash)) || has(self.proof)",message="a Recovery request carries a recovery token or a proof of possession"
 // +kubebuilder:validation:XValidation:rule="self.type != 'RecoveryWindow' || has(self.expiresAt)",message="a RecoveryWindow carries expiresAt"
+// +kubebuilder:validation:XValidation:rule="self.subject.kind != 'Host' || self.type != 'Initial' || (has(self.reported) && has(self.reported.host))",message="an Initial Host request carries reported.host"
+// +kubebuilder:validation:XValidation:rule="self.subject.kind == 'Host' || !has(self.reported) || !has(self.reported.host)",message="only Host requests carry reported.host"
 type EnrollmentSpec struct {
 	// Type 是请求的类型。
 	Type EnrollmentType `json:"type"`
@@ -260,6 +341,15 @@ type EnrollmentStatus struct {
 	// +optional
 	HostID string `json:"hostID,omitempty"`
 
+	// HostName 是这个 Enrollment 所属的 Host 的名字，由注册控制器写（生命周期规格 §6.7、§7.2）：SSH
+	// 入网是令牌绑定的 Host，脚本入网是按上报的主机名新建的 Host。provider 据此关联（§8.4.5）。
+	// Agent 主体不用。
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +optional
+	HostName string `json:"hostName,omitempty"`
+
 	// Certificate 是签出的证书链（PEM：叶子加 agent 中间 CA）。
 	// +kubebuilder:validation:MaxLength=16384
 	// +optional
@@ -323,4 +413,31 @@ type EnrollmentList struct {
 
 func init() {
 	SchemeBuilder.Register(knownTypes(&Enrollment{}, &EnrollmentList{}))
+}
+
+// 主机的 Enrollment 名字（生命周期规格 §6.7）。名字由请求的身份推出，同一请求的重试落到同一个对象上：
+// 网关按名字 get，已存在就核对请求 ID 与公钥后返回它，不再新建（RFC 0002 §4.2 的幂等）。
+const (
+	// HostInitialEnrollmentPrefix 是首次入网请求名字的前缀。
+	HostInitialEnrollmentPrefix = "host-initial-"
+	// HostRenewalEnrollmentPrefix 是续期请求名字的前缀。
+	HostRenewalEnrollmentPrefix = "host-renewal-"
+)
+
+// HostInitialEnrollmentName 返回主机首次入网请求的名字：host-initial- 加 sha256(令牌 ID + "/" + 请求 ID)
+// 的前 10 位十六进制。
+func HostInitialEnrollmentName(tokenID, requestID string) string {
+	return HostInitialEnrollmentPrefix + hex10(tokenID+"/"+requestID)
+}
+
+// HostRenewalEnrollmentName 返回主机续期请求的名字：host-renewal- 加 sha256(主机 ID + "/" + 请求 ID)
+// 的前 10 位十六进制。
+func HostRenewalEnrollmentName(hostID, requestID string) string {
+	return HostRenewalEnrollmentPrefix + hex10(hostID+"/"+requestID)
+}
+
+// hex10 返回 sha256(s) 的前 10 位十六进制。
+func hex10(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:5])
 }

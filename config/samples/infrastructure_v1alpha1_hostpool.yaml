@@ -1,8 +1,12 @@
-# HostPool：主机池与策略（集群级，RFC 0004 §4.4）。
-# 名称已按 RFC 定稿，字段随实现写定、以 RFC 定稿文本为准；脚手架阶段 spec 只留空骨架。
-# TODO(RFC 0004 §4.4)：哪些集群能认领池内主机、入网批准策略等字段。
+# HostPool：主机池与策略（集群级，RFC 0004 §4.4；生命周期规格 §6.2）。不写的字段取最保守的默认值：
+# 脚本入网要人批准、跨集群先重新入网、回收要人确认。allowedClusters 不写即不允许任何集群认领。
 apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
 kind: HostPool
 metadata:
   name: hostpool-sample
-spec: {}
+spec:
+  allowedClusters:
+    matchLabels:
+      access.lifecycle.matrspace.com/hostpool-sample: allowed
+  network:
+    vipRanges: ["192.0.2.48/29"]

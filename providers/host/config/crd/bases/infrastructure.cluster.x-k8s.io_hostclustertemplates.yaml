@@ -64,6 +64,153 @@ spec:
                 properties:
                   spec:
                     description: Spec 是按本模板创建的 HostCluster 的 spec。
+                    properties:
+                      controlPlaneEndpoint:
+                        description: |-
+                          ControlPlaneEndpoint 是控制面端点（Cluster API v1beta2 契约的 InfraCluster 字段）。由平台管理员
+                          填写，provider 校验后原样作为端点（RFC 0004 §9.1）；创建后不可改。
+                        properties:
+                          host:
+                            description: Host 是 IPv4 地址或 DNS 名。没有 DNS 的站点（spec.dns.upstreams
+                              为空）只能用 IP，由 provider 判。
+                            maxLength: 253
+                            minLength: 1
+                            type: string
+                            x-kubernetes-validations:
+                            - message: host must be an IPv4 address or a DNS name
+                              rule: 'self.matches(''^[0-9.]+$'') ? (isIP(self) &&
+                                ip(self).family() == 4) : self.matches(''^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'')'
+                          port:
+                            default: 6443
+                            description: Port 是端口。
+                            format: int32
+                            maximum: 65535
+                            minimum: 1
+                            type: integer
+                        required:
+                        - host
+                        type: object
+                        x-kubernetes-validations:
+                        - message: controlPlaneEndpoint is immutable
+                          rule: self == oldSelf
+                      dns:
+                        description: DNS 是集群内 DNS 的上游与静态解析条目（RFC 0004 §6.4，决定 L-24）。
+                        properties:
+                          hosts:
+                            description: |-
+                              Hosts 是静态解析条目（CoreDNS 的 hosts 段），供成员集群的 Pod 在没有 DNS 的站点解析 hub 的名字，
+                              至多 16 条。
+                            items:
+                              description: HostAlias 是一条静态解析条目。
+                              properties:
+                                hostnames:
+                                  description: Hostnames 是解析到这个地址的名字，1 至 8 个。
+                                  items:
+                                    maxLength: 253
+                                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                                    type: string
+                                  maxItems: 8
+                                  minItems: 1
+                                  type: array
+                                  x-kubernetes-list-type: set
+                                ip:
+                                  description: IP 是地址。
+                                  maxLength: 39
+                                  type: string
+                                  x-kubernetes-validations:
+                                  - message: ip must be an IP address
+                                    rule: isIP(self)
+                              required:
+                              - hostnames
+                              - ip
+                              type: object
+                            maxItems: 16
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - ip
+                            x-kubernetes-list-type: map
+                          upstreams:
+                            description: Upstreams 是集群外的 DNS 服务器（IP），至多 4 个。
+                            items:
+                              maxLength: 39
+                              type: string
+                              x-kubernetes-validations:
+                              - message: upstreams must be IP addresses
+                                rule: isIP(self)
+                            maxItems: 4
+                            type: array
+                            x-kubernetes-list-type: set
+                        type: object
+                      endpointMode:
+                        description: EndpointMode 是对外入口方式（RFC 0004 §9.2）；创建后不可改。
+                        properties:
+                          kubeVIP:
+                            description: KubeVIP 是 kube-vip 的参数。
+                            properties:
+                              interface:
+                                description: Interface 是控制面主机上承载 VIP 的网卡名（各控制面主机相同）。
+                                maxLength: 15
+                                minLength: 1
+                                pattern: ^[A-Za-z0-9_.:-]+$
+                                type: string
+                            required:
+                            - interface
+                            type: object
+                          type:
+                            description: Type 是入口方式。
+                            enum:
+                            - ExternalLB
+                            - KubeVIPARP
+                            - KubeVIPBGP
+                            type: string
+                        required:
+                        - type
+                        type: object
+                        x-kubernetes-validations:
+                        - message: endpointMode is immutable
+                          rule: self == oldSelf
+                        - message: KubeVIPBGP is not supported in v0.3.0
+                          rule: self.type != 'KubeVIPBGP'
+                        - message: kubeVIP is required for kube-vip modes and not
+                            allowed for ExternalLB
+                          rule: 'self.type == ''ExternalLB'' ? !has(self.kubeVIP)
+                            : has(self.kubeVIP)'
+                      time:
+                        description: Time 是节点的时间源（RFC 0004 §6.3）。不写即 None。
+                        properties:
+                          servers:
+                            description: Servers 是站点 NTP 服务器（IPv4 地址或 DNS 名），至多 4
+                              个。
+                            items:
+                              maxLength: 253
+                              type: string
+                              x-kubernetes-validations:
+                              - message: time servers must be IPv4 addresses or DNS
+                                  names
+                                rule: 'self.matches(''^[0-9.]+$'') ? (isIP(self) &&
+                                  ip(self).family() == 4) : self.matches(''^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'')'
+                            maxItems: 4
+                            type: array
+                            x-kubernetes-list-type: set
+                          source:
+                            default: None
+                            description: Source 是时间源。
+                            enum:
+                            - None
+                            - Site
+                            - Hub
+                            type: string
+                        type: object
+                        x-kubernetes-validations:
+                        - message: time source Hub is not supported in v0.3.0
+                          rule: '!has(self.source) || self.source != ''Hub'''
+                        - message: servers are required for source Site and not allowed
+                            otherwise
+                          rule: 'has(self.source) && self.source == ''Site'' ? (has(self.servers)
+                            && size(self.servers) > 0) : !has(self.servers)'
+                    required:
+                    - controlPlaneEndpoint
+                    - endpointMode
                     type: object
                 required:
                 - spec

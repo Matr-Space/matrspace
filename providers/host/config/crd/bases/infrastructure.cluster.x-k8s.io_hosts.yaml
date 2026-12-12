@@ -19,8 +19,20 @@ spec:
   scope: Cluster
   versions:
   - additionalPrinterColumns:
-    - jsonPath: .status.conditions[?(@.type=="Ready")].status
-      name: Ready
+    - jsonPath: .spec.hostname
+      name: Hostname
+      type: string
+    - jsonPath: .spec.pool
+      name: Pool
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .spec.roles.controlPlane.enabled
+      name: CP
+      type: boolean
+    - jsonPath: .status.conditions[?(@.type=="AgentConnected")].status
+      name: Agent
       type: string
     - jsonPath: .metadata.creationTimestamp
       name: Age
@@ -30,15 +42,13 @@ spec:
       openAPIV3Schema:
         description: |-
           Host 是一台已登记的主机：平台资产，在不同集群之间回收与再认领。认领关系、预留、待回收、
-          上次服务的集群、身份指纹不能由外部重建，所以放在 spec，由 hub 准入策略限定只有 provider
+          上次服务的集群、身份指纹不能由外部重建，所以放在 spec，由扩展的准入策略 P1 限定只有 provider
           的控制器能写；人要改变它们只能创建 HostAction。
 
-          范围：集群级（RFC 0004 §4.1）。
+          范围：集群级（RFC 0004 §4.1）。名字是小写 DNS 标签、至多 63 个字符：它同时是 HostTask 与心跳
+          Lease 的名字，也作为标签值 hosts.matrspace.com/host 写在入网令牌上（标签值至多 63 个字符）。
 
-          依据：总体设计 4.5、第 6 节；RFC 0004 §4.1、§4.3、§5.2、§5.3、§21、附录 B.1。
-
-          名称已按 RFC 定稿（RFC 0004 §24 第 2 条，决定 H-2）；字段与短名（hst）随实现写定，以 RFC 定稿文本
-          为准。
+          依据：总体设计 4.5、第 6 节；RFC 0004 §4.1、§4.3、§5.2、§5.3、§21、附录 B.1；生命周期规格 §6.1。
         properties:
           apiVersion:
             description: |-
@@ -58,11 +68,755 @@ spec:
           metadata:
             type: object
           spec:
-            description: Spec 是期望状态。
+            description: Spec 是期望状态。必填：spec 层的转换规则只在新旧两边都有 spec 时求值。
+            properties:
+              bootstrap:
+                description: Bootstrap 是入网方式（RFC 0004 §5.4）。
+                properties:
+                  method:
+                    description: Method 是入网方式。
+                    enum:
+                    - SSH
+                    - Script
+                    type: string
+                  ssh:
+                    description: SSH 是 SSH 引导的参数。
+                    properties:
+                      acceptOnFirstUse:
+                        description: AcceptOnFirstUse 让 provider 在没有配置指纹时读出指纹写进 status.ssh.observedHostKey
+                          并停下。
+                        type: boolean
+                      address:
+                        description: Address 是 SSH 地址：IPv4 地址或 DNS 名。
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                        x-kubernetes-validations:
+                        - message: address must be an IPv4 address or a DNS name
+                          rule: 'self.matches(''^[0-9.]+$'') ? (isIP(self) && ip(self).family()
+                            == 4) : self.matches(''^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'')'
+                      credentialsSecretRef:
+                        description: |-
+                          CredentialsSecretRef 是凭据 Secret（私钥或密码，需要时另含 sudo 密码），一律在
+                          matr-host-bootstrap 命名空间。
+                        properties:
+                          name:
+                            description: Name 是 Secret 的名字。
+                            maxLength: 253
+                            minLength: 1
+                            pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                            type: string
+                        required:
+                        - name
+                        type: object
+                      hostKeyFingerprints:
+                        description: |-
+                          HostKeyFingerprints 是事先核对过的主机密钥指纹："SHA256:<无填充 base64>"（ssh-keygen -lf 的
+                          格式），1 至 4 个。
+                        items:
+                          pattern: ^SHA256:[A-Za-z0-9+/]{43}$
+                          type: string
+                        maxItems: 4
+                        type: array
+                        x-kubernetes-list-type: set
+                      port:
+                        default: 22
+                        description: Port 是 SSH 端口。
+                        format: int32
+                        maximum: 65535
+                        minimum: 1
+                        type: integer
+                      user:
+                        description: User 是登录用户。
+                        maxLength: 32
+                        minLength: 1
+                        pattern: ^[a-z_][a-z0-9_-]*$
+                        type: string
+                    required:
+                    - address
+                    - credentialsSecretRef
+                    - user
+                    type: object
+                    x-kubernetes-validations:
+                    - message: hostKeyFingerprints are required unless acceptOnFirstUse
+                        is set
+                      rule: self.acceptOnFirstUse || (has(self.hostKeyFingerprints)
+                        && size(self.hostKeyFingerprints) > 0)
+                required:
+                - method
+                type: object
+                x-kubernetes-validations:
+                - message: ssh is required for method SSH and not allowed otherwise
+                  rule: 'self.method == ''SSH'' ? has(self.ssh) : !has(self.ssh)'
+              certificatesNotBefore:
+                description: |-
+                  CertificatesNotBefore 吊销此刻之前签出的全部主机证书（RFC 0002 §11.3）：网关拒绝 NotBefore
+                  早于它的证书。只能往后移。
+                format: date-time
+                type: string
+              claim:
+                description: Claim 是认领者（RFC 0004 §4.4 认领规则）。只有 provider 写。
+                properties:
+                  cluster:
+                    description: Cluster 是所属集群。
+                    properties:
+                      id:
+                        description: |-
+                          ID 是平台 Cluster 的 spec.clusterID，provider 从 Cluster API Cluster 的标签
+                          cluster.matrspace.com/id 读取；只用于审计、展示与前置条件。字符集同 Cluster 的 spec.clusterID。
+                        maxLength: 63
+                        minLength: 1
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                        type: string
+                      uid:
+                        description: UID 是 Cluster API Cluster 的 metadata.uid。
+                        pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                        type: string
+                    required:
+                    - id
+                    - uid
+                    type: object
+                  controlPlane:
+                    description: ControlPlane 表示认领者是控制面 Machine。
+                    type: boolean
+                  hostMachine:
+                    description: HostMachine 是认领这台主机的 HostMachine。
+                    properties:
+                      name:
+                        description: Name 是对象名。
+                        maxLength: 253
+                        minLength: 1
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                        type: string
+                      namespace:
+                        description: Namespace 是对象所在的命名空间；集群级对象不填。
+                        maxLength: 63
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                        type: string
+                      uid:
+                        description: UID 是对象的 metadata.uid。
+                        pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                        type: string
+                    required:
+                    - name
+                    type: object
+                  machineUID:
+                    description: MachineUID 是拥有该 HostMachine 的 Machine 的 UID，解析出 Machine
+                      之后写入。
+                    pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                    type: string
+                  nodePool:
+                    description: NodePool 是所属节点池。
+                    properties:
+                      kind:
+                        description: Kind 是节点池的种类。
+                        enum:
+                        - KubeadmControlPlane
+                        - MachineDeployment
+                        type: string
+                      name:
+                        description: Name 是节点池对象的名字。
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                      uid:
+                        description: UID 是节点池对象的 metadata.uid。
+                        pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                        type: string
+                    required:
+                    - kind
+                    - name
+                    - uid
+                    type: object
+                required:
+                - cluster
+                - hostMachine
+                - nodePool
+                type: object
+                x-kubernetes-validations:
+                - message: hostMachine names its namespace and uid
+                  rule: has(self.hostMachine.namespace) && has(self.hostMachine.uid)
+              disposition:
+                default: Active
+                description: |-
+                  Disposition 是处置状态（RFC 0004 §5.2）。管理员写 Active、Cordoned、Quarantined；Retired 只由
+                  provider 在执行确认报废时写（准入策略 P1）。
+                enum:
+                - Active
+                - Cordoned
+                - Quarantined
+                - Retired
+                type: string
+              hostID:
+                description: |-
+                  HostID 是注册控制器批准入网时分配的主机 ID（小写 UUID，Enrollment 的 status.hostID，计划
+                  XK49），provider 据 Enrollment 写入。只有 provider 写。
+                pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                type: string
+              hostname:
+                description: |-
+                  Hostname 是期望的主机名，也是节点名（kubeadm 的 nodeRegistration.name）：小写 DNS 标签。预检
+                  N-05 核对主机的实际主机名与它一致。脚本入网时由 provider 按 Enrollment 填写。
+                maxLength: 63
+                minLength: 1
+                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                type: string
+              identity:
+                description: |-
+                  Identity 是入网获批时按 Enrollment 上报的事实写下的身份指纹，只写一次。之后主机 agent 的上报
+                  与它不一致即 IdentityVerified 为假（隔离候选，RFC 0004 §5.2）。它只用于变化检测，本身不授予
+                  任何能力。只有 provider 写。
+                properties:
+                  machineID:
+                    description: MachineID 是 /etc/machine-id：32 位小写十六进制。
+                    pattern: ^[0-9a-f]{32}$
+                    type: string
+                  macs:
+                    description: |-
+                      MACs 是入网时物理网卡的硬件地址（veth、cilium_*、lxc*、vxlan*、br-*、virbr*、docker* 除外），
+                      小写。6 至 20 个八位组：以太网的 6 个，InfiniBand 的 20 个。
+                    items:
+                      maxLength: 59
+                      pattern: ^[0-9a-f]{2}(:[0-9a-f]{2}){5,19}$
+                      type: string
+                    maxItems: 16
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: set
+                  productUUID:
+                    description: ProductUUID 是 /sys/class/dmi/id/product_uuid。内核按
+                      SMBIOS 版本输出大写或小写，原样保存。
+                    pattern: ^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$
+                    type: string
+                  sshHostKeys:
+                    description: SSHHostKeys 是 SSH 主机密钥的 SHA256 指纹。
+                    items:
+                      pattern: ^SHA256:[A-Za-z0-9+/]{43}$
+                      type: string
+                    maxItems: 8
+                    type: array
+                    x-kubernetes-list-type: set
+                required:
+                - machineID
+                - macs
+                - productUUID
+                type: object
+              lastCluster:
+                description: |-
+                  LastCluster 是最近一次服务过的集群；跨集群复用的判定用它（RFC 0004 §4.4 认领规则 5）。只有
+                  provider 写。
+                properties:
+                  id:
+                    description: |-
+                      ID 是平台 Cluster 的 spec.clusterID，provider 从 Cluster API Cluster 的标签
+                      cluster.matrspace.com/id 读取；只用于审计、展示与前置条件。字符集同 Cluster 的 spec.clusterID。
+                    maxLength: 63
+                    minLength: 1
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                    type: string
+                  uid:
+                    description: UID 是 Cluster API Cluster 的 metadata.uid。
+                    pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                    type: string
+                required:
+                - id
+                - uid
+                type: object
+              network:
+                description: Network 是节点 IP 与网卡；为空时按预检 N-02 选取。
+                properties:
+                  interface:
+                    description: Interface 是节点网卡的名字。
+                    maxLength: 15
+                    pattern: ^[A-Za-z0-9_.:-]+$
+                    type: string
+                  nodeIP:
+                    description: NodeIP 是节点 IP（IPv4），也是 kubelet 的 node-ip；为空时按预检 N-02
+                      选取。
+                    maxLength: 15
+                    type: string
+                    x-kubernetes-validations:
+                    - message: nodeIP must be an IPv4 address
+                      rule: isIP(self) && ip(self).family() == 4
+                type: object
+              nodeAttributes:
+                description: NodeAttributes 是这台主机特有的节点标签与注册污点（RFC 0004 §11.4）。
+                properties:
+                  labels:
+                    additionalProperties:
+                      type: string
+                    description: Labels 是节点标签。
+                    maxProperties: 32
+                    type: object
+                    x-kubernetes-validations:
+                    - message: kubernetes.io and k8s.io labels must be ones the kubelet
+                        may set (NodeRestriction)
+                      rule: self.all(k, !k.matches('^([^/]*[.])?(kubernetes|k8s)[.]io/')
+                        || k.matches('^(kubelet|node)[.]kubernetes[.]io/') || k in
+                        ['kubernetes.io/arch', 'kubernetes.io/os', 'kubernetes.io/hostname',
+                        'beta.kubernetes.io/arch', 'beta.kubernetes.io/os', 'beta.kubernetes.io/instance-type',
+                        'topology.kubernetes.io/region', 'topology.kubernetes.io/zone',
+                        'failure-domain.beta.kubernetes.io/region', 'failure-domain.beta.kubernetes.io/zone'])
+                  taints:
+                    description: Taints 是 kubelet 注册时带的污点。timeAdded 只由节点控制器为 NoExecute
+                      写，这里不收。
+                    items:
+                      description: |-
+                        The node this Taint is attached to has the "effect" on
+                        any pod that does not tolerate the Taint.
+                      properties:
+                        effect:
+                          description: |-
+                            Required. The effect of the taint on pods
+                            that do not tolerate the taint.
+                            Valid effects are NoSchedule, PreferNoSchedule and NoExecute.
+                          type: string
+                        key:
+                          description: Required. The taint key to be applied to a
+                            node.
+                          type: string
+                        timeAdded:
+                          description: TimeAdded represents the time at which the
+                            taint was added.
+                          format: date-time
+                          type: string
+                        value:
+                          description: The taint value corresponding to the taint
+                            key.
+                          type: string
+                      required:
+                      - effect
+                      - key
+                      type: object
+                    maxItems: 16
+                    type: array
+                    x-kubernetes-validations:
+                    - message: taints need an effect of NoSchedule, PreferNoSchedule
+                        or NoExecute and no timeAdded
+                      rule: self.all(t, t.effect in ['NoSchedule', 'PreferNoSchedule',
+                        'NoExecute'] && !has(t.timeAdded))
+                type: object
+              pool:
+                description: |-
+                  Pool 是所属 HostPool 的名字；一台主机只属于一个池。主机被认领、预留或待回收期间不能改
+                  （准入策略 P1）。
+                maxLength: 63
+                minLength: 1
+                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                type: string
+              preflight:
+                description: Preflight 是管理员对预检的授权。
+                properties:
+                  allowedFixes:
+                    description: |-
+                      AllowedFixes 是授权主机 agent 执行的修复项（RFC 0004 §6.1）；Remediate 只执行这里列出的项，
+                      主机 agent 执行前另经 hub 代理再读一次核对。
+                    items:
+                      description: |-
+                        PreflightFixID 是一项修复的编号：等于可修复检查的编号，另有生命周期规格决定 L-17 的两项只能
+                        显式授权的变体（C-02:permissive、C-03:disable，从不默认）。清单与 internal/hostops/remedy 的
+                        修复一一对应（生命周期规格 §9.5）；hub 侧检查的 I-01、N-05 可修复项也由主机上的同名修复完成。
+                      enum:
+                      - K-04
+                      - K-05
+                      - C-01
+                      - C-02
+                      - C-03
+                      - C-04
+                      - S-01
+                      - N-04
+                      - N-05
+                      - I-01
+                      - T-01
+                      - C-02:permissive
+                      - C-03:disable
+                      type: string
+                    maxItems: 16
+                    type: array
+                    x-kubernetes-list-type: set
+                type: object
+              reclaim:
+                description: Reclaim 是待回收的记录，清理成功后清空。只有 provider 写。
+                properties:
+                  confirmation:
+                    description: Confirmation 是确认回收的 HostAction；AutoWipe 时为空。
+                    properties:
+                      name:
+                        description: Name 是对象名。
+                        maxLength: 253
+                        minLength: 1
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                        type: string
+                      namespace:
+                        description: Namespace 是对象所在的命名空间；集群级对象不填。
+                        maxLength: 63
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                        type: string
+                      uid:
+                        description: UID 是对象的 metadata.uid。
+                        pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                        type: string
+                    required:
+                    - name
+                    type: object
+                  policy:
+                    description: Policy 是进入待回收时从池上复制的回收策略。
+                    enum:
+                    - ConfirmWipe
+                    - AutoWipe
+                    - Retain
+                    type: string
+                  reason:
+                    description: Reason 是原因。
+                    enum:
+                    - ReservationExpired
+                    - PoolDeleted
+                    - Released
+                    - MachineForceRemoved
+                    type: string
+                  since:
+                    description: Since 是进入待回收的时间。
+                    format: date-time
+                    type: string
+                required:
+                - policy
+                - reason
+                - since
+                type: object
+                x-kubernetes-validations:
+                - message: confirmation names the HostAction uid
+                  rule: '!has(self.confirmation) || has(self.confirmation.uid)'
+              reservation:
+                description: Reservation 是预留给哪个节点池（RFC 0004 §4.4“预留”）。只有 provider
+                  写。
+                properties:
+                  cluster:
+                    description: Cluster 是原集群。
+                    properties:
+                      id:
+                        description: |-
+                          ID 是平台 Cluster 的 spec.clusterID，provider 从 Cluster API Cluster 的标签
+                          cluster.matrspace.com/id 读取；只用于审计、展示与前置条件。字符集同 Cluster 的 spec.clusterID。
+                        maxLength: 63
+                        minLength: 1
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                        type: string
+                      uid:
+                        description: UID 是 Cluster API Cluster 的 metadata.uid。
+                        pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                        type: string
+                    required:
+                    - id
+                    - uid
+                    type: object
+                  nodePool:
+                    description: NodePool 是原节点池；按 UID 匹配。
+                    properties:
+                      kind:
+                        description: Kind 是节点池的种类。
+                        enum:
+                        - KubeadmControlPlane
+                        - MachineDeployment
+                        type: string
+                      name:
+                        description: Name 是节点池对象的名字。
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                      uid:
+                        description: UID 是节点池对象的 metadata.uid。
+                        pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                        type: string
+                    required:
+                    - kind
+                    - name
+                    - uid
+                    type: object
+                  releaseAfter:
+                    description: ReleaseAfter 是到期时间；到期后转入待回收（生命周期规格 §8.5.5）。
+                    format: date-time
+                    type: string
+                  since:
+                    description: Since 是开始预留的时间。
+                    format: date-time
+                    type: string
+                required:
+                - cluster
+                - nodePool
+                - since
+                type: object
+              roles:
+                description: Roles 是主机的资格。只有平台管理员能改（provider 只在身份不一致或重新入网时清除）。
+                properties:
+                  controlPlane:
+                    description: ControlPlane 是控制面资格（RFC 0004 §5.3）。
+                    properties:
+                      enabled:
+                        description: Enabled 表示授予控制面资格。
+                        type: boolean
+                      identityDigest:
+                        description: IdentityDigest 是授予资格时核对的 spec.identity 的摘要："sha256:<64
+                          位十六进制>"。
+                        pattern: ^(sha256:[0-9a-f]{64})?$
+                        type: string
+                    type: object
+                    x-kubernetes-validations:
+                    - message: an enabled control-plane role names the identityDigest
+                        it was granted for
+                      rule: '!has(self.enabled) || !self.enabled || (has(self.identityDigest)
+                        && size(self.identityDigest) > 0)'
+                type: object
+              storage:
+                description: |-
+                  Storage 是声明的数据目录。§11.2 的清理语义按它区分保留与清除。被认领、预留或待回收期间不能改
+                  （准入策略 P1）。
+                properties:
+                  dataPaths:
+                    description: DataPaths 是数据目录，按路径唯一；containerd、kubelet、etcd 各至多一个。
+                    items:
+                      description: |-
+                        DataPath 是一个声明的数据目录。v0.3.0 只收目录：整块设备与卷组的声明及块级清除推迟到 v0.6
+                        （决定 L-22，实验室证明不了擦除）。device 与 volumeGroup 两个字段留在 schema 里只为显式拒绝：
+                        不在 schema 里的字段会被静默裁掉，管理员会以为设备已经声明了。
+                        路径规则是 RFC 0004 §6.2 D-04 里不必上主机就能判的那一半（绝对、规范、不是系统目录）；路径存在、
+                        containerd、kubelet、etcd 的路径是标准路径或挂载点，仍由主机上的 D-04 检查。
+                      properties:
+                        class:
+                          description: Class 是类别。
+                          enum:
+                          - LocalVolume
+                          - Containerd
+                          - Kubelet
+                          - Etcd
+                          type: string
+                        device:
+                          description: Device 不支持（决定 L-22）。
+                          maxLength: 255
+                          type: string
+                        path:
+                          description: Path 是目录的绝对路径（规范形式，不以 / 结尾），不能是 /、/etc、/usr、/var、/boot、/home。
+                          maxLength: 255
+                          minLength: 2
+                          pattern: ^(/[A-Za-z0-9._@+-]+)+$
+                          type: string
+                          x-kubernetes-validations:
+                          - message: path must not contain . or .. segments
+                            rule: '!self.matches(''(^|/)[.][.]?(/|$)'')'
+                          - message: path must not be a system directory (RFC 0004
+                              §6.2 D-04)
+                            rule: '!(self in [''/etc'', ''/usr'', ''/var'', ''/boot'',
+                              ''/home''])'
+                        volumeGroup:
+                          description: VolumeGroup 不支持（决定 L-22）。
+                          maxLength: 255
+                          type: string
+                      required:
+                      - class
+                      - path
+                      type: object
+                      x-kubernetes-validations:
+                      - message: device declarations are not supported in v0.3.0 (decision
+                          L-22)
+                        rule: '!has(self.device)'
+                      - message: volume group declarations are not supported in v0.3.0
+                          (decision L-22)
+                        rule: '!has(self.volumeGroup)'
+                    maxItems: 16
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - path
+                    x-kubernetes-list-type: map
+                    x-kubernetes-validations:
+                    - message: at most one data path each for Containerd, Kubelet
+                        and Etcd
+                      rule: self.filter(p, p.class == 'Containerd').size() <= 1 &&
+                        self.filter(p, p.class == 'Kubelet').size() <= 1 && self.filter(p,
+                        p.class == 'Etcd').size() <= 1
+                type: object
+            required:
+            - bootstrap
+            - hostname
+            - pool
             type: object
+            x-kubernetes-validations:
+            - message: hostID is immutable once set
+              rule: '!has(oldSelf.hostID) || (has(self.hostID) && self.hostID == oldSelf.hostID)'
+            - message: identity is written once; re-enroll with a new Host (decision
+                L-12)
+              rule: '!has(oldSelf.identity) || (has(self.identity) && self.identity
+                == oldSelf.identity)'
+            - message: hostID and identity are written together
+              rule: has(self.hostID) == has(self.identity)
+            - message: hostname is immutable once the host is enrolled
+              rule: '!has(oldSelf.hostID) || self.hostname == oldSelf.hostname'
+            - message: claim, reservation and reclaim need an enrolled host
+              rule: has(self.hostID) || (!has(self.claim) && !has(self.reservation)
+                && !has(self.reclaim))
+            - message: roles.controlPlane.enabled needs spec.identity
+              rule: '!has(self.roles) || !has(self.roles.controlPlane) || !has(self.roles.controlPlane.enabled)
+                || !self.roles.controlPlane.enabled || has(self.identity)'
+            - message: a Retired host stays Retired; re-enroll with a new Host (decision
+                L-12)
+              rule: '!has(oldSelf.disposition) || oldSelf.disposition != ''Retired''
+                || (has(self.disposition) && self.disposition == ''Retired'')'
+            - message: certificatesNotBefore can only move forward once set
+              rule: '!has(oldSelf.certificatesNotBefore) || (has(self.certificatesNotBefore)
+                && self.certificatesNotBefore >= oldSelf.certificatesNotBefore)'
           status:
             description: Status 是观测状态。
             properties:
+              agent:
+                description: Agent 是主机 agent 的状态。
+                properties:
+                  binding:
+                    description: Binding 是主机 agent 状态文件里的当前绑定。
+                    properties:
+                      clusterID:
+                        description: ClusterID 是平台的集群 ID。
+                        maxLength: 63
+                        minLength: 1
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                        type: string
+                      machineUID:
+                        description: MachineUID 是 Machine 的 UID。
+                        pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                        type: string
+                      nodeName:
+                        description: NodeName 是节点名。
+                        maxLength: 63
+                        minLength: 1
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                        type: string
+                    required:
+                    - clusterID
+                    - machineUID
+                    - nodeName
+                    type: object
+                  certificateNotAfter:
+                    description: CertificateNotAfter 是当前主机证书的到期时间。
+                    format: date-time
+                    type: string
+                  clockSkewMillis:
+                    description: ClockSkewMillis 是经认证通道测得的与 hub 的时钟偏差（毫秒，本机减 hub）。
+                    format: int64
+                    type: integer
+                  contract:
+                    description: Contract 是主机 agent 的契约版本（/host/v1/info 的 hostAgentContract）。
+                    format: int32
+                    minimum: 0
+                    type: integer
+                  epoch:
+                    description: Epoch 是主机 agent 最后在 /host/v1/info 见到的 hub 纪元。
+                    properties:
+                      id:
+                        description: ID 是每次恢复重新生成的随机值（12 位小写十六进制）。
+                        pattern: ^[0-9a-f]{12}$
+                        type: string
+                      sequence:
+                        description: Sequence 是纪元的序号，只增不减，首次安装为 1。
+                        format: int64
+                        minimum: 1
+                        type: integer
+                    required:
+                    - id
+                    - sequence
+                    type: object
+                  journal:
+                    description: Journal 是本地审计最新一条记录的检查点（RFC 0004 §5.8）。
+                    properties:
+                      hash:
+                        description: Hash 是该记录的链式哈希。
+                        pattern: ^sha256:[0-9a-f]{64}$
+                        type: string
+                      sequence:
+                        description: Sequence 是记录序号。
+                        format: int64
+                        minimum: 0
+                        type: integer
+                    required:
+                    - hash
+                    - sequence
+                    type: object
+                  lastReportTime:
+                    description: LastReportTime 是这份状态的上报时间。
+                    format: date-time
+                    type: string
+                  message:
+                    description: Message 是给人看的说明，例如状态文件丢失后只接受预检（RFC 0004 §5.8）。
+                    maxLength: 1024
+                    type: string
+                  released:
+                    description: Released 表示本主机已在这个纪元下被放行（RFC 0004 §5.5“恢复纪元”）。
+                    type: boolean
+                  staged:
+                    description: Staged 是已落盘并导入的制品。
+                    properties:
+                      artifacts:
+                        description: Artifacts 是已核对的制品。
+                        items:
+                          description: VerifiedArtifact 是一个已按签名清单核对过的制品。
+                          properties:
+                            digest:
+                              description: Digest 是制品的 digest。
+                              pattern: ^sha256:[0-9a-f]{64}$
+                              type: string
+                            name:
+                              description: Name 是版本清单里的制品名，如 host-binaries/v1.36.8。
+                              maxLength: 128
+                              minLength: 1
+                              type: string
+                          required:
+                          - digest
+                          - name
+                          type: object
+                        maxItems: 20
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - name
+                        x-kubernetes-list-type: map
+                      kubernetes:
+                        description: Kubernetes 是落盘的主机二进制与系统镜像的 Kubernetes 版本。
+                        maxLength: 64
+                        type: string
+                      manifestDigest:
+                        description: ManifestDigest 是所依据的版本清单的 digest。
+                        pattern: ^sha256:[0-9a-f]{64}$
+                        type: string
+                      version:
+                        description: Version 是版本清单的平台版本。
+                        maxLength: 64
+                        type: string
+                    required:
+                    - manifestDigest
+                    type: object
+                  version:
+                    description: Version 是主机 agent 的版本。
+                    maxLength: 64
+                    type: string
+                  vipProbe:
+                    description: VIPProbe 是最近一次对控制面 VIP 的 ARP 探测（控制面且 KubeVIPARP 时，RFC
+                      0004 §9.1）。
+                    properties:
+                      address:
+                        description: Address 是 VIP。
+                        maxLength: 15
+                        type: string
+                      responderMAC:
+                        description: ResponderMAC 是应答者的硬件地址；没有应答时为空。
+                        maxLength: 59
+                        type: string
+                      time:
+                        description: Time 是探测时间。
+                        format: date-time
+                        type: string
+                    required:
+                    - address
+                    - time
+                    type: object
+                required:
+                - lastReportTime
+                - version
+                type: object
               conditions:
                 description: Conditions 是标准条件，按 type 合并。
                 items:
@@ -119,16 +873,332 @@ spec:
                   - status
                   - type
                   type: object
+                maxItems: 16
                 type: array
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              facts:
+                description: Facts 是主机上报的硬件与系统事实；只用于核对与展示，不作授权依据（总体设计 4.5）。
+                properties:
+                  arch:
+                    description: Arch 是 Go 的架构名（amd64）。
+                    maxLength: 32
+                    type: string
+                  cgroupV2:
+                    description: CgroupV2 表示 /sys/fs/cgroup 是 cgroup v2 统一层级。
+                    type: boolean
+                  cpus:
+                    description: CPUs 是逻辑 CPU 数。
+                    format: int32
+                    minimum: 0
+                    type: integer
+                  defaultRoute:
+                    description: DefaultRoute 表示存在默认路由。
+                    type: boolean
+                  hostname:
+                    description: Hostname 是主机的实际主机名（hub 侧 N-05 与 spec.hostname 比对）。
+                    maxLength: 64
+                    type: string
+                  interfaces:
+                    description: Interfaces 是网卡，至多 16 个。
+                    items:
+                      description: InterfaceFacts 是一块网卡。
+                      properties:
+                        addresses:
+                          description: Addresses 是网卡上的地址，带前缀长度（如 10.20.3.17/24），至多
+                            16 个。
+                          items:
+                            maxLength: 49
+                            type: string
+                          maxItems: 16
+                          type: array
+                        mac:
+                          description: MAC 是硬件地址（小写）。
+                          maxLength: 59
+                          type: string
+                        mtu:
+                          description: MTU 是 MTU。
+                          format: int32
+                          minimum: 0
+                          type: integer
+                        name:
+                          description: Name 是网卡名。
+                          maxLength: 15
+                          minLength: 1
+                          type: string
+                        virtual:
+                          description: Virtual 表示虚拟网卡（不计入身份指纹的那几类）。
+                          type: boolean
+                      required:
+                      - name
+                      type: object
+                    maxItems: 16
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                  kernel:
+                    description: Kernel 是 uname -r。
+                    maxLength: 64
+                    type: string
+                  machineID:
+                    description: MachineID 是 /etc/machine-id。
+                    maxLength: 64
+                    type: string
+                  memoryBytes:
+                    description: MemoryBytes 是物理内存字节数。
+                    format: int64
+                    minimum: 0
+                    type: integer
+                  os:
+                    description: OS 是 /etc/os-release 的几项。
+                    properties:
+                      id:
+                        description: ID 是 ID=。
+                        maxLength: 64
+                        type: string
+                      prettyName:
+                        description: PrettyName 是 PRETTY_NAME=。
+                        maxLength: 256
+                        type: string
+                      versionID:
+                        description: VersionID 是 VERSION_ID=。
+                        maxLength: 64
+                        type: string
+                    type: object
+                  productUUID:
+                    description: ProductUUID 是 /sys/class/dmi/id/product_uuid。
+                    maxLength: 64
+                    type: string
+                  sshHostKeys:
+                    description: SSHHostKeys 是 SSH 主机密钥的 SHA256 指纹。
+                    items:
+                      maxLength: 64
+                      type: string
+                    maxItems: 8
+                    type: array
+                type: object
+              hubPreflight:
+                description: |-
+                  HubPreflight 是 provider 在 hub 侧做的检查（I-01…I-05 的唯一性、N-05、N-08、N-10、T-02；
+                  决定 L-14）：一台主机看不到别的主机，这几项只能在 hub 上判。
+                items:
+                  description: |-
+                    PreflightResult 是一项预检的结果。编号稳定，“被预检拦下并给出原因”按编号验收（RFC 0004 §6.1、
+                    §22.2）。
+                  properties:
+                    fix:
+                      description: Fix 是可修复时对应的修复编号（通常等于 ID）。
+                      enum:
+                      - K-04
+                      - K-05
+                      - C-01
+                      - C-02
+                      - C-03
+                      - C-04
+                      - S-01
+                      - N-04
+                      - N-05
+                      - I-01
+                      - T-01
+                      - C-02:permissive
+                      - C-03:disable
+                      type: string
+                    id:
+                      description: ID 是检查编号，如 K-01、N-09、G-03（RFC 0004 §6.2；GPU 的 G-01…G-06）。
+                      pattern: ^[A-Z]-[0-9]{2}$
+                      type: string
+                    reason:
+                      description: 'Reason 是给人和程序看的原因：英文，以机器可解析的前缀 "<code>: " 开头，至多
+                        256 字节。'
+                      maxLength: 256
+                      type: string
+                    status:
+                      description: Status 是结果。
+                      enum:
+                      - Pass
+                      - Warn
+                      - Reject
+                      - Fixable
+                      - Skipped
+                      - Error
+                      type: string
+                  required:
+                  - id
+                  - status
+                  type: object
+                  x-kubernetes-validations:
+                  - message: fix is only set on a Fixable result
+                    rule: '!has(self.fix) || self.status == ''Fixable'''
+                maxItems: 16
+                type: array
+                x-kubernetes-list-map-keys:
+                - id
+                x-kubernetes-list-type: map
               observedGeneration:
-                description: ObservedGeneration 是控制器最近一次处理的 metadata.generation。
+                description: ObservedGeneration 是 provider 最近一次处理的 metadata.generation。
                 format: int64
                 type: integer
+              phase:
+                description: Phase 是生命周期阶段。
+                enum:
+                - Enrolling
+                - Available
+                - Provisioning
+                - Provisioned
+                - Releasing
+                - Reserved
+                - PendingReclaim
+                - PendingDecision
+                - Reclaiming
+                - Retired
+                type: string
+              preflight:
+                description: Preflight 是最近一次主机本地预检的报告。
+                properties:
+                  additionalProfiles:
+                    description: AdditionalProfiles 是附加档位，v0.3.0 只有 GPU。
+                    items:
+                      description: |-
+                        PreflightProfile 是预检的档位（RFC 0004 §6.1）。Install 与 ControlPlane 是基本档位，一次预检
+                        恰好一个；GPU 是附加档位，只出现在 additionalProfiles 里（计划 XK26、XK27：带
+                        hosts.matrspace.com/gpu 标签的主机由 provider 附加）。Upgrade 随 UpgradePlan 在 v0.6 加入；
+                        Hub 档只由 matrctl 在 hub 主机上用，不经 HostTask。
+                      enum:
+                      - Install
+                      - ControlPlane
+                      - GPU
+                      type: string
+                    maxItems: 2
+                    type: array
+                    x-kubernetes-list-type: set
+                    x-kubernetes-validations:
+                    - message: only GPU is an additional profile
+                      rule: self.all(p, p == 'GPU')
+                  agentVersion:
+                    description: AgentVersion 是执行预检的主机 agent 的版本。
+                    maxLength: 64
+                    type: string
+                  observedTime:
+                    description: ObservedTime 是预检完成的时间；provider 按它判断结果是否过期（--preflight-max-age）。
+                    format: date-time
+                    type: string
+                  profile:
+                    description: Profile 是基本档位。
+                    enum:
+                    - Install
+                    - ControlPlane
+                    - GPU
+                    type: string
+                  results:
+                    description: Results 是各项检查的结果，按编号唯一，至多 80 项。
+                    items:
+                      description: |-
+                        PreflightResult 是一项预检的结果。编号稳定，“被预检拦下并给出原因”按编号验收（RFC 0004 §6.1、
+                        §22.2）。
+                      properties:
+                        fix:
+                          description: Fix 是可修复时对应的修复编号（通常等于 ID）。
+                          enum:
+                          - K-04
+                          - K-05
+                          - C-01
+                          - C-02
+                          - C-03
+                          - C-04
+                          - S-01
+                          - N-04
+                          - N-05
+                          - I-01
+                          - T-01
+                          - C-02:permissive
+                          - C-03:disable
+                          type: string
+                        id:
+                          description: ID 是检查编号，如 K-01、N-09、G-03（RFC 0004 §6.2；GPU
+                            的 G-01…G-06）。
+                          pattern: ^[A-Z]-[0-9]{2}$
+                          type: string
+                        reason:
+                          description: 'Reason 是给人和程序看的原因：英文，以机器可解析的前缀 "<code>: "
+                            开头，至多 256 字节。'
+                          maxLength: 256
+                          type: string
+                        status:
+                          description: Status 是结果。
+                          enum:
+                          - Pass
+                          - Warn
+                          - Reject
+                          - Fixable
+                          - Skipped
+                          - Error
+                          type: string
+                      required:
+                      - id
+                      - status
+                      type: object
+                      x-kubernetes-validations:
+                      - message: fix is only set on a Fixable result
+                        rule: '!has(self.fix) || self.status == ''Fixable'''
+                    maxItems: 80
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - id
+                    x-kubernetes-list-type: map
+                required:
+                - observedTime
+                - profile
+                type: object
+                x-kubernetes-validations:
+                - message: profile is Install or ControlPlane; GPU is an additional
+                    profile
+                  rule: self.profile != 'GPU'
+              ssh:
+                description: SSH 是 SSH 引导的进展（生命周期规格 §8.7）。
+                properties:
+                  credentialsDeletedTime:
+                    description: CredentialsDeletedTime 是入网后删除凭据 Secret 的时间（RFC 0004
+                      §5.4 第 5 步）。
+                    format: date-time
+                    type: string
+                  message:
+                    description: Message 是给人看的说明。
+                    maxLength: 1024
+                    type: string
+                  observedHostKey:
+                    description: ObservedHostKey 是 acceptOnFirstUse 时读到的主机密钥指纹，等管理员核对后写进
+                      spec。
+                    maxLength: 64
+                    type: string
+                  phase:
+                    description: Phase 是阶段。
+                    enum:
+                    - Connecting
+                    - AwaitingHostKeyConfirmation
+                    - PreflightRejected
+                    - Installing
+                    - Enrolling
+                    - Enrolled
+                    - Failed
+                    type: string
+                  reason:
+                    description: Reason 是 Failed 的原因（HostKeyMismatch、EnrollmentTimeout
+                      等）。
+                    maxLength: 64
+                    type: string
+                  rotationRequired:
+                    description: RotationRequired 表示凭据平台撤销不了（密码，或不是入网专用的密钥），要人工轮换。
+                    type: boolean
+                type: object
             type: object
+        required:
+        - spec
         type: object
+        x-kubernetes-validations:
+        - message: host name must be a DNS label of at most 63 characters
+          rule: size(self.metadata.name) <= 63 && self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')
     served: true
     storage: true
     subresources:

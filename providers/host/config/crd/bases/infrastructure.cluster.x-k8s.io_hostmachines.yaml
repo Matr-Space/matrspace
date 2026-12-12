@@ -19,6 +19,15 @@ spec:
   scope: Namespaced
   versions:
   - additionalPrinterColumns:
+    - jsonPath: .spec.hostRef.name
+      name: Host
+      type: string
+    - jsonPath: .spec.selector.pool
+      name: Pool
+      type: string
+    - jsonPath: .status.initialization.provisioned
+      name: Provisioned
+      type: boolean
     - jsonPath: .status.conditions[?(@.type=="Ready")].status
       name: Ready
       type: string
@@ -34,10 +43,7 @@ spec:
 
           范围：带命名空间，放在 matr-capi-<集群名>（RFC 0004 §4.1）。
 
-          依据：总体设计 4.5；RFC 0004 §4.1、§4.2、§4.4、§4.5、§21。
-
-          名称已按 RFC 定稿（RFC 0004 §24 第 2 条，决定 H-2）；字段与短名（hm）随实现写定，以 RFC 定稿文本
-          为准。
+          依据：总体设计 4.5；RFC 0004 §4.1、§4.2、§4.4、§4.5、§21；生命周期规格 §6.5。
         properties:
           apiVersion:
             description: |-
@@ -57,11 +63,94 @@ spec:
           metadata:
             type: object
           spec:
-            description: Spec 是期望状态。
+            description: Spec 是期望状态。必填：spec 层的转换规则只在新旧两边都有 spec 时求值。
+            properties:
+              hostRef:
+                description: HostRef 是认领到的 Host，由 provider 在写好 Host.spec.claim 之后写入。
+                properties:
+                  name:
+                    description: Name 是 Host 的名字。
+                    maxLength: 63
+                    minLength: 1
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                    type: string
+                  uid:
+                    description: UID 是 Host 的 metadata.uid。
+                    pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                    type: string
+                required:
+                - name
+                - uid
+                type: object
+              providerID:
+                description: |-
+                  ProviderID 是 Cluster API 契约的 providerID：matr-host://<主机 ID>（ProviderIDForHost）。主机 agent
+                  在引导时把同一个值作为 kubelet 的 --provider-id。由 provider 在 Bootstrap 成功后写入。
+                pattern: ^matr-host://[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                type: string
+              selector:
+                description: Selector 是主机选择条件，来自模板。
+                properties:
+                  matchLabels:
+                    additionalProperties:
+                      type: string
+                    description: MatchLabels 是 Host 必须带的标签，至多 16 个。
+                    maxProperties: 16
+                    type: object
+                  pool:
+                    description: Pool 是 HostPool 的名字。
+                    maxLength: 63
+                    minLength: 1
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                    type: string
+                required:
+                - pool
+                type: object
+            required:
+            - selector
             type: object
+            x-kubernetes-validations:
+            - message: providerID is immutable once set
+              rule: '!has(oldSelf.providerID) || (has(self.providerID) && self.providerID
+                == oldSelf.providerID)'
+            - message: hostRef is immutable once set
+              rule: '!has(oldSelf.hostRef) || (has(self.hostRef) && self.hostRef ==
+                oldSelf.hostRef)'
+            - message: providerID is written after hostRef
+              rule: '!has(self.providerID) || has(self.hostRef)'
+            - message: selector is immutable
+              rule: self.selector == oldSelf.selector
           status:
             description: Status 是观测状态。
             properties:
+              addresses:
+                description: Addresses 是节点地址：InternalIP 为节点 IP（预检 N-02），另有 Hostname。
+                items:
+                  description: |-
+                    MachineAddress 是节点的一个地址，形状与 Cluster API v1beta2 的 MachineAddress 相同。Cluster API 按
+                    契约以非类型化的方式读 InfraMachine，所以这里不引用 sigs.k8s.io/cluster-api 的类型：本包也被主机
+                    agent 引用（计划 XK25），不该把 Cluster API 的依赖带进主机上的二进制。
+                  properties:
+                    address:
+                      description: Address 是地址。
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    type:
+                      description: Type 是地址类型。
+                      enum:
+                      - Hostname
+                      - ExternalIP
+                      - InternalIP
+                      - ExternalDNS
+                      - InternalDNS
+                      type: string
+                  required:
+                  - address
+                  - type
+                  type: object
+                maxItems: 8
+                type: array
               conditions:
                 description: Conditions 是标准条件，按 type 合并。
                 items:
@@ -118,15 +207,27 @@ spec:
                   - status
                   - type
                   type: object
+                maxItems: 16
                 type: array
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              initialization:
+                description: |-
+                  Initialization 是 Cluster API v1beta2 契约的初始化状态：Bootstrap 成功后 provisioned 置真，
+                  与 spec.providerID 一起写入。
+                properties:
+                  provisioned:
+                    description: Provisioned 表示这台主机已完成引导（kubeadm init 或 join 成功）。
+                    type: boolean
+                type: object
               observedGeneration:
-                description: ObservedGeneration 是控制器最近一次处理的 metadata.generation。
+                description: ObservedGeneration 是 provider 最近一次处理的 metadata.generation。
                 format: int64
                 type: integer
             type: object
+        required:
+        - spec
         type: object
     served: true
     storage: true

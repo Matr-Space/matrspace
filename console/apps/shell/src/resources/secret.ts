@@ -18,7 +18,7 @@ import type { KubeObject } from '@matrspace/sdk';
 
 /*
  * Secret 的值默认不显示：列表与详情只给出键，点“显示”才把 base64 解码成文本；
- * YAML 页签默认显示遮住值的版本，显示之后才能编辑（否则保存时会把遮罩写回去）。
+ * YAML 页签默认显示遮住值的版本（值与 last-applied 注解都遮住），显示之后才能编辑（否则保存时会把遮罩写回去）。
  */
 
 /** 遮住值时显示的占位。 */
@@ -35,7 +35,13 @@ export function decodeBase64(value: string): string | undefined {
   }
 }
 
-/** 返回一份 data 与 stringData 的值都换成遮罩的副本；不是 Secret 时原样返回。 */
+/**
+ * 带着整份清单的注解：kubectl apply（客户端模式）把上一次应用的清单原样写进去，Secret 的 stringData 明文或
+ * data 的 base64 都在里面，遮住 data 不遮它等于没遮。
+ */
+export const LAST_APPLIED_ANNOTATION = 'kubectl.kubernetes.io/last-applied-configuration';
+
+/** 返回一份 data、stringData 的值与 last-applied 注解都换成遮罩的副本；不是 Secret 时原样返回。 */
 export function maskSecret<T extends KubeObject>(object: T): T {
   if (object.kind !== 'Secret') {
     return object;
@@ -46,6 +52,10 @@ export function maskSecret<T extends KubeObject>(object: T): T {
     if (values !== undefined) {
       masked[field] = Object.fromEntries(Object.keys(values).map((key) => [key, MASK]));
     }
+  }
+  const annotations = masked.metadata.annotations;
+  if (annotations !== undefined && Object.hasOwn(annotations, LAST_APPLIED_ANNOTATION)) {
+    annotations[LAST_APPLIED_ANNOTATION] = MASK;
   }
   return masked;
 }

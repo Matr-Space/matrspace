@@ -16,7 +16,7 @@ limitations under the License.
 
 import { describe, expect, it } from 'vitest';
 
-import { decodeBase64, MASK, maskSecret } from './secret';
+import { decodeBase64, LAST_APPLIED_ANNOTATION, MASK, maskSecret } from './secret';
 
 describe('Secret', () => {
   it('base64 解码成 UTF-8', () => {
@@ -38,5 +38,31 @@ describe('Secret', () => {
     expect(secret.data.a).toBe('YQ==');
     const cm = { apiVersion: 'v1', kind: 'ConfigMap', metadata: { name: 'c' } };
     expect(maskSecret(cm)).toBe(cm);
+  });
+
+  it('kubectl apply 留下的 last-applied 注解带着整份清单（stringData 明文、data 的 base64），同样遮住', () => {
+    const manifest = {
+      apiVersion: 'v1',
+      kind: 'Secret',
+      metadata: { name: 's', namespace: 'n' },
+      data: { token: 'dG9wLXNlY3JldA==' },
+      stringData: { password: 'plain-s3cr3t' },
+    };
+    const secret = {
+      ...manifest,
+      metadata: {
+        ...manifest.metadata,
+        annotations: { [LAST_APPLIED_ANNOTATION]: JSON.stringify(manifest), 'example.com/owner': 'team-a' },
+      },
+      data: { token: 'dG9wLXNlY3JldA==', password: 'cGxhaW4tczNjcjN0' },
+    };
+    const masked = maskSecret(secret);
+    const text = JSON.stringify(masked);
+    expect(text).not.toContain('plain-s3cr3t');
+    expect(text).not.toContain('dG9wLXNlY3JldA==');
+    expect(text).not.toContain('cGxhaW4tczNjcjN0');
+    // 注解还在（看得出是 kubectl apply 建的），其余注解不动；原对象不变。
+    expect(masked.metadata.annotations).toEqual({ [LAST_APPLIED_ANNOTATION]: MASK, 'example.com/owner': 'team-a' });
+    expect(secret.metadata.annotations[LAST_APPLIED_ANNOTATION]).toContain('plain-s3cr3t');
   });
 });

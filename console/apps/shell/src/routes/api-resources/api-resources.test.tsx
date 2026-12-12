@@ -147,6 +147,34 @@ describe('全部资源：Table 列表与详情（W13）', () => {
     expect(screen.queryByText(/czNjcjN0LeWvhueggQ==/)).toBeNull();
   });
 
+  it('kubectl apply 建的 Secret：last-applied 注解里的明文与 base64 同样遮住，显示之后才看得到', async () => {
+    const gateway = createMockGateway();
+    const manifest = {
+      apiVersion: 'v1',
+      kind: 'Secret',
+      metadata: { name: 'applied', namespace: env },
+      type: 'Opaque',
+      data: { token: 'dG9rZW4tdmFsdWU=' },
+      stringData: { password: 'plain-s3cr3t' },
+    };
+    gateway.store.add('host', {
+      ...manifest,
+      metadata: { ...manifest.metadata, annotations: { 'kubectl.kubernetes.io/last-applied-configuration': JSON.stringify(manifest) } },
+      data: { token: 'dG9rZW4tdmFsdWU=', password: 'cGxhaW4tczNjcjN0' },
+    } as KubeObject);
+    renderAt(`/clusters/host/api-resources/core/v1/secrets/applied?namespace=${env}`, gateway);
+    await heading('applied');
+    const yaml = await screen.findByLabelText('YAML');
+    expect(yaml.textContent).toContain('kubectl.kubernetes.io/last-applied-configuration');
+    for (const secret of ['plain-s3cr3t', 'dG9rZW4tdmFsdWU=', 'cGxhaW4tczNjcjN0']) {
+      expect(yaml.textContent).not.toContain(secret);
+    }
+    fireEvent.click(screen.getByRole('button', { name: '显示数据' }));
+    await waitFor(() => {
+      expect(screen.getByLabelText('YAML').textContent).toContain('plain-s3cr3t');
+    });
+  });
+
   it('发现里没有的资源给出说明', async () => {
     renderAt('/clusters/host/api-resources/example.com/v1/gadgets');
     expect(await screen.findByText('这个集群上没有资源 gadgets（example.com/v1）。')).toBeTruthy();

@@ -48,7 +48,10 @@ func TestRejections(t *testing.T) {
 		}
 	}
 	opt := func(f func(*AdapterOptions)) mutate {
-		return func(_ *testing.T, data []byte, o *AdapterOptions) ([]byte, string) { f(o); return data, FormatCloudConfig }
+		return func(_ *testing.T, data []byte, o *AdapterOptions) ([]byte, string) {
+			f(o)
+			return data, FormatCloudConfig
+		}
 	}
 	appendTop := func(s string) mutate {
 		return func(_ *testing.T, data []byte, _ *AdapterOptions) ([]byte, string) {
@@ -124,11 +127,15 @@ func TestRejections(t *testing.T) {
 			return replaceOnce(t, data, indented, "      garbage"), FormatCloudConfig
 		}, RuleWriteFiles, "front-proxy-ca.crt"},
 		{"证书换成私钥", "join-cp", func(t *testing.T, data []byte, _ *AdapterOptions) ([]byte, string) {
-			indent := func(s string) string { return "      " + strings.ReplaceAll(strings.TrimSuffix(s, "\n"), "\n", "\n      ") }
+			indent := func(s string) string {
+				return "      " + strings.ReplaceAll(strings.TrimSuffix(s, "\n"), "\n", "\n      ")
+			}
 			return replaceOnce(t, data, indent(testPEMs()["etcd/ca.crt"]), indent(testPEMs()["etcd/ca.key"])), FormatCloudConfig
 		}, RuleWriteFiles, "want CERTIFICATE"},
 		{"不是 CA 的证书", "join-cp", func(t *testing.T, data []byte, _ *AdapterOptions) ([]byte, string) {
-			indent := func(s string) string { return "      " + strings.ReplaceAll(strings.TrimSuffix(s, "\n"), "\n", "\n      ") }
+			indent := func(s string) string {
+				return "      " + strings.ReplaceAll(strings.TrimSuffix(s, "\n"), "\n", "\n      ")
+			}
 			return replaceOnce(t, data, indent(testPEMs()["ca.crt"]), indent(leafPEM(t))), FormatCloudConfig
 		}, RuleWriteFiles, "not a CA certificate"},
 		{"init 与 join 配置都有", "init-cp", edit(placeholderEntry, extraFile(JoinConfigPath, "0640", "x")), RuleWriteFiles, "both init and join"},
@@ -221,12 +228,12 @@ func TestCompletionKeepsMatchingValues(t *testing.T) {
 	data, o := provisionalCase(t, "join-worker")
 	data = replaceOnce(t, data, "        imagePullPolicy: Never\n", "        imagePullPolicy: Never\n        name: xh3\n        criSocket: unix:///run/containerd/containerd.sock\n"+
 		"        kubeletExtraArgs:\n        - name: node-ip\n          value: 192.0.2.13\n        ignorePreflightErrors:\n        - filexisting-socat\n        - FileExisting-tc\n")
-	plan, err := ParseCloudConfig(data, FormatCloudConfig, o)
-	if err == nil {
+	if _, err := ParseCloudConfig(data, FormatCloudConfig, o); err == nil {
 		t.Fatal("未知的预检项名应当拒绝")
 	}
 	data = replaceOnce(t, data, "filexisting-socat", "fileexisting-socat")
-	if plan, err = ParseCloudConfig(data, FormatCloudConfig, o); err != nil {
+	plan, err := ParseCloudConfig(data, FormatCloudConfig, o)
+	if err != nil {
 		t.Fatal(err)
 	}
 	cfg, _ := plan.File(JoinConfigPath)

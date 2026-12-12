@@ -52,6 +52,10 @@ const (
 	// LabelInventory 标出本地清单的 Secret，值为名字前缀。
 	LabelInventory = "delivery.matrspace.com/inventory"
 
+	// maxRecordBytes 是一条记录解压后的上限：内容至多 5 片 × 900 KiB 压缩字节，规范化 JSON 的压缩比按验证 2 的
+	// 实测（6.13 MiB → 112 KiB）也远小于它。
+	maxRecordBytes = 256 << 20
+
 	headDataKey   = "head.json"
 	partDataKey   = "part"
 	headVersion   = 1
@@ -256,9 +260,13 @@ func (inv *Inventory) readRecord(ctx context.Context, uid types.UID, e headEntry
 	if err != nil {
 		return Record{}, err
 	}
-	raw, err := io.ReadAll(zr)
+	// 解压后的大小设上限：分片在成员集群的 Secret 里，被改成压缩炸弹时不让 agent 耗尽内存。
+	raw, err := io.ReadAll(io.LimitReader(zr, maxRecordBytes+1))
 	if err != nil {
 		return Record{}, err
+	}
+	if len(raw) > maxRecordBytes {
+		return Record{}, fmt.Errorf("record %s decompresses to more than %d bytes", uid, maxRecordBytes)
 	}
 	var r Record
 	if err := json.Unmarshal(raw, &r); err != nil {

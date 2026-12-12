@@ -16,6 +16,7 @@ limitations under the License.
 
 import { createContext, useContext, type ReactNode } from 'react';
 
+import { selfSubjectAccessReview, type AccessReviewAttributes, type SelfSubjectAccessReview } from './access';
 import type { HttpClient } from './http';
 import { readLines } from './lines';
 import { gatewayPaths } from './paths';
@@ -115,6 +116,16 @@ export interface ApiClient {
     patch<T>(ref: ObjectRef, patch: unknown, options?: PatchOptions): Promise<T>;
     delete(ref: ObjectRef, options?: DeleteOptions): Promise<unknown>;
   };
+  /**
+   * 访问检查（SelfSubjectAccessReview）。结果只决定界面上显示哪些操作，不是授权，见 access.ts。
+   */
+  readonly authorization: {
+    /**
+     * 当前用户能否在成员集群上做这个动作：POST /clusters/<集群>/apis/authorization.k8s.io/v1/selfsubjectaccessreviews，
+     * 返回 status.allowed。请求失败时抛 ApiError，由调用方决定怎样处理（外壳按“允许”处理，由服务端裁决）。
+     */
+    review(attrs: AccessReviewAttributes): Promise<boolean>;
+  };
   readonly pods: {
     /** 列出成员集群里的 Pod：/clusters/{name}/api/v1/[namespaces/{ns}/]pods，经集群代理走成员 apiserver。 */
     list(options: PodListOptions): Promise<PodList>;
@@ -184,6 +195,16 @@ export function createApiClient(http: HttpClient): ApiClient {
             ? {}
             : { body: { kind: 'DeleteOptions', apiVersion: 'v1', propagationPolicy: options.propagationPolicy } },
         ),
+    },
+    authorization: {
+      review: async (attrs) => {
+        const review = await http.request<SelfSubjectAccessReview>(
+          'POST',
+          resourcePath({ cluster: attrs.cluster, group: 'authorization.k8s.io', version: 'v1', resource: 'selfsubjectaccessreviews' }),
+          { body: selfSubjectAccessReview(attrs) },
+        );
+        return review.status?.allowed === true;
+      },
     },
     pods: {
       list: (options) => http.get<PodList>(podsPath(options), { query: listQuery(options) }),

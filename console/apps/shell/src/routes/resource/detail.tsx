@@ -20,10 +20,12 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { useState } from 'react';
 
+import { useCan } from '../../api/access';
 import { kindKey, objectKey, useResource } from '../../api/queries';
 import { ConfirmDialog } from '../../components/confirm-dialog';
 import { ErrorView } from '../../components/error-view';
 import { Loading } from '../../components/states';
+import { objectActionAttributes } from '../../resources/actions';
 import { findResourceKind, kindObjectRef, resourceTitleKey, type ResourceKind } from '../../resources/kinds';
 import { NotFoundPage } from '../not-found';
 import { LogsTab } from './logs-tab';
@@ -130,6 +132,12 @@ function ResourceDetail({ cluster, kind, namespace, name }: ResourceDetailProps)
   const [scaling, setScaling] = useState(false);
   const title = t(resourceTitleKey(kind.resource));
   const replicas = (query.data as { spec?: { replicas?: number } } | undefined)?.spec?.replicas ?? 1;
+  // 按权限显示操作（W12）：只读资源不发访问检查；结果为 true 才显示，失败按允许处理（api/access.ts）。
+  const target = { cluster, group: kind.group, resource: kind.resource, namespace };
+  const writable = kind.readOnly !== true;
+  const canUpdate = useCan(writable ? objectActionAttributes(target, name, 'update') : undefined) === true;
+  const canDelete = useCan(writable ? objectActionAttributes(target, name, 'delete') : undefined) === true;
+  const canScale = useCan(kind.scalable === true ? objectActionAttributes(target, name, 'scale') : undefined) === true;
 
   const backToList = () =>
     navigate({
@@ -166,7 +174,7 @@ function ResourceDetail({ cluster, kind, namespace, name }: ResourceDetailProps)
       actions={
         query.data === undefined ? undefined : (
           <>
-            {kind.scalable === true && (
+            {canScale && (
               <Button
                 onClick={() => {
                   setScaling(true);
@@ -175,7 +183,7 @@ function ResourceDetail({ cluster, kind, namespace, name }: ResourceDetailProps)
                 {t('shell.scale.button')}
               </Button>
             )}
-            {!kind.readOnly && (
+            {canDelete && (
               <Button
                 variant="danger"
                 onClick={() => {
@@ -211,10 +219,11 @@ function ResourceDetail({ cluster, kind, namespace, name }: ResourceDetailProps)
           </TabPanel>
           <TabPanel value="yaml">
             <YamlTab
-              kind={kind}
               objectRef={objectRef}
               object={query.data}
               reload={async () => (await query.refetch()).data}
+              canEdit={canUpdate}
+              sensitive={kind.sensitive === true}
             />
           </TabPanel>
           {kind.logs === true && (

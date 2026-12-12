@@ -112,6 +112,49 @@ describe('API 客户端', () => {
     expect(lines).toEqual(['a', 'b', 'c']);
   });
 
+  it('访问检查：POST SelfSubjectAccessReview 到集群代理，只带给出的属性，返回 status.allowed', async () => {
+    const calls: { method: string; path: string; options: RequestOptions | undefined }[] = [];
+    const answers = [{ status: { allowed: true } }, { status: { allowed: false, denied: true } }, {}];
+    const http: HttpClient = {
+      request: <T,>(method: string, path: string, options?: RequestOptions) => {
+        calls.push({ method, path, options });
+        return Promise.resolve(answers.shift() as T);
+      },
+      get: () => Promise.reject(new Error('unexpected GET')),
+      raw: () => Promise.reject(new Error('unexpected raw')),
+    };
+    const client = createApiClient(http);
+    await expect(
+      client.authorization.review({
+        cluster: 'member-1',
+        namespace: 'shop',
+        group: 'apps',
+        resource: 'deployments',
+        subresource: 'scale',
+        verb: 'patch',
+        name: 'web',
+      }),
+    ).resolves.toBe(true);
+    await expect(client.authorization.review({ cluster: 'host', group: '', resource: 'nodes', verb: 'delete' })).resolves.toBe(false);
+    // 没有 status 的应答（不该出现）按不允许处理；外壳另把请求失败当作允许。
+    await expect(client.authorization.review({ cluster: 'host', group: '', resource: 'pods', verb: 'list' })).resolves.toBe(false);
+    expect(calls[0]?.method).toBe('POST');
+    expect(calls[0]?.path).toBe('/clusters/member-1/apis/authorization.k8s.io/v1/selfsubjectaccessreviews');
+    expect(calls[0]?.options?.body).toEqual({
+      apiVersion: 'authorization.k8s.io/v1',
+      kind: 'SelfSubjectAccessReview',
+      spec: {
+        resourceAttributes: { namespace: 'shop', verb: 'patch', group: 'apps', resource: 'deployments', subresource: 'scale', name: 'web' },
+      },
+    });
+    // 集群级与“全部命名空间”：不带 namespace、subresource、name 三项（空串在 SSAR 里有含义）。
+    expect(calls[1]?.options?.body).toEqual({
+      apiVersion: 'authorization.k8s.io/v1',
+      kind: 'SelfSubjectAccessReview',
+      spec: { resourceAttributes: { verb: 'delete', group: '', resource: 'nodes' } },
+    });
+  });
+
   it('useApiClient 返回宿主提供的客户端，提供者之外调用时抛错', () => {
     const client = createApiClient(recordingHttp().http);
     function Wrapper({ children }: { children: ReactNode }) {

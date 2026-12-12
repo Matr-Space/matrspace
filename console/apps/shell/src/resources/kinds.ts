@@ -35,8 +35,9 @@ export interface ResourceKind {
   /** 名称、命名空间、创建时间之外的列。 */
   columns: readonly ResourceColumn[];
   /**
-   * 只读：不提供创建、编辑与删除。hub 上的节点、命名空间与事件属于集群本身，平台管理员经成员路径
-   * 只有只读权限（契约“hub 集群在成员路径上的权限”）。
+   * 只读：不提供创建、编辑与删除，也不发访问检查。只给没有写语义的资源（事件由集群产生）。
+   * 其余资源的创建、编辑、删除、扩缩与回滚一律按 SelfSubjectAccessReview 的结果显示（api/access.ts，
+   * 长连接规格 W12），不在这里写死：同一类资源在 hub 的系统命名空间里只读、在成员集群上可写。
    */
   readOnly?: boolean;
   /** 可以经 /scale 子资源扩缩。 */
@@ -66,7 +67,6 @@ export const browsableResources: readonly ResourceKind[] = [
     version: 'v1',
     kind: 'Node',
     namespaced: false,
-    readOnly: true,
     columns: [
       c('status', col.nodeStatus),
       c('roles', col.nodeRoles),
@@ -80,7 +80,6 @@ export const browsableResources: readonly ResourceKind[] = [
     version: 'v1',
     kind: 'Namespace',
     namespaced: false,
-    readOnly: true,
     columns: [c('status', col.namespacePhase), c('project', col.namespaceProject)],
   },
   {

@@ -14,10 +14,11 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import type { KubeObject, Status } from '@matrspace/sdk';
+import type { AccessReviewAttributes, KubeObject, SelfSubjectAccessReview, Status } from '@matrspace/sdk';
 
 import { lookupKind, lookupResource, splitApiVersion } from '../resources/manifest';
 import type { UserInfo } from './iam';
+import { defaultMockAuthorizer, forbiddenMessage, type MockAccessContext, type MockAuthorizer } from './mock-access';
 import { mockSeed, mockUser, type MockSeed } from './mock-data';
 import {
   isEnvironmentNamespace,
@@ -37,8 +38,8 @@ import {
  * 模拟的行为按 v0.3.0-alpha.1 的前后端契约：
  * - /oauth/userinfo、/logout；非安全方法要带 X-CSRF-Token；
  * - /apis/<组>/<版本>/... 只放行 *.matrspace.com 的白名单组；
- * - /clusters/host/... 按“hub 集群在成员路径上的权限”：全集群只读，secrets 与日志只在项目环境命名空间可读，
- *   写操作只在项目环境命名空间里可以做，平台资源组一律 403；
+ * - /clusters/<集群>/... 的授权见 mock-access.ts：host（hub）按“hub 集群在成员路径上的权限”，成员集群
+ *   member-1 上平台管理员是 cluster-admin；SelfSubjectAccessReview 由同一个授权函数回答；
  * - PUT 按 resourceVersion 检查冲突（409），PATCH 只接受 merge patch，/scale 子资源改 spec.replicas；
  * - 创建企业空间、项目时代替控制器补上 status 与命名空间；
  * - Pod 日志是 text/plain 的流，follow 时每秒追加一行，直到请求中止。
@@ -62,9 +63,6 @@ const platformKinds: readonly { group: string; resource: string; kind: string; n
   { group: 'iam.matrspace.com', resource: 'globalroles', kind: 'GlobalRole', namespaced: false },
   { group: 'iam.matrspace.com', resource: 'globalrolebindings', kind: 'GlobalRoleBinding', namespaced: false },
 ];
-
-/** 模拟的成员集群（单集群模式只有 hub 自己）。 */
-const clusterNames = new Set(['host']);
 
 const HUB = 'hub';
 
@@ -169,6 +167,13 @@ export interface MockGatewayOptions {
   latency?: number;
   /** follow 日志时追加一行的间隔（毫秒），默认 1000。 */
   logInterval?: number;
+  /** 成员路径上的授权；默认 defaultMockAuthorizer（hub 按契约，成员集群按 cluster-admin）。 */
+  authorize?: MockAuthorizer;
+  /**
+   * 只替换 SelfSubjectAccessReview 的回答，请求仍按 authorize 裁决：模拟自查说允许、服务端仍拒绝
+   * （受限 impersonation 下 impersonator 的上限比用户的 RBAC 窄）。
+   */
+  review?: MockAuthorizer;
 }
 
 export interface MockGateway {
@@ -235,8 +240,12 @@ export function createMockGateway(options: MockGatewayOptions = {}): MockGateway
   for (const object of seed.hub) {
     store.add(HUB, object);
   }
-  for (const object of seed.host) {
-    store.add('host', object);
+  /** 模拟的集群：种子里有的那几个（host 即 hub 自己，另有成员集群 member-1 供“切换集群”）。 */
+  const clusterNames = new Set(Object.keys(seed.clusters));
+  for (const [cluster, objects] of Object.entries(seed.clusters)) {
+    for (const object of objects) {
+      store.add(cluster, object);
+    }
   }
   const user = options.user ?? mockUser;
   const requests: MockGateway['requests'] = [];
@@ -244,6 +253,33 @@ export function createMockGateway(options: MockGatewayOptions = {}): MockGateway
 
   const isEnvNamespace = (cluster: string, namespace: string | undefined) =>
     namespace !== undefined && isEnvironmentNamespace(store.get(cluster, '', 'namespaces', undefined, namespace)?.metadata.labels);
+  const accessContext: MockAccessContext = { isEnvironmentNamespace: isEnvNamespace };
+  const authorize = options.authorize ?? defaultMockAuthorizer;
+  const review = options.review ?? authorize;
+
+  /** SelfSubjectAccessReview：按 review 回答，不检查对象是否存在（与 kube-apiserver 一致）。 */
+  function selfSubjectAccessReview(cluster: string, body: unknown): Response {
+    const spec = isRecord(body) && isRecord(body.spec) && isRecord(body.spec.resourceAttributes) ? body.spec.resourceAttributes : undefined;
+    if (spec === undefined || typeof spec.verb !== 'string' || typeof spec.resource !== 'string') {
+      return statusResponse(400, 'BadRequest', 'spec.resourceAttributes is required');
+    }
+    const optional = (value: unknown) => (typeof value === 'string' && value !== '' ? value : undefined);
+    const attrs: AccessReviewAttributes = {
+      cluster,
+      namespace: optional(spec.namespace),
+      group: typeof spec.group === 'string' ? spec.group : '',
+      resource: spec.resource,
+      subresource: optional(spec.subresource),
+      verb: spec.verb,
+      name: optional(spec.name),
+    };
+    const allowed = review(attrs, accessContext);
+    const result = {
+      ...(body as SelfSubjectAccessReview),
+      status: allowed ? { allowed: true, reason: 'mock: allowed' } : { allowed: false, reason: forbiddenMessage(user.name, attrs) },
+    };
+    return json(201, result);
+  }
 
   /** 企业空间与项目的“控制器”：补 status，建命名空间。 */
   function reconcile(scope: string, resource: string, object: KubeObject): KubeObject {
@@ -401,6 +437,9 @@ export function createMockGateway(options: MockGatewayOptions = {}): MockGateway
         return statusResponse(404, 'NotFound', `clusters.cluster.matrspace.com "${scope}" not found`);
       }
       const rest = parts.slice(2);
+      if (rest.join('/') === 'apis/authorization.k8s.io/v1/selfsubjectaccessreviews' && method === 'POST') {
+        return selfSubjectAccessReview(scope, body);
+      }
       if (rest[0] === 'version') {
         return json(200, { major: '1', minor: '36', gitVersion: 'v1.36.6', platform: 'linux/amd64' });
       }
@@ -431,29 +470,19 @@ export function createMockGateway(options: MockGatewayOptions = {}): MockGateway
     }
     const groupResource = group === '' ? resource : `${resource}.${group}`;
 
-    // hub 集群在成员路径上的权限（契约）。
+    // 成员路径上的授权（mock-access.ts）。
     if (scope !== HUB) {
-      const verb = verbs[method] ?? (name === undefined ? 'list' : 'get');
-      const forbidden = () =>
-        statusResponse(
-          403,
-          'Forbidden',
-          `${groupResource}${name === undefined ? '' : ` "${name}"`} is forbidden: User "${user.name}" cannot ${verb} resource "${resource}"` +
-            `${subresource === undefined ? '' : `/${subresource}`} in API group "${group}"` +
-            (namespace === undefined ? ' at the cluster scope' : ` in the namespace "${namespace}"`),
-        );
-      if (group.endsWith('.matrspace.com')) {
-        return forbidden();
-      }
-      const env = isEnvNamespace(scope, namespace);
-      if (resource === 'secrets' && !env) {
-        return forbidden();
-      }
-      if (subresource === 'log' && !env) {
-        return forbidden();
-      }
-      if (method !== 'GET' && !env) {
-        return forbidden();
+      const attrs: AccessReviewAttributes = {
+        cluster: scope,
+        namespace,
+        group,
+        resource,
+        subresource,
+        verb: verbs[method] ?? (name === undefined ? 'list' : 'get'),
+        name,
+      };
+      if (!authorize(attrs, accessContext)) {
+        return statusResponse(403, 'Forbidden', forbiddenMessage(user.name, attrs));
       }
     }
 

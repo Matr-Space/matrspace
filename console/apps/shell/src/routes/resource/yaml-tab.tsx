@@ -22,29 +22,31 @@ import { useState } from 'react';
 import { kindKey, objectKey } from '../../api/queries';
 import { ErrorView } from '../../components/error-view';
 import { isConflict } from '../../components/errors';
-import type { ResourceKind } from '../../resources/kinds';
 import { ManifestParseError, parseSingleObject, toYaml } from '../../resources/manifest';
 import { maskSecret } from '../../resources/secret';
 
 export interface YamlTabProps {
-  kind: ResourceKind;
   objectRef: ObjectRef;
   object: KubeObject;
   /** 重新读取对象（冲突后“重新加载”）；返回最新的对象。 */
   reload: () => Promise<KubeObject | undefined>;
+  /** 显示“编辑”：调用方按访问检查（update）与资源能力决定。 */
+  canEdit: boolean;
+  /** 敏感数据（Secret）：值默认遮住。 */
+  sensitive?: boolean;
 }
 
 /**
  * YAML 页签：默认只读查看；“编辑”后可以改，保存时 PUT 完整对象（带 resourceVersion），
  * 冲突（409）时提示重新加载。Secret 的值默认遮住，“显示”之后才能编辑。
  */
-export function YamlTab({ kind, objectRef, object, reload }: YamlTabProps) {
+export function YamlTab({ objectRef, object, reload, canEdit, sensitive = false }: YamlTabProps) {
   const { t } = useI18n();
   const client = useApiClient();
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState('');
-  const [revealed, setRevealed] = useState(kind.sensitive !== true);
+  const [revealed, setRevealed] = useState(!sensitive);
 
   const shown = revealed ? object : maskSecret(object);
   const mutation = useMutation({
@@ -68,7 +70,7 @@ export function YamlTab({ kind, objectRef, object, reload }: YamlTabProps) {
     return (
       <Stack gap={3}>
         <div className="flex flex-wrap items-center gap-2">
-          {!kind.readOnly && (
+          {canEdit && (
             <Button
               disabled={!revealed}
               onClick={() => {
@@ -80,7 +82,7 @@ export function YamlTab({ kind, objectRef, object, reload }: YamlTabProps) {
               {t('shell.yaml.edit')}
             </Button>
           )}
-          {kind.sensitive === true && (
+          {sensitive && (
             <Button
               variant="ghost"
               onClick={() => {
@@ -90,7 +92,7 @@ export function YamlTab({ kind, objectRef, object, reload }: YamlTabProps) {
               {revealed ? t('shell.secret.hideAll') : t('shell.secret.showAll')}
             </Button>
           )}
-          {kind.sensitive === true && !revealed && <span className="text-sm text-fg-muted">{t('shell.secret.editHint')}</span>}
+          {sensitive && !revealed && <span className="text-sm text-fg-muted">{t('shell.secret.editHint')}</span>}
         </div>
         <pre
           aria-label={t('shell.detail.yaml')}

@@ -20,9 +20,9 @@ import type { UserInfo } from './iam';
 import { labelEnvironment, labelProject, labelProjectEnvironment, labelWorkspace } from './tenant';
 
 /*
- * 模拟网关的种子数据：单集群模式的 hub（集群 host），一个企业空间 shop、一个项目 storefront、
- * 它的 dev 环境命名空间 shop-storefront-dev，以及 hub 上常见的系统命名空间与工作负载。
- * 只用于测试与显式的模拟模式（PUBLIC_MATR_MOCK_API=true）。
+ * 模拟网关的种子数据：hub（集群 host），一个企业空间 shop、一个项目 storefront、它的 dev 环境命名空间
+ * shop-storefront-dev，以及 hub 上常见的系统命名空间与工作负载；另有一个纳管集群 member-1，供“切换集群”
+ * 的用例（长连接规格 W11、W12）。只用于测试与显式的模拟模式（PUBLIC_MATR_MOCK_API=true）。
  */
 
 export const mockUser: UserInfo = {
@@ -35,11 +35,14 @@ export const mockUser: UserInfo = {
   globalRoles: ['platform-admin'],
 };
 
-/** 种子对象：hub 上的平台资源与集群 host 里的 Kubernetes 资源。 */
+/** 种子对象：hub 上的平台资源，与各集群（键为平台 Cluster 的名字）里的 Kubernetes 资源。 */
 export interface MockSeed {
   hub: KubeObject[];
-  host: KubeObject[];
+  clusters: Record<string, KubeObject[]>;
 }
+
+/** 模拟的纳管集群的名字。 */
+export const mockMemberCluster = 'member-1';
 
 type Obj = KubeObject & Record<string, unknown>;
 
@@ -78,6 +81,26 @@ export function mockSeed(now: number = Date.now()): MockSeed {
         nodeCount: 1,
         readyNodeCount: 1,
         lastProbeTime: ago(20),
+        conditions: [ready()],
+      },
+    },
+    {
+      apiVersion: 'cluster.matrspace.com/v1alpha1',
+      kind: 'Cluster',
+      metadata: meta(mockMemberCluster, undefined, 2 * day, { generation: 1 }),
+      spec: {
+        type: 'Managed',
+        clusterID: 'c-8b41e07c',
+        displayName: 'member-1',
+        description: '',
+        impersonation: { mode: 'Constrained' },
+      },
+      status: {
+        observedGeneration: 1,
+        kubernetesVersion: 'v1.35.4',
+        nodeCount: 1,
+        readyNodeCount: 1,
+        lastProbeTime: ago(15),
         conditions: [ready()],
       },
     },
@@ -422,5 +445,45 @@ export function mockSeed(now: number = Date.now()): MockSeed {
     event('kube-system', 'cilium-x7k2p.1', 'Normal', 'Started', 'Pod', 'cilium-x7k2p', 'Started container cilium-agent', 5 * day),
   ];
 
-  return { hub, host };
+  const member: Obj[] = [
+    {
+      apiVersion: 'v1',
+      kind: 'Node',
+      metadata: meta('member-1-node-1', undefined, 2 * day, {
+        labels: { 'kubernetes.io/hostname': 'member-1-node-1', 'kubernetes.io/arch': 'amd64', 'node-role.kubernetes.io/control-plane': '' },
+      }),
+      spec: { podCIDR: '10.245.0.0/24' },
+      status: {
+        conditions: [{ type: 'Ready', status: 'True', reason: 'KubeletReady', message: 'kubelet is posting ready status' }],
+        nodeInfo: {
+          kubeletVersion: 'v1.35.4',
+          osImage: 'Rocky Linux 9.6 (Blue Onyx)',
+          kernelVersion: '5.14.0-570.el9.x86_64',
+          containerRuntimeVersion: 'containerd://2.3.0',
+          architecture: 'amd64',
+        },
+        addresses: [
+          { type: 'InternalIP', address: '10.0.1.21' },
+          { type: 'Hostname', address: 'member-1-node-1' },
+        ],
+        capacity: { cpu: '4', memory: '8025012Ki', pods: '110' },
+      },
+    },
+    namespace('default', {}, 2 * day),
+    namespace('kube-system', {}, 2 * day),
+    namespace('matr-system', {}, 2 * day),
+    namespace('payments', {}, day),
+    deployment('kube-system', 'coredns', 2, 2, 'registry.k8s.io/coredns/coredns:v1.12.1'),
+    deployment('payments', 'api', 1, 1, 'ghcr.io/example/payments-api:2.4.0'),
+    pod('kube-system', 'coredns-6f9d7c5b8-4tq7x', { containers: ['coredns'], image: 'registry.k8s.io/coredns/coredns:v1.12.1', app: 'coredns', owner: { kind: 'ReplicaSet', name: 'coredns-6f9d7c5b8' } }, 2 * day),
+    pod('payments', 'api-7c9b8d6f5-k2m8z', { containers: ['api'], image: 'ghcr.io/example/payments-api:2.4.0', app: 'api', owner: { kind: 'ReplicaSet', name: 'api-7c9b8d6f5' } }, day),
+    service('payments', 'api', {
+      type: 'ClusterIP',
+      clusterIP: '10.97.14.3',
+      selector: { app: 'api' },
+      ports: [{ name: 'http', port: 80, targetPort: 8080, protocol: 'TCP' }],
+    }),
+  ];
+
+  return { hub, clusters: { host, [mockMemberCluster]: member } };
 }

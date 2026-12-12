@@ -26,7 +26,8 @@ limitations under the License.
  *   SDK 的原语基于宿主内部的路由库实现；宿主内部是 TanStack Router（RFC 0003 §9.6，已验证 7）。
  * - TODO(RFC 0003 §9.2)：共享模块清单 shared-modules.json（模块、版本范围、是否单例、弃用与别名），
  *   供构建预设 @matrspace/plugin-build 生成插件的 Module Federation 配置。
- * - TODO(RFC 0003 §9.3)：认证上下文、通知与确认对话框、访问检查的辅助函数（只决定显示与否）。
+ * - TODO(RFC 0003 §9.3)：认证上下文、通知与确认对话框；访问检查已有 ApiClient.authorization.review
+ *   （SelfSubjectAccessReview，只决定显示与否），基于它的数据钩子随宿主的请求缓存库进入 SDK。
  * - TODO(RFC 0003 §9.3，决定 H-6)：入口加副本标记 matr-module-copy:@matrspace/sdk，并把入口列入
  *   package.json 的 sideEffects（现为 false），供控制器的产物法核对。
  */
@@ -65,6 +66,11 @@ export {
   type PodLogOptions,
   type ResourceRef,
 } from './api/client';
+export {
+  selfSubjectAccessReview,
+  type AccessReviewAttributes,
+  type SelfSubjectAccessReview,
+} from './api/access';
 export {
   ApiError,
   createHttpClient,

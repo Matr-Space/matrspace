@@ -19,13 +19,15 @@ import { Button, Callout, Page, Select, Stack, Table, TextField, type TableColum
 import { getRouteApi, Link } from '@tanstack/react-router';
 import { useState } from 'react';
 
+import { useCan } from '../../api/access';
+import { hubClusterName } from '../../api/cluster';
 import { useResourceList } from '../../api/queries';
-import { isEnvironmentNamespace } from '../../api/tenant';
 import { CellView } from '../../components/cell';
 import { ErrorView } from '../../components/error-view';
 import { useNow } from '../../components/now';
 import { Empty, Loading } from '../../components/states';
 import { RelativeTime } from '../../components/time';
+import { createAttributes } from '../../resources/actions';
 import { filterAndSort, findResourceKind, kindRef, resourceTitleKey, type ResourceKind } from '../../resources/kinds';
 import { NotFoundPage } from '../not-found';
 import { CreateFromYamlDialog } from './create-dialog';
@@ -54,9 +56,16 @@ function ResourceList({ cluster, kind }: { cluster: string; kind: ResourceKind }
   const namespaces = useNamespaces(cluster, kind.namespaced);
   const [creating, setCreating] = useState(false);
 
-  const selected = namespaces.data?.items.find((ns) => ns.metadata.name === namespace);
-  const readOnlyNamespace =
-    !kind.readOnly && namespace !== undefined && selected !== undefined && !isEnvironmentNamespace(selected.metadata.labels);
+  // 按权限显示“从 YAML 创建”（W12）。带命名空间的资源没选命名空间时不检查：创建到哪里由对话框里选，
+  // 无从预检，按钮照常显示，由服务端裁决。
+  const createCheck =
+    kind.readOnly === true || (kind.namespaced && namespace === undefined)
+      ? undefined
+      : createAttributes({ cluster, group: kind.group, resource: kind.resource, namespace });
+  const canCreate = useCan(createCheck);
+  const showCreate = kind.readOnly !== true && (createCheck === undefined || canCreate === true);
+  const readOnlyNamespace = kind.namespaced && namespace !== undefined && canCreate === false;
+  const readOnlyKind = !kind.namespaced && canCreate === false;
   const rows = filterAndSort(kind, query.data?.items ?? [], search.q ?? '');
   const title = t(resourceTitleKey(kind.resource));
 
@@ -89,7 +98,7 @@ function ResourceList({ cluster, kind }: { cluster: string; kind: ResourceKind }
     { id: 'age', header: t('shell.col.age'), cell: (o) => <RelativeTime iso={o.metadata.creationTimestamp} /> },
   ];
 
-  const createButton = kind.readOnly ? undefined : (
+  const createButton = !showCreate ? undefined : (
     <Button
       variant="primary"
       onClick={() => {
@@ -108,7 +117,9 @@ function ResourceList({ cluster, kind }: { cluster: string; kind: ResourceKind }
           {t('shell.nav.cluster', { name: cluster })}
         </Link>
       }
-      description={kind.readOnly ? t('shell.list.readOnlyKind') : undefined}
+      description={
+        kind.readOnly === true ? t('shell.list.generatedKind') : readOnlyKind ? t('shell.list.readOnlyKind') : undefined
+      }
       actions={createButton}
     >
       <Stack gap={4}>
@@ -145,7 +156,14 @@ function ResourceList({ cluster, kind }: { cluster: string; kind: ResourceKind }
             </p>
           )}
         </div>
-        {readOnlyNamespace && <Callout tone="info">{t('shell.list.readOnlyNamespace', { namespace })}</Callout>}
+        {readOnlyNamespace && (
+          <Callout tone="info">
+            {t(cluster === hubClusterName ? 'shell.list.readOnlyNamespaceHub' : 'shell.list.readOnlyNamespace', {
+              namespace,
+              resource: title,
+            })}
+          </Callout>
+        )}
         {query.isPending ? (
           <Loading />
         ) : query.error !== null ? (

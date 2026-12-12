@@ -15,10 +15,11 @@ limitations under the License.
 */
 
 import { createHttpClient } from '@matrspace/sdk';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryHistory } from '@tanstack/react-router';
 import { describe, expect, it, vi } from 'vitest';
 
+import { viewerAuthorizer } from './api/mock-access';
 import { createMockGateway, type MockGateway } from './api/mock-gateway';
 import { App } from './app';
 
@@ -51,6 +52,11 @@ function first<T>(items: readonly T[]): T {
 }
 
 const heading = (name: string) => screen.findByRole('heading', { level: 1, name }, { timeout: 3000 });
+
+/** 收到的写请求（不含访问检查 SelfSubjectAccessReview）。 */
+function writes(gateway: MockGateway) {
+  return gateway.requests.filter((r) => r.method !== 'GET' && !r.url.endsWith('/selfsubjectaccessreviews'));
+}
 
 describe('登录态', () => {
   it('未登录时交给 401 回调（整页跳登录页），并显示正在跳转', async () => {
@@ -255,8 +261,24 @@ describe('资源浏览', () => {
     expect(alert.textContent).toContain('hub 的系统命名空间只读');
   });
 
-  it('系统命名空间里删除 Deployment 得到 403，在确认对话框里说明', async () => {
-    renderAt('/clusters/host/namespaces/kube-system/deployments/coredns');
+  it('系统命名空间里的 Deployment：访问检查不允许，不显示扩缩、删除与编辑', async () => {
+    const { gateway } = renderAt('/clusters/host/namespaces/kube-system/deployments/coredns');
+    await heading('coredns');
+    // 等三个访问检查都回来。
+    await waitFor(() => {
+      expect(gateway.requests.filter((r) => r.url.endsWith('/selfsubjectaccessreviews'))).toHaveLength(3);
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: '删除' })).toBeNull();
+    });
+    expect(screen.queryByRole('button', { name: '扩缩' })).toBeNull();
+    fireEvent.mouseDown(await screen.findByRole('tab', { name: 'YAML' }), { button: 0 });
+    expect((await screen.findByRole('tabpanel')).textContent).toContain('kind: Deployment');
+    expect(screen.queryByRole('button', { name: '编辑' })).toBeNull();
+  });
+
+  it('访问检查允许、服务端仍拒绝（impersonator 上限更窄）：按钮可见，403 在确认对话框里说明', async () => {
+    renderAt('/clusters/host/namespaces/kube-system/deployments/coredns', createMockGateway({ review: () => true }));
     await heading('coredns');
     fireEvent.click(await screen.findByRole('button', { name: '删除' }));
     const dialog = await screen.findByRole('dialog');
@@ -346,7 +368,7 @@ describe('资源浏览', () => {
   it('从 YAML 创建：多文档逐个 POST 到对应的集合路径', async () => {
     const { gateway } = renderAt('/clusters/host/configmaps?namespace=shop-storefront-dev');
     await heading('ConfigMap');
-    fireEvent.click(screen.getByRole('button', { name: '从 YAML 创建' }));
+    fireEvent.click(await screen.findByRole('button', { name: '从 YAML 创建' }));
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('YAML'), {
       target: {
@@ -358,7 +380,7 @@ describe('资源浏览', () => {
     });
     fireEvent.click(within(dialog).getByRole('button', { name: '创建' }));
     expect(await within(dialog).findByRole('button', { name: '完成' })).toBeTruthy();
-    expect(gateway.requests.filter((r) => r.method === 'POST').map((r) => r.url)).toEqual([
+    expect(writes(gateway).map((r) => r.url)).toEqual([
       '/clusters/host/api/v1/namespaces/shop-storefront-dev/configmaps',
       '/clusters/host/apis/apps/v1/namespaces/shop-storefront-dev/deployments',
     ]);
@@ -367,13 +389,75 @@ describe('资源浏览', () => {
   it('从 YAML 创建：未知 kind 不发请求，给出明确错误', async () => {
     const { gateway } = renderAt('/clusters/host/configmaps?namespace=shop-storefront-dev');
     await heading('ConfigMap');
-    fireEvent.click(screen.getByRole('button', { name: '从 YAML 创建' }));
+    fireEvent.click(await screen.findByRole('button', { name: '从 YAML 创建' }));
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('YAML'), {
-      target: { value: 'apiVersion: example.com/v1\nkind: Widget\nmetadata:\n  name: w' },
+      target: { value: 'apiVersion: example.com/v1\nkind: Gadget\nmetadata:\n  name: w' },
     });
     fireEvent.click(within(dialog).getByRole('button', { name: '创建' }));
-    expect((await within(dialog).findByRole('alert')).textContent).toContain('不支持的类型 Widget');
-    expect(gateway.requests.some((r) => r.method === 'POST')).toBe(false);
+    expect((await within(dialog).findByRole('alert')).textContent).toContain('不支持的类型 Gadget');
+    expect(writes(gateway)).toEqual([]);
+  });
+});
+
+describe('按权限显示操作与切换集群（W12）', () => {
+  it('hub 上节点只读：不显示创建，说明只读；成员集群上平台管理员可以创建', async () => {
+    renderAt('/clusters/host/nodes');
+    await heading('节点');
+    expect(await screen.findByText('你在这个集群里对这类资源只有只读权限。')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '从 YAML 创建' })).toBeNull();
+    cleanup();
+    renderAt('/clusters/member-1/nodes');
+    await heading('节点');
+    expect(await screen.findByRole('button', { name: '从 YAML 创建' })).toBeTruthy();
+    expect(screen.queryByText('你在这个集群里对这类资源只有只读权限。')).toBeNull();
+  });
+
+  it('hub 的系统命名空间：提示没有创建权限，不显示创建', async () => {
+    renderAt('/clusters/host/deployments?namespace=kube-system');
+    await heading('Deployment');
+    expect((await screen.findByText(/你在命名空间 kube-system 里没有创建Deployment的权限/)).textContent).toContain('项目环境');
+    expect(screen.queryByRole('button', { name: '从 YAML 创建' })).toBeNull();
+  });
+
+  it('没选命名空间时不预检，创建按钮照常显示', async () => {
+    const { gateway } = renderAt('/clusters/host/deployments');
+    await heading('Deployment');
+    expect(await screen.findByRole('button', { name: '从 YAML 创建' })).toBeTruthy();
+    expect(gateway.requests.some((r) => r.url.endsWith('/selfsubjectaccessreviews'))).toBe(false);
+  });
+
+  it('只读用户在项目环境里也看不到扩缩、删除与编辑', async () => {
+    const { gateway } = renderAt(
+      '/clusters/host/namespaces/shop-storefront-dev/deployments/web',
+      createMockGateway({ authorize: viewerAuthorizer }),
+    );
+    await heading('web');
+    await waitFor(() => {
+      expect(gateway.requests.filter((r) => r.url.endsWith('/selfsubjectaccessreviews')).length).toBeGreaterThanOrEqual(3);
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: '扩缩' })).toBeNull();
+    });
+    expect(screen.queryByRole('button', { name: '删除' })).toBeNull();
+  });
+
+  it('在资源详情页切换集群：跳到新集群的同类资源列表，扩缩可用', async () => {
+    const { gateway } = renderAt('/clusters/host/namespaces/shop-storefront-dev/deployments/web');
+    await heading('web');
+    await screen.findByRole('option', { name: 'member-1' });
+    fireEvent.change(screen.getByLabelText('当前集群'), { target: { value: 'member-1' } });
+    expect(await heading('Deployment')).toBeTruthy();
+    const table = await screen.findByRole('table', { name: 'Deployment' });
+    fireEvent.click(within(table).getByRole('link', { name: 'api' }));
+    expect(await heading('api')).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: '扩缩' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('副本数'), { target: { value: '2' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '确定' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(writes(gateway).at(-1)?.url).toBe('/clusters/member-1/apis/apps/v1/namespaces/payments/deployments/api/scale');
   });
 });

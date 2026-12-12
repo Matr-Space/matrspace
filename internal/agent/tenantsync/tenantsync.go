@@ -84,7 +84,8 @@ type Options struct {
 	// Applier 是应用器核心，已 Init。
 	Applier *apply.Applier
 	// Reader 读命名空间的现状。用 matr-applier-tenant 的客户端即可（租户上限有 namespaces 的 get）；不要用带
-	// 缓存的读者：规则表要在写之前看到最新的归属标签。
+	// 缓存的读者：规则表要在写之前看到最新的归属标签，以及 managedFields（Decide 据此判断归属标签是谁写的；
+	// 去掉 managedFields 的缓存会让内容里删掉的命名空间一律被当成别人的、不停用）。
 	Reader client.Reader
 	// AdoptAlpha1Namespaces 打开 alpha.1 的接管规则（租户规格 §8.6）。只有 hub 进程内的 agent 打开；v0.6 去掉。
 	AdoptAlpha1Namespaces bool

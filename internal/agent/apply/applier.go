@@ -385,6 +385,24 @@ func (a *Applier) Sync(ctx context.Context, req Request) (Result, error) {
 	}
 
 	st := newRunState(liveMap)
+	if b.Class == deliveryv1alpha1.BundleClassTenant {
+		// Admit 读过命名空间之后、读现状之前，命名空间可能已被别人认领（两个分片在释放与重新认领时同时列着它）。
+		// 计划把已有命名空间里的配额等约束放在第一步、早于命名空间本身的写入，所以按现状再核对一次归属值：
+		// 不一致的命名空间连同其中的对象这次一律不写。
+		for _, d := range desired {
+			k := keyOf(d)
+			l := liveMap[k]
+			if !k.isNamespace() || l == nil {
+				continue
+			}
+			if got, want := l.GetLabels()[names.LabelNamespaceOwner], d.GetLabels()[names.LabelNamespaceOwner]; got != "" && got != want {
+				st.skip[k], st.unfinished[k], st.troubled[k.name] = true, true, true
+				st.blocked[k.name] = blockedNamespace{conflict: true}
+				st.conflicts = append(st.conflicts, Failure{Object: RefOf(d).String(),
+					Message: fmt.Sprintf("namespace is claimed by %s, not by %s; nothing is written into it", got, want)})
+			}
+		}
+	}
 	impersonation := owner == deliveryv1alpha1.SystemImpersonation
 	if impersonation {
 		// 收窄先于 RBAC：组清单先收到新旧两版的交集，再写第一步。

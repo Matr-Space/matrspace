@@ -25,13 +25,15 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// Fault 是一次注入的失败：Op 是 "apply" 或 "delete"，Kind、Namespace、Name 为空时匹配任意值。
+// Fault 是一次注入：Op 是 "apply" 或 "delete"，Kind、Namespace、Name 为空时匹配任意值。Do 为空时这次请求不发出、
+// 返回 503（暂时性错误，应用器按失败处理、下次重试），模拟一次网络抖动或 apiserver 的短暂不可用；Do 不为空时
+// 先调用 Do、再照常发出请求，模拟在这之前一刻别人做了什么（例如抢先建了同名的命名空间）。
 type Fault struct {
 	Op, Kind, Namespace, Name string
+	Do                        func()
 }
 
-// Faulty 包一个客户端，让匹配 Fault 的 Apply 或 Delete 不发出请求、直接返回 503（暂时性错误，应用器按失败
-// 处理、下次重试）。每条 Fault 只生效一次，模拟一次网络抖动或 apiserver 的短暂不可用。
+// Faulty 包一个客户端，按注入的 Fault 改变匹配的 Apply 或 Delete。每条 Fault 只生效一次。
 type Faulty struct {
 	client.Client
 
@@ -71,16 +73,25 @@ type named interface {
 
 func (f *Faulty) trip(op, kind string, o named) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
+	var hit *Fault
 	for i, ft := range f.faults {
 		if ft.Op == op && (ft.Kind == "" || ft.Kind == kind) && (ft.Namespace == "" || ft.Namespace == o.GetNamespace()) &&
 			(ft.Name == "" || ft.Name == o.GetName()) {
 			f.faults = append(f.faults[:i], f.faults[i+1:]...)
 			f.hits++
-			return apierrors.NewServiceUnavailable("injected fault: " + op + " " + kind + " " + o.GetNamespace() + "/" + o.GetName())
+			hit = &ft
+			break
 		}
 	}
-	return nil
+	f.mu.Unlock()
+	switch {
+	case hit == nil:
+		return nil
+	case hit.Do != nil:
+		hit.Do()
+		return nil
+	}
+	return apierrors.NewServiceUnavailable("injected fault: " + op + " " + kind + " " + o.GetNamespace() + "/" + o.GetName())
 }
 
 // Apply 实现 client.Client。

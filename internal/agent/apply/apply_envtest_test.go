@@ -18,6 +18,7 @@ package apply
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -56,6 +57,8 @@ type fixture struct {
 	env *applytest.Env
 	a   *Applier
 	pfx string
+	// tenant 不为空时代替 env.Tenant 作租户应用身份的客户端（注入失败用）。
+	tenant client.Client
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -79,7 +82,11 @@ func newFixture(t *testing.T) *fixture {
 // restart 换一个新的应用器（同一份清单），模拟 agent 重启。
 func (f *fixture) restart() *Applier {
 	f.t.Helper()
-	a, err := New(Options{System: f.env.System, Tenant: f.env.Tenant, Inventory: NewInventory(f.env.Admin, names.SystemNamespace, f.pfx, logr.Discard()), Log: logr.Discard()})
+	tenant := f.tenant
+	if tenant == nil {
+		tenant = f.env.Tenant
+	}
+	a, err := New(Options{System: f.env.System, Tenant: tenant, Inventory: NewInventory(f.env.Admin, names.SystemNamespace, f.pfx, logr.Discard()), Log: logr.Discard()})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -550,8 +557,8 @@ func TestEnvtestReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := f.replay("t5-shard", ModeTightenOnly); err != nil {
-		t.Fatal(err)
+	if r, err := f.replay("t5-shard", ModeTightenOnly); err != nil || !r.Applied || r.Complete {
+		t.Fatalf("tighten-only replay: %+v %v (step 1 done, not complete)", r, err)
 	}
 	if !f.exists(np.DeepCopy()) {
 		t.Fatal("tighten-only replay must recreate the deleted network policy")
@@ -649,6 +656,83 @@ func TestEnvtestRejectsSourceTakeover(t *testing.T) {
 	}
 	if !f.exists(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "t7-a"}}) {
 		t.Fatal("the other workspace's namespace was touched")
+	}
+}
+
+// TestEnvtestDeleteWithUnreadableRecord：删除时记录读不回来，不能报告清理完成：对象留着、记录留着、返回
+// ErrRecordUnreadable，拉取模块因此不移除终结器（RFC 0002 §6.9“读不到不等于没有”）。
+func TestEnvtestDeleteWithUnreadableRecord(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	crb := rbU(t, "", "matr:t9:admin", names.ClusterAdmin, "t9-admins")
+	if r := f.mustApply(bundle("t9-admin", "system.admin", deliveryv1alpha1.BundleClassSystem, 1, withOwner("system.admin", crb)...)); !r.Applied {
+		t.Fatalf("%+v", r)
+	}
+	// 篡改记录的分片，再重启：记录读回来是 Corrupt。
+	part := f.a.Inventory().head.Records["t9-admin"].Parts[0]
+	var s corev1.Secret
+	if err := f.env.Admin.Get(ctx, client.ObjectKey{Namespace: names.SystemNamespace, Name: part}, &s); err != nil {
+		t.Fatal(err)
+	}
+	s.Data[partDataKey][len(s.Data[partDataKey])-1] ^= 0xff
+	if err := f.env.Admin.Update(ctx, &s); err != nil {
+		t.Fatal(err)
+	}
+	f.a = f.restart()
+	if rec, _ := f.a.Inventory().Get("t9-admin"); !rec.Corrupt {
+		t.Fatalf("record not corrupt after tampering: %+v", rec)
+	}
+
+	r, err := f.a.Delete(ctx, bundle("t9-admin", "system.admin", deliveryv1alpha1.BundleClassSystem, 2))
+	if !errors.Is(err, ErrRecordUnreadable) || r.Applied || r.Complete || len(r.Failures) != 1 {
+		t.Fatalf("delete over an unreadable record: %+v %v", r, err)
+	}
+	if !f.exists(&rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "matr:t9:admin"}}) {
+		t.Fatal("the cluster-admin binding disappeared without a record of it")
+	}
+	if rec, ok := f.a.Inventory().Get("t9-admin"); !ok || !rec.Corrupt {
+		t.Fatalf("the unreadable record must stay until the cleanup is confirmed: %+v %v", rec, ok)
+	}
+	if _, err := f.a.ReplayRequest("t9-admin", ModeNormal); !errors.Is(err, ErrRecordUnreadable) {
+		t.Fatalf("replay of an unreadable record: %v", err)
+	}
+}
+
+// TestEnvtestRetryRemovesDroppedFields：新版内容去掉了一个字段，第一次应用写到一半失败；重试时仍要把它去掉。
+// 清单在应用之前就先写成新版，不能拿它当“上次已写成的内容”跳过写入（Record.Pending）。
+func TestEnvtestRetryRemovesDroppedFields(t *testing.T) {
+	f := newFixture(t)
+	faulty := applytest.NewFaulty(f.env.Tenant)
+	f.tenant = faulty
+	f.a = f.restart()
+	const owner = "tenant.ws.t10-ws-uid"
+	content := func(gen int64, labels map[string]string) Bundle {
+		return bundle("t10-shard", "tenant.ws.t10.0", deliveryv1alpha1.BundleClassTenant, gen,
+			withOwner(owner, nsU(t, "t10-a", labels, nil), rbU(t, "t10-a", "matr:project:t10", "matr:role:project:x", "t10-g"))...)
+	}
+	const env = "matrspace.com/environment"
+	if r := f.mustApply(content(1, map[string]string{env: "dev"})); !r.Applied {
+		t.Fatalf("%+v", r)
+	}
+	faulty.Inject(applytest.Fault{Op: "apply", Kind: "Namespace", Name: "t10-a"})
+	if r := f.mustApply(content(2, nil)); r.Applied || len(r.Failures) != 1 || faulty.Left() != 0 {
+		t.Fatalf("the injected failure must fail the attempt: %+v", r)
+	}
+	if rec, _ := f.a.Inventory().Get("t10-shard"); !slices.ContainsFunc(rec.Pending, func(r ObjectRef) bool { return r.Kind == "Namespace" }) {
+		t.Fatalf("the namespace that was not written must stay pending: %+v", rec.Pending)
+	}
+	if r := f.mustApply(content(2, nil)); !r.Applied || !r.Complete {
+		t.Fatalf("retry: %+v", r)
+	}
+	var n corev1.Namespace
+	if err := f.env.Admin.Get(t.Context(), client.ObjectKey{Name: "t10-a"}, &n); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := n.Labels[env]; ok {
+		t.Fatalf("the label dropped from the content survived the retry: %v", n.Labels)
+	}
+	if rec, _ := f.a.Inventory().Get("t10-shard"); len(rec.Pending) != 0 || rec.AppliedGeneration != 2 {
+		t.Fatalf("after a complete apply nothing is pending: %+v", rec)
 	}
 }
 

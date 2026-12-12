@@ -23,8 +23,9 @@ limitations under the License.
 // 设计依据：RFC 0001 §6.1（显式类型、算法一律 ES256）、§6.6（断言的七项检查）、§7.1（assertion 用途的
 // 密钥）；RFC 0002 §9.5。JOSE 头固定为
 // {"alg":"ES256","kid":"assertion-<hex12(sha256(SPKI))>","typ":"matr-assertion+jwt"}，不接受其他 alg、
-// typ 与头参数（决定 K-2，取代决定 R-4 的 EdDSA）。声明里不认识的忽略，认识的类型与取值严格检查
-// （决定 K-5）。公钥集在单集群模式下取自进程内的密钥环，多集群时经 /agent/v1/jwks 刷新（v0.3.0 计划 P2.4）。
+// typ 与头参数（决定 K-2，取代决定 R-4 的 EdDSA）。声明里不认识的忽略，认识的类型与取值严格检查，
+// 必带声明缺了或为 null 即拒绝（决定 K-5）。公钥集在单集群模式下取自进程内的密钥环，多集群时经
+// /agent/v1/jwks 刷新（v0.3.0 计划 P2.4）。
 package jws
 
 import (
@@ -38,6 +39,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
@@ -293,6 +295,11 @@ func (v *Verifier) Verify(_ context.Context, token string, audience assertion.Cl
 	if c.Version != assertion.Version {
 		return nil, ErrVersion
 	}
+	// 必带声明不能缺，也不能是 null：json/v2 把两者都解成零值，groups 的 null 与 [] 由此分不出来，
+	// Verifier.Issuer 为空时缺 iss 也查不出。按版本 1 的声明表查，所以放在版本检查之后。
+	if !hasRequiredClaims(pb) {
+		return nil, ErrMalformed
+	}
 	if c.Issuer != v.Issuer {
 		return nil, ErrIssuer
 	}
@@ -390,6 +397,23 @@ func CheckClaimValues(c *assertion.Claims) error {
 		return bad("cmax %d out of range", c.MaxConnectionAge)
 	}
 	return nil
+}
+
+// requiredClaims 是版本 1 的必带声明（RFC 0001 §6.6 声明表“必带”一列为“是”的）。
+var requiredClaims = []string{"ver", "iss", "aud", "sub", "uid", "groups", "chan", "cred", "jti", "rid", "rth", "iat", "exp"}
+
+// hasRequiredClaims 判断声明集里必带的声明都在，且取值不是 null。名字区分大小写，与解码 Claims 时一致。
+func hasRequiredClaims(payload []byte) bool {
+	var m map[string]jsontext.Value
+	if err := jsonv2.Unmarshal(payload, &m); err != nil {
+		return false
+	}
+	for _, name := range requiredClaims {
+		if v, ok := m[name]; !ok || v.Kind() == jsontext.KindNull {
+			return false
+		}
+	}
+	return true
 }
 
 // platformName 判断主体名或组名带平台前缀（RFC 0001 §3.1、§6.6 第 6 项）：以 matr: 开头，自然也就不以

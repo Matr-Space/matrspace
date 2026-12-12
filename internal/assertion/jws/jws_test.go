@@ -342,7 +342,8 @@ func TestRejectsAlgorithmConfusionAndBadHeaders(t *testing.T) {
 	}
 }
 
-// 不认识的声明忽略；认识的声明类型必须对、名字区分大小写、不许重复（RFC 0001 §6.6 第 2 项；决定 K-5）。
+// 不认识的声明忽略；认识的声明类型必须对、名字区分大小写、不许重复，必带声明不能缺、不能是 null
+// （RFC 0001 §6.6 第 2 项与声明表；决定 K-5）。
 func TestClaimDecodingPolicy(t *testing.T) {
 	f := setup(t)
 	ctx := context.Background()
@@ -380,7 +381,7 @@ func TestClaimDecodingPolicy(t *testing.T) {
 		{name: "sub 出现两次", want: ErrMalformed, payload: func() string {
 			return strings.Replace(mustJSON(t, base("x")), `"sub":"matr:user:alice"`, `"sub":"matr:user:alice","sub":"matr:user:bob"`, 1)
 		}},
-		{name: "大写的 SUB 不算 sub", want: ErrClaimValues, payload: func() string {
+		{name: "大写的 SUB 不算 sub", want: ErrMalformed, payload: func() string {
 			m := base("x")
 			delete(m, "sub")
 			m["SUB"] = "matr:user:alice"
@@ -388,12 +389,24 @@ func TestClaimDecodingPolicy(t *testing.T) {
 		}},
 		{name: "缺 ver", want: ErrVersion, payload: func() string { m := base("x"); delete(m, "ver"); return mustJSON(t, m) }},
 		{name: "ver 2", want: ErrVersion, payload: func() string { m := base("x"); m["ver"] = 2; return mustJSON(t, m) }},
-		{name: "缺 iss", want: ErrIssuer, payload: func() string { m := base("x"); delete(m, "iss"); return mustJSON(t, m) }},
-		{name: "缺 exp", want: ErrLifetime, payload: func() string { m := base("x"); delete(m, "exp"); return mustJSON(t, m) }},
-		{name: "缺 rth", want: ErrBinding, payload: func() string { m := base("x"); delete(m, "rth"); return mustJSON(t, m) }},
-		{name: "缺 uid", want: ErrClaimValues, payload: func() string { m := base("x"); delete(m, "uid"); return mustJSON(t, m) }},
-		{name: "缺 rid", want: ErrClaimValues, payload: func() string { m := base("x"); delete(m, "rid"); return mustJSON(t, m) }},
-		{name: "缺 jti", want: ErrClaimValues, payload: func() string { m := base("x"); delete(m, "jti"); return mustJSON(t, m) }},
+		{name: "ver 为 null", want: ErrVersion, payload: func() string { m := base("x"); m["ver"] = nil; return mustJSON(t, m) }},
+		{name: "iss 不对", want: ErrIssuer, payload: func() string { m := base("x"); m["iss"] = "https://other.example"; return mustJSON(t, m) }},
+		// 必带声明（RFC 0001 §6.6）缺了或为 null 都是格式错误：json/v2 把它们解成零值，不在这里拦下的话
+		// groups 的 null 会当成没有组收下。
+		{name: "缺 iss", want: ErrMalformed, payload: func() string { m := base("x"); delete(m, "iss"); return mustJSON(t, m) }},
+		{name: "iss 为 null", want: ErrMalformed, payload: func() string { m := base("x"); m["iss"] = nil; return mustJSON(t, m) }},
+		{name: "缺 aud", want: ErrMalformed, payload: func() string { m := base("x"); delete(m, "aud"); return mustJSON(t, m) }},
+		{name: "缺 sub", want: ErrMalformed, payload: func() string { m := base("x"); delete(m, "sub"); return mustJSON(t, m) }},
+		{name: "缺 uid", want: ErrMalformed, payload: func() string { m := base("x"); delete(m, "uid"); return mustJSON(t, m) }},
+		{name: "缺 groups", want: ErrMalformed, payload: func() string { m := base("x"); delete(m, "groups"); return mustJSON(t, m) }},
+		{name: "groups 为 null", want: ErrMalformed, payload: func() string { m := base("x"); m["groups"] = nil; return mustJSON(t, m) }},
+		{name: "缺 chan", want: ErrMalformed, payload: func() string { m := base("x"); delete(m, "chan"); return mustJSON(t, m) }},
+		{name: "cred 为 null", want: ErrMalformed, payload: func() string { m := base("x"); m["cred"] = nil; return mustJSON(t, m) }},
+		{name: "缺 jti", want: ErrMalformed, payload: func() string { m := base("x"); delete(m, "jti"); return mustJSON(t, m) }},
+		{name: "缺 rid", want: ErrMalformed, payload: func() string { m := base("x"); delete(m, "rid"); return mustJSON(t, m) }},
+		{name: "缺 rth", want: ErrMalformed, payload: func() string { m := base("x"); delete(m, "rth"); return mustJSON(t, m) }},
+		{name: "缺 iat", want: ErrMalformed, payload: func() string { m := base("x"); delete(m, "iat"); return mustJSON(t, m) }},
+		{name: "exp 为 null", want: ErrMalformed, payload: func() string { m := base("x"); m["exp"] = nil; return mustJSON(t, m) }},
 		{name: "不是 JSON 对象", want: ErrMalformed, payload: func() string { return `["ver",1]` }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

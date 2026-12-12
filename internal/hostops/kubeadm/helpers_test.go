@@ -84,24 +84,44 @@ var testPEMs = sync.OnceValue(func() map[string]string {
 
 var pemPlaceholder = regexp.MustCompile(`(?m)^( *)@@PEM ([a-z/.-]+)@@$`)
 
-// fillPEMs 把占位行换成同样缩进的 PEM 行，得到 CABPK 在同样证书下会输出的字节。
+// leafPEM 返回一张不是 CA 的自签证书。
+func leafPEM(t testing.TB) string {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "leaf"}, NotBefore: time.Now(), NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+}
+
+// fillPEMs 把占位行换成同样缩进的 PEM 行，得到 CABPK 在同样证书下会输出的字节。不认识的占位名即失败。
 func fillPEMs(t testing.TB, data []byte) []byte {
 	t.Helper()
+	for _, m := range pemPlaceholder.FindAllStringSubmatch(string(data), -1) {
+		if _, ok := testPEMs()[m[2]]; !ok {
+			t.Fatal(errors.New("unknown PEM placeholder " + m[2]))
+		}
+	}
+	return substitutePEMs(data)
+}
+
+// substitutePEMs 是 fillPEMs 的宽松版本（模糊测试用）：不认识的占位原样留下。
+func substitutePEMs(data []byte) []byte {
 	pems := testPEMs()
-	var missing error
 	out := pemPlaceholder.ReplaceAllStringFunc(string(data), func(line string) string {
 		m := pemPlaceholder.FindStringSubmatch(line)
 		p, ok := pems[m[2]]
 		if !ok {
-			missing = errors.New("unknown PEM placeholder " + m[2])
 			return line
 		}
 		lines := strings.Split(strings.TrimSuffix(p, "\n"), "\n")
 		return m[1] + strings.Join(lines, "\n"+m[1])
 	})
-	if missing != nil {
-		t.Fatal(missing)
-	}
 	return []byte(out)
 }
 

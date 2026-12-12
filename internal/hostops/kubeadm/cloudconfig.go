@@ -29,6 +29,7 @@ import (
 	"io/fs"
 	"maps"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -471,19 +472,17 @@ func boolField(m map[string]json.RawMessage, key, field string) (bool, error) {
 	return b, nil
 }
 
-// yamlError 去掉解析错误里可能带出的原文片段，只留位置与种类：引导数据里有令牌与私钥。
+// yamlError 把解析错误压成一行，去掉其中带引号的原文片段，只留位置与种类：引导数据里有令牌与私钥。
+// sigs.k8s.io/yaml 的错误形如 “error converting YAML to JSON: yaml: line 3: …”，重复键时是多行的
+// “unmarshal errors: line 30: key "runcmd" already set in map”。
 func yamlError(err error) string {
-	msg := err.Error()
-	if i := strings.IndexAny(msg, "\n"); i >= 0 {
-		msg = msg[:i]
-	}
-	if len(msg) > 120 {
-		msg = msg[:120] + "…"
-	}
-	// sigs.k8s.io/yaml 的错误形如 “error converting YAML to JSON: yaml: line 3: …”，行号与原因不含原文；
-	// 重复键的错误带键名（不是机密）。其余带引号的片段一律去掉。
-	if i := strings.IndexAny(msg, "\"`"); i >= 0 {
-		msg = strings.TrimSpace(msg[:i])
+	msg := strings.Join(strings.Fields(err.Error()), " ")
+	msg = quotedFragment.ReplaceAllString(msg, "<…>")
+	if len(msg) > 200 {
+		msg = msg[:200] + "…"
 	}
 	return msg
 }
+
+// quotedFragment 是错误消息里带引号或反引号的片段。
+var quotedFragment = regexp.MustCompile("\"[^\"]*\"|`[^`]*`|'[^']*'")

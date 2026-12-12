@@ -20,12 +20,15 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"sigs.k8s.io/yaml"
 )
 
 const (
@@ -375,6 +378,33 @@ func TestEncodings(t *testing.T) {
 	d := replaceOnce(t, data, "    content: \""+content+"\"", "    encoding: gz+b64\n    content: "+base64.StdEncoding.EncodeToString(bomb.Bytes()))
 	_, err = ParseCloudConfig(d, FormatCloudConfig, o)
 	wantReject(t, err, RuleWriteFiles, "decompressed content exceeds")
+
+	// 原文刚好在上限内、补全之后超过上限的配置（gz+b64 让引导数据本身很小）：拒绝，免得 Plan.Validate 再拒。
+	var top map[string]json.RawMessage
+	if err := yaml.Unmarshal(data, &top); err != nil {
+		t.Fatal(err)
+	}
+	files, err := parseWriteFiles(top["write_files"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(files, func(f writeFile) bool { return f.path == JoinConfigPath })
+	const token = "token: abcdef.0123456789abcdef"
+	raw := string(files[i].content)
+	raw = strings.Replace(raw, token, "token: "+strings.Repeat("x", maxFileBytes-len(raw)+len(token)-len("token: ")-1), 1)
+	if len(raw) != maxFileBytes-1 {
+		t.Fatalf("构造的配置 %d 字节", len(raw))
+	}
+	var zipped bytes.Buffer
+	zw = gzip.NewWriter(&zipped)
+	_, _ = zw.Write([]byte(raw))
+	_ = zw.Close()
+	start := bytes.Index(data, []byte("-   path: "+JoinConfigPath+"\n"))
+	end := bytes.Index(data, []byte(placeholderEntry))
+	d = slices.Concat(data[:start], []byte("-   path: "+JoinConfigPath+"\n    owner: root:root\n    permissions: '0640'\n    encoding: gz+b64\n    content: "+
+		base64.StdEncoding.EncodeToString(zipped.Bytes())+"\n"), data[end:])
+	_, err = ParseCloudConfig(d, FormatCloudConfig, o)
+	wantReject(t, err, RuleWriteFiles, "completed kubeadm configuration exceeds")
 
 	big := append(append([]byte{}, data...), make([]byte, MaxBootstrapDataBytes)...)
 	_, err = ParseCloudConfig(big, FormatCloudConfig, o)

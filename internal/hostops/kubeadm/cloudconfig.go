@@ -357,6 +357,10 @@ func buildPlan(files []writeFile, cmdMode Mode, verbosity int, opts AdapterOptio
 	if err != nil {
 		return nil, err
 	}
+	// 补全会加几行；原文贴着上限时，补全后的文件也不能超过它（Plan.Validate 按同一个上限核对）。
+	if len(completed) > maxFileBytes {
+		return nil, reject(RuleWriteFiles, configPath, "the completed kubeadm configuration exceeds %d bytes", maxFileBytes)
+	}
 	if mode.ControlPlane() != opts.ControlPlane {
 		return nil, reject(RuleOptions, "controlPlane", "the operation says controlPlane=%v but the bootstrap data is for %s", opts.ControlPlane, mode)
 	}

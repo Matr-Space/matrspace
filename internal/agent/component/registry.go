@@ -285,13 +285,13 @@ func parseCA(b []byte) (*x509.CertPool, error) {
 	return pool, nil
 }
 
-// dockerConfig 是 .dockerconfigjson 里 agent 与 kubelet 都认的部分。别的顶层项（credsStore、credHelpers
+// dockerConfigFile 是 .dockerconfigjson 里 agent 与 kubelet 都认的部分。别的顶层项（credsStore、credHelpers
 // 等）kubelet 不用，这里也不用。
-type dockerConfig struct {
-	Auths map[string]dockerAuth `json:"auths"`
+type dockerConfigFile struct {
+	Auths map[string]dockerConfigEntry `json:"auths"`
 }
 
-type dockerAuth struct {
+type dockerConfigEntry struct {
 	Auth          string `json:"auth,omitempty"`
 	Username      string `json:"username,omitempty"`
 	Password      string `json:"password,omitempty"`
@@ -303,7 +303,7 @@ type dockerAuth struct {
 // parseDockerConfig 解析凭据并取出 host 的用户名与口令（规则见 Validate）。auth 与 username/password
 // 同时给出时必须一致：kubelet 与 oras-go 都以 auth 为准，两者不一致时读 Secret 的人看到的不是实际用的。
 func parseDockerConfig(b []byte, host string) (auth.Credential, error) {
-	var c dockerConfig
+	var c dockerConfigFile
 	if err := json.Unmarshal(b, &c); err != nil {
 		return auth.Credential{}, fmt.Errorf("%w: %s: %w", ErrRegistryInvalid, RegistryKeyDockerConfigJSON, err)
 	}
@@ -311,7 +311,7 @@ func parseDockerConfig(b []byte, host string) (auth.Credential, error) {
 		return auth.Credential{}, fmt.Errorf("%w: %s must hold exactly one entry, for %s (has %d)", ErrRegistryInvalid, RegistryKeyDockerConfigJSON, host, len(c.Auths))
 	}
 	var key string
-	var a dockerAuth
+	var a dockerConfigEntry
 	for k, v := range c.Auths {
 		key, a = k, v
 	}
@@ -362,7 +362,7 @@ func DockerConfigJSON(host, username, password string) ([]byte, error) {
 	if strings.Contains(username, ":") {
 		return nil, errors.New("component: registry username must not contain ':'")
 	}
-	return json.Marshal(dockerConfig{Auths: map[string]dockerAuth{host: {
+	return json.Marshal(dockerConfigFile{Auths: map[string]dockerConfigEntry{host: {
 		Username: username,
 		Password: password,
 		Auth:     base64.StdEncoding.EncodeToString([]byte(username + ":" + password)),

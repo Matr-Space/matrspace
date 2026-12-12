@@ -1,0 +1,1226 @@
+---
+# Source: matrspace/templates/admission-multicluster.yaml
+# 集群 ID（RFC 0002 §4.1）：创建时不带；从空写成非空只有集群控制器能做。写入后不可变由 CRD 的 spec 层规则管。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: matr-cluster-id
+  labels:
+    app.kubernetes.io/name: matr-admission
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: admission
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["cluster.matrspace.com"]
+        apiVersions: ["*"]
+        resources: ["clusters"]
+        operations: ["CREATE", "UPDATE"]
+  matchConditions:
+    - name: not-system-masters
+      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups)"
+  variables:
+    - name: cm
+      expression: "'system:serviceaccount:matr-platform:matr-controller-manager'"
+    - name: newID
+      expression: "has(object.spec.clusterID) ? object.spec.clusterID : ''"
+    - name: oldID
+      expression: "request.operation == 'UPDATE' && has(oldObject.spec.clusterID) ? oldObject.spec.clusterID : ''"
+  validations:
+    - expression: "request.operation != 'CREATE' || variables.newID == ''"
+      message: "spec.clusterID is assigned by the cluster controller; creating a Cluster with a clusterID (adoption) is not available in v0.3.0"
+    - expression: "request.operation != 'UPDATE' || variables.oldID != '' || variables.newID == '' || request.userInfo.username == variables.cm"
+      message: "only the cluster controller assigns spec.clusterID"
+---
+# Source: matrspace/templates/admission-multicluster.yaml
+# 集群类型（RFC 0002 §8.1、§8.3、§13.3）：用户只建 Managed；Hub 不能删（随内核卸载）；SelfBuilt 只由集群控制器在
+# Cluster API Cluster 删除中时删。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: matr-cluster-type
+  labels:
+    app.kubernetes.io/name: matr-admission
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: admission
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["cluster.matrspace.com"]
+        apiVersions: ["*"]
+        resources: ["clusters"]
+        operations: ["CREATE", "DELETE"]
+  matchConditions:
+    - name: not-system-masters
+      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups)"
+  variables:
+    - name: cm
+      expression: "'system:serviceaccount:matr-platform:matr-controller-manager'"
+  validations:
+    - expression: "request.operation != 'CREATE' || object.spec.type == 'Managed' || request.userInfo.username == variables.cm"
+      message: "only Managed clusters can be created directly; Hub and SelfBuilt clusters are created by the cluster controller"
+    - expression: "request.operation != 'DELETE' || oldObject.spec.type != 'Hub'"
+      message: "the Hub cluster cannot be deleted; it goes away with the kernel uninstall"
+    - expression: "request.operation != 'DELETE' || oldObject.spec.type != 'SelfBuilt' || request.userInfo.username == variables.cm"
+      message: "a SelfBuilt cluster is deleted by deleting its Cluster API Cluster"
+---
+# Source: matrspace/templates/admission-multicluster.yaml
+# 保留标签（RFC 0002 §6.6）：cluster.matrspace.com/ 与 matrspace.com/ 前缀的标签只由控制器加、改、删。
+# inventory.matrspace.com/ 等其他前缀照常由平台管理员写（§8.4 的 ClusterProfile 投影复制它们）。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: matr-cluster-reserved-labels
+  labels:
+    app.kubernetes.io/name: matr-admission
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: admission
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["cluster.matrspace.com"]
+        apiVersions: ["*"]
+        resources: ["clusters"]
+        operations: ["CREATE", "UPDATE"]
+  matchConditions:
+    - name: not-system-masters
+      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups)"
+  variables:
+    - name: cm
+      expression: "'system:serviceaccount:matr-platform:matr-controller-manager'"
+    - name: newLabels
+      expression: "has(object.metadata.labels) ? object.metadata.labels : {}"
+    - name: oldLabels
+      expression: "request.operation == 'UPDATE' && has(oldObject.metadata.labels) ? oldObject.metadata.labels : {}"
+  validations:
+    - expression: >-
+        request.userInfo.username == variables.cm ||
+        (variables.newLabels.all(k, !(k.startsWith('cluster.matrspace.com/') || k.startsWith('matrspace.com/')) ||
+          (k in variables.oldLabels && variables.oldLabels[k] == variables.newLabels[k])) &&
+        variables.oldLabels.all(k, !(k.startsWith('cluster.matrspace.com/') || k.startsWith('matrspace.com/')) ||
+          k in variables.newLabels))
+      message: "labels with the prefixes cluster.matrspace.com/ and matrspace.com/ are written by the cluster controller only"
+---
+# Source: matrspace/templates/admission-multicluster.yaml
+# 吊销与改档位（RFC 0002 §4.5、§8.1；RFC 0001 §6.10）：spec.agent.certificatesNotBefore 只经网关的会话改（requireReauth
+# 打开时另要重新认证），控制器也不能改；spec.agent.privilegeProfile 经网关同样要会话，控制器可以改。其他身份一律不能改
+# 这两项（system:masters 除外）。privilegeProfile 按生效值比较：不设时是 Full，补上 agent 段时 CRD 填的默认值不算改。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: matr-cluster-agent-revocation
+  labels:
+    app.kubernetes.io/name: matr-admission
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: admission
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["cluster.matrspace.com"]
+        apiVersions: ["*"]
+        resources: ["clusters"]
+        operations: ["UPDATE"]
+  matchConditions:
+    - name: not-system-masters
+      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups)"
+  variables:
+    - name: cm
+      expression: "'system:serviceaccount:matr-platform:matr-controller-manager'"
+    - name: requireReauth
+      expression: "false"
+    - name: newHasNBF
+      expression: "has(object.spec.agent) && has(object.spec.agent.certificatesNotBefore)"
+    - name: oldHasNBF
+      expression: "has(oldObject.spec.agent) && has(oldObject.spec.agent.certificatesNotBefore)"
+    - name: nbfChanged
+      expression: "variables.newHasNBF != variables.oldHasNBF || (variables.newHasNBF && object.spec.agent.certificatesNotBefore != oldObject.spec.agent.certificatesNotBefore)"
+    - name: profileChanged
+      expression: >-
+        (has(object.spec.agent) && has(object.spec.agent.privilegeProfile) ? object.spec.agent.privilegeProfile : 'Full') !=
+        (has(oldObject.spec.agent) && has(oldObject.spec.agent.privilegeProfile) ? oldObject.spec.agent.privilegeProfile : 'Full')
+    - name: viaSession
+      expression: >-
+        request.userInfo.username == 'matr:proxy' && has(request.userInfo.extra) &&
+        'matrspace.com/credential' in request.userInfo.extra &&
+        request.userInfo.extra['matrspace.com/credential'] == ['session']
+    - name: reauthenticated
+      expression: >-
+        !variables.requireReauth || (has(request.userInfo.extra) &&
+        'matrspace.com/reauth' in request.userInfo.extra && request.userInfo.extra['matrspace.com/reauth'] == ['true'])
+  validations:
+    - expression: "!variables.nbfChanged || (variables.viaSession && variables.reauthenticated)"
+      message: "spec.agent.certificatesNotBefore revokes agent certificates; it can only be changed through the gateway with a session credential (and re-authentication when required)"
+    - expression: "!variables.profileChanged || (variables.viaSession && variables.reauthenticated) || request.userInfo.username == variables.cm"
+      message: "spec.agent.privilegeProfile can only be changed through the gateway with a session credential (and re-authentication when required)"
+---
+# Source: matrspace/templates/admission-multicluster.yaml
+# Enrollment 的落点（多集群规格 MC-03：网关有集群级的 enrollments create，准入只放行到集群命名空间）。matr-hosts 是
+# 生命周期的主机类 Enrollment 的落点，那里的写入归生命周期规格 §10.4 的 H5（XK38）。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: matr-enrollment-placement
+  labels:
+    app.kubernetes.io/name: matr-admission
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: admission
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["cluster.matrspace.com"]
+        apiVersions: ["*"]
+        resources: ["enrollments"]
+        operations: ["CREATE"]
+  matchConditions:
+    - name: not-system-masters
+      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups)"
+  validations:
+    - expression: >-
+        (has(namespaceObject.metadata.labels) && 'cluster.matrspace.com/id' in namespaceObject.metadata.labels) ||
+        namespaceObject.metadata.name == 'matr-hosts'
+      message: "enrollments live in cluster namespaces (matr-cluster-<name>) only"
+---
+# Source: matrspace/templates/admission-multicluster.yaml
+# Enrollment 的写入（RFC 0002 §4.2 第 8 步）：集群命名空间里只有网关与控制器能建，建时不能带决定；spec.decision 只有
+# 控制器（Automatic）或经控制台、带会话凭据的平台管理员能改（requireReauth 打开时另要重新认证）。只匹配集群命名空间：
+# matr-hosts 里的主机类归 H5（XK38）。Enrollment 的其余 spec 字段不可变，由 CRD 管。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: matr-enrollment-writes
+  labels:
+    app.kubernetes.io/name: matr-admission
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: admission
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: cluster.matrspace.com/id
+          operator: Exists
+    resourceRules:
+      - apiGroups: ["cluster.matrspace.com"]
+        apiVersions: ["*"]
+        resources: ["enrollments"]
+        operations: ["CREATE", "UPDATE"]
+  matchConditions:
+    - name: not-system-masters
+      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups)"
+  variables:
+    - name: cm
+      expression: "'system:serviceaccount:matr-platform:matr-controller-manager'"
+    - name: gw
+      expression: "'system:serviceaccount:matr-platform:matr-apiserver'"
+    - name: requireReauth
+      expression: "false"
+    - name: newDecision
+      expression: "has(object.spec.decision) ? object.spec.decision : 'Pending'"
+    - name: oldDecision
+      expression: "request.operation == 'UPDATE' && has(oldObject.spec.decision) ? oldObject.spec.decision : 'Pending'"
+    - name: extra
+      expression: "has(request.userInfo.extra) ? request.userInfo.extra : {}"
+    - name: consoleAdmin
+      expression: >-
+        request.userInfo.username == 'matr:proxy' &&
+        'matrspace.com/channel' in variables.extra && variables.extra['matrspace.com/channel'] == ['console'] &&
+        'matrspace.com/credential' in variables.extra && variables.extra['matrspace.com/credential'] == ['session'] &&
+        has(request.userInfo.groups) && 'matr:global:platform-admin' in request.userInfo.groups &&
+        (!variables.requireReauth || ('matrspace.com/reauth' in variables.extra && variables.extra['matrspace.com/reauth'] == ['true']))
+  validations:
+    - expression: "request.operation != 'CREATE' || request.userInfo.username == variables.gw || request.userInfo.username == variables.cm"
+      message: "enrollments in cluster namespaces are created by the gateway's machine endpoints only"
+    - expression: "request.operation != 'CREATE' || variables.newDecision == 'Pending' || request.userInfo.username == variables.cm"
+      message: "a new enrollment starts with decision Pending"
+    - expression: "request.operation != 'UPDATE' || variables.newDecision == variables.oldDecision || request.userInfo.username == variables.cm || variables.consoleAdmin"
+      message: "spec.decision is set by the registration controller or by a platform administrator through the console with a session credential (and re-authentication when required)"
+---
+# Source: matrspace/templates/admission-multicluster.yaml
+# 集群命名空间护栏（RFC 0002 §5.4、§6.10；决定 K-35）。豁免写成 matchConditions：命中豁免的请求不受本策略约束。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: matr-cluster-namespace-guard
+  labels:
+    app.kubernetes.io/name: matr-admission
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: admission
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: cluster.matrspace.com/id
+          operator: Exists
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        resources: ["secrets", "configmaps", "serviceaccounts", "resourcequotas"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+      - apiGroups: ["rbac.authorization.k8s.io"]
+        apiVersions: ["*"]
+        resources: ["roles", "rolebindings"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+      - apiGroups: ["delivery.matrspace.com"]
+        apiVersions: ["*"]
+        resources: ["bundledeployments"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+      - apiGroups: ["cluster.matrspace.com"]
+        apiVersions: ["*"]
+        resources: ["clusterreports"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+  matchConditions:
+    - name: not-system-masters
+      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups)"
+    # K-35：编译器写 hub 的 RoleBinding matr:hub:cluster:<角色>。按操作看标签：CREATE 看 object，UPDATE 要 object 与
+    # oldObject 都带，DELETE 看 oldObject。不用“object 或 oldObject”：那样编译器能先给不带标签的脚手架 RoleBinding
+    # 加上标签，再删掉它。
+    - name: not-compiled-hub-rolebinding
+      expression: >-
+        !(request.userInfo.username == 'system:serviceaccount:matr-platform:matr-rbac-compiler' &&
+          request.resource.group == 'rbac.authorization.k8s.io' && request.resource.resource == 'rolebindings' &&
+          (request.operation == 'CREATE' ?
+            has(object.metadata.labels) && 'iam.matrspace.com/compiled' in object.metadata.labels &&
+              object.metadata.labels['iam.matrspace.com/compiled'] == 'hub' :
+          request.operation == 'UPDATE' ?
+            has(object.metadata.labels) && 'iam.matrspace.com/compiled' in object.metadata.labels &&
+              object.metadata.labels['iam.matrspace.com/compiled'] == 'hub' &&
+            has(oldObject.metadata.labels) && 'iam.matrspace.com/compiled' in oldObject.metadata.labels &&
+              oldObject.metadata.labels['iam.matrspace.com/compiled'] == 'hub' :
+            has(oldObject.metadata.labels) && 'iam.matrspace.com/compiled' in oldObject.metadata.labels &&
+              oldObject.metadata.labels['iam.matrspace.com/compiled'] == 'hub'))
+    # K-35：本命名空间的 agent 移除 BundleDeployment 上自己的终结器；改动的内容由 matr-hub-agent-finalizer 限定。
+    - name: not-agent-bundledeployment-update
+      expression: >-
+        !(request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':matr-agent' &&
+          request.resource.group == 'delivery.matrspace.com' && request.resource.resource == 'bundledeployments' &&
+          request.operation == 'UPDATE')
+  variables:
+    - name: cm
+      expression: "'system:serviceaccount:matr-platform:matr-controller-manager'"
+    # kube-controller-manager：不带 --use-service-account-credentials 时是 system:kube-controller-manager，带时是
+    # kube-system 里各控制器自己的 ServiceAccount。
+    - name: kcmCleanup
+      expression: >-
+        request.userInfo.username in ['system:kube-controller-manager',
+          'system:serviceaccount:kube-system:namespace-controller',
+          'system:serviceaccount:kube-system:generic-garbage-collector']
+    - name: kcmRootCA
+      expression: >-
+        request.userInfo.username in ['system:kube-controller-manager',
+          'system:serviceaccount:kube-system:root-ca-cert-publisher']
+    - name: kcmServiceAccounts
+      expression: >-
+        request.userInfo.username in ['system:kube-controller-manager',
+          'system:serviceaccount:kube-system:service-account-controller']
+  validations:
+    - expression: >-
+        request.userInfo.username == variables.cm ||
+        (request.operation == 'DELETE' && variables.kcmCleanup) ||
+        (request.operation != 'DELETE' && request.resource.group == '' && request.resource.resource == 'configmaps' &&
+          object.metadata.name == 'kube-root-ca.crt' && variables.kcmRootCA) ||
+        (request.operation != 'DELETE' && request.resource.group == '' && request.resource.resource == 'serviceaccounts' &&
+          object.metadata.name == 'default' && variables.kcmServiceAccounts)
+      message: "objects in cluster namespaces (matr-cluster-<name>) are written by matr-controller-manager only"
+---
+# Source: matrspace/templates/admission-multicluster.yaml
+# agent 的终结器（RFC 0002 附录 B.5，照抄）：只能在对象删除中时移除自己的那一个，别的都不能改。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: matr-hub-agent-finalizer
+  labels:
+    app.kubernetes.io/name: matr-admission
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: admission
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["delivery.matrspace.com"]
+        apiVersions: ["*"]
+        operations: ["UPDATE"]
+        resources: ["bundledeployments"]
+  matchConditions:
+    - name: agent-only
+      expression: "request.userInfo.username.startsWith('system:serviceaccount:matr-cluster-') && request.userInfo.username.endsWith(':matr-agent')"
+  validations:
+    - expression: "has(oldObject.metadata.deletionTimestamp)"
+      message: "the agent may only remove its finalizer from a bundle deployment that is being deleted"
+    - expression: "object.spec == oldObject.spec"
+      message: "the agent may not change the spec of a bundle deployment"
+    - expression: "(has(object.metadata.labels) ? object.metadata.labels : {}) == (has(oldObject.metadata.labels) ? oldObject.metadata.labels : {})"
+      message: "the agent may not change the labels of a bundle deployment"
+    - expression: "(has(object.metadata.annotations) ? object.metadata.annotations : {}) == (has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {})"
+      message: "the agent may not change the annotations of a bundle deployment"
+    - expression: "(has(object.metadata.ownerReferences) ? object.metadata.ownerReferences : []) == (has(oldObject.metadata.ownerReferences) ? oldObject.metadata.ownerReferences : [])"
+      message: "the agent may not change the owner references of a bundle deployment"
+    - expression: "(has(oldObject.metadata.finalizers) ? oldObject.metadata.finalizers : []).filter(f, f != 'delivery.matrspace.com/agent-cleanup') == (has(object.metadata.finalizers) ? object.metadata.finalizers : [])"
+      message: "the agent may only remove the finalizer delivery.matrspace.com/agent-cleanup"
+---
+# Source: matrspace/templates/admission-multicluster.yaml
+# 心跳 Lease（RFC 0002 附录 B.5，照抄）：持有者必须等于本集群 ID，ID 取自命名空间标签。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: matr-hub-agent-lease
+  labels:
+    app.kubernetes.io/name: matr-admission
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: admission
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["coordination.k8s.io"]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["leases"]
+  matchConditions:
+    - name: agent-only
+      expression: "request.userInfo.username.startsWith('system:serviceaccount:matr-cluster-') && request.userInfo.username.endsWith(':matr-agent')"
+  validations:
+    - expression: >-
+        has(object.spec.holderIdentity) && has(namespaceObject.metadata.labels) &&
+        'cluster.matrspace.com/id' in namespaceObject.metadata.labels &&
+        object.spec.holderIdentity == namespaceObject.metadata.labels['cluster.matrspace.com/id']
+      message: "the agent lease must be held by this cluster's ID"
+---
+# Source: matrspace/templates/admission-multicluster.yaml
+# 令牌 Secret（RFC 0002 §4.2 第 2 步；多集群规格 MC-05）：网关只建 jt-<令牌标识>、type matrspace.com/join-token、不带
+# registration.matrspace.com/ 注解（consumed-by、failures 只由控制器写）；改与删只由控制器做。
+# 生命周期的主机令牌（matr-host-ssh-bootstrap 建的 ht-*）由生命周期规格的 X3 另行放行时，要改这里（XK38 的退路）。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: matr-registration-secrets
+  labels:
+    app.kubernetes.io/name: matr-admission
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: admission
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: matr-registration
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        resources: ["secrets"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+  matchConditions:
+    - name: not-system-masters
+      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups)"
+  variables:
+    - name: cm
+      expression: "'system:serviceaccount:matr-platform:matr-controller-manager'"
+    - name: gw
+      expression: "'system:serviceaccount:matr-platform:matr-apiserver'"
+    - name: gatewayToken
+      expression: >-
+        request.operation == 'CREATE' && request.userInfo.username == variables.gw &&
+        has(object.type) && object.type == 'matrspace.com/join-token' && object.metadata.name.startsWith('jt-') &&
+        (!has(object.metadata.annotations) ||
+          object.metadata.annotations.all(k, !k.startsWith('registration.matrspace.com/')))
+    - name: kcmCleanup
+      expression: >-
+        request.userInfo.username in ['system:kube-controller-manager',
+          'system:serviceaccount:kube-system:namespace-controller',
+          'system:serviceaccount:kube-system:generic-garbage-collector']
+  validations:
+    - expression: >-
+        request.userInfo.username == variables.cm || variables.gatewayToken ||
+        (request.operation == 'DELETE' && variables.kcmCleanup)
+      message: "secrets in matr-registration are join and recovery tokens: created by the gateway (jt-<id>, type matrspace.com/join-token), changed and deleted by the registration controller only"
+---
+# Source: matrspace/templates/admission-multicluster.yaml
+# 脚手架角色只经集群命名空间里的 RoleBinding 授予（多集群规格 MC-03 的防提权限制的准入一侧）。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: matr-cluster-scaffold-bindings
+  labels:
+    app.kubernetes.io/name: matr-admission
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: admission
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["rbac.authorization.k8s.io"]
+        apiVersions: ["*"]
+        resources: ["rolebindings", "clusterrolebindings"]
+        operations: ["CREATE", "UPDATE"]
+  matchConditions:
+    - name: not-system-masters
+      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups)"
+    - name: scaffold-role
+      expression: >-
+        object.roleRef.kind == 'ClusterRole' &&
+        object.roleRef.name in ['matr:agent', 'matr:gateway-token:agent', 'matr:controller-manager:cluster-ns']
+  validations:
+    - expression: >-
+        request.resource.resource == 'rolebindings' && has(namespaceObject.metadata.labels) &&
+        'cluster.matrspace.com/id' in namespaceObject.metadata.labels
+      message: "matr:agent, matr:gateway-token:agent and matr:controller-manager:cluster-ns are granted by RoleBindings in cluster namespaces only"
+---
+# Source: matrspace/templates/admission-multicluster.yaml
+# 命名空间上的集群标签（RFC 0002 §6.6）：cluster.matrspace.com/ 前缀只由控制器写；带集群 ID 标签的命名空间只由控制器
+# 删。前面几条策略按这个标签选命名空间，所以它本身也要护住。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: matr-cluster-namespace-labels
+  labels:
+    app.kubernetes.io/name: matr-admission
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: admission
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        resources: ["namespaces"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+  matchConditions:
+    - name: not-system-masters
+      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups)"
+  variables:
+    - name: cm
+      expression: "'system:serviceaccount:matr-platform:matr-controller-manager'"
+    - name: newLabels
+      expression: "request.operation != 'DELETE' && has(object.metadata.labels) ? object.metadata.labels : {}"
+    - name: oldLabels
+      expression: "request.operation != 'CREATE' && has(oldObject.metadata.labels) ? oldObject.metadata.labels : {}"
+  validations:
+    - expression: >-
+        request.userInfo.username == variables.cm || request.operation == 'DELETE' ||
+        (variables.newLabels.all(k, !k.startsWith('cluster.matrspace.com/') ||
+          (k in variables.oldLabels && variables.oldLabels[k] == variables.newLabels[k])) &&
+        variables.oldLabels.all(k, !k.startsWith('cluster.matrspace.com/') || k in variables.newLabels))
+      message: "namespace labels with the prefix cluster.matrspace.com/ are written by the cluster controller only"
+    - expression: >-
+        request.userInfo.username == variables.cm || request.operation != 'DELETE' ||
+        !('cluster.matrspace.com/id' in variables.oldLabels)
+      message: "cluster namespaces (matr-cluster-<name>) are deleted by the cluster controller when the Cluster is deleted"
+---
+# Source: matrspace/templates/admission-multicluster.yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: matr-cluster-id
+  labels:
+    app.kubernetes.io/name: matr-admission
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: admission
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+spec:
+  policyName: matr-cluster-id
+  validationActions: [Deny]
+---
+# Source: matrspace/templates/admission-multicluster.yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: matr-cluster-type
+  labels:
+    app.kubernetes.io/name: matr-admission
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: admission
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+spec:
+  policyName: matr-cluster-type
+  validationActions: [Deny]
+---
+# Source: matrspace/templates/admission-multicluster.yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: matr-cluster-reserved-labels
+  labels:
+    app.kubernetes.io/name: matr-admission
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: admission
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+spec:
+  policyName: matr-cluster-reserved-labels
+  validationActions: [Deny]
+---
+# Source: matrspace/templates/admission-multicluster.yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: matr-cluster-agent-revocation
+  labels:
+    app.kubernetes.io/name: matr-admission
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: admission
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+spec:
+  policyName: matr-cluster-agent-revocation
+  validationActions: [Deny]
+---
+# Source: matrspace/templates/admission-multicluster.yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: matr-enrollment-placement
+  labels:
+    app.kubernetes.io/name: matr-admission
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: admission
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+spec:
+  policyName: matr-enrollment-placement
+  validationActions: [Deny]
+---
+# Source: matrspace/templates/admission-multicluster.yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: matr-enrollment-writes
+  labels:
+    app.kubernetes.io/name: matr-admission
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: admission
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+spec:
+  policyName: matr-enrollment-writes
+  validationActions: [Deny]
+---
+# Source: matrspace/templates/admission-multicluster.yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: matr-cluster-namespace-guard
+  labels:
+    app.kubernetes.io/name: matr-admission
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: admission
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+spec:
+  policyName: matr-cluster-namespace-guard
+  validationActions: [Deny]
+---
+# Source: matrspace/templates/admission-multicluster.yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: matr-hub-agent-finalizer
+  labels:
+    app.kubernetes.io/name: matr-admission
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: admission
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+spec:
+  policyName: matr-hub-agent-finalizer
+  validationActions: [Deny]
+---
+# Source: matrspace/templates/admission-multicluster.yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: matr-hub-agent-lease
+  labels:
+    app.kubernetes.io/name: matr-admission
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: admission
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+spec:
+  policyName: matr-hub-agent-lease
+  validationActions: [Deny]
+---
+# Source: matrspace/templates/admission-multicluster.yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: matr-registration-secrets
+  labels:
+    app.kubernetes.io/name: matr-admission
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: admission
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+spec:
+  policyName: matr-registration-secrets
+  validationActions: [Deny]
+---
+# Source: matrspace/templates/admission-multicluster.yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: matr-cluster-scaffold-bindings
+  labels:
+    app.kubernetes.io/name: matr-admission
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: admission
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+spec:
+  policyName: matr-cluster-scaffold-bindings
+  validationActions: [Deny]
+---
+# Source: matrspace/templates/admission-multicluster.yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: matr-cluster-namespace-labels
+  labels:
+    app.kubernetes.io/name: matr-admission
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: admission
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+spec:
+  policyName: matr-cluster-namespace-labels
+  validationActions: [Deny]
+---
+# Source: matrspace/templates/multicluster-rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: "matr:agent"
+  labels:
+    app.kubernetes.io/name: matr-agent
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: agent
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+rules:
+  # patch 只能移除终结器，由准入策略 matr-hub-agent-finalizer 限定。
+  - apiGroups: ["delivery.matrspace.com"]
+    resources: ["bundledeployments"]
+    verbs: ["get", "list", "watch", "patch"]
+  - apiGroups: ["delivery.matrspace.com"]
+    resources: ["bundledeployments/status"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["configmaps", "secrets"]
+    verbs: ["get", "list", "watch"]
+  # 报告对象与 Lease 在每个集群命名空间里同名，所以 resourceNames 可以写在 ClusterRole 里；list 与 watch 要带
+  # fieldSelector=metadata.name=<名>（RFC 0002 附录 A 第 8 条）。
+  - apiGroups: ["cluster.matrspace.com"]
+    resources: ["clusterreports"]
+    resourceNames: ["report"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["cluster.matrspace.com"]
+    resources: ["clusterreports/status"]
+    resourceNames: ["report"]
+    verbs: ["update", "patch"]
+  # 持有者必须是本集群 ID，由准入策略 matr-hub-agent-lease 限定。
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    resourceNames: ["agent"]
+    verbs: ["get", "list", "watch", "update"]
+---
+# Source: matrspace/templates/multicluster-rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: "matr:gateway-token:agent"
+  labels:
+    app.kubernetes.io/name: matr-apiserver
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: apiserver
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+rules:
+  - apiGroups: [""]
+    resources: ["serviceaccounts/token"]
+    resourceNames: ["matr-agent"]
+    verbs: ["create"]
+---
+# Source: matrspace/templates/multicluster-rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: "matr:controller-manager:cluster-ns"
+  labels:
+    app.kubernetes.io/name: matr-controller-manager
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: controller-manager
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+rules:
+  - apiGroups: [""]
+    resources: ["secrets", "configmaps", "serviceaccounts", "resourcequotas"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["rolebindings"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"]
+  - apiGroups: ["delivery.matrspace.com"]
+    resources: ["bundledeployments"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"]
+  # 生成内容的 ConfigMap 以 BundleDeployment 为属主（决定 K-21）；hub 开了 OwnerReferencesPermissionEnforcement 时，
+  # 带 blockOwnerDeletion 的属主引用要属主的 finalizers 子资源的 update。
+  - apiGroups: ["delivery.matrspace.com"]
+    resources: ["bundledeployments/finalizers"]
+    verbs: ["update"]
+  - apiGroups: ["cluster.matrspace.com"]
+    resources: ["clusterreports", "enrollments"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"]
+---
+# Source: matrspace/templates/multicluster-rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: "matr:apiserver:multicluster"
+  labels:
+    app.kubernetes.io/name: matr-apiserver
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: apiserver
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+rules:
+  - apiGroups: ["cluster.matrspace.com"]
+    resources: ["enrollments"]
+    verbs: ["create"]
+  - apiGroups: ["cluster.matrspace.com"]
+    resources: ["enrollments/status"]
+    verbs: ["update", "patch"]
+---
+# Source: matrspace/templates/multicluster-rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: "matr:apiserver:multicluster"
+  labels:
+    app.kubernetes.io/name: matr-apiserver
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: apiserver
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: "matr:apiserver:multicluster"
+subjects:
+  - kind: ServiceAccount
+    name: matr-apiserver
+    namespace: matr-platform
+---
+# Source: matrspace/templates/multicluster-rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: "matr:controller-manager:pki"
+  namespace: matr-pki
+  labels:
+    app.kubernetes.io/name: matr-controller-manager
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: controller-manager
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+rules:
+  - apiGroups:
+    - ""
+    resourceNames:
+    - matr-ca-agent
+    - matr-ca-gateway
+    - matr-ca-host
+    resources:
+    - secrets
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - ""
+    resourceNames:
+    - matr-root-ca
+    resources:
+    - configmaps
+    verbs:
+    - get
+    - list
+    - watch
+---
+# Source: matrspace/templates/multicluster-rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: "matr:controller-manager:registration"
+  namespace: matr-registration
+  labels:
+    app.kubernetes.io/name: matr-controller-manager
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: controller-manager
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+rules:
+  - apiGroups:
+    - ""
+    resources:
+    - secrets
+    verbs:
+    - get
+    - list
+    - watch
+    - create
+    - update
+    - patch
+    - delete
+    - deletecollection
+---
+# Source: matrspace/templates/multicluster-rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: "matr:controller-manager:gateway-certs"
+  namespace: matr-gateway-certs
+  labels:
+    app.kubernetes.io/name: matr-controller-manager
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: controller-manager
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+rules:
+  - apiGroups:
+    - ""
+    resources:
+    - secrets
+    verbs:
+    - create
+  - apiGroups:
+    - ""
+    resourceNames:
+    - matr-gateway-tunnel-tls
+    resources:
+    - secrets
+    verbs:
+    - get
+    - list
+    - watch
+    - update
+    - patch
+---
+# Source: matrspace/templates/multicluster-rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: "matr:controller-manager:pki-public"
+  namespace: matr-platform
+  labels:
+    app.kubernetes.io/name: matr-controller-manager
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: controller-manager
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+rules:
+  - apiGroups:
+    - ""
+    resources:
+    - configmaps
+    verbs:
+    - create
+  - apiGroups:
+    - ""
+    resourceNames:
+    - matr-pki-public
+    resources:
+    - configmaps
+    verbs:
+    - get
+    - list
+    - watch
+    - update
+    - patch
+---
+# Source: matrspace/templates/multicluster-rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: "matr:apiserver:registration"
+  namespace: matr-registration
+  labels:
+    app.kubernetes.io/name: matr-apiserver
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: apiserver
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+rules:
+  - apiGroups:
+    - ""
+    resources:
+    - secrets
+    verbs:
+    - create
+---
+# Source: matrspace/templates/multicluster-rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: "matr:apiserver:gateway-certs"
+  namespace: matr-gateway-certs
+  labels:
+    app.kubernetes.io/name: matr-apiserver
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: apiserver
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+rules:
+  - apiGroups:
+    - ""
+    resources:
+    - secrets
+    verbs:
+    - get
+    - list
+    - watch
+---
+# Source: matrspace/templates/multicluster-rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: "matr:apiserver:ingress-tls"
+  namespace: matr-pki-server
+  labels:
+    app.kubernetes.io/name: matr-apiserver
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: apiserver
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+rules:
+  - apiGroups:
+    - ""
+    resourceNames:
+    - matr-ingress-tls
+    resources:
+    - secrets
+    verbs:
+    - get
+---
+# Source: matrspace/templates/multicluster-rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: "matr:apiserver:pki-public"
+  namespace: matr-platform
+  labels:
+    app.kubernetes.io/name: matr-apiserver
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: apiserver
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+rules:
+  - apiGroups:
+    - ""
+    resourceNames:
+    - matr-pki-public
+    resources:
+    - configmaps
+    verbs:
+    - get
+    - list
+    - watch
+---
+# Source: matrspace/templates/multicluster-rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: "matr:controller-manager:pki"
+  namespace: matr-pki
+  labels:
+    app.kubernetes.io/name: matr-controller-manager
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: controller-manager
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: "matr:controller-manager:pki"
+subjects:
+  - kind: ServiceAccount
+    name: matr-controller-manager
+    namespace: matr-platform
+---
+# Source: matrspace/templates/multicluster-rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: "matr:controller-manager:registration"
+  namespace: matr-registration
+  labels:
+    app.kubernetes.io/name: matr-controller-manager
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: controller-manager
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: "matr:controller-manager:registration"
+subjects:
+  - kind: ServiceAccount
+    name: matr-controller-manager
+    namespace: matr-platform
+---
+# Source: matrspace/templates/multicluster-rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: "matr:controller-manager:gateway-certs"
+  namespace: matr-gateway-certs
+  labels:
+    app.kubernetes.io/name: matr-controller-manager
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: controller-manager
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: "matr:controller-manager:gateway-certs"
+subjects:
+  - kind: ServiceAccount
+    name: matr-controller-manager
+    namespace: matr-platform
+---
+# Source: matrspace/templates/multicluster-rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: "matr:controller-manager:pki-public"
+  namespace: matr-platform
+  labels:
+    app.kubernetes.io/name: matr-controller-manager
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: controller-manager
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: "matr:controller-manager:pki-public"
+subjects:
+  - kind: ServiceAccount
+    name: matr-controller-manager
+    namespace: matr-platform
+---
+# Source: matrspace/templates/multicluster-rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: "matr:apiserver:registration"
+  namespace: matr-registration
+  labels:
+    app.kubernetes.io/name: matr-apiserver
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: apiserver
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: "matr:apiserver:registration"
+subjects:
+  - kind: ServiceAccount
+    name: matr-apiserver
+    namespace: matr-platform
+---
+# Source: matrspace/templates/multicluster-rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: "matr:apiserver:gateway-certs"
+  namespace: matr-gateway-certs
+  labels:
+    app.kubernetes.io/name: matr-apiserver
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: apiserver
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: "matr:apiserver:gateway-certs"
+subjects:
+  - kind: ServiceAccount
+    name: matr-apiserver
+    namespace: matr-platform
+---
+# Source: matrspace/templates/multicluster-rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: "matr:apiserver:ingress-tls"
+  namespace: matr-pki-server
+  labels:
+    app.kubernetes.io/name: matr-apiserver
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: apiserver
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: "matr:apiserver:ingress-tls"
+subjects:
+  - kind: ServiceAccount
+    name: matr-apiserver
+    namespace: matr-platform
+---
+# Source: matrspace/templates/multicluster-rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: "matr:apiserver:pki-public"
+  namespace: matr-platform
+  labels:
+    app.kubernetes.io/name: matr-apiserver
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: apiserver
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: "matr:apiserver:pki-public"
+subjects:
+  - kind: ServiceAccount
+    name: matr-apiserver
+    namespace: matr-platform

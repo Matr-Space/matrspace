@@ -25,12 +25,14 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"matrspace.com/matrspace/internal/hostops/cni"
 	"matrspace.com/matrspace/internal/hostops/kubevip"
 )
 
@@ -62,6 +64,8 @@ const (
 	CategoryKubeadmGenerated = "KubeadmGenerated"
 	// CategoryNodeConfig 是平台写的节点配置：kube-vip 清单（RFC 0004 §9.3 第 4 条：两次写入都登记）。
 	CategoryNodeConfig = "NodeConfig"
+	// CategoryCNI 是 CNI 在主机上留下的名字（cni.CleanupSpec.Patterns）：重置时按名字删。
+	CategoryCNI = "CNI"
 )
 
 // 默认的时限（lc §9.6）。
@@ -92,7 +96,8 @@ type Executor interface {
 	Run(ctx context.Context, name string, args ...string) ([]byte, error)
 }
 
-// Entry 是登记进安装清单的一条（lc §9.2.4 的 Item；Op 由主机 agent 的操作层补上）。
+// Entry 是登记进安装清单的一条（lc §9.2.4 的 Item；Op 由主机 agent 的操作层补上）。Kind 是 KindFile，或者
+// （类别 CNI 时）cni.Pattern 的种类；CNI 的条目是名字模式，没有摘要，登记时主机上通常还没有它们。
 type Entry struct {
 	Kind     string
 	Path     string
@@ -134,6 +139,10 @@ type Env struct {
 type RunOptions struct {
 	// KubeVIP 只在控制面且端点方式为 KubeVIPARP 时给出（lc §6.6 BootstrapOp.kubeVIP）。
 	KubeVIP *kubevip.Config
+	// CNI 是成员集群所选 CNI 的适配器（1.0 只有 cni/cilium），必填。Run 在 kubeadm 运行之前把它的
+	// CleanupNames 按 Patterns 登记进安装清单（类别 CNI，lc §9.2.4）：CNI 之后由 provider 装进成员集群，
+	// 它在主机上留下的接口、规则与文件只有登记过，重置的“只删登记项”才覆盖得到。
+	CNI cni.Adapter
 }
 
 // Result 是一次成功的引导。主机 agent 据此建立绑定（lc §9.2.2）。
@@ -146,8 +155,9 @@ type Result struct {
 
 // Run 执行一份 Plan（lc §9.6 “Execution”）：
 //
-//  1. 前置检查：kube-vip 参数与端点一致；主机上还没有节点身份；已落盘的 kubeadm 是 Machine 的版本；
-//  2. 写文件（权限按引导数据，属主 root），逐个登记；
+//  1. 前置检查：Plan 仍满足解析契约（Plan.Validate）；kube-vip 参数与端点一致；CNI 适配器的名字合规；
+//     主机上还没有节点身份；已落盘的 kubeadm 是 Machine 的版本；
+//  2. 写文件（权限按引导数据，属主 root），逐个登记；登记 CNI 的名字模式；
 //  3. 首台控制面且用 kube-vip：先写引用 super-admin.conf 的清单（RFC 0004 §9.3 第 1 步）；
 //  4. kubeadm init|join --config <补全后的配置> --ignore-preflight-errors=<L-25> --v=2，时限 20 分钟；
 //  5. 首台控制面：清单换成 admin.conf，等 kube-vip 重启、端点的 /readyz 恢复，至多 120 秒（第 2 步）；
@@ -166,16 +176,27 @@ func Run(ctx context.Context, env Env, plan *Plan, o RunOptions) (*Result, error
 }
 
 type runner struct {
-	env       Env
-	plan      *Plan
-	vip       *kubevip.Config
-	superConf []byte
-	adminConf []byte
+	env         Env
+	plan        *Plan
+	vip         *kubevip.Config
+	superConf   []byte
+	adminConf   []byte
+	cniPatterns []cni.Pattern
 }
 
 func newRunner(env Env, plan *Plan, o RunOptions) (*runner, error) {
 	if plan == nil {
 		return nil, errors.New("kubeadm: nil plan")
+	}
+	// Run 不信任传进来的 Plan：它可能被调用方改过，或者是从存储里读回的。
+	if err := plan.Validate(); err != nil {
+		return nil, err
+	}
+	if o.CNI == nil {
+		return nil, errors.New("kubeadm: RunOptions.CNI is required; the CNI's host names are registered at Bootstrap")
+	}
+	if err := cni.Validate(o.CNI); err != nil {
+		return nil, err
 	}
 	if env.Exec == nil || env.Recorder == nil {
 		return nil, errors.New("kubeadm: Env.Exec and Env.Recorder are required")
@@ -195,7 +216,7 @@ func newRunner(env Env, plan *Plan, o RunOptions) (*runner, error) {
 	if env.PollInterval <= 0 {
 		env.PollInterval = DefaultPollInterval
 	}
-	r := &runner{env: env, plan: plan, vip: o.KubeVIP}
+	r := &runner{env: env, plan: plan, vip: o.KubeVIP, cniPatterns: o.CNI.CleanupNames().Patterns()}
 	if r.vip != nil {
 		if !plan.Mode.ControlPlane() {
 			return nil, fmt.Errorf("kubeadm: kube-vip is only written on control planes, but the plan is %s", plan.Mode)
@@ -228,10 +249,17 @@ func (r *runner) run(ctx context.Context) (*Result, error) {
 		return nil, err
 	}
 
-	r.progress(StepWriteFiles, "writing %d files from the bootstrap data", len(r.plan.Files))
+	r.progress(StepWriteFiles, "writing %d files from the bootstrap data and registering %d CNI names", len(r.plan.Files), len(r.cniPatterns))
 	for _, f := range r.plan.Files {
 		if err := r.writeAndRecord(ctx, f.Path, f.Content, f.Mode, CategoryKubeadmGenerated); err != nil {
 			return nil, err
+		}
+	}
+	// CNI 的名字在 kubeadm 之前登记：kubeadm 失败后的 Reset(Reentry) 照样按它们清理，名字不在主机上时
+	// 清理什么也不做。
+	for _, p := range r.cniPatterns {
+		if err := r.env.Recorder.Record(ctx, Entry{Kind: p.Kind, Path: p.Path, Category: CategoryCNI}); err != nil {
+			return nil, fmt.Errorf("record %s %s: %w", p.Kind, p.Path, err)
 		}
 	}
 
@@ -323,11 +351,15 @@ func (r *runner) kubeadm(ctx context.Context, action string) (string, error) {
 
 // switchKubeVIP 把首台控制面的 kube-vip 从 super-admin.conf 换到 admin.conf（RFC 0004 §9.3 第 2 步），
 // 等 kubelet 用新清单重建 kube-vip、端点的 /readyz 恢复。kubeadm init 成功意味着 kube-vip 正在持有 VIP
-// （init 经控制面端点上传配置），所以先记下正在运行的容器：换清单之后，出现一个不在其中的运行容器才算
-// 重启过，再查端点，免得旧的 kube-vip 还没停就被当成成功。首台控制面时集群里没有别的控制面，VIP 只能在
-// 本机，端点可达就是“VIP 仍在本机”。
+// （init 经控制面端点上传配置），所以先记下已有的 kube-vip Pod：换清单之后，出现一个运行着的、属于别的
+// Pod 的 kube-vip 容器才算重启过，再查端点，免得旧的 kube-vip 还没停就被当成成功。
+//
+// 比的是 Pod 而不是容器：旧 Pod 的容器自己重启（崩溃、丢了租约后退出）也会换容器 ID，却仍引用
+// super-admin.conf。kubelet 按清单内容算静态 Pod 的 UID，清单一换 UID 就变，同一个 Pod 里容器重启 UID 不变。
+// 换之前列出所有状态的容器，旧 Pod 恰好在重启、没有运行中的容器时也记得住它。首台控制面时集群里没有
+// 别的控制面，VIP 只能在本机，端点可达就是“VIP 仍在本机”。
 func (r *runner) switchKubeVIP(ctx context.Context) error {
-	before, err := r.kubeVIPContainers(ctx)
+	before, err := r.kubeVIPPods(ctx, false)
 	if err != nil {
 		return fmt.Errorf("kube-vip: cannot list containers before the kubeconfig switch: %w", err)
 	}
@@ -344,11 +376,11 @@ func (r *runner) switchKubeVIP(ctx context.Context) error {
 	last := errors.New("no check has completed yet")
 	for {
 		if !restarted {
-			ids, err := r.kubeVIPContainers(wctx)
+			pods, err := r.kubeVIPPods(wctx, true)
 			switch {
 			case err != nil:
 				last = err
-			case slices.ContainsFunc(ids, func(id string) bool { return !slices.Contains(before, id) }):
+			case slices.ContainsFunc(pods, func(uid string) bool { return !slices.Contains(before, uid) }):
 				restarted = true
 			default:
 				last = errors.New("kube-vip has not been restarted with admin.conf yet")
@@ -372,29 +404,44 @@ func (r *runner) switchKubeVIP(ctx context.Context) error {
 	}
 }
 
-// kubeVIPContainers 返回正在运行的 kube-vip 容器 ID（kube-system 里名为 kube-vip 的容器）。
-func (r *runner) kubeVIPContainers(ctx context.Context) ([]string, error) {
-	out, err := r.env.Exec.Run(ctx, CrictlBinary, "--runtime-endpoint", CRISocket, "ps",
-		"--name", "^"+kubevip.PodName+"$", "--label", "io.kubernetes.pod.namespace=kube-system",
-		"--state", "running", "-o", "json")
+// podUIDLabel 是 kubelet 给每个容器打的 Pod UID 标签。
+const podUIDLabel = "io.kubernetes.pod.uid"
+
+// kubeVIPPods 返回 kube-vip 容器（kube-system 里名为 kube-vip 的容器）所属的 Pod UID，去重。running 为真时
+// 只看运行中的容器，否则看所有状态的容器。
+func (r *runner) kubeVIPPods(ctx context.Context, running bool) ([]string, error) {
+	args := []string{"--runtime-endpoint", CRISocket, "ps",
+		"--name", "^" + kubevip.PodName + "$", "--label", "io.kubernetes.pod.namespace=kube-system"}
+	if running {
+		args = append(args, "--state", "running")
+	} else {
+		args = append(args, "--all")
+	}
+	out, err := r.env.Exec.Run(ctx, CrictlBinary, append(args, "-o", "json")...)
 	if err != nil {
 		return nil, fmt.Errorf("crictl ps: %w: %s", err, tail(string(out), 512))
 	}
 	var list struct {
 		Containers []struct {
-			ID string `json:"id"`
+			ID     string            `json:"id"`
+			Labels map[string]string `json:"labels"`
 		} `json:"containers"`
 	}
 	if err := json.Unmarshal(out, &list); err != nil {
 		return nil, fmt.Errorf("crictl ps: unexpected output: %w", err)
 	}
-	ids := make([]string, 0, len(list.Containers))
+	var uids []string
 	for _, c := range list.Containers {
-		if c.ID != "" {
-			ids = append(ids, c.ID)
+		uid := c.Labels[podUIDLabel]
+		if uid == "" {
+			// kubelet 建的容器总带这个标签；没有就判断不了它属于哪个 Pod，不猜。
+			return nil, fmt.Errorf("crictl ps: kube-vip container %s has no %s label", c.ID, podUIDLabel)
+		}
+		if !slices.Contains(uids, uid) {
+			uids = append(uids, uid)
 		}
 	}
-	return ids, nil
+	return uids, nil
 }
 
 func (r *runner) hostPath(p string) string {
@@ -405,6 +452,10 @@ func (r *runner) hostPath(p string) string {
 // 这些路径都在重置的白名单目录里，登记缺一条不会留下删不掉的东西；反过来登记了一个没写成的文件，预检
 // S-05 会报告“清单与实际不符”。
 func (r *runner) writeAndRecord(ctx context.Context, p string, data []byte, mode fs.FileMode, category string) error {
+	// Plan.Validate 已经按路径表查过；这里只守住一条：路径是干净的绝对路径，拼到 Root 下不会跑出 Root。
+	if !path.IsAbs(p) || path.Clean(p) != p {
+		return fmt.Errorf("write %s: not a clean absolute path", p)
+	}
 	full := r.hostPath(p)
 	dirMode := fs.FileMode(0o755)
 	// kubeadm 自己建 manifests 目录时用 0700（WriteStaticPodToDisk）；先于它建的也一样。

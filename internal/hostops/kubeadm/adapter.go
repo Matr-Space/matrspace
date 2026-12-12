@@ -17,6 +17,7 @@ limitations under the License.
 package kubeadm
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/netip"
@@ -183,6 +184,84 @@ func (p *Plan) File(path string) (File, bool) {
 		return File{}, false
 	}
 	return p.Files[i], true
+}
+
+// Validate 核对 Plan 仍是 ParseCloudConfig 能产生的形状，Run 在写任何文件之前调用它。Plan 的字段是导出的，
+// 主机 agent 可能把它存下来跨重启再用，也可能在调用 Run 之前改过；解析契约（RFC 0004 §5.6）的保证不能只靠
+// “Plan 只来自 ParseCloudConfig”。这里不重做 kubeadm 配置的约束与补全（那要原始引导数据与参数），只核对
+// 决定往主机哪里写、写成什么权限、调用哪份配置的几项：路径在 RFC 的精确路径表里且不在禁止前缀下、不重复，
+// 权限不超过 0640、私钥只有属主可读，配置文件与模式一致，CA 文件随角色，端点、版本与节点名的写法。
+func (p *Plan) Validate() error {
+	bad := func(format string, args ...any) error {
+		return fmt.Errorf("kubeadm: invalid plan: "+format, args...)
+	}
+	var configPath, otherConfig string
+	switch p.Mode {
+	case ModeInit:
+		configPath, otherConfig = InitConfigPath, JoinConfigPath
+	case ModeJoinControlPlane, ModeJoinWorker:
+		configPath, otherConfig = JoinConfigPath, InitConfigPath
+	default:
+		return bad("mode %q is not %s, %s or %s", p.Mode, ModeInit, ModeJoinControlPlane, ModeJoinWorker)
+	}
+	if p.ConfigPath != configPath {
+		return bad("config path %q does not match mode %s (want %s)", p.ConfigPath, p.Mode, configPath)
+	}
+	if err := checkHostPort(p.Endpoint, "endpoint"); err != nil {
+		return bad("%s", rejectDetail(err))
+	}
+	if !versionPattern.MatchString(p.KubernetesVersion) {
+		return bad("kubernetes version %q is not a version like v1.36.8", p.KubernetesVersion)
+	}
+	if errs := validation.IsDNS1123Label(p.NodeName); len(errs) > 0 {
+		return bad("node name %q is not a DNS-1123 label", p.NodeName)
+	}
+	seen := map[string]bool{}
+	for i, f := range p.Files {
+		if err := checkFilePath(f.Path, fmt.Sprintf("files[%d]", i)); err != nil {
+			return bad("%s", rejectDetail(err))
+		}
+		if seen[f.Path] {
+			return bad("%s is listed twice", f.Path)
+		}
+		seen[f.Path] = true
+		if f.Mode&^maxPermissions != 0 {
+			return bad("%s has mode %#o, which exceeds %#o", f.Path, f.Mode, maxPermissions)
+		}
+		if len(f.Content) > maxFileBytes {
+			return bad("%s is %d bytes, over the %d byte limit", f.Path, len(f.Content), maxFileBytes)
+		}
+	}
+	if !seen[configPath] {
+		return bad("the kubeadm configuration %s is missing", configPath)
+	}
+	if seen[otherConfig] {
+		return bad("the plan carries both init and join configurations")
+	}
+	for _, pf := range pkiFiles {
+		f, ok := p.File(pf.path)
+		switch {
+		case p.Mode.ControlPlane() && !ok:
+			return bad("%s is missing; a control plane needs the cluster CA files", pf.path)
+		case !p.Mode.ControlPlane() && ok:
+			return bad("a worker must not receive %s", pf.path)
+		case ok && pf.kind == pemPrivateKey && f.Mode&0o077 != 0:
+			return bad("private key %s has mode %#o; it must not be readable by group or others", pf.path, f.Mode)
+		}
+	}
+	return nil
+}
+
+// rejectDetail 取拒绝的字段与原因，不带 “bootstrap data rejected” 的前缀（Plan 不是引导数据）。
+func rejectDetail(err error) string {
+	var re *RejectError
+	if errors.As(err, &re) {
+		if re.Field == "" {
+			return re.Detail
+		}
+		return re.Field + ": " + re.Detail
+	}
+	return err.Error()
 }
 
 // Rule 是拒绝所依据的规则，稳定的英文名，进 HostTask 的状态消息。

@@ -19,6 +19,9 @@ package kubeadm
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -33,6 +36,8 @@ import (
 	"testing"
 	"time"
 
+	"matrspace.com/matrspace/internal/hostops/cni"
+	"matrspace.com/matrspace/internal/hostops/cni/cilium"
 	"matrspace.com/matrspace/internal/hostops/kubevip"
 )
 
@@ -52,10 +57,46 @@ type fakeHost struct {
 	kubeadmBlock bool
 	// onKubeadm 在 kubeadm 运行时检查主机上的文件（比如 kube-vip 清单在不在）。
 	onKubeadm func(root string)
-	// restartAfter 是清单换成 admin.conf 之后，第几次 crictl ps 才看到新容器；负数表示永远不重启。
+	// restartAfter 是清单换成 admin.conf 之后，第几次 crictl ps 才看到新 Pod 的容器；负数表示永远不重启。
 	restartAfter int
 	sawAdmin     int
-	crictlErr    error
+	// oldRestarts 为真时，换清单之后旧 Pod 的容器自己重启过：容器 ID 变了，Pod UID 没变（仍引用 super-admin.conf）。
+	oldRestarts bool
+	// oldUID 是引用 super-admin.conf 的那个 Pod 的 UID。
+	oldUID string
+	// noUIDLabel 为真时容器不带 Pod UID 标签。
+	noUIDLabel bool
+	crictlErr  error
+}
+
+// podUID 扮演 kubelet：静态 Pod 的 UID 由清单内容算出，清单一换 UID 就变。
+func podUID(manifest []byte) string {
+	sum := sha256.Sum256(manifest)
+	return hex.EncodeToString(sum[:8])
+}
+
+// crictlPS 返回 crictl ps -o json 的输出，每个容器是 {ID, Pod UID}。
+func (h *fakeHost) crictlPS(containers ...[2]string) []byte {
+	type container struct {
+		ID       string            `json:"id"`
+		Metadata map[string]any    `json:"metadata"`
+		Labels   map[string]string `json:"labels"`
+	}
+	list := struct {
+		Containers []container `json:"containers"`
+	}{Containers: []container{}}
+	for _, c := range containers {
+		labels := map[string]string{"io.kubernetes.container.name": "kube-vip", "io.kubernetes.pod.namespace": "kube-system"}
+		if !h.noUIDLabel {
+			labels[podUIDLabel] = c[1]
+		}
+		list.Containers = append(list.Containers, container{ID: c[0], Metadata: map[string]any{"name": "kube-vip", "attempt": 0}, Labels: labels})
+	}
+	b, err := json.Marshal(list)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return b
 }
 
 func (h *fakeHost) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
@@ -80,17 +121,25 @@ func (h *fakeHost) Run(ctx context.Context, name string, args ...string) ([]byte
 		}
 		manifest, readErr := os.ReadFile(filepath.Join(h.root, kubevip.ManifestPath))
 		if errors.Is(readErr, fs.ErrNotExist) {
-			return []byte(`{"containers":[]}`), nil
+			return h.crictlPS(), nil
 		} else if readErr != nil {
 			h.t.Fatal(readErr)
 		}
-		if bytes.Contains(manifest, []byte(kubevip.AdminKubeconfig+"\n")) && bytes.Contains(manifest, []byte("path: "+kubevip.AdminKubeconfig)) {
-			h.sawAdmin++
-			if h.restartAfter >= 0 && h.sawAdmin > h.restartAfter {
-				return []byte(`{"containers":[{"id":"c-new","metadata":{"name":"kube-vip"}}]}`), nil
-			}
+		uid := podUID(manifest)
+		if !bytes.Contains(manifest, []byte(kubevip.AdminKubeconfig+"\n")) || !bytes.Contains(manifest, []byte("path: "+kubevip.AdminKubeconfig)) {
+			h.oldUID = uid
+			return h.crictlPS([2]string{"c-old", uid}), nil
 		}
-		return []byte(`{"containers":[{"id":"c-old","metadata":{"name":"kube-vip"}}]}`), nil
+		h.sawAdmin++
+		if h.restartAfter >= 0 && h.sawAdmin > h.restartAfter {
+			return h.crictlPS([2]string{"c-new", uid}), nil
+		}
+		// kubelet 还没按新清单重建：运行的仍是旧 Pod。
+		id := "c-old"
+		if h.oldRestarts {
+			id = "c-old-restarted"
+		}
+		return h.crictlPS([2]string{id, h.oldUID}), nil
 	}
 	h.t.Fatalf("意外的命令 %s %v", name, args)
 	return nil, nil
@@ -153,6 +202,23 @@ func planFor(t *testing.T, name string) *Plan {
 	return plan
 }
 
+func cniPatterns() []cni.Pattern { return cilium.New().CleanupNames().Patterns() }
+
+func countCategory(entries []Entry, category string) int {
+	n := 0
+	for _, e := range entries {
+		if e.Category == category {
+			n++
+		}
+	}
+	return n
+}
+
+// withCNI 返回带 Cilium 适配器的 RunOptions（CNI 必填）。
+func withCNI(vip *kubevip.Config) RunOptions {
+	return RunOptions{KubeVIP: vip, CNI: cilium.New()}
+}
+
 func testVIP() *kubevip.Config {
 	return &kubevip.Config{Address: "192.0.2.10", Port: 6443, Interface: "enp1s0", Image: "ghcr.io/kube-vip/kube-vip:v1.3.2"}
 }
@@ -191,9 +257,13 @@ func TestRunInitWithKubeVIP(t *testing.T) {
 		if !bytes.Contains(cfg, []byte("advertiseAddress: 192.0.2.11")) {
 			t.Error("kubeadm init 时配置应已补全")
 		}
+		// CNI 的名字在 kubeadm 之前已经登记（lc §9.2.4）。
+		if n := countCategory(f.rec.entries, CategoryCNI); n != len(cniPatterns()) {
+			t.Errorf("kubeadm 运行时已登记 %d 个 CNI 名字，期望 %d", n, len(cniPatterns()))
+		}
 	}
 
-	res, err := Run(context.Background(), f.env, plan, RunOptions{KubeVIP: testVIP()})
+	res, err := Run(context.Background(), f.env, plan, withCNI(testVIP()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,8 +300,12 @@ func TestRunInitWithKubeVIP(t *testing.T) {
 	if f.host.calls[0] != KubeadmBinary+" version -o short" || f.host.calls[1] != wantInit {
 		t.Fatalf("命令顺序 %v", f.host.calls)
 	}
-	if !strings.HasPrefix(f.host.calls[2], CrictlBinary+" --runtime-endpoint "+CRISocket+" ps --name ^kube-vip$") {
-		t.Fatalf("换清单前应先查 kube-vip 容器：%v", f.host.calls)
+	// 换清单之前列出所有状态的 kube-vip 容器（记下旧 Pod），之后只看运行中的。
+	if !strings.HasPrefix(f.host.calls[2], CrictlBinary+" --runtime-endpoint "+CRISocket+" ps --name ^kube-vip$") || !strings.Contains(f.host.calls[2], " --all ") {
+		t.Fatalf("换清单前应先查所有状态的 kube-vip 容器：%v", f.host.calls)
+	}
+	if !strings.Contains(f.host.calls[3], " --state running ") {
+		t.Fatalf("换清单之后只看运行中的 kube-vip 容器：%v", f.host.calls)
 	}
 	if f.probe.calls != 2 || f.probe.endpoint != "192.0.2.10:6443" {
 		t.Fatalf("端点探测 %d 次、端点 %s", f.probe.calls, f.probe.endpoint)
@@ -240,9 +314,17 @@ func TestRunInitWithKubeVIP(t *testing.T) {
 		t.Fatal("端点应按集群 CA 校验")
 	}
 
-	// 安装清单：引导数据的文件、两次 kube-vip、哨兵，带摘要。
+	// 安装清单：引导数据的文件、CNI 的名字模式（没有摘要）、两次 kube-vip、哨兵（带摘要）。
 	var kubeVIPWrites int
+	var cniEntries []cni.Pattern
 	for _, e := range f.rec.entries {
+		if e.Category == CategoryCNI {
+			if e.Digest != "" {
+				t.Errorf("CNI 名字模式不带摘要：%+v", e)
+			}
+			cniEntries = append(cniEntries, cni.Pattern{Kind: e.Kind, Path: e.Path})
+			continue
+		}
 		if e.Kind != KindFile || !strings.HasPrefix(e.Digest, "sha256:") || len(e.Digest) != 71 {
 			t.Errorf("清单条目 %+v", e)
 		}
@@ -255,8 +337,11 @@ func TestRunInitWithKubeVIP(t *testing.T) {
 			t.Errorf("%s 的类别 %s", e.Path, e.Category)
 		}
 	}
-	if kubeVIPWrites != 2 || len(f.rec.entries) != len(plan.Files)+3 {
+	if kubeVIPWrites != 2 || len(f.rec.entries) != len(plan.Files)+3+len(cniPatterns()) {
 		t.Fatalf("清单条目 %d 条（kube-vip %d 次）", len(f.rec.entries), kubeVIPWrites)
+	}
+	if !slices.Equal(cniEntries, cniPatterns()) || !slices.Contains(cniEntries, cni.Pattern{Kind: cni.KindDir, Path: "/sys/fs/bpf/cilium"}) {
+		t.Fatalf("CNI 名字 %v，期望 %v（/sys/fs/bpf/cilium 是目录）", cniEntries, cniPatterns())
 	}
 	wantSteps := []Step{StepValidate, StepWriteFiles, StepKubeVIP, StepKubeadm, StepKubeVIP, StepFinalize}
 	if !slices.Equal(f.steps, wantSteps) {
@@ -274,7 +359,7 @@ func TestRunJoinControlPlane(t *testing.T) {
 			t.Error("kubeadm join 之前不应写 kube-vip 清单")
 		}
 	}
-	if _, err := Run(context.Background(), f.env, plan, RunOptions{KubeVIP: testVIP()}); err != nil {
+	if _, err := Run(context.Background(), f.env, plan, withCNI(testVIP())); err != nil {
 		t.Fatal(err)
 	}
 	admin, _ := kubevip.Manifest(*testVIP(), kubevip.Admin)
@@ -296,10 +381,10 @@ func TestRunJoinControlPlane(t *testing.T) {
 func TestRunJoinWorker(t *testing.T) {
 	f := newRunFixture(t)
 	plan := planFor(t, "join-worker")
-	if _, err := Run(context.Background(), f.env, plan, RunOptions{KubeVIP: testVIP()}); err == nil || !strings.Contains(err.Error(), "only written on control planes") {
+	if _, err := Run(context.Background(), f.env, plan, withCNI(testVIP())); err == nil || !strings.Contains(err.Error(), "only written on control planes") {
 		t.Fatalf("工作节点带 kube-vip 应当报错：%v", err)
 	}
-	if res, err := Run(context.Background(), f.env, plan, RunOptions{}); err != nil || res.Mode != ModeJoinWorker {
+	if res, err := Run(context.Background(), f.env, plan, withCNI(nil)); err != nil || res.Mode != ModeJoinWorker {
 		t.Fatalf("%v %v", res, err)
 	}
 	if _, err := os.Stat(filepath.Join(f.env.Root, kubevip.ManifestPath)); err == nil {
@@ -322,24 +407,116 @@ func TestRunRefusesBeforeWriting(t *testing.T) {
 			p := filepath.Join(f.env.Root, "etc/kubernetes/admin.conf")
 			_ = os.MkdirAll(filepath.Dir(p), 0o755)
 			_ = os.WriteFile(p, []byte("x"), 0o600)
-		}, RunOptions{}, "already has a Kubernetes node identity"},
-		{"已落盘的 kubeadm 版本不对", func(f *runFixture) { f.host.version = "v1.36.7" }, RunOptions{}, "Machine version is v1.36.8"},
-		{"kube-vip 地址不是端点", func(*runFixture) {}, RunOptions{KubeVIP: &kubevip.Config{Address: "192.0.2.20", Port: 6443, Interface: "enp1s0", Image: "ghcr.io/kube-vip/kube-vip:v1.3.2"}}, "control plane endpoint 192.0.2.10:6443"},
-		{"kube-vip 参数不合法", func(*runFixture) {}, RunOptions{KubeVIP: &kubevip.Config{Address: "192.0.2.10", Port: 6443, Interface: "a/b", Image: "ghcr.io/kube-vip/kube-vip:v1.3.2"}}, "interface"},
+		}, withCNI(nil), "already has a Kubernetes node identity"},
+		{"已落盘的 kubeadm 版本不对", func(f *runFixture) { f.host.version = "v1.36.7" }, withCNI(nil), "Machine version is v1.36.8"},
+		{"kube-vip 地址不是端点", func(*runFixture) {}, withCNI(&kubevip.Config{Address: "192.0.2.20", Port: 6443, Interface: "enp1s0", Image: "ghcr.io/kube-vip/kube-vip:v1.3.2"}), "control plane endpoint 192.0.2.10:6443"},
+		{"kube-vip 参数不合法", func(*runFixture) {}, withCNI(&kubevip.Config{Address: "192.0.2.10", Port: 6443, Interface: "a/b", Image: "ghcr.io/kube-vip/kube-vip:v1.3.2"}), "interface"},
+		{"没有 CNI 适配器", func(*runFixture) {}, RunOptions{}, "RunOptions.CNI is required"},
+		{"CNI 的清理名单太宽", func(*runFixture) {}, RunOptions{CNI: broadCNI{}}, "cleanup path"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newRunFixture(t)
 			tc.setup(f)
+			before := hostTree(t, f.env.Root)
 			_, err := Run(context.Background(), f.env, planFor(t, "init-cp"), tc.opts)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("得到 %v，期望含 %q", err, tc.want)
 			}
-			if len(f.rec.entries) != 0 {
-				t.Fatalf("不应写任何文件：%v", f.rec.entries)
+			assertNothingWritten(t, f, before)
+		})
+	}
+}
+
+// broadCNI 的清理名单要删根目录。
+type broadCNI struct{ cilium.Adapter }
+
+func (broadCNI) CleanupNames() cni.CleanupSpec { return cni.CleanupSpec{Dirs: []string{"/"}} }
+
+// hostTree 列出根目录下的所有路径。
+func hostTree(t *testing.T, root string) []string {
+	t.Helper()
+	var out []string
+	err := filepath.WalkDir(root, func(p string, _ fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		out = append(out, strings.TrimPrefix(p, root))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// assertNothingWritten 断言主机上的文件与 before 相同、什么也没登记。
+func assertNothingWritten(t *testing.T, f *runFixture, before []string) {
+	t.Helper()
+	if len(f.rec.entries) != 0 {
+		t.Fatalf("不应登记任何东西：%v", f.rec.entries)
+	}
+	if after := hostTree(t, f.env.Root); !slices.Equal(after, before) {
+		t.Fatalf("不应写任何文件：之前 %v，之后 %v", before, after)
+	}
+}
+
+// TestRunRejectsTamperedPlan：Run 不信任传进来的 Plan（调用方改过，或者从存储里读回）：路径、权限、配置文件
+// 与角色不再满足解析契约时，写任何文件、运行任何命令之前就拒绝。
+func TestRunRejectsTamperedPlan(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		golden string
+		mutate func(p *Plan)
+		want   string
+	}{
+		{"静态 Pod 目录", "init-cp", func(p *Plan) {
+			p.Files = append(p.Files, File{Path: "/etc/kubernetes/manifests/x.yaml", Mode: 0o600, Content: []byte("apiVersion: v1\nkind: Pod\n")})
+		}, "may never write"},
+		{"平台配置目录", "join-cp", func(p *Plan) {
+			p.Files = append(p.Files, File{Path: "/etc/kubernetes/matrspace/audit.yaml", Mode: 0o600})
+		}, "may never write"},
+		{"跑出根目录", "join-worker", func(p *Plan) { p.Files[0].Path = "/run/kubeadm/../../../etc/cron.d/x" }, "clean absolute"},
+		{"相对路径", "join-worker", func(p *Plan) { p.Files[0].Path = "etc/cron.d/x" }, "clean absolute"},
+		{"路径表以外", "join-worker", func(p *Plan) { p.Files[0].Path = "/etc/cron.d/x" }, "not in the allowed path table"},
+		{"同一路径两次", "join-worker", func(p *Plan) { p.Files = append(p.Files, p.Files[0]) }, "listed twice"},
+		{"权限超过 0640", "join-worker", func(p *Plan) { p.Files[0].Mode = 0o755 }, "exceeds"},
+		{"私钥组可读", "init-cp", func(p *Plan) {
+			i := slices.IndexFunc(p.Files, func(f File) bool { return f.Path == PKIDir+"/ca.key" })
+			p.Files[i].Mode = 0o640
+		}, "private key"},
+		{"工作节点带 CA", "join-worker", func(p *Plan) {
+			p.Files = append(p.Files, File{Path: PKIDir + "/ca.key", Mode: 0o600, Content: []byte("x")})
+		}, "a worker must not receive"},
+		{"控制面缺 CA", "join-cp", func(p *Plan) {
+			p.Files = slices.DeleteFunc(p.Files, func(f File) bool { return f.Path == PKIDir+"/sa.key" })
+		}, "sa.key is missing"},
+		{"配置路径不是固定的", "init-cp", func(p *Plan) { p.ConfigPath = "/tmp/kubeadm.yaml" }, "config path"},
+		{"配置路径与模式不符", "init-cp", func(p *Plan) { p.ConfigPath = JoinConfigPath }, "does not match mode"},
+		{"模式改成工作节点", "init-cp", func(p *Plan) { p.Mode = ModeJoinWorker }, "does not match mode"},
+		{"未知模式", "join-worker", func(p *Plan) { p.Mode = "Reset" }, "mode"},
+		{"缺配置文件", "join-worker", func(p *Plan) {
+			p.Files = slices.DeleteFunc(p.Files, func(f File) bool { return f.Path == JoinConfigPath })
+		}, "is missing"},
+		{"端点", "join-worker", func(p *Plan) { p.Endpoint = "192.0.2.10" }, "host:port"},
+		{"版本", "join-worker", func(p *Plan) { p.KubernetesVersion = "v1.36.8; rm -rf /" }, "kubernetes version"},
+		{"节点名", "join-worker", func(p *Plan) { p.NodeName = "../x" }, "node name"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRunFixture(t)
+			plan := planFor(t, tc.golden)
+			if err := plan.Validate(); err != nil {
+				t.Fatalf("ParseCloudConfig 产生的 Plan 应当通过核对：%v", err)
 			}
-			if _, err := os.Stat(filepath.Join(f.env.Root, "run/kubeadm")); err == nil {
-				t.Fatal("不应写任何文件")
+			tc.mutate(plan)
+			before := hostTree(t, f.env.Root)
+			_, err := Run(context.Background(), f.env, plan, withCNI(nil))
+			if err == nil || !strings.Contains(err.Error(), "invalid plan") || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("得到 %v，期望含 %q", err, tc.want)
 			}
+			if len(f.host.calls) != 0 {
+				t.Fatalf("不应运行任何命令：%v", f.host.calls)
+			}
+			assertNothingWritten(t, f, before)
 		})
 	}
 }
@@ -350,7 +527,7 @@ func TestRunKubeadmFailure(t *testing.T) {
 	f.host.kubeadmErr = errors.New("exit status 1")
 	f.host.kubeadmOut = "[preflight] Running pre-flight checks\nerror execution phase preflight: [preflight] Some fatal errors occurred:\n" +
 		"\t[ERROR Port-6443]: Port 6443 is in use\nkubeadm join 192.0.2.10:6443 --token=abcdef.0123456789abcdef --certificate-key 0123abcd\n"
-	_, err := Run(context.Background(), f.env, planFor(t, "init-cp"), RunOptions{KubeVIP: testVIP()})
+	_, err := Run(context.Background(), f.env, planFor(t, "init-cp"), withCNI(testVIP()))
 	if err == nil || !strings.Contains(err.Error(), "Port 6443 is in use") || !strings.Contains(err.Error(), "kubeadm init failed") {
 		t.Fatalf("得到 %v", err)
 	}
@@ -372,7 +549,7 @@ func TestRunTimeouts(t *testing.T) {
 	f := newRunFixture(t)
 	f.host.kubeadmBlock = true
 	f.env.KubeadmTimeout = 50 * time.Millisecond
-	_, err := Run(context.Background(), f.env, planFor(t, "join-worker"), RunOptions{})
+	_, err := Run(context.Background(), f.env, planFor(t, "join-worker"), withCNI(nil))
 	if err == nil || !strings.Contains(err.Error(), "did not finish within 50ms") {
 		t.Fatalf("得到 %v", err)
 	}
@@ -380,7 +557,7 @@ func TestRunTimeouts(t *testing.T) {
 	f = newRunFixture(t)
 	f.host.restartAfter = -1
 	f.env.VIPWaitTimeout = 50 * time.Millisecond
-	_, err = Run(context.Background(), f.env, planFor(t, "init-cp"), RunOptions{KubeVIP: testVIP()})
+	_, err = Run(context.Background(), f.env, planFor(t, "init-cp"), withCNI(testVIP()))
 	if err == nil || !strings.Contains(err.Error(), "not ready within 50ms") || !strings.Contains(err.Error(), "not been restarted") {
 		t.Fatalf("得到 %v", err)
 	}
@@ -388,9 +565,30 @@ func TestRunTimeouts(t *testing.T) {
 		t.Fatal("端点没有恢复时不应写哨兵")
 	}
 
+	// 换清单之后旧 Pod 的容器自己重启了（新的容器 ID、同一个 Pod UID，仍引用 super-admin.conf）：不算 kube-vip
+	// 已按 admin.conf 重建，不去查端点。
+	f = newRunFixture(t)
+	f.host.restartAfter = -1
+	f.host.oldRestarts = true
+	f.env.VIPWaitTimeout = 50 * time.Millisecond
+	_, err = Run(context.Background(), f.env, planFor(t, "init-cp"), withCNI(testVIP()))
+	if err == nil || !strings.Contains(err.Error(), "not been restarted") {
+		t.Fatalf("旧 Pod 的容器重启不应结束等待：%v", err)
+	}
+	if f.probe.calls != 0 {
+		t.Fatalf("新 Pod 出现之前不应探测端点（%d 次）", f.probe.calls)
+	}
+
+	f = newRunFixture(t)
+	f.host.noUIDLabel = true
+	_, err = Run(context.Background(), f.env, planFor(t, "init-cp"), withCNI(testVIP()))
+	if err == nil || !strings.Contains(err.Error(), "no io.kubernetes.pod.uid label") {
+		t.Fatalf("得到 %v", err)
+	}
+
 	f = newRunFixture(t)
 	f.host.crictlErr = errors.New("connection refused")
-	_, err = Run(context.Background(), f.env, planFor(t, "init-cp"), RunOptions{KubeVIP: testVIP()})
+	_, err = Run(context.Background(), f.env, planFor(t, "init-cp"), withCNI(testVIP()))
 	if err == nil || !strings.Contains(err.Error(), "before the kubeconfig switch") {
 		t.Fatalf("得到 %v", err)
 	}
@@ -408,11 +606,11 @@ func TestRunEnvValidation(t *testing.T) {
 		{Root: "/", Exec: &fakeHost{}},
 		{Root: "relative", Exec: &fakeHost{}, Recorder: &fakeRecorder{}},
 	} {
-		if _, err := Run(context.Background(), env, plan, RunOptions{}); err == nil {
+		if _, err := Run(context.Background(), env, plan, withCNI(nil)); err == nil {
 			t.Errorf("Env %+v 应当报错", env)
 		}
 	}
-	if _, err := Run(context.Background(), Env{Root: "/", Exec: &fakeHost{}, Recorder: &fakeRecorder{}}, nil, RunOptions{}); err == nil {
+	if _, err := Run(context.Background(), Env{Root: "/", Exec: &fakeHost{}, Recorder: &fakeRecorder{}}, nil, withCNI(nil)); err == nil {
 		t.Error("空 plan 应当报错")
 	}
 }

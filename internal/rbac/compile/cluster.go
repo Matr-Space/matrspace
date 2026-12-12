@@ -119,7 +119,7 @@ type SkippedEnvironment struct {
 
 // 环境没有渲染的原因。
 const (
-	// SkipProjectNotFound：声明指向的项目不存在，或所属企业空间不存在、在删除。声明是残留，由项目控制器回收。
+	// SkipProjectNotFound：声明指向的项目不存在，或所属企业空间不存在。声明是残留，由项目控制器回收。
 	SkipProjectNotFound = "ProjectNotFound"
 	// SkipClaimMismatch：声明记的企业空间、项目名与项目对不上。
 	SkipClaimMismatch = "ClaimMismatch"
@@ -131,7 +131,7 @@ const (
 	SkipClusterUIDChanged = "ClusterUIDChanged"
 	// SkipNotAuthorized：企业空间不再授权本集群，命名空间由租户同步器停用（RFC 0001 §10.5 第 3 条）。
 	SkipNotAuthorized = "NotAuthorized"
-	// SkipRemoved：环境已从项目移除（或项目在删除），删除策略为 Retain，命名空间由租户同步器停用。
+	// SkipRemoved：环境已从项目移除（或项目、所属企业空间在删除），删除策略为 Retain，命名空间由租户同步器停用。
 	SkipRemoved = "Removed"
 	// SkipReserved：保留命名空间（default、kube-*、matr-*）不能被项目引用（RFC 0001 §10.5 第 2 条）。准入策略与
 	// 项目控制器已经拦下；声明仍指向它时编译器也不渲染，免得给系统命名空间打上租户的归属标签与绑定。
@@ -334,8 +334,10 @@ func envNamespace(ws string, e environment) *corev1.Namespace {
 //
 //   - 项目还在、环境还在 spec 里：环境记下的集群 UID 等于当前集群的，且企业空间授权本集群（spec.clusters 含它，
 //     或 spec.clusters 为空而它是 Hub 类型），才渲染；
-//   - 环境已移除或项目在删除：删除策略为 Delete 时渲染成带 matrspace.com/deletion: Requested 的命名空间，直到
-//     项目控制器确认删除后回收声明；Retain 时不渲染，由租户同步器停用（RFC 0002 §6.5）。
+//   - 环境已移除，或项目、所属企业空间在删除：删除策略为 Delete 时渲染成带 matrspace.com/deletion: Requested
+//     的命名空间、不带绑定，直到项目控制器确认删除后回收声明；Retain 时不渲染，由租户同步器停用（RFC 0002
+//     §6.5；tenancy 规格 §7.4 第 7 步）。删除企业空间先删它的项目（tenancy 规格 §7.3），企业空间的分片在这期间
+//     不能整个丢掉：丢掉等于把 Delete 策略的命名空间停用而不删除，项目控制器也等不到删除完成。
 //
 // 企业空间的授权不看 hub 是否“接受新环境”：那只管新环境，已有的 hub 环境不受影响（RFC 0002 §13.3、§13.4）。
 func (c *Compiled) plan(name string) (*memberPlan, error) {

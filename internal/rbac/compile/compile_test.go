@@ -182,7 +182,23 @@ func TestEnvironments(t *testing.T) {
 		{"claim names another project", func(f *fixture) { f.s.NamespaceClaims[0].Spec.Project.Name = "api" }, want{skipped: SkipClaimMismatch}},
 		{"claim without UID", func(f *fixture) { f.s.NamespaceClaims[0].UID = "" }, want{skipped: SkipClaimMismatch}},
 		{"claim of a vanished project", func(f *fixture) { f.s.Projects = nil }, want{skipped: SkipProjectNotFound}},
-		{"claim of a project in a deleting workspace", func(f *fixture) { f.s.Workspaces[0].DeletionTimestamp = &now }, want{skipped: SkipProjectNotFound}},
+		// 删除企业空间先删它的项目（tenancy 规格 §7.3）：项目在删除期间按已移除渲染，企业空间的分片不整个丢掉，
+		// Delete 策略的命名空间照样显式删除（§7.4 第 7 步）。项目对象还没被删的也一样：企业空间在删除就不再授权。
+		{"deleting workspace and project, Retain", func(f *fixture) {
+			f.s.Workspaces[0].DeletionTimestamp = &now
+			f.s.Projects[0].DeletionTimestamp = &now
+		}, want{skipped: SkipRemoved}},
+		{"deleting workspace and project, Delete", func(f *fixture) {
+			f.s.Workspaces[0].DeletionTimestamp = &now
+			f.s.Projects[0].DeletionTimestamp = &now
+			f.s.Projects[0].Spec.EnvironmentDeletionPolicy = tenantv1alpha1.EnvironmentDeletionDelete
+		}, want{rendered: true, deleting: true}},
+		{"deleting workspace, project not deleted yet, Retain", func(f *fixture) { f.s.Workspaces[0].DeletionTimestamp = &now }, want{skipped: SkipRemoved}},
+		{"deleting workspace, project not deleted yet, Delete", func(f *fixture) {
+			f.s.Workspaces[0].DeletionTimestamp = &now
+			f.s.Projects[0].Spec.EnvironmentDeletionPolicy = tenantv1alpha1.EnvironmentDeletionDelete
+		}, want{rendered: true, deleting: true}},
+		{"claim of a project in a vanished workspace", func(f *fixture) { f.s.Workspaces = nil }, want{skipped: SkipProjectNotFound}},
 		// 接管或重建留下的声明与当前集群无关：既不渲染，也不报。
 		{"claim of another cluster incarnation", func(f *fixture) { f.s.NamespaceClaims[0].Spec.Cluster.UID = "uid-old" }, want{}},
 		{"claim with a mismatched name", func(f *fixture) { f.s.NamespaceClaims[0].Name = "x.shop-web-prod" }, want{}},

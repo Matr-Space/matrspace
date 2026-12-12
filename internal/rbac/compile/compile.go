@@ -43,12 +43,14 @@ type Compiled struct {
 	// workspaceGlobalSubjects 是带 globalRoleSubjects 的企业空间角色，已排序。
 	workspaceGlobalSubjects []string
 
-	clusters   map[string]*clusterv1alpha1.Cluster
-	workspaces map[string]*tenantv1alpha1.Workspace // 名字合法、没有在删除的
-	projects   map[types.UID]*project               // 所属企业空间存在且没有在删除的（项目本身可能在删除）
-	byHubNS    map[string]*project                  // matr-proj-<UID> → 项目
-	byWS       map[string][]*project                // 企业空间 → 项目，按名字排序
-	claims     []*tenantv1alpha1.NamespaceClaim     // 没有在删除的，按名字排序
+	clusters map[string]*clusterv1alpha1.Cluster
+	// workspaces 是名字合法的企业空间，在删除的也在：它的项目在删除期间仍要渲染显式删除的命名空间
+	// （tenancy 规格 §7.3、§7.4 第 7 步）。授权与在用只看 workspaceLive 的。
+	workspaces map[string]*tenantv1alpha1.Workspace
+	projects   map[types.UID]*project           // 所属企业空间存在的（项目与企业空间都可能在删除，见 live）
+	byHubNS    map[string]*project              // matr-proj-<UID> → 项目
+	byWS       map[string][]*project            // 企业空间 → 项目，按名字排序
+	claims     []*tenantv1alpha1.NamespaceClaim // 没有在删除的，按名字排序
 
 	// 在用的（作用域, 角色）。
 	globalInUse    map[string]bool
@@ -67,10 +69,18 @@ type compiledRole struct {
 type project struct {
 	obj       *tenantv1alpha1.Project
 	workspace string
+	ws        *tenantv1alpha1.Workspace
 }
 
-// live 报告项目可以授权：项目与所属企业空间都没有在删除（企业空间不在删除已由 projects 的建法保证）。
-func (p *project) live() bool { return p.obj.DeletionTimestamp == nil }
+// live 报告项目可以授权：项目与所属企业空间都没有在删除。不 live 的项目不授予任何权限，它的环境按已移除
+// 渲染（删除策略为 Delete 时显式删除命名空间，Retain 时由租户同步器停用）。
+func (p *project) live() bool { return p.obj.DeletionTimestamp == nil && p.ws.DeletionTimestamp == nil }
+
+// workspaceLive 报告企业空间 ws 存在且没有在删除：在删除的企业空间不授予任何权限（绑定不算在用、不授权集群）。
+func (c *Compiled) workspaceLive(ws string) bool {
+	w := c.workspaces[ws]
+	return w != nil && w.DeletionTimestamp == nil
+}
 
 // Compile 校验参数与输入，展平全部角色，算出在用的（作用域, 角色）。只在参数不合法或输入里有重名对象时
 // 返回错误；单个模板、角色、绑定的问题不阻断编译，报在 Roles 与 Templates 里，不合法的绑定按不存在处理。
@@ -158,7 +168,7 @@ func (c *Compiled) addScopes(s *Snapshot) {
 	}
 	for i := range s.Workspaces {
 		ws := &s.Workspaces[i]
-		if ws.DeletionTimestamp == nil && names.ValidateWorkspaceName(ws.Name) == nil {
+		if names.ValidateWorkspaceName(ws.Name) == nil {
 			c.workspaces[ws.Name] = ws
 		}
 	}
@@ -168,7 +178,7 @@ func (c *Compiled) addScopes(s *Snapshot) {
 		if !ok || c.workspaces[ws] == nil || p.UID == "" || names.ValidateProjectName(p.Name) != nil {
 			continue
 		}
-		pr := &project{obj: p, workspace: ws}
+		pr := &project{obj: p, workspace: ws, ws: c.workspaces[ws]}
 		c.projects[p.UID] = pr
 		c.byHubNS[names.ProjectHubNamespace(string(p.UID))] = pr
 		c.byWS[ws] = append(c.byWS[ws], pr)
@@ -217,7 +227,7 @@ func (c *Compiled) addBindings(s *Snapshot) {
 	for i := range s.WorkspaceRoleBindings {
 		b := &s.WorkspaceRoleBindings[i]
 		ws, ok := strings.CutPrefix(b.Namespace, tenantv1alpha1.WorkspaceNamespacePrefix)
-		if ok && c.workspaces[ws] != nil && c.bound(&b.ObjectMeta, &b.Spec, iamv1alpha1.RoleKindWorkspace) {
+		if ok && c.workspaceLive(ws) && c.bound(&b.ObjectMeta, &b.Spec, iamv1alpha1.RoleKindWorkspace) {
 			add(c.workspaceInUse, ws, b.Spec.RoleRef.Name)
 		}
 	}
@@ -230,9 +240,13 @@ func (c *Compiled) addBindings(s *Snapshot) {
 }
 
 // workspaceRoles 返回企业空间 ws 在成员一侧在用的企业空间角色：有 WorkspaceRoleBinding 的，加 globalRoleSubjects
-// 里有在用的全局角色的（tenancy 规格 §6.3）。值表示该角色是否经 WorkspaceRoleBinding 在用。
+// 里有在用的全局角色的（tenancy 规格 §6.3）。值表示该角色是否经 WorkspaceRoleBinding 在用。在删除的企业空间
+// 没有在用的角色。
 func (c *Compiled) workspaceRoles(ws string) map[string]bool {
 	out := map[string]bool{}
+	if !c.workspaceLive(ws) {
+		return out
+	}
 	for r := range c.workspaceInUse[ws] {
 		out[r] = true
 	}

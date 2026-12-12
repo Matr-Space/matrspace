@@ -22,6 +22,7 @@ import (
 	"math/rand/v2"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -215,6 +216,7 @@ func TestRandomSnapshots(t *testing.T) {
 				t.Fatal(err)
 			}
 			checkHubInvariants(t, h, o)
+			checkDeletingWorkspaces(t, s, "hub", h.GroupShards, nil)
 			seen["hub scope-object role"] += len(h.Roles)
 			for _, cl := range s.Clusters {
 				p, err := c.Cluster(cl.Name)
@@ -222,6 +224,7 @@ func TestRandomSnapshots(t *testing.T) {
 					continue
 				}
 				checkClusterInvariants(t, p, o)
+				seen["deleting workspace namespace"] += checkDeletingWorkspaces(t, s, "cluster "+p.Cluster, p.ImpersonationGroups, p.Workspaces)
 				seen["tenant.roles"] += len(p.Roles)
 				seen["system.admin"] += len(p.AdminRoles)
 				seen["undelivered"] += len(p.Undelivered)
@@ -239,11 +242,45 @@ func TestRandomSnapshots(t *testing.T) {
 		})
 	}
 	for _, k := range []string{"hub scope-object role", "tenant.roles", "system.admin", "undelivered", "skipped",
-		"split shard", "environment binding", "namespace deletion"} {
+		"split shard", "environment binding", "namespace deletion", "deleting workspace namespace"} {
 		if seen[k] == 0 {
 			t.Errorf("the random snapshots never produced a %s; the generator no longer covers that path", k)
 		}
 	}
+}
+
+// checkDeletingWorkspaces：在删除的企业空间不授予任何权限——组清单里没有它与它项目的组，它的分片里没有绑定，
+// 分片里的命名空间都是显式删除的（Retain 策略的不渲染，由租户同步器停用）。返回这类命名空间的个数。
+func checkDeletingWorkspaces(t *testing.T, s *Snapshot, what string, shards []GroupShard, workspaces []WorkspaceShard) int {
+	t.Helper()
+	n := 0
+	for _, ws := range s.Workspaces {
+		if ws.DeletionTimestamp == nil {
+			continue
+		}
+		for _, sh := range shards {
+			for _, g := range sh.Groups {
+				if strings.HasPrefix(g, "matr:workspace:"+ws.Name+":") || strings.HasPrefix(g, "matr:project:"+ws.Name+":") {
+					t.Errorf("%s: group %s of deleting workspace %s in the group list", what, g, ws.Name)
+				}
+			}
+		}
+		for _, w := range workspaces {
+			if w.Workspace != ws.Name {
+				continue
+			}
+			if len(w.RoleBindings) > 0 {
+				t.Errorf("%s: deleting workspace %s still has bindings %v", what, ws.Name, objectNames(w.RoleBindings))
+			}
+			for _, ns := range w.Namespaces {
+				n++
+				if ns.Annotations[names.AnnotationNamespaceDeletion] != names.NamespaceDeletionRequested {
+					t.Errorf("%s: namespace %s of deleting workspace %s rendered without the deletion request", what, ns.Name, ws.Name)
+				}
+			}
+		}
+	}
+	return n
 }
 
 func checkShards(t *testing.T, what string, shards []GroupShard, o Options) map[string]bool {
@@ -531,6 +568,9 @@ func randomSnapshot(t *testing.T, rng *rand.Rand) *Snapshot {
 		}
 		for k := range rng.IntN(3) {
 			f.wrb(ws, fmt.Sprintf("b%d", k), one(rng, roleNames(iamv1alpha1.RoleKindWorkspace)), "u")
+		}
+		if rng.IntN(6) == 0 { // 企业空间在删除：项目还在（可能也在删除），绑定都还在
+			f.s.Workspaces[len(f.s.Workspaces)-1].DeletionTimestamp = &metav1.Time{}
 		}
 	}
 	for k := range rng.IntN(4) {

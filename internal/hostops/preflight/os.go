@@ -166,7 +166,7 @@ func hostOSRepo(r *ReleaseInfo, o hostops.OSRelease) (OSRepo, bool) {
 func PackagesNeeded(ctx context.Context, e *Env) ([]string, error) {
 	return memoize(e, "packages-needed", func() ([]string, error) {
 		var out []string
-		missing, err := missingBinaries(e)
+		missing, err := MissingBinaries(e)
 		if err != nil {
 			return nil, err
 		}

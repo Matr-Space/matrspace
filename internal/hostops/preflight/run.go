@@ -138,7 +138,7 @@ func RunChecks(ctx context.Context, e *Env, checks []Check, p Profile, extra ...
 		seen[c.ID()] = true
 	}
 
-	env := e.withDefaults(p)
+	env := e.WithDefaults(p)
 	var results []Result
 	for _, c := range checks {
 		if !slices.ContainsFunc(c.Profiles(), func(q Profile) bool { return want[q] }) {
@@ -318,8 +318,9 @@ func list(items []string, n int) string {
 	return strings.Join(items[:n], ", ") + fmt.Sprintf(", … (+%d more)", len(items)-n)
 }
 
-// withDefaults 返回填好默认值的副本：每次运行有自己的缓存，不在两次运行之间串。
-func (e *Env) withDefaults(p Profile) *Env {
+// WithDefaults 返回填好默认值、以 p 为基本档位的副本，带一份新的缓存：每次运行有自己的缓存，不在两次运行
+// 之间串。直接调用 AnalyzeKernel、InspectFirewall 一类的函数（修复用它们）之前先取这个副本。
+func (e *Env) WithDefaults(p Profile) *Env {
 	env := *e
 	if env.Root == "" {
 		env.Root = "/"

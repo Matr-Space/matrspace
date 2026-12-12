@@ -60,8 +60,8 @@ func (e *Env) RequiredBinaries() []string {
 	return out
 }
 
-// missingBinaries 返回 PATH（HostPath 的各目录）里找不到可执行文件的宿主二进制。
-func missingBinaries(e *Env) ([]string, error) {
+// MissingBinaries 返回 PATH（HostPath 的各目录）里找不到可执行文件的宿主二进制（S-01；修复按它装包）。
+func MissingBinaries(e *Env) ([]string, error) {
 	return memoize(e, "missing-binaries", func() ([]string, error) {
 		var missing []string
 		for _, b := range e.RequiredBinaries() {
@@ -89,7 +89,7 @@ func (e *Env) onPath(name string) bool {
 
 func checkHostBinaries(_ context.Context, e *Env) Result {
 	const id = "S-01"
-	missing, err := missingBinaries(e)
+	missing, err := MissingBinaries(e)
 	if err != nil {
 		return failed(id, err)
 	}

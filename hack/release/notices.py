@@ -29,6 +29,9 @@ import subprocess
 import sys
 import tarfile
 
+# 仓库根目录：go.mod 里 replace 的本地路径相对于它。
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 LICENSE_RE = re.compile(r"^(licen[cs]e|copying|notice)([._-].*)?$", re.IGNORECASE)
 
 
@@ -56,6 +59,7 @@ def cmd_go(out, binaries):
     modcache = subprocess.check_output(["go", "env", "GOMODCACHE"], text=True).strip()
     goroot = subprocess.check_output(["go", "env", "GOROOT"], text=True).strip()
     mods = {}
+    local = {}  # (模块, 版本) → 替换成的本地目录（相对仓库根目录，go.mod 里的写法）
     for b in binaries:
         info = subprocess.check_output(["go", "version", "-m", b], text=True)
         last = None
@@ -67,9 +71,14 @@ def cmd_go(out, binaries):
                 last = (parts[1], parts[2])
                 mods[last] = mods.get(last, set()) | {os.path.basename(b)}
             elif parts[0] == "=>" and last is not None:
-                # replace：本地目录（本项目自己的 api module）跳过，其余按替换后的模块取许可。
+                # replace：本项目自己的 module（api）跳过；替换成本地目录的第三方模块是 third_party/ 下的
+                # 上游补丁版（如 third_party/remotedialer），许可取自该目录；其余按替换后的模块取许可。
                 users = mods.pop(last)
-                if len(parts) >= 3 and not parts[1].startswith(("./", "../", "/")):
+                if len(parts) >= 2 and parts[1].startswith(("./", "../", "/")):
+                    if not last[0].startswith("matrspace.com/"):
+                        mods[last] = mods.get(last, set()) | users
+                        local[last] = parts[1]
+                elif len(parts) >= 3:
                     key = (parts[1], parts[2])
                     mods[key] = mods.get(key, set()) | users
                 last = None
@@ -84,12 +93,16 @@ def cmd_go(out, binaries):
             if path.startswith("matrspace.com/"):
                 continue
             d = os.path.join(modcache, escape_module(path) + "@" + version)
+            label = version
+            if (path, version) in local:
+                d = os.path.join(REPO_ROOT, local[(path, version)])
+                label = "%s，MatrSpace 补丁版，源码在 %s" % (version, os.path.normpath(local[(path, version)]))
             files = license_files(d)
-            w.write("=" * 78 + "\n%s %s（用于：%s）\n" % (path, version, "、".join(sorted(mods[(path, version)]))))
+            w.write("=" * 78 + "\n%s %s（用于：%s）\n" % (path, label, "、".join(sorted(mods[(path, version)]))))
             w.write("=" * 78 + "\n")
             if not files:
                 missing.append("%s@%s" % (path, version))
-                w.write("（模块缓存 %s 的顶层没有许可文件）\n\n" % d)
+                w.write("（%s 的顶层没有许可文件）\n\n" % d)
                 continue
             for f in files:
                 w.write("--- %s ---\n%s\n" % (os.path.basename(f), read_text(f)))

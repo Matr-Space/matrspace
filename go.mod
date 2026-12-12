@@ -4,6 +4,10 @@ go 1.27.3
 
 replace matrspace.com/matrspace/api => ./api
 
+// remotedialer v0.6.2 加上 MatrSpace 的补丁（反压与写超时，third_party/remotedialer/MATRSPACE.md；RFC 0002 §9.2
+// 的补丁分支备选）。换上游版本时按那里的步骤重做补丁。
+replace github.com/rancher/remotedialer => ./third_party/remotedialer
+
 require (
 	github.com/go-logr/logr v1.4.4
 	github.com/google/go-containerregistry v0.22.1

@@ -92,10 +92,13 @@ func (c *connection) Write(b []byte) (int, error) {
 		}
 		return 0, err
 	}
-	ctx, cancel := context.WithCancel(context.Background())
 	writeDeadline := c.GetWriteDeadline()
 	if !writeDeadline.IsZero() {
-		ctx, cancel = context.WithDeadline(ctx, writeDeadline)
+		// MatrSpace patch 2 (see MATRSPACE.md): stop watching the deadline once this Write returns. Upstream
+		// cancelled the watcher only if Write had to wait for the peer, so a Write that went through still
+		// closed the connection when its deadline passed later.
+		ctx, cancel := context.WithDeadline(context.Background(), writeDeadline)
+		defer cancel()
 		go func(ctx context.Context) {
 			<-ctx.Done()
 			if ctx.Err() == context.DeadlineExceeded {
@@ -104,7 +107,7 @@ func (c *connection) Write(b []byte) (int, error) {
 		}(ctx)
 	}
 
-	c.backPressure.Wait(cancel)
+	c.backPressure.Wait()
 	msg := newMessage(c.connID, b)
 	metrics.AddSMTotalTransmitBytesOnWS(c.session.clientKey, float64(len(msg.Bytes())))
 	return c.session.writeMessage(writeDeadline, msg)
@@ -118,14 +121,16 @@ func (c *connection) OnResume() {
 	c.backPressure.OnResume()
 }
 
+// MatrSpace patch 2 (see MATRSPACE.md): Pause and Resume read the write deadline under deadlineMu. Upstream
+// read the field directly, racing with SetWriteDeadline (crypto/tls sets one when it sends close_notify).
 func (c *connection) Pause() {
 	msg := newPause(c.connID)
-	_, _ = c.session.writeMessage(c.writeDeadline, msg)
+	_, _ = c.session.writeMessage(c.GetWriteDeadline(), msg)
 }
 
 func (c *connection) Resume() {
 	msg := newResume(c.connID)
-	_, _ = c.session.writeMessage(c.writeDeadline, msg)
+	_, _ = c.session.writeMessage(c.GetWriteDeadline(), msg)
 }
 
 func (c *connection) writeErr(err error) {

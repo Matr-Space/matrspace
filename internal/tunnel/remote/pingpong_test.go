@@ -56,18 +56,22 @@ func pingPongDuration() time.Duration {
 	return envDuration("MATR_TUNNEL_PINGPONG_DURATION", def)
 }
 
-// pumpEcho 在 dial 得到的 streams 条流上两个方向持续写 1 KiB，直到 dur 结束；核对回写的数据。
+// pumpEcho 在 dial 得到的 streams 条流上两个方向持续写 1 KiB，直到 dur 结束；核对回写的数据。流停住时
+// 看门狗（bulkWatch）打印全部协程的栈、关掉流并失败，不会一直挂到测试超时。
 func pumpEcho(t *testing.T, dial func() (net.Conn, error), streams int, dur time.Duration) {
 	t.Helper()
 	payload := bytes.Repeat([]byte("0123456789abcdef"), 64)
 	stop := time.Now().Add(dur)
 	var wg sync.WaitGroup
 	var nread, bad, werr atomic.Int64
+	var p progress
+	var closers []io.Closer
 	for k := 0; k < streams; k++ {
 		c, err := dial()
 		if err != nil {
 			t.Fatalf("拨第 %d 条流：%v", k, err)
 		}
+		closers = append(closers, c)
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
@@ -76,6 +80,7 @@ func pumpEcho(t *testing.T, dial func() (net.Conn, error), streams int, dur time
 					werr.Add(1)
 					break
 				}
+				p.add(len(payload))
 			}
 			time.Sleep(time.Second) // 让回写读完
 			_ = c.Close()
@@ -94,13 +99,18 @@ func pumpEcho(t *testing.T, dial func() (net.Conn, error), streams int, dur time
 				}
 				off = (off + n) % len(payload)
 				nread.Add(int64(n))
+				p.add(n)
 				if err != nil {
 					return
 				}
 			}
 		}()
 	}
-	wg.Wait()
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	if !bulkWatch(t, done, &p, dur+bulkLimit, closers...) {
+		t.FailNow()
+	}
 	t.Logf("streams=%d dur=%s read=%d corrupt=%d writeErrs=%d", streams, dur, nread.Load(), bad.Load(), werr.Load())
 	if nread.Load() == 0 || bad.Load() != 0 || werr.Load() != 0 {
 		t.Fatalf("数据通路出错：read=%d corrupt=%d writeErrs=%d", nread.Load(), bad.Load(), werr.Load())

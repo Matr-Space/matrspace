@@ -68,8 +68,11 @@ func clustersWithID(ctx context.Context, r client.Reader, id string) ([]string, 
 	return out, nil
 }
 
-// IDConflicts 返回与 c 声明同一集群 ID 的其他 Cluster 的名字（按名字排序）；没有 ID 时返回 nil。r 要有 IndexClusterID
-// 索引（mgr.GetFieldIndexer().IndexField(ctx, &Cluster{}, IndexClusterID, IndexClusterIDFunc)）。
+// IDConflicts 返回与 c 声明同一集群 ID 的其他 Cluster 的名字（按名字排序）；没有 ID 时返回 nil。r 要带 IndexClusterID
+// 索引：在 matr-controller-manager 里，集群控制器的 SetupWithManager 已经在 Manager 的缓存上注册了它，同一 Manager
+// 里的注册控制器直接用 mgr.GetClient() 即可，不能再注册一次（controller-runtime 对同名索引报 indexer conflict，
+// Manager 起不来）。别的进程（例如网关）在自己的缓存上注册：
+// mgr.GetFieldIndexer().IndexField(ctx, &Cluster{}, IndexClusterID, IndexClusterIDFunc)。
 //
 // Cluster 上的 ClusterIDConflict 条件要等集群控制器下一次调谐才更新；注册控制器在签发、网关在认证机器证书时，
 // 应当用它直接查一遍，不只看条件（RFC 0002 §4.1：冲突期间这个 ID 的证书一律拒绝）。

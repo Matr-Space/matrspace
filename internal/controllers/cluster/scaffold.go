@@ -291,7 +291,11 @@ func AcceptsEnrollment(c *clusterv1alpha1.Cluster) (bool, string) {
 // ScaffoldingReady 报告 c 的集群命名空间与脚手架是否已经建好：命名空间存在、不在删除、ID 标签等于
 // c.Spec.ClusterID，并且 RoleBinding matr:controller-manager、matr:agent、matr:gateway-token:agent、
 // ServiceAccount matr-agent、Lease agent、ClusterReport report 都在；非 Hub 类型另要身份 Secret。注册控制器在
-// 写身份记录、网关在为 agent 取 M1 令牌之前调用它；没好时第二个返回值说明缺什么。
+// 写身份记录之前调用它；没好时第二个返回值说明缺什么。
+//
+// 只给 matr-controller-manager 里的控制器用：它要读 Namespace、RoleBinding、ServiceAccount、Lease 与 Secret，网关
+// （matr-apiserver）的 RBAC 只有 cluster.matrspace.com 的读与为 matr-agent 取令牌，调用它会在第一次读时被拒。网关
+// 要这个信号时，应由集群控制器写到 Cluster 的 status 上（例如一个条件）供它读，不为此放宽网关的 RBAC。
 //
 // r 读 Secret、ServiceAccount 与 Lease，要用不经缓存的读者（mgr.GetAPIReader()）：matr-controller-manager 只在集群
 // 命名空间里有这几类的读权限，经缓存读会起一个全集群的 informer。

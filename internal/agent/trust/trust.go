@@ -40,7 +40,6 @@ limitations under the License.
 package trust
 
 import (
-	"bytes"
 	"context"
 	"crypto"
 	"crypto/ecdsa"
@@ -50,7 +49,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"io"
+	"maps"
 	"path"
 	"regexp"
 	"slices"
@@ -59,6 +58,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	k8sjson "sigs.k8s.io/json"
 
 	"matrspace.com/matrspace/internal/supplychain/sigverify"
 	releasetrust "matrspace.com/matrspace/internal/supplychain/trust"
@@ -131,16 +131,18 @@ type Signer struct {
 }
 
 // Parse 解析并校验 trust.json。错误一律包着 ErrInvalid。
+//
+// 按 apiserver 的严格解码（sigs.k8s.io/json）：字段名区分大小写，未知字段与重复字段都拒绝，JSON 值之后
+// 不许再有内容。标准库的解码对重复字段取最后一个、字段名不分大小写，同一份文件读的人看到的与 agent
+// 用的可能不是同一组签名者。
 func Parse(b []byte) (*File, error) {
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.DisallowUnknownFields()
 	var f File
-	if err := dec.Decode(&f); err != nil {
+	strict, err := k8sjson.UnmarshalStrict(b, &f)
+	if err != nil {
 		return nil, fmt.Errorf("%w: decode %s: %w", ErrInvalid, SecretKey, err)
 	}
-	// 只允许一个 JSON 值：后面多出来的内容说明文件是拼接或截断出来的，不猜哪一份才是本意。
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("%w: %s has trailing data after the JSON object", ErrInvalid, SecretKey)
+	if len(strict) > 0 {
+		return nil, fmt.Errorf("%w: decode %s: %w", ErrInvalid, SecretKey, errors.Join(strict...))
 	}
 	if err := f.Validate(); err != nil {
 		return nil, err
@@ -150,7 +152,7 @@ func Parse(b []byte) (*File, error) {
 
 // FromSecret 从 matr-trust 的 Secret 读出并校验 trust.json。
 func FromSecret(s *corev1.Secret) (*File, error) {
-	for k := range s.Data {
+	for _, k := range slices.Sorted(maps.Keys(s.Data)) {
 		if k != SecretKey {
 			return nil, fmt.Errorf("%w: secret %s/%s has unexpected key %q (only %q)", ErrInvalid, s.Namespace, s.Name, k, SecretKey)
 		}

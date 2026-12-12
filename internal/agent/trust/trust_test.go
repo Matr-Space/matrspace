@@ -138,9 +138,17 @@ func TestParseRejects(t *testing.T) {
 			}
 			m["signers"].([]any)[0].(map[string]any)["notAfter"] = "2030-01-01T00:00:00Z"
 			return encode(t, m)
-		}, match: `unknown field "notAfter"`},
-		{name: "trailing object", raw: func(t *testing.T) []byte { return append(encode(t, validFile(t)), []byte(" {}")...) }, match: "trailing data"},
-		{name: "trailing garbage", raw: func(t *testing.T) []byte { return append(encode(t, validFile(t)), 'x') }, match: "trailing data"},
+		}, match: `unknown field "signers[0].notAfter"`},
+		// 字段名区分大小写、重复字段拒绝：标准库的解码对这两种都“宽容”，读的人看到的与 agent 用的就可能不同。
+		{name: "field name case", raw: func(t *testing.T) []byte {
+			return []byte(strings.Replace(string(encode(t, validFile(t))), `"names"`, `"Names"`, 1))
+		}, match: `unknown field "signers[0].Names"`},
+		{name: "duplicate field", raw: func(t *testing.T) []byte {
+			b := string(encode(t, validFile(t)))
+			return []byte(strings.Replace(b, `"names":["*"]`, `"names":["gpu"],"names":["*"]`, 1))
+		}, match: `duplicate field "signers[0].names"`},
+		{name: "trailing object", raw: func(t *testing.T) []byte { return append(encode(t, validFile(t)), []byte(" {}")...) }, match: "after top-level value"},
+		{name: "trailing garbage", raw: func(t *testing.T) []byte { return append(encode(t, validFile(t)), 'x') }, match: "after top-level value"},
 		{name: "null", raw: literal("null"), match: "version 0"},
 		{name: "version 2", mutate: func(f *trust.File) { f.Version = 2 }, match: "version 2 is not supported"},
 		{name: "no signers", mutate: func(f *trust.File) { f.Signers = nil }, match: "no signers"},

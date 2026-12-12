@@ -179,11 +179,11 @@ const (
 	HostClusterPaused            = "Paused"
 	HostClusterReady             = "Ready"
 
-	HostClusterReasonCiliumReady         = "CiliumReady"
-	HostClusterReasonRegistrationMissing = "RegistrationMissing"
+	HostClusterReasonCiliumReady          = "CiliumReady"
+	HostClusterReasonRegistrationMissing  = "RegistrationMissing"
 	HostClusterReasonRegistrationConflict = "RegistrationConflict"
-	HostClusterReasonCIDROverlap         = "CIDROverlap"
-	HostClusterReasonRenderError         = "RenderError"
+	HostClusterReasonCIDROverlap          = "CIDROverlap"
+	HostClusterReasonRenderError          = "RenderError"
 )
 
 // HostClusterStatus 是 HostCluster 的观测状态，由 provider 写。

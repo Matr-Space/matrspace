@@ -23,7 +23,8 @@ limitations under the License.
 - matr-pki-ext：只放扩展服务中间 CA；
 - matr-registration：join 令牌、恢复令牌与接管记录；
 - matr-gateway-certs：网关的隧道客户端证书。
-后五个由 matrctl pki publish 写入（v0.3.0 计划 P0.7，决定 K-48），所以 publish 要在本 chart 装好之后跑。
+matr-pki、matr-pki-server、matr-pki-ext 由 matrctl pki publish 写入（v0.3.0 计划 P0.7，决定 K-48），所以 publish
+要在本 chart 装好之后跑；matr-registration、matr-gateway-certs 由注册控制器写（计划 P1.1）。
 这几个命名空间里只有 Secret 与 ConfigMap，不跑 Pod，同样按 restricted 执行。
 内核自己的命名空间（本 release 的命名空间，默认 matr-platform）由安装者创建。
 */ -}}

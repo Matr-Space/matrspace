@@ -26,7 +26,8 @@ rbac:
 hubClusterName: host
 
 namespaces:
-  # 是否创建内核用到的其他命名空间：agent（成员角色的身份）、matr-identity、matr-keys。
+  # 是否创建内核用到的其他命名空间：agent（成员角色的身份）、matr-identity、matr-keys，以及平台 PKI 与注册用的
+  # matr-pki、matr-pki-server、matr-pki-ext、matr-registration、matr-gateway-certs（matrctl pki publish 要求它们已存在）。
   # 本 release 的命名空间（默认 matr-platform）由安装者创建。
   create: true
   # 成员角色的身份所在的命名空间（RFC 0002 §13.2）。

@@ -213,7 +213,7 @@ func TestCheckSelectorsCatchesViolations(t *testing.T) {
 		"不等匹配":    `up{cluster_id!="$CLUSTER_ID"}`,
 		"正则匹配":    `up{cluster_id=~"$CLUSTER_ID"}`,
 		"值不对":     `up{cluster_id="other"}`,
-		"or 组缺匹配":  `up{cluster_id="$CLUSTER_ID" or job="x"}`,
+		"or 组缺匹配": `up{cluster_id="$CLUSTER_ID" or job="x"}`,
 		"没有选择器":   `time()`,
 		"子表达式缺匹配": `sum(rate(up{cluster_id="$CLUSTER_ID"}[5m])) / sum(rate(up[5m]))`,
 	}

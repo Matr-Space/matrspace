@@ -134,9 +134,13 @@ func applyStatus(c *clusterv1alpha1.Cluster, o observation) []warning {
 	s := conditionSetter{conds: &c.Status.Conditions, gen: c.Generation, now: metav1.NewTime(o.now.Truncate(time.Second))}
 
 	setIDConflict(s, o)
-	if c.Spec.Type == clusterv1alpha1.ClusterTypeHub {
+	switch {
+	case len(o.conflictWith) > 0:
+		// 冲突期间不读命名空间里的对象（脚手架也不再改），其余条件保持上次的值，只把 Ready 置假。
+		s.set(clusterv1alpha1.ClusterReady, metav1.ConditionFalse, ReasonDuplicateID, "the clusterID is declared by another Cluster")
+	case c.Spec.Type == clusterv1alpha1.ClusterTypeHub:
 		applyHubStatus(c, s, o)
-	} else {
+	default:
 		applyMemberStatus(c, s, o)
 	}
 	c.Status.Phase = phase(c, o)

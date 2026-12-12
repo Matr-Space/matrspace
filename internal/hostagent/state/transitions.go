@@ -135,6 +135,11 @@ func (s *State) Release(e EpochRef, taskUID types.UID) error {
 
 // CheckBaseline 核对一个操作的（任务对象 UID, 纪元, 序号）能否在当前基线下执行：UID、纪元都相同，
 // 本主机已放行，序号大于已完成的序号（RFC 0004 §5.5“操作的标识与只执行一次”）。
+//
+// 它只核对、不迁移。操作的纪元与基线不同、而 /host/v1/info 表明本主机已在操作的纪元下被放行时，
+// 任务循环先调用 Release(操作的纪元, 任务对象 UID) 重置基线，再调用本方法：恢复之后任务对象往往
+// 是重建的（UID 也变了），新的 UID 只在放行时随基线接受；先核对 UID 会把这种情况误判为
+// TaskUIDChanged。
 func (s *State) CheckBaseline(taskUID types.UID, e EpochRef, sequence int64) error {
 	switch {
 	case s.Retired:

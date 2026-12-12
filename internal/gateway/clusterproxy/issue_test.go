@@ -73,7 +73,9 @@ func TestClusterProxyIssuesForTheAuthenticatedSubject(t *testing.T) {
 		wantCode int
 		wantMsg  string
 	}{
-		{name: "断言过大", err: fmt.Errorf("%w: 70000 bytes", authserver.ErrAssertionTooLarge), wantCode: http.StatusForbidden, wantMsg: "too many platform groups"},
+		{name: "断言过大", err: fmt.Errorf("issue: %w", &authserver.AssertionTooLargeError{Groups: 1800, Bytes: 70000, Limit: 65536}),
+			wantCode: http.StatusForbidden, wantMsg: `request would carry 1800 platform groups for cluster \"host\" (limit 65536 bytes of cluster assertion); ask an administrator`},
+		{name: "断言过大、没有数目", err: fmt.Errorf("%w: 70000 bytes", authserver.ErrAssertionTooLarge), wantCode: http.StatusForbidden, wantMsg: "too many platform groups"},
 		{name: "其他签发错误", err: errors.New("boom"), wantCode: http.StatusInternalServerError, wantMsg: "cannot issue cluster assertion"},
 		{name: "签发成功、集群未连接", wantCode: http.StatusServiceUnavailable, wantMsg: "not connected"},
 	} {

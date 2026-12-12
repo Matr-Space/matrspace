@@ -24,6 +24,7 @@ import (
 	"context"
 	"crypto"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -100,8 +101,27 @@ type IssueOptions struct {
 }
 
 // ErrAssertionTooLarge 表示签出的断言超过 --assertion-max-bytes（决定 K-4）：通常是按目标裁剪之后组仍
-// 太多。调用方以 403 拒绝这个请求，不发出去。
+// 太多。调用方以 403 拒绝这个请求，不发出去。ClusterAssertions 返回的是带数目的
+// *AssertionTooLargeError，errors.Is 对它成立。
 var ErrAssertionTooLarge = errors.New("cluster assertion too large")
+
+// AssertionTooLargeError 是 ErrAssertionTooLarge 的具体形式：调用方用 errors.As 取出组数与字节上限，
+// 写进 403 的说明（与组数超过硬上限时同一句，租户规格 §11.3、§11.4）。
+type AssertionTooLargeError struct {
+	// Groups 是断言里的组数。
+	Groups int
+	// Bytes 是签出的断言（Matr-Assertion 头的值）的字节数。
+	Bytes int
+	// Limit 是字节上限（--assertion-max-bytes）。
+	Limit int
+}
+
+func (e *AssertionTooLargeError) Error() string {
+	return fmt.Sprintf("%v: %d bytes with %d groups exceeds %d", ErrAssertionTooLarge, e.Bytes, e.Groups, e.Limit)
+}
+
+// Is 让 errors.Is(err, ErrAssertionTooLarge) 成立。
+func (e *AssertionTooLargeError) Is(target error) bool { return target == ErrAssertionTooLarge }
 
 // AssertionIssuer 为每个经隧道转发的下游请求签发一枚新断言，不在网关侧缓存复用（RFC 0001 §6.6）。
 // 断言的头名、声明集、受众格式与 rth 的计算是网关与 agent 共用的契约，在 internal/assertion；

@@ -57,6 +57,11 @@ func (a *ClusterAssertions) IssueClusterAssertion(ctx context.Context, subject *
 	if audience == "" {
 		return assertion.Signed{}, errors.New("no resolved cluster")
 	}
+	// 组按目标裁剪时，目标必须正是这个集群的成员路径：为 hub 命名空间或别的集群裁剪的组不签给它
+	// （硬约束 3，租户规格 §11.4）。
+	if !groups.ForCluster(audience) {
+		return assertion.Signed{}, fmt.Errorf("groups were trimmed for %+v, not for cluster %q", groups.Target(), audience)
+	}
 	scope, err := scopeOf(subject)
 	if err != nil {
 		return assertion.Signed{}, err
@@ -74,6 +79,9 @@ func (a *ClusterAssertions) IssueClusterAssertion(ctx context.Context, subject *
 	}
 	var mcp *assertion.MCPClaims
 	if o.MCP != nil {
+		if err := checkMCPClient(subject, o.MCP.Client); err != nil {
+			return assertion.Signed{}, err
+		}
 		m := *o.MCP
 		mcp = &m
 	}
@@ -104,9 +112,24 @@ func (a *ClusterAssertions) IssueClusterAssertion(ctx context.Context, subject *
 		limit = assertion.DefaultMaxBytes
 	}
 	if len(signed.Token) > limit {
-		return assertion.Signed{}, fmt.Errorf("%w: %d bytes with %d groups exceeds %d", ErrAssertionTooLarge, len(signed.Token), len(claims.Groups), limit)
+		return assertion.Signed{}, &AssertionTooLargeError{Groups: len(claims.Groups), Bytes: len(signed.Token), Limit: limit}
 	}
 	return signed, nil
+}
+
+// checkMCPClient 核对 mcp 声明的客户端与已认证主体的附加信息 ExtraMCPClient（认证器取自令牌的
+// client_id，MCP 规格 11.3）一致：hub 路径读后者、成员路径读断言，两边报的 mcp-client 必须相同（MCP
+// 规格 13.7）；身份字段只来自已认证的上下文（硬约束 2），传输层传错了就不签。主体没有这项附加信息时
+// 不核对。
+func checkMCPClient(subject *identity.Identity, client string) error {
+	v, ok := subject.Extra()[assertion.ExtraMCPClient]
+	if !ok {
+		return nil
+	}
+	if len(v) != 1 || v[0] != client {
+		return fmt.Errorf("mcp client %q does not match the authenticated client %q", client, v)
+	}
+	return nil
 }
 
 // scopeOf 取主体附加信息里的 scope（个人访问令牌、平台服务账号与 mcp 通道的令牌由认证器写入）。至多

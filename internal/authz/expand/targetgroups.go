@@ -78,6 +78,15 @@ func (t TargetGroups) Of(id *identity.Identity) bool {
 	return id != nil && t.subject == id
 }
 
+// ForCluster 判断这组能否写进发给集群 c 的断言：没有按目标裁剪（Untrimmed），或正是按成员路径上的
+// c 裁剪的。为 hub 命名空间或别的集群裁剪的组不能签给 c（硬约束 3：绑定的集群等于请求的集群）。
+func (t TargetGroups) ForCluster(c assertion.ClusterID) bool {
+	if t.target == (Target{}) {
+		return true
+	}
+	return c != "" && t.target.Path == assertion.PathMember && t.target.Cluster == c
+}
+
 type contextKey struct{}
 
 // NewContext 把裁剪结果放进请求上下文（P2.8 的 WithGroupExpansion 调用）。零值不放。

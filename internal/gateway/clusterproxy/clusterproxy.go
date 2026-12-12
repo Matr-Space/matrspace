@@ -160,8 +160,7 @@ func New(o Options) http.Handler {
 		signed, err := o.Assertions.IssueClusterAssertion(r.Context(), id, expand.Untrimmed(id), cid, binding, authserver.IssueOptions{})
 		if errors.Is(err, authserver.ErrAssertionTooLarge) {
 			o.Log.Info("cluster assertion too large", "cluster", name, "user", id.Name(), "reason", err.Error())
-			hubproxy.WriteStatus(w, http.StatusForbidden, "Forbidden", fmt.Sprintf("request would carry too many platform groups for cluster %q; "+
-				"ask an administrator to grant a workspace- or platform-level role instead of many per-project roles", name))
+			hubproxy.WriteStatus(w, http.StatusForbidden, "Forbidden", tooLargeMessage(err, name))
 			return
 		}
 		if err != nil {
@@ -226,4 +225,17 @@ func safeContentType(ct string) bool {
 		return true
 	}
 	return strings.HasPrefix(mt, "application/vnd.kubernetes.") || strings.HasPrefix(mt, "application/cbor-seq")
+}
+
+// tooLargeMessage 是断言过大时 403 的说明：与组数超过硬上限时同一句（租户规格 §11.3、§11.4），带组数
+// 与集群名；这里的上限是断言的字节数，不是组数，所以写明单位。签发方没给出数目时（只包着
+// ErrAssertionTooLarge）退回不带数目的说法。
+func tooLargeMessage(err error, cluster string) string {
+	const advice = "ask an administrator to grant a workspace- or platform-level role instead of many per-project roles"
+	var e *authserver.AssertionTooLargeError
+	if !errors.As(err, &e) {
+		return fmt.Sprintf("request would carry too many platform groups for cluster %q; %s", cluster, advice)
+	}
+	return fmt.Sprintf("request would carry %d platform groups for cluster %q (limit %d bytes of cluster assertion); %s",
+		e.Groups, cluster, e.Limit, advice)
 }

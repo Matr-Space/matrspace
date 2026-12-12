@@ -78,6 +78,35 @@ func TestUntrimmed(t *testing.T) {
 	}
 }
 
+// 按目标裁剪的组只能签给裁剪所按的那个成员集群（硬约束 3）。裁剪由 P2.8 补上，这里直接构造带目标的值。
+func TestForCluster(t *testing.T) {
+	alice := authenticate(t, "matr:user:alice", "matr:authenticated")
+	const c1, c2 = assertion.ClusterID("c-1"), assertion.ClusterID("c-2")
+	trimmed := func(tg Target) TargetGroups {
+		g := Untrimmed(alice)
+		g.target = tg
+		return g
+	}
+	for _, tc := range []struct {
+		name    string
+		groups  TargetGroups
+		cluster assertion.ClusterID
+		want    bool
+	}{
+		{name: "不裁剪", groups: Untrimmed(alice), cluster: c1, want: true},
+		{name: "按本集群裁剪", groups: trimmed(Target{Path: assertion.PathMember, Cluster: c1}), cluster: c1, want: true},
+		{name: "按别的集群裁剪", groups: trimmed(Target{Path: assertion.PathMember, Cluster: c2}), cluster: c1},
+		{name: "按 hub 裁剪", groups: trimmed(Target{Path: assertion.PathHub}), cluster: c1},
+		{name: "hub 路径带了集群", groups: trimmed(Target{Path: assertion.PathHub, Cluster: c1}), cluster: c1},
+		{name: "成员路径没有集群", groups: trimmed(Target{Path: assertion.PathMember}), cluster: ""},
+		{name: "只有集群没有路径", groups: trimmed(Target{Cluster: c1}), cluster: c1},
+	} {
+		if got := tc.groups.ForCluster(tc.cluster); got != tc.want {
+			t.Errorf("%s: ForCluster(%q) = %v，期望 %v", tc.name, tc.cluster, got, tc.want)
+		}
+	}
+}
+
 func TestContext(t *testing.T) {
 	alice := authenticate(t, "matr:user:alice", "matr:authenticated")
 	if _, ok := FromContext(context.Background()); ok {

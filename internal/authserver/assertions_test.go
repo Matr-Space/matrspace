@@ -195,7 +195,9 @@ func TestIssueMaxConnectionAge(t *testing.T) {
 }
 
 // 签发方拒绝的情形：没有已认证主体、主体与组对不上（硬约束 2，RFC 0001 §5.2“测试”）、没有集群 ID
-// （硬约束 3）、mcp 声明与通道不符、请求 ID 不成对、附加信息里的 scope 不止一个、组不带平台前缀。
+// （硬约束 3）、mcp 声明与通道不符、mcp 客户端与主体的附加信息不符（MCP 规格 13.7）、请求 ID 不成对、
+// 附加信息里的 scope 不止一个、组不带平台前缀。组按别的目标裁剪的情形由 expand 的 TestForCluster 覆盖
+// （带目标的 TargetGroups 只能在 expand 里构造，P2.8 补上裁剪后在这里加一行）。
 func TestIssueRejects(t *testing.T) {
 	h := newHarness(t)
 	a, m := alice(t), mcpUser(t)
@@ -204,6 +206,11 @@ func TestIssueRejects(t *testing.T) {
 	twoScopes := authenticated(t, assertion.ChannelConsole, &identity.Result{
 		User:       &user.DefaultInfo{Name: "matr:user:carol", UID: "u-c", Extra: map[string][]string{assertion.ExtraScope: {"read", "write"}}},
 		Credential: assertion.CredentialPAT,
+	})
+	twoClients := authenticated(t, assertion.ChannelMCP, &identity.Result{
+		User: &user.DefaultInfo{Name: "matr:user:bob", UID: "u-bob", Groups: []string{"matr:authenticated"},
+			Extra: map[string][]string{assertion.ExtraMCPClient: {"claude-code", "other"}, assertion.ExtraScope: {"read"}}},
+		Credential: assertion.CredentialOIDC,
 	})
 	foreignGroup := authenticated(t, assertion.ChannelConsole, &identity.Result{
 		User:       &user.DefaultInfo{Name: "matr:user:dave", UID: "u-d", Groups: []string{"admins"}},
@@ -222,7 +229,10 @@ func TestIssueRejects(t *testing.T) {
 		{name: "没有集群 ID", subject: a, groups: expand.Untrimmed(a), audience: ""},
 		{name: "console 带 mcp 声明", subject: a, groups: expand.Untrimmed(a), audience: testCluster, opts: authserver.IssueOptions{MCP: mcp}},
 		{name: "mcp 没有 mcp 声明", subject: m, groups: expand.Untrimmed(m), audience: testCluster},
-		{name: "mcp 声明缺工具", subject: m, groups: expand.Untrimmed(m), audience: testCluster, opts: authserver.IssueOptions{MCP: &assertion.MCPClaims{Client: "c"}}},
+		{name: "mcp 声明缺工具", subject: m, groups: expand.Untrimmed(m), audience: testCluster, opts: authserver.IssueOptions{MCP: &assertion.MCPClaims{Client: "claude-code"}}},
+		{name: "mcp 客户端与令牌的 client_id 不符", subject: m, groups: expand.Untrimmed(m), audience: testCluster, opts: authserver.IssueOptions{MCP: mcp}},
+		{name: "mcp 客户端的附加信息有两个值", subject: twoClients, groups: expand.Untrimmed(twoClients), audience: testCluster,
+			opts: authserver.IssueOptions{MCP: &assertion.MCPClaims{Client: "claude-code", Tool: "t"}}},
 		{name: "只给入口请求 ID", subject: a, groups: expand.Untrimmed(a), audience: testCluster, opts: authserver.IssueOptions{RequestID: "r"}},
 		{name: "只给下游请求 ID", subject: a, groups: expand.Untrimmed(a), audience: testCluster, opts: authserver.IssueOptions{DownstreamID: "r.1"}},
 		{name: "下游 ID 不属于入口 ID", subject: a, groups: expand.Untrimmed(a), audience: testCluster, opts: authserver.IssueOptions{RequestID: "r", DownstreamID: "x.1"}},
@@ -250,8 +260,15 @@ func TestIssueTooLarge(t *testing.T) {
 	big := authenticated(t, assertion.ChannelConsole, &identity.Result{
 		User: &user.DefaultInfo{Name: "matr:user:erin", UID: "u-e", Groups: many}, Credential: assertion.CredentialSession,
 	})
-	if _, err := h.issuer.IssueClusterAssertion(context.Background(), big, expand.Untrimmed(big), testCluster, b, authserver.IssueOptions{}); !errors.Is(err, authserver.ErrAssertionTooLarge) {
+	_, err := h.issuer.IssueClusterAssertion(context.Background(), big, expand.Untrimmed(big), testCluster, b, authserver.IssueOptions{})
+	if !errors.Is(err, authserver.ErrAssertionTooLarge) {
 		t.Fatalf("2000 个组应超过默认的 64 KiB，得到 %v", err)
+	}
+	// 调用方取得出组数与上限，写进 403 的说明（租户规格 §11.3、§11.4）。
+	var tooLarge *authserver.AssertionTooLargeError
+	if !errors.As(err, &tooLarge) || tooLarge.Groups != len(many) || tooLarge.Limit != assertion.DefaultMaxBytes ||
+		tooLarge.Bytes <= tooLarge.Limit || !strings.Contains(err.Error(), "2001 groups") {
+		t.Fatalf("断言过大的错误应带组数、字节数与上限：%#v（%v）", tooLarge, err)
 	}
 	a := alice(t)
 	h.issuer.MaxBytes = 512

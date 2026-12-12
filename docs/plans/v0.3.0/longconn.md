@@ -223,7 +223,10 @@ var (
 )
 // upgrade 非空时另写 Connection: Upgrade 与 Upgrade: <原值>。
 // 不转发：Cookie、Authorization、Origin、Referer、X-CSRF-Token、Sec-WebSocket-Extensions（不协商压缩，帧扫描器只看帧头，
-// 但不压缩便于排错）、Forwarded / X-Forwarded-*（网关自己写）、Te、Trailer、Proxy-*、Matr-*、Audit-ID、Impersonate-*、X-Remote-*。
+// 但不压缩便于排错）、Sec-WebSocket-Protocol 里以 base64url.bearer.authorization.k8s.io. 开头的项（kube-apiserver 的
+// 子协议认证器把它当持有者令牌，与 Authorization 并列；代理自己的令牌失效时客户端的令牌就会被认证、顶替代理身份。含这类
+// 项的那一行逐项去掉后重写，其余项与其余行照抄）、Forwarded / X-Forwarded-*（网关自己写）、Te、Trailer、Proxy-*、Matr-*、
+// Audit-ID、Impersonate-*、X-Remote-*。
 
 // ForwardedFor 只给 agent 用：取网关写的 X-Forwarded-For 原样转发（agent 端点只经隧道可达，且请求已过断言校验）。
 func ForwardedFor(in, out http.Header)
@@ -231,7 +234,7 @@ func ForwardedFor(in, out http.Header)
 
 用法：两处都在 `ReverseProxy.Rewrite` 里整体替换 `pr.Out.Header`（`ReverseProxy` 在调 `Rewrite` 之前已删逐跳头、补回 `Connection`/`Upgrade`、删 `X-Forwarded-*`；整体替换后由 `Outbound` 重新写升级头）。网关再写 `X-Forwarded-For: <客户端地址>`（取 `RemoteAddr` 的主机部分；入站的一律不采信）。
 
-测试：对普通请求与两种升级请求，经网关与 agent 两段 `ReverseProxy` 之后到达假 apiserver 的头集合**恰好等于**白名单（加上 agent 写的身份头、`Authorization`、`Audit-ID`、`X-Forwarded-For`）；`hack/verify-identity-headers.sh` 照常通过（本包不含 `Impersonate-` 字面量）。
+测试：对普通请求与两种升级请求，经网关与 agent 两段 `ReverseProxy` 之后到达假 apiserver 的头集合**恰好等于**白名单（加上 agent 写的身份头、`Authorization`、`Audit-ID`、`X-Forwarded-For`）；WebSocket 一组的入站子协议另带 `base64url.bearer.authorization.k8s.io.<令牌>`，到达 apiserver 时只剩正常子协议，`k8s.io/apiserver` 的子协议认证器取不到令牌；`hack/verify-identity-headers.sh` 照常通过（本包不含 `Impersonate-` 字面量）。
 
 ### W3（M）网关的长连接运行时：`internal/gateway/longconn`（新包）
 
@@ -699,7 +702,7 @@ export function openPodExec(o: PodExecOptions, h: ExecHandlers, factory?: WebSoc
 | 项 | 内容 |
 |---|---|
 | 升级请求（入站） | HTTP/1.1；`Connection` 含 `upgrade`；`Upgrade: websocket`（`GET`）或 `SPDY/3.1`（`POST`）；只对核心组 `pods/{exec,attach,portforward}`；无请求体 |
-| WebSocket 子协议 | exec/attach：`v5.channel.k8s.io`、`v4.channel.k8s.io`（控制台按此顺序申请）；端口转发：`SPDY/3.1+portforward.k8s.io`（kubectl 的 WebSocket 隧道）或 `portforward.k8s.io`；网关与 agent 原样转发 `Sec-WebSocket-Protocol`，由 kube-apiserver 选择 |
+| WebSocket 子协议 | exec/attach：`v5.channel.k8s.io`、`v4.channel.k8s.io`（控制台按此顺序申请）；端口转发：`SPDY/3.1+portforward.k8s.io`（kubectl 的 WebSocket 隧道）或 `portforward.k8s.io`；网关与 agent 转发 `Sec-WebSocket-Protocol`（去掉携带令牌的 `base64url.bearer.authorization.k8s.io.` 项，§W2），由 kube-apiserver 选择 |
 | v5 消息 | 二进制消息，首字节为通道：0 stdin、1 stdout、2 stderr、3 错误（`metav1.Status` JSON）、4 resize（`{"Width":列,"Height":行}`），v5 另有 `[255, 通道]` 关闭某条流（`k8s.io/streaming@v0.37.2/pkg/httpstream/wsstream/doc.go`；`k8s.io/apimachinery/pkg/util/remotecommand` 的 `StreamStdIn..StreamResize`） |
 | 退出状态 | 通道 3：`status: Success`；或 `Failure` + `reason: NonZeroExitCode` + `details.causes[{type: ExitCode, message: "<码>"}]` |
 | 断言 | `Matr-Assertion`；`rth` 体项为空串摘要（§3.2）；长连接必带 `cmax`（秒，`0 < cmax ≤ 86400`）；`Audit-ID == jti` |

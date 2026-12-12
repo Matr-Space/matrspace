@@ -43,25 +43,36 @@ var (
 	// Common 对所有请求转发。Content-Type 必须原样转发：它是断言请求绑定 rth 的一项（RFC 0001 §6.6）。
 	Common = []string{"Accept", "Accept-Encoding", "Content-Type", "User-Agent"}
 	// WebSocket 只对 WebSocket 升级转发。不转发 Sec-WebSocket-Extensions：不协商压缩，帧扫描器只看
-	// 帧头，但不压缩便于排错。
+	// 帧头，但不压缩便于排错。Sec-WebSocket-Protocol 去掉携带令牌的子协议（见 BearerProtocolPrefix）。
 	WebSocket = []string{"Sec-WebSocket-Key", "Sec-WebSocket-Version", "Sec-WebSocket-Protocol"}
 	// SPDY 只对 SPDY 升级转发；可重复，全部值照抄。
 	SPDY = []string{"X-Stream-Protocol-Version"}
 )
 
+// BearerProtocolPrefix 开头的 WebSocket 子协议是持有者令牌：kube-apiserver 的认证链里与 Authorization
+// 并列有 k8s.io/apiserver 的 request/websocket 认证器，从子协议里取 base64url 编码的令牌。代理自己的
+// 凭据（hub 与 agent 的 impersonation 令牌）一旦失效（轮换、过期），apiserver 就会落到客户端放进子协议
+// 的令牌上，客户端的凭据因此到达 hub 与成员集群的认证器（包括成员集群管理员配的 webhook 令牌认证），
+// 还能顶替代理的身份。RFC 0001 §5.1 第 3 点按白名单构造请求头，正是为了不转发任何客户端凭据，所以
+// Outbound 逐项去掉这类子协议。前缀不区分大小写地比较（apiserver 区分大小写，这里多去几项无害）。
+const BearerProtocolPrefix = "base64url.bearer.authorization.k8s.io."
+
 // Outbound 从空白开始构造出站请求头：抄 Common；upgrade 为 WebSocket 或 SPDY 时另抄该协议的白名单，
 // 并写 Connection: Upgrade 与 Upgrade（入站的值与 upgrade 不区分大小写相同时保留原值，否则写
-// upgrade）。upgrade 为空或不认识时不写任何升级头。每个头的全部值照抄，入站请求头不被修改。
+// upgrade）。upgrade 为空或不认识时不写任何升级头。每个头的全部值照抄，只有 Sec-WebSocket-Protocol
+// 例外：含令牌子协议的那一行按逗号拆开、去掉这些项后重写（没有剩下的就不写这一行），其余行照抄。
+// 入站请求头不被修改。
 //
 // 不转发（不在白名单里的都不转发，这里列出常见的）：Cookie、Authorization、Origin、Referer、
-// X-CSRF-Token、Sec-WebSocket-Extensions、Forwarded 与 X-Forwarded-*（网关自己写）、Te、Trailer、
-// Proxy-*、Matr-*、Audit-ID、身份类请求头。
+// X-CSRF-Token、Sec-WebSocket-Extensions、Sec-WebSocket-Protocol 里以 BearerProtocolPrefix 开头的项、
+// Forwarded 与 X-Forwarded-*（网关自己写）、Te、Trailer、Proxy-*、Matr-*、Audit-ID、身份类请求头。
 func Outbound(in http.Header, upgrade requestinfo.Protocol) http.Header {
 	out := make(http.Header, len(Common)+len(WebSocket)+2)
 	copyHeaders(out, in, Common)
 	switch upgrade {
 	case requestinfo.WebSocket:
 		copyHeaders(out, in, WebSocket)
+		dropBearerProtocols(out)
 	case requestinfo.SPDY:
 		copyHeaders(out, in, SPDY)
 	default:
@@ -85,6 +96,46 @@ func ForwardedFor(in, out http.Header) {
 		return
 	}
 	out.Del(key)
+}
+
+// dropBearerProtocols 在 out（已是入站值的副本）里去掉以 BearerProtocolPrefix 开头的子协议。一行里有
+// 这样的项时拆开重写，剩下的项以“, ”连接；没有时整行照抄，不改写正常客户端的请求头。
+func dropBearerProtocols(out http.Header) {
+	const key = "Sec-Websocket-Protocol"
+	lines := out[key]
+	if len(lines) == 0 {
+		return
+	}
+	kept := lines[:0]
+	for _, line := range lines {
+		var rest []string
+		dropped := false
+		for p := range strings.SplitSeq(line, ",") {
+			p = strings.TrimSpace(p)
+			if isBearerProtocol(p) {
+				dropped = true
+				continue
+			}
+			if p != "" {
+				rest = append(rest, p)
+			}
+		}
+		switch {
+		case !dropped:
+			kept = append(kept, line)
+		case len(rest) > 0:
+			kept = append(kept, strings.Join(rest, ", "))
+		}
+	}
+	if len(kept) == 0 {
+		delete(out, key)
+		return
+	}
+	out[key] = kept
+}
+
+func isBearerProtocol(p string) bool {
+	return len(p) >= len(BearerProtocolPrefix) && strings.EqualFold(p[:len(BearerProtocolPrefix)], BearerProtocolPrefix)
 }
 
 func copyHeaders(out, in http.Header, names []string) {

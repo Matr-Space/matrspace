@@ -18,6 +18,7 @@ package proxyhdr_test
 
 import (
 	"bufio"
+	"context"
 	"io"
 	"net"
 	"net/http"
@@ -29,6 +30,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"k8s.io/apiserver/pkg/authentication/authenticator"
+	"k8s.io/apiserver/pkg/authentication/request/websocket"
 
 	"matrspace.com/matrspace/internal/proxyhdr"
 	"matrspace.com/matrspace/internal/requestinfo"
@@ -97,6 +101,8 @@ var (
 	spdyHeaders = map[string][]string{
 		"X-Stream-Protocol-Version": {"v4.channel.k8s.io", "v3.channel.k8s.io", "channel.k8s.io"},
 	}
+	// bearerProtocol 是子协议里的持有者令牌“tok”（base64url 不带填充），kube-apiserver 会拿它认证。
+	bearerProtocol = "base64url.bearer.authorization.k8s.io.dG9r"
 )
 
 func TestOutbound(t *testing.T) {
@@ -162,6 +168,94 @@ func TestOutbound(t *testing.T) {
 	}
 }
 
+// TestOutboundDropsBearerProtocol：Sec-WebSocket-Protocol 里携带令牌的子协议不转发，其余子协议照旧。
+// 每组都用 kube-apiserver 自己的子协议认证器（k8s.io/apiserver 的 request/websocket）核对：入站头里
+// 它能取到令牌，出站头里取不到。
+func TestOutboundDropsBearerProtocol(t *testing.T) {
+	cases := []struct {
+		name    string
+		in      []string
+		want    []string // nil 表示出站没有这个头
+		inToken bool     // apiserver 能从入站头里取到令牌（核对用例本身）
+	}{
+		{
+			name:    "令牌与正常子协议在同一行",
+			in:      []string{bearerProtocol + ", v5.channel.k8s.io"},
+			want:    []string{"v5.channel.k8s.io"},
+			inToken: true,
+		},
+		{
+			name:    "只重写含令牌的那一行，其余行照抄",
+			in:      []string{"v5.channel.k8s.io,v4.channel.k8s.io", " " + bearerProtocol + " ,, v4.channel.k8s.io "},
+			want:    []string{"v5.channel.k8s.io,v4.channel.k8s.io", "v4.channel.k8s.io"},
+			inToken: true,
+		},
+		{
+			name:    "令牌单独一行",
+			in:      []string{"v5.channel.k8s.io", bearerProtocol},
+			want:    []string{"v5.channel.k8s.io"},
+			inToken: true,
+		},
+		{
+			// apiserver 要求令牌之外至少还有一个子协议，否则不认证；这里同样不转发。
+			name: "只有令牌时不写这个头",
+			in:   []string{bearerProtocol},
+		},
+		{
+			// apiserver 区分大小写，不会拿它认证；这里多去掉也无害。
+			name: "前缀不区分大小写",
+			in:   []string{"Base64URL.Bearer.Authorization.K8s.io.dG9r, SPDY/3.1+portforward.k8s.io"},
+			want: []string{"SPDY/3.1+portforward.k8s.io"},
+		},
+		{
+			name: "没有令牌时原样转发",
+			in:   []string{"v5.channel.k8s.io, v4.channel.k8s.io"},
+			want: []string{"v5.channel.k8s.io, v4.channel.k8s.io"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := merge(common, map[string][]string{
+				"Connection": {"Upgrade"}, "Upgrade": {"websocket"},
+				"Sec-WebSocket-Key": {"dGhlIHNhbXBsZSBub25jZQ=="}, "Sec-WebSocket-Version": {"13"},
+				"Sec-WebSocket-Protocol": tc.in,
+			})
+			before := in.Clone()
+			out := proxyhdr.Outbound(in, requestinfo.WebSocket)
+			if got := out.Values("Sec-WebSocket-Protocol"); !slices.Equal(got, tc.want) {
+				t.Fatalf("Sec-WebSocket-Protocol = %q，期望 %q", got, tc.want)
+			}
+			if _, ok := out["Sec-Websocket-Protocol"]; ok != (tc.want != nil) {
+				t.Fatalf("出站有没有 Sec-WebSocket-Protocol = %v，期望 %v", ok, tc.want != nil)
+			}
+			if !reflect.DeepEqual(in, before) {
+				t.Fatal("入站请求头被修改")
+			}
+			if tokens := apiserverTokens(t, in); slices.Equal(tokens, []string{"tok"}) != tc.inToken {
+				t.Fatalf("入站头里 apiserver 取到的令牌 = %q，与用例不符", tokens)
+			}
+			if tokens := apiserverTokens(t, out); len(tokens) != 0 {
+				t.Fatalf("出站头里 apiserver 仍取到令牌 %q", tokens)
+			}
+		})
+	}
+}
+
+// apiserverTokens 用 kube-apiserver 的子协议认证器认证一个带 h 的请求，返回它交给令牌认证器的令牌。
+func apiserverTokens(t *testing.T, h http.Header) []string {
+	t.Helper()
+	var tokens []string
+	auth := websocket.NewProtocolAuthenticator(authenticator.TokenFunc(
+		func(_ context.Context, token string) (*authenticator.Response, bool, error) {
+			tokens = append(tokens, token)
+			return nil, false, nil
+		}))
+	r := httptest.NewRequest(http.MethodGet, "/api/v1/namespaces/a/pods/web-0/exec?command=sh&stdout=true", nil)
+	r.Header = h.Clone()
+	_, _, _ = auth.AuthenticateRequest(r)
+	return tokens
+}
+
 func TestForwardedFor(t *testing.T) {
 	out := http.Header{"X-Forwarded-For": {"stale"}}
 	proxyhdr.ForwardedFor(http.Header{}, out)
@@ -182,6 +276,7 @@ func TestForwardedFor(t *testing.T) {
 // TestOutboundThroughTwoProxies 按网关与 agent 的用法串两段 ReverseProxy（RFC 0001 §5.1 的测试“出站
 // 请求头的集合恰好等于白名单”在本包的形态；各条路径的同名测试见计划 P3.6）：到达假 apiserver 的头集合
 // 恰好是白名单，加上网关写的 Audit-ID 与 X-Forwarded-For（agent 原样转发）。普通请求与两种升级各一组。
+// WebSocket 一组的子协议里另带持有者令牌：到达 apiserver 时已去掉，apiserver 的子协议认证器取不到。
 func TestOutboundThroughTwoProxies(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -190,6 +285,7 @@ func TestOutboundThroughTwoProxies(t *testing.T) {
 		in      http.Header
 		upgrade requestinfo.Protocol
 		want    []string
+		values  map[string][]string // 到达 apiserver 时不等于入站原值的白名单头
 	}{
 		{
 			name: "普通请求", method: http.MethodGet, target: "/api/v1/namespaces/a/pods",
@@ -198,11 +294,15 @@ func TestOutboundThroughTwoProxies(t *testing.T) {
 		},
 		{
 			name: "WebSocket exec", method: http.MethodGet,
-			target:  "/api/v1/namespaces/a/pods/web-0/exec?command=sh&stdin=true&stdout=true&tty=true",
-			in:      inbound(merge(common, wsHeaders, spdyHeaders, map[string][]string{"Connection": {"Upgrade"}, "Upgrade": {"websocket"}})),
+			target: "/api/v1/namespaces/a/pods/web-0/exec?command=sh&stdin=true&stdout=true&tty=true",
+			in: inbound(merge(common, wsHeaders, spdyHeaders, map[string][]string{
+				"Connection": {"Upgrade"}, "Upgrade": {"websocket"},
+				"Sec-WebSocket-Protocol": {bearerProtocol + ", v5.channel.k8s.io", "v4.channel.k8s.io"},
+			})),
 			upgrade: requestinfo.WebSocket,
 			want: []string{"Accept", "Accept-Encoding", "Content-Type", "User-Agent", "Connection", "Upgrade",
 				"Sec-WebSocket-Key", "Sec-WebSocket-Version", "Sec-WebSocket-Protocol"},
+			values: map[string][]string{"Sec-WebSocket-Protocol": {"v5.channel.k8s.io", "v4.channel.k8s.io"}},
 		},
 		{
 			name: "SPDY exec", method: http.MethodPost,
@@ -273,9 +373,16 @@ func TestOutboundThroughTwoProxies(t *testing.T) {
 				if k == "Connection" || k == "Upgrade" {
 					continue
 				}
-				if !slices.Equal(h.Values(k), tc.in.Values(k)) {
-					t.Fatalf("%s = %v，期望原样 %v", k, h.Values(k), tc.in.Values(k))
+				want, ok := tc.values[k]
+				if !ok {
+					want = tc.in.Values(k)
 				}
+				if !slices.Equal(h.Values(k), want) {
+					t.Fatalf("%s = %q，期望 %q", k, h.Values(k), want)
+				}
+			}
+			if tokens := apiserverTokens(t, h); len(tokens) != 0 {
+				t.Fatalf("apiserver 从请求头里取到令牌 %q", tokens)
 			}
 			if tc.upgrade == "" {
 				if code != http.StatusOK {

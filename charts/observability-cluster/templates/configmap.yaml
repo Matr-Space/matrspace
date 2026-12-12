@@ -22,7 +22,8 @@ vmagent 的抓取配置（obs §5.2；决定 OB-8）。
 3. platform-pods：只在 platformNamespacesRegex 匹配的命名空间里、带注解 observability.matrspace.com/scrape: "true"
    与 observability.matrspace.com/port: "<端口>" 的 Pod（GPU 扩展的 dcgm-exporter 是其中之一）。honor_labels: false：
    目标标签 namespace、pod、node 由 vmagent 按服务发现的结果打，Pod 自报的同名标签被改名为 exported_*，冒充不了
-   （总体设计 4.1“不采信应用自报的同名属性”）。租户命名空间里的 Pod 一律不抓。
+   （总体设计 4.1“不采信应用自报的同名属性”）。租户命名空间里的 Pod 一律不抓：环境命名空间不能以 matr-、kube-
+   开头（平台的 ReservedNamespace，总体设计 4.3），默认的正则因此只覆盖平台自己的命名空间。
 
 序列里不打集群标签：cluster_id 由 hub 的写入代理按写入凭据盖上，客户端带来的同名标签一律删掉（决定 OB-2、OB-9）。
 

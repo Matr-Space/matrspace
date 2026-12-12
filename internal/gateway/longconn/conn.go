@@ -203,7 +203,8 @@ func (c *clientConn) Close() error {
 		c.wmu.Lock()
 		if code, text, ok := c.injectable(); ok {
 			_ = c.Conn.SetWriteDeadline(time.Now().Add(closeFrameTimeout))
-			_, _ = c.Conn.Write(closeFrame(code, text))
+			n, _ := c.Conn.Write(closeFrame(code, text))
+			c.st.bytesOut.Add(int64(n))
 		}
 		c.writeClosed = true
 		c.wmu.Unlock()

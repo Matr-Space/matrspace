@@ -140,7 +140,6 @@ func refLines(refs []ObjectRef) []string {
 	return out
 }
 
-
 var (
 	podsGet     = rule(ss(""), ss("pods"), ss("get"))
 	podsList    = rule(ss(""), ss("pods"), ss("list"))
@@ -281,9 +280,9 @@ func TestPlanTable(t *testing.T) {
 			},
 		},
 		{
-			name: "disabled namespace keeps the PSA labels this source wrote",
-			live: objs(nsU(t, "gone", map[string]string{labelPSAEnforce: "restricted", "pod-security.kubernetes.io/warn": "restricted"}, nil)),
-			prev: objs(nsU(t, "gone", map[string]string{labelPSAEnforce: "restricted"}, nil)),
+			name:   "disabled namespace keeps the PSA labels this source wrote",
+			live:   objs(nsU(t, "gone", map[string]string{labelPSAEnforce: "restricted", "pod-security.kubernetes.io/warn": "restricted"}, nil)),
+			prev:   objs(nsU(t, "gone", map[string]string{labelPSAEnforce: "restricted"}, nil)),
 			narrow: []string{"Disable Namespace gone"},
 			check: func(t *testing.T, s Steps) {
 				l := s.Narrow[0].Object.GetLabels()
@@ -321,8 +320,8 @@ func TestPlanTable(t *testing.T) {
 			widen:   []string{"Apply Namespace n"},
 		},
 		{
-			name: "limit range without an intersection is only written in step 2",
-			live: objs(lrU(t, ws, "l", corev1.LimitRangeItem{Type: corev1.LimitTypeContainer, Max: rl("cpu", "1")})),
+			name:    "limit range without an intersection is only written in step 2",
+			live:    objs(lrU(t, ws, "l", corev1.LimitRangeItem{Type: corev1.LimitTypeContainer, Max: rl("cpu", "1")})),
 			desired: objs(lrU(t, ws, "l", corev1.LimitRangeItem{Type: corev1.LimitTypeContainer, Min: rl("cpu", "2")})),
 			widen:   []string{"Apply LimitRange shop-web-dev/l"},
 		},

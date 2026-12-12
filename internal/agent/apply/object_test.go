@@ -224,11 +224,11 @@ func TestPlatformKey(t *testing.T) {
 
 func TestWorkspaceName(t *testing.T) {
 	for in, want := range map[string]string{
-		"tenant.ws.shop.0":    "shop",
-		"tenant.ws.a-b.12":    "a-b",
-		"tenant.ws.shop":      "",
-		"tenant.ws..0":        "",
-		"tenant.roles":        "",
+		"tenant.ws.shop.0":     "shop",
+		"tenant.ws.a-b.12":     "a-b",
+		"tenant.ws.shop":       "",
+		"tenant.ws..0":         "",
+		"tenant.roles":         "",
 		"system.impersonation": "",
 	} {
 		if got := workspaceName(in); got != want {

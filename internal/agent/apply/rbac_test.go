@@ -156,9 +156,13 @@ func TestIntersectRulesProperty(t *testing.T) {
 }
 
 func TestIntersectSubjects(t *testing.T) {
-	g := func(n string) rbacv1.Subject { return rbacv1.Subject{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: n} }
+	g := func(n string) rbacv1.Subject {
+		return rbacv1.Subject{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: n}
+	}
 	gNoAPI := func(n string) rbacv1.Subject { return rbacv1.Subject{Kind: rbacv1.GroupKind, Name: n} }
-	sa := func(ns, n string) rbacv1.Subject { return rbacv1.Subject{Kind: rbacv1.ServiceAccountKind, Namespace: ns, Name: n} }
+	sa := func(ns, n string) rbacv1.Subject {
+		return rbacv1.Subject{Kind: rbacv1.ServiceAccountKind, Namespace: ns, Name: n}
+	}
 
 	got := IntersectSubjects([]rbacv1.Subject{g("a"), g("b"), sa("x", "s")}, []rbacv1.Subject{gNoAPI("b"), g("c"), sa("x", "s"), sa("y", "s")})
 	want := []rbacv1.Subject{gNoAPI("b"), sa("x", "s")}

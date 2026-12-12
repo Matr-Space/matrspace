@@ -468,6 +468,9 @@ func TestRenderRejects(t *testing.T) {
 		{"mcp ceiling with exec", tenant.ProfileFull, func(in *Input) {
 			in.MCPCeiling = append(in.MCPCeiling, rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"pods/exec"}, Verbs: ceiling.ImpersonateOn("get")})
 		}},
+		{"mcp ceiling with ephemeralcontainers", tenant.ProfileFull, func(in *Input) {
+			in.MCPCeiling = append(in.MCPCeiling, rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"pods/ephemeralcontainers"}, Verbs: ceiling.ImpersonateOn("patch")})
+		}},
 		{"mcp ceiling with service proxy", tenant.ProfileFull, func(in *Input) {
 			in.MCPCeiling = append(in.MCPCeiling, rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"services/proxy"}, Verbs: ceiling.ImpersonateOn("get")})
 		}},

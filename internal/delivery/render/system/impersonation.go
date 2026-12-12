@@ -174,9 +174,10 @@ func clonePolicyRules(rules []rbacv1.PolicyRule) []rbacv1.PolicyRule {
 	return out
 }
 
-// neverViaMCP 是 mcp 上限里永远不能出现的子资源（RFC 0001 §12.3 成员集群不变量；MCP 规格 16 节自检第 3、4 项）：
-// 连接类与 proxy 子资源、取令牌。
-var neverViaMCP = []string{"exec", "attach", "portforward", "proxy", "token"}
+// neverViaMCP 是 mcp 上限里永远不能出现的子资源（RFC 0001 §12.3 成员集群不变量；MCP 规格 14.5 第 4 条、16 节
+// 自检第 3、4 项）：连接类与 proxy 子资源、取令牌，以及 ephemeralcontainers（往运行中的 Pod 里加一个容器，
+// 等同 exec）。
+var neverViaMCP = []string{"exec", "attach", "portforward", "proxy", "token", "ephemeralcontainers"}
 
 // validateMCPCeiling 对 mcp 上限做结构检查。规则由 mcpceiling.Compile 编出、mcpceiling.Validate 查过不变量
 // （MCP 规格 15.2）；这里只查本包写进 system.impersonation 的东西不会越出“模拟时可做什么”这一类：

@@ -37,6 +37,9 @@ import (
 const (
 	// GuardTenantNamespaces 是护栏 1（tenancy 13.6；RFC 0002 §7.2）：租户应用身份写什么、写在哪里。
 	GuardTenantNamespaces = "matr-guard-tenant-namespaces"
+	// GuardTenantBindings 是护栏 2（tenancy 13.7；RFC 0002 §7.2、附录 B.7）：租户应用身份写出的 RoleBinding 与
+	// ClusterRoleBinding 的形状。完整档也下发，见 renderGuards。
+	GuardTenantBindings = "matr-guard-tenant-bindings"
 	// GuardTenantRoles 是护栏 3（tenancy 13.9）：租户应用身份写出的 ClusterRole 的形状。
 	GuardTenantRoles = "matr-guard-tenant-roles"
 	// GuardManagedObjects 是 RFC 0001 §10.5 第 6 条（tenancy 13.11）：平台管理的 RBAC 对象与归属标签只有应用
@@ -64,13 +67,20 @@ var (
 
 func serviceAccountUser(ns, name string) string { return "system:serviceaccount:" + ns + ":" + name }
 
-// renderGuards 渲染 system.guards（完整档，K-27）：四条 ValidatingAdmissionPolicy 与各自的绑定。
+// renderGuards 渲染 system.guards（完整档，K-27）：五条 ValidatingAdmissionPolicy 与各自的绑定。
 //
 // RFC 0002 §7.2 写明完整档经 system.guards 下发护栏 1、3、6 与回调身份取令牌的那一条，另有 RFC 0001 §10.5
 // 第 6 条与只读范围拒写。v0.3.0 里护栏 6（system.cache）与回调身份都不存在，所以没有这两条；mcp 通道的其余
 // 几条（serviceaccount 凭据拒写、按客户端收窄、仅经审批的删除）也不需要：v0.3.0 的 mcp 身份只能带 scope=read
-// （system.impersonation 的 identity 钉死），只读范围拒写已经挡住 mcp 的全部写。护栏 2、5 只在受限档与 Hub
-// 上生效（RFC 0002 §7.2），不下发到完整档。
+// （system.impersonation 的 identity 钉死），只读范围拒写已经挡住 mcp 的全部写。护栏 5 只在受限档与 Hub 上
+// 生效（RFC 0002 §7.2），不下发到完整档。
+//
+// 护栏 2 比 RFC 多下发到完整档（tenancy 13.7 只写了 Hub 与受限档）。RFC 不在完整档下发它的理由是“完整档的
+// 平台级、集群级角色本来就要绑定写权限”；决定 K-47（tenancy C7）之后，这类带写或敏感资源的角色一律进
+// system.admin、由 matr-applier-system 应用，tenant.cluster 在任何档位都只绑只读、不含敏感资源的角色，所以
+// 护栏 2 对租户应用身份在完整档上同样成立。不下发它，租户应用身份（持有租户上限里集群范围的 secrets 等权限）
+// 的一处缺陷就能建出把敏感资源授给任意组的 ClusterRoleBinding：RBAC 的防提权检查只看它自己有没有这些权限。
+// 决定记录里 K-27 的护栏清单要随之补上这一条（跟进项）。
 //
 // 保留命名空间的追加名单直接编进护栏 1 的 CEL，而不按 K-27 放进参数 ConfigMap：kube-apiserver 先取参数、后
 // 求 matchConditions（k8s.io/apiserver 的 validating 准入分发器），参数缺失或参数的 informer 一秒内没同步完，
@@ -85,6 +95,7 @@ func renderGuards(r ReservedNamespaces) []*unstructured.Unstructured {
 	var out []*unstructured.Unstructured
 	for _, p := range []*admissionv1.ValidatingAdmissionPolicy{
 		guardTenantNamespaces(r),
+		guardTenantBindings(),
 		guardTenantRoles(),
 		guardManagedObjects(),
 		guardScopeReadDenyWrite(),
@@ -148,6 +159,11 @@ func labelValue(obj, key string) string {
 	return fmt.Sprintf("(%[1]s != null && has(%[1]s.metadata.labels) && %[2]s in %[1]s.metadata.labels ? %[1]s.metadata.labels[%[2]s] : '')", obj, celString(key))
 }
 
+// hasLabelKey 返回“对象 obj 带标签 key（值不论）”的 CEL 表达式；obj 可以为 null。
+func hasLabelKey(obj, key string) string {
+	return fmt.Sprintf("(%[1]s != null && has(%[1]s.metadata.labels) && %[2]s in %[1]s.metadata.labels)", obj, celString(key))
+}
+
 // annotationValue 同 labelValue，取注解。
 func annotationValue(obj, key string) string {
 	return fmt.Sprintf("(%[1]s != null && has(%[1]s.metadata.annotations) && %[2]s in %[1]s.metadata.annotations ? %[1]s.metadata.annotations[%[2]s] : '')", obj, celString(key))
@@ -162,7 +178,12 @@ const (
 	rbacGroup                 = "rbac.authorization.k8s.io"
 	usernameExpr              = "request.userInfo.username"
 
+	// tenantSourcePrefix 是租户类内容的归属标签值的前缀：tenant.roles、tenant.cluster 与企业空间分片的
+	// tenant.ws.<企业空间 UID>（names.TenantWorkspaceOwner）。
+	tenantSourcePrefix = "tenant."
+
 	guard1             = "(RFC 0002 §7.2 guard 1)"
+	guard2             = "(RFC 0002 §7.2 guard 2)"
 	guard3             = "(RFC 0002 §7.2 guard 3)"
 	managedObjectsRule = "(RFC 0001 §10.5 #6)"
 )
@@ -179,14 +200,20 @@ func userIs(user string) string {
 //   - 只能写 Namespace、RoleBinding、ClusterRole、ClusterRoleBinding、ResourceQuota、LimitRange、NetworkPolicy，
 //     不碰子资源，也没有 CONNECT（它持有租户上限里的 pods/exec 与 serviceaccounts/token，只为能授出它们）；
 //   - 命名空间级的写只落在带 matrspace.com/owner 的命名空间里；
+//   - 命名空间以外的对象，写入前后都必须带租户类内容的来源标签 delivery.matrspace.com/owner=tenant.*：建的
+//     对象要带上，改与删只限原来就带它的对象。只按种类限定不够：租户上限经 ClusterRoleBinding 授予
+//     clusterroles、clusterrolebindings 的 delete，RBAC 对删除不做防提权检查，应用器的清单或回收出一处缺陷就能
+//     删掉 system:*、cluster-admin、平台的 impersonator 规则与 chart 装的租户上限。matr-guard-managed-objects
+//     放行租户应用身份，靠的就是这一条把它限在自己的对象上；
 //   - 新建命名空间必须带归属标签；只能改自己拥有的（原来就带归属标签的）命名空间，归属值不能换成别的，可以
 //     去掉（停用，RFC 0002 §6.5），不能给没有归属的命名空间加上；保留命名空间一律不能带归属标签；
 //   - pod-security.kubernetes.io/enforce 只能是 baseline 或 restricted，除非命名空间原来就带成员集群管理员加的
 //     注解 matrspace.com/allow-privileged: "true"；它自己不能加、改、删这条注解；
 //   - 删除命名空间只限自己拥有的、且原来就带 matrspace.com/deletion: Requested 的。
 //
-// 对应用器的要求（P1.5）：停用命名空间时先删掉其中的平台对象，再去掉归属标签；去掉归属标签的那次写入保留
-// Pod 安全标签。
+// 对应用器的要求（P1.5）：每个对象都带来源标签（MC-11），不接管、不回收没有 tenant.* 来源标签的对象（成员
+// 集群管理员去掉了标签的对象，写入与回收都会被拒绝，按冲突上报）；停用命名空间时先删掉其中的平台对象，再去掉
+// 归属标签；去掉归属标签的那次写入保留 Pod 安全标签。
 func guardTenantNamespaces(r ReservedNamespaces) *admissionv1.ValidatingAdmissionPolicy {
 	reservedNames := append(tenant.ReservedNamespaceNames(), r.Names...)
 	reservedPrefixes := append(tenant.ReservedNamespacePrefixes(), r.Prefixes...)
@@ -205,6 +232,9 @@ func guardTenantNamespaces(r ReservedNamespaces) *admissionv1.ValidatingAdmissio
 		},
 		Variables: []admissionv1.Variable{
 			{Name: "isNamespace", Expression: "request.resource.group == '' && request.resource.resource == 'namespaces'"},
+			{Name: "isSubresource", Expression: "has(request.subResource) && request.subResource != ''"},
+			{Name: "newSource", Expression: labelValue("object", deliveryv1alpha1.LabelOwner)},
+			{Name: "oldSource", Expression: labelValue("oldObject", deliveryv1alpha1.LabelOwner)},
 			{Name: "oldOwner", Expression: labelValue("oldObject", names.LabelNamespaceOwner)},
 			{Name: "newOwner", Expression: labelValue("object", names.LabelNamespaceOwner)},
 			{Name: "enforce", Expression: labelValue("object", labelPSAEnforce)},
@@ -216,11 +246,17 @@ func guardTenantNamespaces(r ReservedNamespaces) *admissionv1.ValidatingAdmissio
 			{Name: "reserved", Expression: fmt.Sprintf("variables.nsName in %s || %s.exists(p, variables.nsName.startsWith(p))", celList(reservedNames), celList(reservedPrefixes))},
 		},
 		Validations: []admissionv1.Validation{
-			forbidden(`(!has(request.subResource) || request.subResource == '') && (`+
+			forbidden(`!variables.isSubresource && (`+
 				`(request.resource.group == '' && request.resource.resource in ['namespaces', 'resourcequotas', 'limitranges']) || `+
 				`(request.resource.group == '`+rbacGroup+`' && request.resource.resource in ['rolebindings', 'clusterroles', 'clusterrolebindings']) || `+
 				`(request.resource.group == 'networking.k8s.io' && request.resource.resource == 'networkpolicies'))`,
 				"matr-applier-tenant may only write namespaces, role bindings, cluster roles, cluster role bindings, resource quotas, limit ranges and network policies "+guard1),
+			// 子资源与 CONNECT 已由上一条拒绝；这里跳过它们，是因为 CONNECT 的 object 是 PodExecOptions 这类没有
+			// metadata 的选项对象。
+			forbidden(`variables.isNamespace || variables.isSubresource || (`+
+				`(object == null || variables.newSource.startsWith(`+celString(tenantSourcePrefix)+`)) && `+
+				`(oldObject == null || variables.oldSource.startsWith(`+celString(tenantSourcePrefix)+`)))`,
+				"matr-applier-tenant may only write objects labeled "+deliveryv1alpha1.LabelOwner+"="+tenantSourcePrefix+"* "+guard1),
 			forbidden(`!has(request.namespace) || request.namespace == '' || variables.isNamespace || `+
 				`(namespaceObject != null && has(namespaceObject.metadata.labels) && `+owner+` in namespaceObject.metadata.labels && namespaceObject.metadata.labels[`+owner+`] != '')`,
 				"matr-applier-tenant may only write in namespaces that carry "+names.LabelNamespaceOwner+" "+guard1),
@@ -237,6 +273,36 @@ func guardTenantNamespaces(r ReservedNamespaces) *admissionv1.ValidatingAdmissio
 				"matr-applier-tenant may not change the annotation "+annotationAllowPrivileged+" "+guard1),
 			forbidden(`!variables.isNamespace || request.operation != 'DELETE' || (variables.oldOwner != '' && variables.deletionRequested)`,
 				"matr-applier-tenant may only delete namespaces it owns that are annotated "+names.AnnotationNamespaceDeletion+": "+names.NamespaceDeletionRequested+" "+guard1),
+		},
+	})
+}
+
+// guardTenantBindings 是护栏 2（tenancy 13.7 按 RFC 0002 附录 B.7 原样；为什么也下发到完整档见 renderGuards）：
+// matr-applier-tenant 写出的 RoleBinding 与 ClusterRoleBinding 只能引用名字以 matr:role: 开头的 ClusterRole，
+// 主体只能是 matr: 开头的组；ClusterRoleBinding 只能引用 matr:role:global:、matr:role:cluster: 开头的角色，
+// 护栏 3 保证这两类角色只读、碰不到敏感资源，所以按名字前缀放行是安全的。
+//
+// 与附录 B.7 的差别只在空值处理：用户名与 subjects 都可能不存在（AdmissionRequest 的 omitempty 字段、没有
+// 主体的绑定），直接取会求值出错、按 Fail 拒绝；没有主体的绑定不授出任何东西，放行（应用器“先收窄”时会把
+// subjects 写成新旧交集，交集可能为空，MC-11）。
+func guardTenantBindings() *admissionv1.ValidatingAdmissionPolicy {
+	clusterLevel := fmt.Sprintf("object.roleRef.name.startsWith(%s) || object.roleRef.name.startsWith(%s)",
+		celString(names.MemberRole(names.LevelGlobal, "")), celString(names.MemberRole(names.LevelCluster, "")))
+	return policy(GuardTenantBindings, admissionv1.ValidatingAdmissionPolicySpec{
+		MatchConstraints: &admissionv1.MatchResources{ResourceRules: []admissionv1.NamedRuleWithOperations{
+			rules([]string{rbacGroup}, []string{"rolebindings", "clusterrolebindings"}, ops(admissionv1.Create, admissionv1.Update)),
+		}},
+		MatchConditions: []admissionv1.MatchCondition{
+			{Name: "tenant-applier", Expression: userIs(userApplierTenant)},
+		},
+		Validations: []admissionv1.Validation{
+			forbidden(`object.roleRef.kind == 'ClusterRole' && object.roleRef.name.startsWith(`+celString(memberRolePrefix)+`)`,
+				"matr-applier-tenant may only bind ClusterRoles named "+memberRolePrefix+"* "+guard2),
+			forbidden(`!has(object.subjects) || object.subjects.all(s, s.kind == 'Group' && s.name.startsWith(`+celString(names.Prefix)+`))`,
+				"matr-applier-tenant may only bind groups named "+names.Prefix+"* "+guard2),
+			forbidden(`request.resource.resource != 'clusterrolebindings' || `+clusterLevel,
+				"a cluster role binding written by matr-applier-tenant may only refer to "+names.MemberRole(names.LevelGlobal, "")+"* or "+
+					names.MemberRole(names.LevelCluster, "")+"* roles "+guard2),
 		},
 	})
 }
@@ -306,12 +372,23 @@ func sensitiveRuleExpr(r string) string {
 //     matr-installer，只限它自己的来源（component.*、extension.*）的对象（决定 H-4：它依据已验签元数据为扩展
 //     建的 RBAC 对象），它不能碰 system.*、tenant.* 的对象；
 //   - 不能建带 matrspace.com/owner 或 matrspace.com/state 的命名空间，也不能改这两个标签；
-//   - 不能改带归属标签的命名空间上的 pod-security.kubernetes.io/* 标签。
+//   - 不能改带归属标签的命名空间上的 pod-security.kubernetes.io/* 标签；
+//   - 不能建、改带租户上限聚合标签 agent.matrspace.com/tenant-ceiling 的 ClusterRole（RFC 0002 §7.2 护栏 3 的
+//     最后一句：只有 matr-installer 能建；tenancy 13.9 的护栏 3 只匹配租户应用身份，这一句放在这里）。例外是
+//     chart 装的 matr:agent:tenant-ceiling:builtin，按名字放行：成员集群管理员经 Helm 升级 agent chart 时要改它，
+//     它本来就由成员集群管理员负责。
+//
+// 命名空间的规则同时匹配 namespaces/status 与 namespaces/finalize：这两个子资源的写入 apiserver 只回填 spec
+// （或 status），metadata.labels 的改动照样生效，只匹配主资源就能经子资源改掉归属标签与 Pod 安全标签。子资源
+// 请求的 object、oldObject 是完整的 Namespace，下面的校验原样适用。hub chart 里静态安装的同一条（tenancy 13.11，
+// admission-tenancy.yaml）要做同样的修改（跟进项）。
 //
 // 放行 matr-applier-system、matr-applier-tenant，以及删除命名空间与按属主回收对象的两个控制器（否则带平台
-// RoleBinding 的命名空间删不掉）。命名空间的删除不在这里管（成员集群管理员的权限；租户应用身份的删除由护栏 1
-// 管）。没有归属标签的命名空间不受约束：扩展命名空间 matr-ext-* 的 Pod 安全标签由 matr-installer 写，属于扩展
-// 契约自己的护栏（RFC 0003 §7.3），随扩展下发。
+// RoleBinding 的命名空间删不掉）。租户应用身份由护栏 1、2、3 限在 tenant.* 来源的对象上；系统应用身份写的
+// 内容在 hub 上先查过（tenant.ValidateAdminObjects 不许聚合标签，impersonator 的规则由本包构造）。命名空间的
+// 删除不在这里管（成员集群管理员的权限；租户应用身份的删除由护栏 1 管）。没有归属标签的命名空间不受约束：
+// 扩展命名空间 matr-ext-* 的 Pod 安全标签由 matr-installer 写，属于扩展契约自己的护栏（RFC 0003 §7.3），随扩展
+// 下发。
 func guardManagedObjects() *admissionv1.ValidatingAdmissionPolicy {
 	exempt := []string{userApplierSystem, userApplierTenant, userNamespaceController, userGarbageCollector}
 	slices.Sort(exempt)
@@ -320,7 +397,7 @@ func guardManagedObjects() *admissionv1.ValidatingAdmissionPolicy {
 		MatchConstraints: &admissionv1.MatchResources{ResourceRules: []admissionv1.NamedRuleWithOperations{
 			rules([]string{rbacGroup}, []string{"roles", "rolebindings", "clusterroles", "clusterrolebindings"},
 				ops(admissionv1.Create, admissionv1.Update, admissionv1.Delete)),
-			rules([]string{""}, []string{"namespaces"}, ops(admissionv1.Create, admissionv1.Update)),
+			rules([]string{""}, []string{"namespaces", "namespaces/status", "namespaces/finalize"}, ops(admissionv1.Create, admissionv1.Update)),
 		}},
 		MatchConditions: []admissionv1.MatchCondition{
 			{Name: "not-a-platform-writer", Expression: "!(has(" + usernameExpr + ") && " + usernameExpr + " in " + celList(exempt) + ")"},
@@ -347,6 +424,10 @@ func guardManagedObjects() *admissionv1.ValidatingAdmissionPolicy {
 				`(!has(oldObject.metadata.labels) || oldObject.metadata.labels.all(k, !k.startsWith(`+psa+`) || `+
 				`(has(object.metadata.labels) && k in object.metadata.labels))))`,
 				"only the platform appliers may change the Pod Security labels of a namespace that carries "+names.LabelNamespaceOwner+" "+managedObjectsRule),
+			forbidden(`!variables.isRBAC || request.resource.resource != 'clusterroles' || request.operation == 'DELETE' || `+
+				`!(`+hasLabelKey("object", names.LabelTenantCeiling)+` || `+hasLabelKey("oldObject", names.LabelTenantCeiling)+`) || `+
+				userIs(userInstaller)+` || (has(object.metadata.name) && object.metadata.name == `+celString(names.RoleTenantCeilingBuiltin)+`)`,
+				"only matr-installer may write ClusterRoles labeled "+names.LabelTenantCeiling+" "+guard3),
 		},
 	})
 }

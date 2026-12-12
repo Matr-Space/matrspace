@@ -19,6 +19,7 @@ package system
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -88,12 +89,12 @@ func startGuardEnv(t *testing.T) *guardEnv {
 	_, g.nsCtrl = user(userNamespaceController, "system:masters")
 	_, g.tenant = user(userApplierTenant)
 
-	// 租户应用身份持有租户上限；另给它 clusterroles 的 escalate 与 bind，让 RBAC 的防提权检查不再替护栏 3
-	// 把关：下面的用例检查的是护栏本身。
+	// 租户应用身份持有租户上限；另给它 clusterroles、roles 的 escalate 与 bind，让 RBAC 的防提权检查不再替
+	// 护栏 2、3 把关：下面的用例检查的是护栏本身。
 	admin := kubernetes.NewForConfigOrDie(cfg)
 	g.mustOK(createClusterRole(g.ctx, admin, names.RoleTenantCeilingBuiltin, ceiling.TenantCeilingRules()))
 	g.mustOK(createClusterRole(g.ctx, admin, "test:escalate", []rbacv1.PolicyRule{
-		{APIGroups: []string{rbacv1.GroupName}, Resources: []string{"clusterroles"}, Verbs: []string{"escalate", "bind"}},
+		{APIGroups: []string{rbacv1.GroupName}, Resources: []string{"clusterroles", "roles"}, Verbs: []string{"escalate", "bind"}},
 	}))
 	for _, role := range []string{names.RoleTenantCeilingBuiltin, "test:escalate"} {
 		g.mustOK(createCRB(g.ctx, admin, role, role, rbacv1.Subject{APIGroup: rbacv1.GroupName, Kind: rbacv1.UserKind, Name: userApplierTenant}))
@@ -233,9 +234,28 @@ func TestGuardsEnvtest(t *testing.T) {
 		}, metav1.CreateOptions{})
 		return err
 	}
+	// tenantRole 以租户应用身份建 ClusterRole，带 tenant.roles 的来源标签（应用器给每个对象都打上，MC-11）。
 	tenantRole := func(name string, labels map[string]string, rules ...rbacv1.PolicyRule) error {
-		_, err := g.tenant.RbacV1().ClusterRoles().Create(ctx, &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels}, Rules: rules}, metav1.CreateOptions{})
+		l := map[string]string{deliveryv1alpha1.LabelOwner: deliveryv1alpha1.TenantRoles}
+		maps.Copy(l, labels)
+		_, err := g.tenant.RbacV1().ClusterRoles().Create(ctx, &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: l}, Rules: rules}, metav1.CreateOptions{})
 		return err
+	}
+	// tenantCRB 以租户应用身份建 ClusterRoleBinding，带 tenant.cluster 的来源标签。
+	tenantCRB := func(name, role string, subjects ...rbacv1.Subject) error {
+		_, err := g.tenant.RbacV1().ClusterRoleBindings().Create(ctx, &rbacv1.ClusterRoleBinding{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{deliveryv1alpha1.LabelOwner: deliveryv1alpha1.TenantCluster}},
+			RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: role},
+			Subjects:   subjects,
+		}, metav1.CreateOptions{})
+		return err
+	}
+	quota := func(cs *kubernetes.Clientset, namespace, name string, labels map[string]string) error {
+		_, err := cs.CoreV1().ResourceQuotas(namespace).Create(ctx, &corev1.ResourceQuota{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels}}, metav1.CreateOptions{})
+		return err
+	}
+	groupSubject := func(name string) rbacv1.Subject {
+		return rbacv1.Subject{APIGroup: rbacv1.GroupName, Kind: rbacv1.GroupKind, Name: name}
 	}
 	read := []string{"get", "list", "watch"}
 	pr := func(group, resource string, verbs ...string) rbacv1.PolicyRule {
@@ -297,8 +317,16 @@ func TestGuardsEnvtest(t *testing.T) {
 		g.mustOK(err)
 		_, err = g.tenant.CoreV1().ServiceAccounts("shop-web-prod").CreateToken(ctx, "app", &authenticationv1.TokenRequest{}, metav1.CreateOptions{})
 		g.check("token request", GuardTenantNamespaces, err)
-		_, err = g.tenant.CoreV1().ResourceQuotas("shop-web-prod").Create(ctx, &corev1.ResourceQuota{ObjectMeta: metav1.ObjectMeta{Name: "q"}}, metav1.CreateOptions{})
-		g.check("resource quota", "", err)
+		g.check("resource quota", "", quota(g.tenant, "shop-web-prod", "q", tenantOwner))
+		g.check("resource quota without the source label", GuardTenantNamespaces, quota(g.tenant, "shop-web-prod", "q2", nil))
+		g.check("resource quota of another source", GuardTenantNamespaces, quota(g.tenant, "shop-web-prod", "q3", map[string]string{deliveryv1alpha1.LabelOwner: "system.admin"}))
+		// 成员集群管理员在租户命名空间里自己建的对象：租户应用身份不能接管，也不能回收。
+		g.mustOK(quota(g.member, "shop-web-prod", "local", nil))
+		_, err = g.tenant.CoreV1().ResourceQuotas("shop-web-prod").Patch(ctx, "local", types.MergePatchType,
+			[]byte(`{"metadata":{"labels":{"`+deliveryv1alpha1.LabelOwner+`":"tenant.ws.5f0e4b8a"}}}`), metav1.PatchOptions{})
+		g.check("adopt the member admin's quota", GuardTenantNamespaces, err)
+		g.check("delete the member admin's quota", GuardTenantNamespaces, g.tenant.CoreV1().ResourceQuotas("shop-web-prod").Delete(ctx, "local", metav1.DeleteOptions{}))
+		g.check("delete its own quota", "", g.tenant.CoreV1().ResourceQuotas("shop-web-prod").Delete(ctx, "q", metav1.DeleteOptions{}))
 
 		// exec 是 CONNECT：持有 pods/exec 的应用器也连不进去。
 		_, err = admin.CoreV1().Pods("shop-web-prod").Create(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "p"},
@@ -331,7 +359,8 @@ func TestGuardsEnvtest(t *testing.T) {
 		g.check("plain name", GuardTenantRoles, tenantRole("viewer", nil, pr("", "pods", "get")))
 		g.check("aggregate-to label", GuardTenantRoles, tenantRole("matr:role:project:a", map[string]string{"rbac.authorization.k8s.io/aggregate-to-admin": "true"}, pr("", "pods", "get")))
 		g.check("tenant-ceiling label", GuardTenantRoles, tenantRole("matr:role:project:b", map[string]string{names.LabelTenantCeiling: "true"}, pr("", "pods", "get")))
-		_, err := g.tenant.RbacV1().ClusterRoles().Create(ctx, &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "matr:role:project:c"},
+		_, err := g.tenant.RbacV1().ClusterRoles().Create(ctx, &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "matr:role:project:c",
+			Labels: map[string]string{deliveryv1alpha1.LabelOwner: deliveryv1alpha1.TenantRoles}},
 			AggregationRule: &rbacv1.AggregationRule{ClusterRoleSelectors: []metav1.LabelSelector{{MatchLabels: map[string]string{"x": "y"}}}}}, metav1.CreateOptions{})
 		g.check("aggregation rule", GuardTenantRoles, err)
 		g.check("verb wildcard", GuardTenantRoles, tenantRole("matr:role:project:d", nil, pr("", "pods", "*")))
@@ -344,6 +373,60 @@ func TestGuardsEnvtest(t *testing.T) {
 		g.check("global secrets read", GuardTenantRoles, tenantRole("matr:role:global:secrets", nil, pr("", "secrets", "get")))
 		g.check("cluster node proxy", GuardTenantRoles, tenantRole("matr:role:cluster:proxy", nil, pr("", "nodes/proxy", "get")))
 		g.check("cluster exec", GuardTenantRoles, tenantRole("matr:role:cluster:exec", nil, pr("", "pods/exec", "get")))
+		g.check("without the source label", GuardTenantNamespaces, func() error {
+			_, err := g.tenant.RbacV1().ClusterRoles().Create(ctx, &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "matr:role:project:j"},
+				Rules: []rbacv1.PolicyRule{pr("", "pods", "get")}}, metav1.CreateOptions{})
+			return err
+		}())
+	})
+
+	t.Run("guard 1: only objects of tenant sources", func(t *testing.T) {
+		g.t = t
+		// 租户上限经 ClusterRoleBinding 授予 clusterroles、clusterrolebindings 的 delete，RBAC 对删除不做防提权
+		// 检查：只按种类限定时，这些删除都会成功。
+		crs, crbs := g.tenant.RbacV1().ClusterRoles(), g.tenant.RbacV1().ClusterRoleBindings()
+		g.check("delete a Kubernetes role", GuardTenantNamespaces, crs.Delete(ctx, "system:basic-user", metav1.DeleteOptions{}))
+		g.check("delete cluster-admin", GuardTenantNamespaces, crs.Delete(ctx, names.ClusterAdmin, metav1.DeleteOptions{}))
+		g.check("delete the tenant ceiling", GuardTenantNamespaces, crs.Delete(ctx, names.RoleTenantCeilingBuiltin, metav1.DeleteOptions{}))
+		g.check("delete a delivered impersonation role", GuardTenantNamespaces, crs.Delete(ctx, "matr:impersonator:console:ceiling", metav1.DeleteOptions{}))
+		g.check("delete a delivered impersonation binding", GuardTenantNamespaces, crbs.Delete(ctx, "matr:impersonator:console:identity", metav1.DeleteOptions{}))
+		g.check("delete a Kubernetes binding", GuardTenantNamespaces, crbs.Delete(ctx, "system:basic-user", metav1.DeleteOptions{}))
+
+		// 名字合乎护栏 3、但不是它写的角色：不能接管。
+		admin := kubernetes.NewForConfigOrDie(g.admin)
+		g.mustOK(createClusterRole(ctx, admin, "matr:role:project:local", []rbacv1.PolicyRule{pr("", "pods", "get")}))
+		_, err := crs.Patch(ctx, "matr:role:project:local", types.MergePatchType,
+			[]byte(`{"metadata":{"labels":{"`+deliveryv1alpha1.LabelOwner+`":"`+deliveryv1alpha1.TenantRoles+`"}}}`), metav1.PatchOptions{})
+		g.check("adopt a role", GuardTenantNamespaces, err)
+		g.check("delete its own role", "", crs.Delete(ctx, "matr:role:global:viewer", metav1.DeleteOptions{}))
+	})
+
+	t.Run("guard 2: tenant bindings", func(t *testing.T) {
+		g.t = t
+		g.check("global read binding", "", tenantCRB("matr:global:viewer", "matr:role:global:viewer", groupSubject(names.GlobalGroup("viewer"))))
+		g.check("cluster read binding", "", tenantCRB("matr:cluster:viewer", "matr:role:cluster:viewer", groupSubject(names.ClusterGroup("prod", "viewer"))))
+		g.check("binding without subjects", "", tenantCRB("matr:global:empty", "matr:role:global:empty"))
+		g.check("cluster-admin", GuardTenantBindings, tenantCRB("matr:global:x", names.ClusterAdmin, groupSubject(names.GlobalGroup("x"))))
+		g.check("a workspace role cluster-wide", GuardTenantBindings, tenantCRB("matr:workspace:admin", "matr:role:workspace:admin", groupSubject(names.WorkspaceGroup("shop", "admin"))))
+		g.check("system:authenticated", GuardTenantBindings, tenantCRB("matr:global:y", "matr:role:global:viewer", groupSubject("system:authenticated")))
+		g.check("a user", GuardTenantBindings, tenantCRB("matr:global:z", "matr:role:global:viewer",
+			rbacv1.Subject{APIGroup: rbacv1.GroupName, Kind: rbacv1.UserKind, Name: "matr:alice"}))
+
+		g.mustOK(nss(g.tenant)(ns("shop-web-qa", owned("baseline"))))
+		g.check("role binding", "", roleBinding(g.tenant, "shop-web-qa", "matr:project:viewer", tenantOwner))
+		rb := func(name string, ref rbacv1.RoleRef, subjects ...rbacv1.Subject) error {
+			_, err := g.tenant.RbacV1().RoleBindings("shop-web-qa").Create(ctx, &rbacv1.RoleBinding{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Labels: tenantOwner}, RoleRef: ref, Subjects: subjects,
+			}, metav1.CreateOptions{})
+			return err
+		}
+		g.check("role binding to a Kubernetes role", GuardTenantBindings,
+			rb("matr:project:admin", rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "admin"}, groupSubject(names.ProjectGroup("shop", "web", "admin"))))
+		g.check("role binding to a Role", GuardTenantBindings,
+			rb("matr:project:local", rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: "matr:role:project:local"}, groupSubject(names.ProjectGroup("shop", "web", "local"))))
+		g.check("role binding to a service account", GuardTenantBindings,
+			rb("matr:project:sa", rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "matr:role:project:viewer"},
+				rbacv1.Subject{Kind: rbacv1.ServiceAccountKind, Name: "default", Namespace: "shop-web-qa"}))
 	})
 
 	t.Run("guard 4: managed objects", func(t *testing.T) {
@@ -398,11 +481,65 @@ func TestGuardsEnvtest(t *testing.T) {
 		g.check("member admin steals an owned namespace", GuardManagedObjects, updateNS(g.member, "shop-api-prod", func(n *corev1.Namespace) {
 			n.Labels[names.LabelNamespaceOwner] = "claim-9"
 		}))
+		// namespaces/status 与 namespaces/finalize 的写入里 metadata.labels 的改动照样生效。
+		viaSubresource := func(sub string, mut func(*corev1.Namespace)) error {
+			n, err := g.member.CoreV1().Namespaces().Get(ctx, "shop-api-prod", metav1.GetOptions{})
+			if err != nil {
+				return err
+			}
+			mut(n)
+			if sub == "status" {
+				_, err = g.member.CoreV1().Namespaces().UpdateStatus(ctx, n, metav1.UpdateOptions{})
+			} else {
+				_, err = g.member.CoreV1().Namespaces().Finalize(ctx, n, metav1.UpdateOptions{})
+			}
+			return err
+		}
+		g.check("member admin steals an owned namespace through status", GuardManagedObjects, viaSubresource("status", func(n *corev1.Namespace) {
+			n.Labels[names.LabelNamespaceOwner] = "stolen"
+		}))
+		g.check("member admin loosens an owned namespace through status", GuardManagedObjects, viaSubresource("status", func(n *corev1.Namespace) {
+			n.Labels["pod-security.kubernetes.io/enforce"] = "privileged"
+		}))
+		g.check("member admin steals an owned namespace through finalize", GuardManagedObjects, viaSubresource("finalize", func(n *corev1.Namespace) {
+			n.Labels[names.LabelNamespaceOwner] = "stolen"
+		}))
+		g.check("member admin loosens an owned namespace through finalize", GuardManagedObjects, viaSubresource("finalize", func(n *corev1.Namespace) {
+			n.Labels["pod-security.kubernetes.io/enforce"] = "privileged"
+		}))
+		g.check("member admin writes the status of an owned namespace", "", viaSubresource("status", func(n *corev1.Namespace) {
+			n.Labels["team"] = "api"
+		}))
 		g.check("member admin allows privileged", "", updateNS(g.member, "shop-api-prod", func(n *corev1.Namespace) {
 			n.Annotations = map[string]string{annotationAllowPrivileged: "true"}
 			n.Labels["team"] = "web"
 		}))
 		g.check("member admin deletes an owned namespace", "", g.member.CoreV1().Namespaces().Delete(ctx, "shop-api-prod", metav1.DeleteOptions{}))
+
+		// 租户上限的聚合标签：只有 matr-installer 能建、改带它的 ClusterRole（RFC 0002 §7.2 护栏 3）；chart 装的
+		// builtin 按名字放行。
+		ceilingLabel := map[string]string{names.LabelTenantCeiling: "true"}
+		ext := func(cs *kubernetes.Clientset, name string) error {
+			_, err := cs.RbacV1().ClusterRoles().Create(ctx, &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: ceilingLabel},
+				Rules: []rbacv1.PolicyRule{{APIGroups: []string{""}, Resources: []string{"nodes"}, Verbs: []string{"update"}}}}, metav1.CreateOptions{})
+			return err
+		}
+		g.check("member admin widens the tenant ceiling", GuardManagedObjects, ext(g.member, "matr:agent:tenant-ceiling:ext:x"))
+		g.check("installer extends the tenant ceiling", "", ext(g.installer, "matr:agent:tenant-ceiling:ext:y"))
+		relabel := func(cs *kubernetes.Clientset, name, patch string) error {
+			_, err := cs.RbacV1().ClusterRoles().Patch(ctx, name, types.MergePatchType, []byte(patch), metav1.PatchOptions{})
+			return err
+		}
+		g.check("member admin edits an extension's ceiling", GuardManagedObjects,
+			relabel(g.member, "matr:agent:tenant-ceiling:ext:y", `{"rules":[{"apiGroups":[""],"resources":["nodes"],"verbs":["update","delete"]}]}`))
+		g.check("member admin unlabels an extension's ceiling", GuardManagedObjects,
+			relabel(g.member, "matr:agent:tenant-ceiling:ext:y", `{"metadata":{"labels":{"`+names.LabelTenantCeiling+`":null}}}`))
+		g.check("member admin labels a role into the ceiling", GuardManagedObjects,
+			relabel(g.member, "matr:role:project:local", `{"metadata":{"labels":{"`+names.LabelTenantCeiling+`":"true"}}}`))
+		g.check("member admin upgrades the builtin ceiling", "",
+			relabel(g.member, names.RoleTenantCeilingBuiltin, `{"metadata":{"labels":{"`+names.LabelTenantCeiling+`":"true","helm.sh/chart":"matr-agent"}}}`))
+		g.check("member admin deletes an extension's ceiling", "",
+			g.member.RbacV1().ClusterRoles().Delete(ctx, "matr:agent:tenant-ceiling:ext:y", metav1.DeleteOptions{}))
 	})
 
 	t.Run("read scope denies writes", func(t *testing.T) {

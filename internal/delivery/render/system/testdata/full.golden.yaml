@@ -154,7 +154,7 @@ subjects:
 - apiGroup: rbac.authorization.k8s.io
   kind: Group
   name: matr:global:platform-admin
-# ---- system.guards (sha256:0e6c9d8389279eeca3b985938feb98e3e34457e2bdd6f7b0102e806395fda643)
+# ---- system.guards (sha256:06e6550e6b14f6275537e7b842e9d39762aa83aed5024cdc00298075d7ec897a)
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -194,6 +194,8 @@ spec:
       - UPDATE
       resources:
       - namespaces
+      - namespaces/status
+      - namespaces/finalize
   validations:
   - expression: '!variables.isRBAC || (variables.newSource == '''' && variables.oldSource
       == '''') || variables.installerSource'
@@ -213,6 +215,16 @@ spec:
       && k in object.metadata.labels))))
     message: 'only the platform appliers may change the Pod Security labels of a namespace
       that carries matrspace.com/owner (RFC 0001 §10.5 #6)'
+    reason: Forbidden
+  - expression: '!variables.isRBAC || request.resource.resource != ''clusterroles''
+      || request.operation == ''DELETE'' || !((object != null && has(object.metadata.labels)
+      && ''agent.matrspace.com/tenant-ceiling'' in object.metadata.labels) || (oldObject
+      != null && has(oldObject.metadata.labels) && ''agent.matrspace.com/tenant-ceiling''
+      in oldObject.metadata.labels)) || (has(request.userInfo.username) && request.userInfo.username
+      == ''system:serviceaccount:matr-system:matr-installer'') || (has(object.metadata.name)
+      && object.metadata.name == ''matr:agent:tenant-ceiling:builtin'')'
+    message: only matr-installer may write ClusterRoles labeled agent.matrspace.com/tenant-ceiling
+      (RFC 0002 §7.2 guard 3)
     reason: Forbidden
   variables:
   - expression: request.resource.group == 'rbac.authorization.k8s.io'
@@ -252,6 +264,46 @@ metadata:
   labels:
     app.kubernetes.io/managed-by: matrspace
     delivery.matrspace.com/owner: system.guards
+  name: matr-guard-tenant-bindings
+spec:
+  failurePolicy: Fail
+  matchConditions:
+  - expression: (has(request.userInfo.username) && request.userInfo.username == 'system:serviceaccount:matr-system:matr-applier-tenant')
+    name: tenant-applier
+  matchConstraints:
+    resourceRules:
+    - apiGroups:
+      - rbac.authorization.k8s.io
+      apiVersions:
+      - '*'
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - rolebindings
+      - clusterrolebindings
+  validations:
+  - expression: object.roleRef.kind == 'ClusterRole' && object.roleRef.name.startsWith('matr:role:')
+    message: matr-applier-tenant may only bind ClusterRoles named matr:role:* (RFC
+      0002 §7.2 guard 2)
+    reason: Forbidden
+  - expression: '!has(object.subjects) || object.subjects.all(s, s.kind == ''Group''
+      && s.name.startsWith(''matr:''))'
+    message: matr-applier-tenant may only bind groups named matr:* (RFC 0002 §7.2
+      guard 2)
+    reason: Forbidden
+  - expression: request.resource.resource != 'clusterrolebindings' || object.roleRef.name.startsWith('matr:role:global:')
+      || object.roleRef.name.startsWith('matr:role:cluster:')
+    message: a cluster role binding written by matr-applier-tenant may only refer
+      to matr:role:global:* or matr:role:cluster:* roles (RFC 0002 §7.2 guard 2)
+    reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.guards
   name: matr-guard-tenant-namespaces
 spec:
   failurePolicy: Fail
@@ -272,13 +324,18 @@ spec:
       resources:
       - '*/*'
   validations:
-  - expression: (!has(request.subResource) || request.subResource == '') && ((request.resource.group
-      == '' && request.resource.resource in ['namespaces', 'resourcequotas', 'limitranges'])
-      || (request.resource.group == 'rbac.authorization.k8s.io' && request.resource.resource
-      in ['rolebindings', 'clusterroles', 'clusterrolebindings']) || (request.resource.group
-      == 'networking.k8s.io' && request.resource.resource == 'networkpolicies'))
+  - expression: '!variables.isSubresource && ((request.resource.group == '''' && request.resource.resource
+      in [''namespaces'', ''resourcequotas'', ''limitranges'']) || (request.resource.group
+      == ''rbac.authorization.k8s.io'' && request.resource.resource in [''rolebindings'',
+      ''clusterroles'', ''clusterrolebindings'']) || (request.resource.group == ''networking.k8s.io''
+      && request.resource.resource == ''networkpolicies''))'
     message: matr-applier-tenant may only write namespaces, role bindings, cluster
       roles, cluster role bindings, resource quotas, limit ranges and network policies
+      (RFC 0002 §7.2 guard 1)
+    reason: Forbidden
+  - expression: variables.isNamespace || variables.isSubresource || ((object == null
+      || variables.newSource.startsWith('tenant.')) && (oldObject == null || variables.oldSource.startsWith('tenant.')))
+    message: matr-applier-tenant may only write objects labeled delivery.matrspace.com/owner=tenant.*
       (RFC 0002 §7.2 guard 1)
     reason: Forbidden
   - expression: '!has(request.namespace) || request.namespace == '''' || variables.isNamespace
@@ -322,6 +379,16 @@ spec:
   variables:
   - expression: request.resource.group == '' && request.resource.resource == 'namespaces'
     name: isNamespace
+  - expression: has(request.subResource) && request.subResource != ''
+    name: isSubresource
+  - expression: '(object != null && has(object.metadata.labels) && ''delivery.matrspace.com/owner''
+      in object.metadata.labels ? object.metadata.labels[''delivery.matrspace.com/owner'']
+      : '''')'
+    name: newSource
+  - expression: '(oldObject != null && has(oldObject.metadata.labels) && ''delivery.matrspace.com/owner''
+      in oldObject.metadata.labels ? oldObject.metadata.labels[''delivery.matrspace.com/owner'']
+      : '''')'
+    name: oldSource
   - expression: '(oldObject != null && has(oldObject.metadata.labels) && ''matrspace.com/owner''
       in oldObject.metadata.labels ? oldObject.metadata.labels[''matrspace.com/owner'']
       : '''')'
@@ -476,6 +543,18 @@ metadata:
   name: matr-guard-managed-objects
 spec:
   policyName: matr-guard-managed-objects
+  validationActions:
+  - Deny
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: matrspace
+    delivery.matrspace.com/owner: system.guards
+  name: matr-guard-tenant-bindings
+spec:
+  policyName: matr-guard-tenant-bindings
   validationActions:
   - Deny
 ---

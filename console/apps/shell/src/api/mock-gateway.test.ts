@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { ApiError, createApiClient, createHttpClient, type KubeObject } from '@matrspace/sdk';
+import { ApiError, createApiClient, createHttpClient, type KubeObject, type ObjectRef, type ResourceRef } from '@matrspace/sdk';
 import { describe, expect, it } from 'vitest';
 
 import { labelSelectorString } from '../resources/selector';
@@ -106,14 +106,8 @@ describe('模拟网关', () => {
 });
 
 const env = 'shop-storefront-dev';
-const ref = (group: string, resource: string, name?: string) => ({
-  cluster: 'host',
-  group,
-  version: 'v1',
-  resource,
-  namespace: env,
-  ...(name === undefined ? {} : { name }),
-});
+const ref = (group: string, resource: string): ResourceRef => ({ cluster: 'host', group, version: 'v1', resource, namespace: env });
+const obj = (group: string, resource: string, name: string): ObjectRef => ({ ...ref(group, resource), name });
 type Workload = KubeObject & {
   spec: { selector: { matchLabels: Record<string, string> }; template: { spec: { containers: { image: string }[] } } };
   status?: { currentRevision?: string; updateRevision?: string };
@@ -123,7 +117,7 @@ const images = (o: Workload) => o.spec.template.spec.containers.map((c) => c.ima
 describe('模拟网关的工作负载控制器与 PATCH', () => {
   it('Deployment 回滚：按 kubectl 的 JSON 补丁回到版本 2，旧 ReplicaSet 沿用并成为版本 4，Pod 换成旧镜像', async () => {
     const { api, gateway } = client();
-    const d = await api.resources.get<Workload>(ref('apps', 'deployments', 'web'));
+    const d = await api.resources.get<Workload>(obj('apps', 'deployments', 'web'));
     const selector = labelSelectorString(d.spec.selector) ?? '';
     const replicaSets = await api.resources.list(ref('apps', 'replicasets'), { labelSelector: selector });
     const plan = planDeploymentRollback(d, replicaSets.items);
@@ -131,8 +125,8 @@ describe('模拟网关的工作负载控制器与 PATCH', () => {
     if (plan.kind !== 'patch') {
       return;
     }
-    await api.resources.patch(ref('apps', 'deployments', 'web'), plan.patch, { type: plan.type });
-    const after = await api.resources.get<Workload>(ref('apps', 'deployments', 'web'));
+    await api.resources.patch(obj('apps', 'deployments', 'web'), plan.patch, { type: plan.type });
+    const after = await api.resources.get<Workload>(obj('apps', 'deployments', 'web'));
     expect(images(after)).toEqual(['nginx:1.28']);
     expect(after.metadata.annotations).toMatchObject({
       'deployment.kubernetes.io/revision': '4',
@@ -144,7 +138,7 @@ describe('模拟网关的工作负载控制器与 PATCH', () => {
       'deployment.kubernetes.io/revision-history': '2',
     });
     expect(rs.spec.replicas).toBe(2);
-    expect((gateway.store.get('host', 'apps', 'replicasets', env, 'web-5f7d9c8b6') as { spec: { replicas: number } }).spec.replicas).toBe(0);
+    expect((gateway.store.get('host', 'apps', 'replicasets', env, 'web-5f7d9c8b6') as Workload & { spec: { replicas: number } }).spec.replicas).toBe(0);
     const pods = gateway.store.list('host', '', 'pods', env).filter((p) => p.metadata.labels?.app === 'web') as (KubeObject & {
       spec: { containers: { image: string }[] };
     })[];
@@ -159,15 +153,15 @@ describe('模拟网关的工作负载控制器与 PATCH', () => {
 
   it('补丁带的 resourceVersion 不是当前的：409，对象不变', async () => {
     const { api, gateway } = client();
-    const d = await api.resources.get<Workload>(ref('apps', 'deployments', 'web'));
+    const d = await api.resources.get<Workload>(obj('apps', 'deployments', 'web'));
     const replicaSets = await api.resources.list(ref('apps', 'replicasets'), { labelSelector: 'app=web' });
     const plan = planDeploymentRollback(d, replicaSets.items, 1);
     // 别人先改了一次。
-    await api.resources.patch(ref('apps', 'deployments', 'web'), { metadata: { labels: { touched: 'yes' } } });
+    await api.resources.patch(obj('apps', 'deployments', 'web'), { metadata: { labels: { touched: 'yes' } } });
     if (plan.kind !== 'patch') {
       throw new Error('expected a patch');
     }
-    await expect(api.resources.patch(ref('apps', 'deployments', 'web'), plan.patch, { type: 'json' })).rejects.toMatchObject({
+    await expect(api.resources.patch(obj('apps', 'deployments', 'web'), plan.patch, { type: 'json' })).rejects.toMatchObject({
       status: 409,
       reason: 'Conflict',
     });
@@ -176,7 +170,7 @@ describe('模拟网关的工作负载控制器与 PATCH', () => {
 
   it('改镜像（merge patch）生成新的 ReplicaSet，版本号加一', async () => {
     const { api, gateway } = client();
-    await api.resources.patch(ref('apps', 'deployments', 'web'), {
+    await api.resources.patch(obj('apps', 'deployments', 'web'), {
       spec: { template: { spec: { containers: [{ name: 'web', image: 'nginx:1.30' }] } } },
     });
     const owned = gateway.store
@@ -189,18 +183,18 @@ describe('模拟网关的工作负载控制器与 PATCH', () => {
 
   it('StatefulSet 回滚：策略合并补丁，旧的 ControllerRevision 成为版本 3，Pod 按新模板重建', async () => {
     const { api, gateway } = client();
-    const sts = await api.resources.get<Workload>(ref('apps', 'statefulsets', 'redis'));
+    const sts = await api.resources.get<Workload>(obj('apps', 'statefulsets', 'redis'));
     const revs = await api.resources.list(ref('apps', 'controllerrevisions'), { labelSelector: labelSelectorString(sts.spec.selector) });
     const plan = planControllerRevisionRollback(sts, revs.items);
     expect(plan).toMatchObject({ kind: 'patch', type: 'strategic', from: 2, to: 1 });
     if (plan.kind !== 'patch') {
       return;
     }
-    await api.resources.patch(ref('apps', 'statefulsets', 'redis'), plan.patch, { type: 'strategic' });
-    const after = await api.resources.get<Workload>(ref('apps', 'statefulsets', 'redis'));
+    await api.resources.patch(obj('apps', 'statefulsets', 'redis'), plan.patch, { type: 'strategic' });
+    const after = await api.resources.get<Workload>(obj('apps', 'statefulsets', 'redis'));
     expect(images(after)).toEqual(['redis:8.0', 'oliver006/redis_exporter:v1.80.0']);
     expect(after.status?.updateRevision).toBe('redis-7b9c5d8f4');
-    expect((gateway.store.get('host', 'apps', 'controllerrevisions', env, 'redis-7b9c5d8f4') as { revision: number }).revision).toBe(3);
+    expect((gateway.store.get('host', 'apps', 'controllerrevisions', env, 'redis-7b9c5d8f4') as (KubeObject & { revision: number }) | undefined)?.revision).toBe(3);
     const pod = gateway.store.get('host', '', 'pods', env, 'redis-0') as KubeObject & { spec: { containers: { image: string }[] } };
     expect(pod.spec.containers[0]?.image).toBe('redis:8.0');
     expect(pod.metadata.labels?.['controller-revision-hash']).toBe('redis-7b9c5d8f4');
@@ -226,7 +220,7 @@ describe('模拟网关的工作负载控制器与 PATCH', () => {
 
   it('删除 Deployment 时连同 ReplicaSet 与 Pod 回收', async () => {
     const { api, gateway } = client();
-    await api.resources.delete(ref('apps', 'deployments', 'web') as never);
+    await api.resources.delete(obj('apps', 'deployments', 'web'));
     expect(gateway.store.list('host', 'apps', 'replicasets', env).filter((rs) => rs.metadata.name.startsWith('web-'))).toEqual([]);
     expect(gateway.store.list('host', '', 'pods', env).filter((p) => p.metadata.name.startsWith('web-'))).toEqual([]);
   });

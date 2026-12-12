@@ -102,14 +102,19 @@ function LogStream({ cluster, namespace, pod, container, tailLines, follow }: St
   );
 }
 
-/** 日志页签：选容器、tailLines、follow。 */
-export function LogsTab({ cluster, pod }: { cluster: string; pod: Pod }) {
+/**
+ * 日志页签：选容器、tailLines、follow。initialContainer 来自查询参数（容器组页签的“日志”链接），
+ * 不是这个 Pod 的容器时忽略。
+ */
+export function LogsTab({ cluster, pod, initialContainer }: { cluster: string; pod: Pod; initialContainer?: string }) {
   const { t } = useI18n();
   const containers = [
     ...(pod.spec?.containers ?? []).map((c) => c.name),
     ...(pod.spec?.initContainers ?? []).map((c) => c.name),
   ];
-  const [container, setContainer] = useState(containers[0] ?? '');
+  const [container, setContainer] = useState(
+    initialContainer !== undefined && containers.includes(initialContainer) ? initialContainer : (containers[0] ?? ''),
+  );
   const [tailInput, setTailInput] = useState('500');
   const [follow, setFollow] = useState(false);
   const [generation, setGeneration] = useState(0);

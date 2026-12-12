@@ -14,12 +14,13 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { useApiClient, type KubeObject, type ObjectRef, type ResourceRef } from '@matrspace/sdk';
+import { useApiClient, type KubeObject, type ListOptions, type ObjectRef, type ResourceRef } from '@matrspace/sdk';
 import { useQuery } from '@tanstack/react-query';
 
 /*
  * 资源请求的缓存键与数据钩子。键的形状：['res', 集群或 hub, 组, 资源, 命名空间, (名字)]，
- * 变更之后按 ['res', 集群或 hub, 组, 资源] 前缀整体失效，列表与详情一起刷新。
+ * 带标签选择器的列表另加一段 {labelSelector}；变更之后按 ['res', 集群或 hub, 组, 资源] 前缀整体失效，
+ * 列表与详情一起刷新。
  * TODO(RFC 0003 §9.3)：数据钩子随 OpenAPI 生成的客户端进入 SDK。
  */
 
@@ -36,8 +37,9 @@ export function kindKey(ref: Pick<ResourceRef, 'cluster' | 'group' | 'resource'>
   return [...clusterKey(ref.cluster), ref.group, ref.resource];
 }
 
-export function listKey(ref: ResourceRef): unknown[] {
-  return [...kindKey(ref), ref.namespace ?? ''];
+export function listKey(ref: ResourceRef, selector?: Pick<ListOptions, 'labelSelector'>): unknown[] {
+  const key = [...kindKey(ref), ref.namespace ?? ''];
+  return selector?.labelSelector === undefined ? key : [...key, { labelSelector: selector.labelSelector }];
 }
 
 export function objectKey(ref: ObjectRef): unknown[] {
@@ -50,11 +52,17 @@ export interface QueryOptions {
   enabled?: boolean;
 }
 
-export function useResourceList<T extends KubeObject>(ref: ResourceRef, options: QueryOptions = {}) {
+export interface ListQueryOptions extends QueryOptions {
+  /** 只列出匹配的对象（查询参数 labelSelector，未编码）。 */
+  labelSelector?: string;
+}
+
+export function useResourceList<T extends KubeObject>(ref: ResourceRef, options: ListQueryOptions = {}) {
   const client = useApiClient();
+  const selector = options.labelSelector === undefined ? undefined : { labelSelector: options.labelSelector };
   return useQuery({
-    queryKey: listKey(ref),
-    queryFn: () => client.resources.list<T>(ref),
+    queryKey: listKey(ref, selector),
+    queryFn: () => client.resources.list<T>(ref, selector),
     refetchInterval: options.refresh === true ? REFRESH_INTERVAL : false,
     enabled: options.enabled,
   });

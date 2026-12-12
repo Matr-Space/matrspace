@@ -61,6 +61,8 @@ export interface Revision {
   created?: string;
   /** 模板里各容器的镜像（不含初始化容器），按容器顺序。 */
   images: string[];
+  /** 模板里的容器（名字与镜像），确认对话框按名字对比镜像。 */
+  containers: ContainerImage[];
   changeCause?: string;
   /** 工作负载当前的模板就是这个版本。 */
   current: boolean;
@@ -68,6 +70,12 @@ export interface Revision {
   updating?: boolean;
   /** ReplicaSet 或 ControllerRevision。 */
   source: KubeObject;
+}
+
+/** 容器的名字与镜像。 */
+export interface ContainerImage {
+  name: string;
+  image: string;
 }
 
 export type SkipReason = 'paused' | 'noHistory' | 'notFound' | 'alreadyCurrent';
@@ -158,10 +166,21 @@ function withoutHash(template: Json | undefined): Json | undefined {
   return copy;
 }
 
-function imagesOf(template: Json | undefined): string[] {
+function containersOf(template: Json | undefined): ContainerImage[] {
   const podSpec = template !== undefined && isRecord(template.spec) ? template.spec : undefined;
   const containers = podSpec !== undefined && Array.isArray(podSpec.containers) ? podSpec.containers : [];
-  return containers.flatMap((c) => (isRecord(c) && typeof c.image === 'string' ? [c.image] : []));
+  return containers.flatMap((c) =>
+    isRecord(c) && typeof c.name === 'string' ? [{ name: c.name, image: typeof c.image === 'string' ? c.image : '' }] : [],
+  );
+}
+
+function imagesOf(template: Json | undefined): string[] {
+  return containersOf(template).map((c) => c.image);
+}
+
+/** 工作负载当前模板里的容器（名字与镜像）。 */
+export function workloadContainers(owner: KubeObject): ContainerImage[] {
+  return containersOf(templateOf(owner));
 }
 
 /** 受 owner 控制：属主引用里有 controller 为真、uid 等于 owner 的一项（metav1.IsControlledBy）。 */
@@ -199,6 +218,7 @@ export function deploymentRevisions(d: KubeObject, replicaSets: readonly KubeObj
       name: rs.metadata.name,
       created: rs.metadata.creationTimestamp,
       images: imagesOf(template),
+      containers: containersOf(template),
       changeCause: rs.metadata.annotations?.[CHANGE_CAUSE_ANNOTATION],
       current:
         currentNumber !== undefined ? revision === currentNumber : semanticEqual(withoutHash(template), currentTemplate),
@@ -228,6 +248,7 @@ export function controllerRevisions(owner: KubeObject, revs: readonly KubeObject
       name: cr.metadata.name,
       created: cr.metadata.creationTimestamp,
       images: imagesOf(revisionTemplate(cr)),
+      containers: containersOf(revisionTemplate(cr)),
       changeCause: cr.metadata.annotations?.[CHANGE_CAUSE_ANNOTATION],
       current: false,
       source: cr,
@@ -268,6 +289,23 @@ function resourceVersionOf(object: KubeObject): string {
 
 function currentNumber(revisions: readonly Revision[]): number {
   return revisions.find((r) => r.current)?.revision ?? 0;
+}
+
+/** 按工作负载的种类选算法：Deployment 用 ReplicaSet，StatefulSet 与 DaemonSet 用 ControllerRevision。 */
+export function planRollback(
+  source: 'replicaSet' | 'controllerRevision',
+  owner: KubeObject,
+  history: readonly KubeObject[],
+  toRevision = 0,
+): RollbackPlan {
+  return source === 'replicaSet'
+    ? planDeploymentRollback(owner, history, toRevision)
+    : planControllerRevisionRollback(owner, history, toRevision);
+}
+
+/** 按工作负载的种类整理版本记录。 */
+export function workloadRevisions(source: 'replicaSet' | 'controllerRevision', owner: KubeObject, history: readonly KubeObject[]): Revision[] {
+  return source === 'replicaSet' ? deploymentRevisions(owner, history) : controllerRevisions(owner, history);
 }
 
 /** Deployment 回滚（toRevision 为 0 时回到上一个版本）。 */

@@ -216,6 +216,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** UTF-8 字符串的 base64（浏览器与 Node 都有 btoa）。 */
+function encodeBase64(text: string): string {
+  let binary = '';
+  for (const byte of new TextEncoder().encode(text)) {
+    binary += String.fromCharCode(byte);
+  }
+  return btoa(binary);
+}
+
 /** 创建模拟网关。 */
 export function createMockGateway(options: MockGatewayOptions = {}): MockGateway {
   const store = new MockStore();
@@ -323,6 +332,15 @@ export function createMockGateway(options: MockGatewayOptions = {}): MockGateway
     }
     if (scope !== HUB && resource === 'statefulsets') {
       syncStatefulSet(store, scope, o);
+    }
+    if (scope !== HUB && resource === 'secrets' && isRecord(o.stringData)) {
+      // kube-apiserver 把 stringData 编码进 data（同名键以 stringData 为准），stringData 不落存储。
+      const data: Record<string, unknown> = isRecord(o.data) ? { ...o.data } : {};
+      for (const [key, value] of Object.entries(o.stringData)) {
+        data[key] = encodeBase64(String(value));
+      }
+      o.data = data;
+      delete o.stringData;
     }
     if (scope !== HUB && resource === 'daemonsets') {
       syncDaemonSet(store, scope, o);

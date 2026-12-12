@@ -14,33 +14,12 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { createHttpClient } from '@matrspace/sdk';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { createMemoryHistory } from '@tanstack/react-router';
-import { describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
 
+import { accessReviews, heading, renderAt, writes } from '../test/render';
 import { viewerAuthorizer } from './api/mock-access';
-import { createMockGateway, type MockGateway } from './api/mock-gateway';
-import { App } from './app';
-
-/**
- * 渲染外壳；路径相对于控制台的前缀 /console。测试一律经模拟网关（内存里的 fetch），不发网络请求，
- * 但走真实的 HTTP 客户端（CSRF 头、Status 解析、401 回调）。
- */
-function renderAt(path: string, gateway: MockGateway = createMockGateway()) {
-  const onUnauthorized = vi.fn();
-  const onLoggedOut = vi.fn();
-  const http = createHttpClient({ fetch: gateway.fetch, csrfToken: () => 'test-csrf', onUnauthorized });
-  const utils = render(
-    <App
-      http={http}
-      history={createMemoryHistory({ initialEntries: [`/console${path}`] })}
-      initialLocale="zh-CN"
-      onLoggedOut={onLoggedOut}
-    />,
-  );
-  return { ...utils, gateway, onUnauthorized, onLoggedOut };
-}
+import { createMockGateway } from './api/mock-gateway';
 
 /** 取第一个元素；没有时让用例失败。 */
 function first<T>(items: readonly T[]): T {
@@ -49,13 +28,6 @@ function first<T>(items: readonly T[]): T {
     throw new Error('expected at least one element');
   }
   return item;
-}
-
-const heading = (name: string) => screen.findByRole('heading', { level: 1, name }, { timeout: 3000 });
-
-/** 收到的写请求（不含访问检查 SelfSubjectAccessReview）。 */
-function writes(gateway: MockGateway) {
-  return gateway.requests.filter((r) => r.method !== 'GET' && !r.url.endsWith('/selfsubjectaccessreviews'));
 }
 
 describe('登录态', () => {
@@ -265,15 +237,17 @@ describe('资源浏览', () => {
     const { gateway } = renderAt('/clusters/host/namespaces/kube-system/deployments/coredns');
     await heading('coredns');
     // 等三个访问检查都回来。
+    // 编辑、删除、扩缩、回滚四个访问检查都回来。
     await waitFor(() => {
-      expect(gateway.requests.filter((r) => r.url.endsWith('/selfsubjectaccessreviews'))).toHaveLength(3);
+      expect(accessReviews(gateway)).toHaveLength(4);
     });
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: '删除' })).toBeNull();
     });
     expect(screen.queryByRole('button', { name: '扩缩' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '回滚' })).toBeNull();
     fireEvent.mouseDown(await screen.findByRole('tab', { name: 'YAML' }), { button: 0 });
-    expect((await screen.findByRole('tabpanel')).textContent).toContain('kind: Deployment');
+    expect(await screen.findByText(/kind: Deployment/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: '编辑' })).toBeNull();
   });
 
@@ -424,7 +398,7 @@ describe('按权限显示操作与切换集群（W12）', () => {
     const { gateway } = renderAt('/clusters/host/deployments');
     await heading('Deployment');
     expect(await screen.findByRole('button', { name: '从 YAML 创建' })).toBeTruthy();
-    expect(gateway.requests.some((r) => r.url.endsWith('/selfsubjectaccessreviews'))).toBe(false);
+    expect(accessReviews(gateway)).toEqual([]);
   });
 
   it('只读用户在项目环境里也看不到扩缩、删除与编辑', async () => {
@@ -434,12 +408,13 @@ describe('按权限显示操作与切换集群（W12）', () => {
     );
     await heading('web');
     await waitFor(() => {
-      expect(gateway.requests.filter((r) => r.url.endsWith('/selfsubjectaccessreviews')).length).toBeGreaterThanOrEqual(3);
+      expect(accessReviews(gateway).length).toBeGreaterThanOrEqual(4);
     });
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: '扩缩' })).toBeNull();
     });
     expect(screen.queryByRole('button', { name: '删除' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '回滚' })).toBeNull();
   });
 
   it('在资源详情页切换集群：跳到新集群的同类资源列表，扩缩可用', async () => {

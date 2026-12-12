@@ -21,6 +21,7 @@ import { builtinGlobalRoles } from '../api/iam';
 import { clusterTypes } from '../api/cluster';
 import { builtinNav, builtinNavGroups } from '../builtin';
 import { browsableResources, resourceTitleKey } from '../resources/kinds';
+import type { SkipReason } from '../resources/rollout';
 import { detectLocale } from './locale';
 import { shellMessages } from './messages';
 
@@ -54,6 +55,7 @@ describe('代码拼出的键都在消息表里', () => {
     ...['unauthorized', 'forbidden', 'notFound', 'conflict', 'invalid', 'unavailable', 'network', 'other'].map(
       (kind) => `shell.error.${kind}`,
     ),
+    ...(['paused', 'noHistory', 'notFound', 'alreadyCurrent'] satisfies SkipReason[]).map((reason) => `shell.rollback.skip.${reason}`),
   ];
 
   it.each(expected)('%s', (key) => {

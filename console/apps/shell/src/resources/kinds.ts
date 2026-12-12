@@ -44,6 +44,13 @@ export interface ResourceKind {
   scalable?: boolean;
   /** 有日志页签（Pod）。 */
   logs?: boolean;
+  /** 有“容器组”页签：按 spec.selector 列出它的 Pod，带看日志的入口（工作负载，长连接规格 W11）。 */
+  pods?: true;
+  /**
+   * 有“版本记录”页签与回滚（长连接规格 W11）：Deployment 的历史是 ReplicaSet，StatefulSet 与 DaemonSet 的
+   * 是 ControllerRevision。
+   */
+  rollout?: 'replicaSet' | 'controllerRevision';
   /** 敏感数据（Secret）：值默认隐藏，点“显示”才解码。 */
   sensitive?: boolean;
   /** “从 YAML 创建”默认用的模板。 */
@@ -89,6 +96,8 @@ export const browsableResources: readonly ResourceKind[] = [
     kind: 'Deployment',
     namespaced: true,
     scalable: true,
+    pods: true,
+    rollout: 'replicaSet',
     template: 'Deployment',
     columns: [
       c('ready', col.replicasReady),
@@ -103,7 +112,9 @@ export const browsableResources: readonly ResourceKind[] = [
     kind: 'StatefulSet',
     namespaced: true,
     scalable: true,
-    template: 'Deployment',
+    pods: true,
+    rollout: 'controllerRevision',
+    template: 'StatefulSet',
     columns: [c('ready', col.replicasReady)],
   },
   {
@@ -112,6 +123,8 @@ export const browsableResources: readonly ResourceKind[] = [
     version: 'v1',
     kind: 'DaemonSet',
     namespaced: true,
+    pods: true,
+    rollout: 'controllerRevision',
     template: 'Deployment',
     columns: [
       c('desired', col.daemonSetCounts('desiredNumberScheduled'), { align: 'end' }),
@@ -127,6 +140,7 @@ export const browsableResources: readonly ResourceKind[] = [
     version: 'v1',
     kind: 'Job',
     namespaced: true,
+    pods: true,
     template: 'Deployment',
     columns: [c('status', col.jobStatus), c('completions', col.jobCompletions), c('duration', col.jobDuration)],
   },
@@ -190,7 +204,7 @@ export const browsableResources: readonly ResourceKind[] = [
     kind: 'Secret',
     namespaced: true,
     sensitive: true,
-    template: 'ConfigMap',
+    template: 'Secret',
     columns: [c('secretType', col.secretType), c('data', col.dataCount, { align: 'end' })],
   },
   {

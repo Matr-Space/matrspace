@@ -312,6 +312,51 @@ spec:
       targetPort: 80
       protocol: TCP
 `,
+  // StatefulSet 连同它的无头 Service（serviceName 指向它）。不带 volumeClaimTemplates：离线单节点上没有默认
+  // StorageClass 时 PVC 一直 Pending，Pod 也就一直起不来（长连接规格 W11）。
+  StatefulSet: `apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  labels:
+    app: web
+spec:
+  clusterIP: None
+  selector:
+    app: web
+  ports:
+    - name: http
+      port: 80
+      targetPort: 80
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: web
+spec:
+  serviceName: web
+  replicas: 1
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      containers:
+        - name: web
+          image: nginx:1.29
+          ports:
+            - name: http
+              containerPort: 80
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 128Mi
+`,
   ConfigMap: `apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -319,6 +364,16 @@ metadata:
 data:
   app.properties: |
     greeting=hello
+`,
+  // stringData 写明文，由 kube-apiserver 编码进 data；控制台不在浏览器里做 base64。
+  Secret: `apiVersion: v1
+kind: Secret
+metadata:
+  name: web-credentials
+type: Opaque
+stringData:
+  username: web
+  password: change-me
 `,
 } as const;
 

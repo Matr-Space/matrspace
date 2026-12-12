@@ -148,12 +148,34 @@ metadata:
     expect(!bad.ok && bad.error.key).toBe('shell.manifest.unknownKind');
   });
 
-  it('模板都能解析且不写命名空间', () => {
+  it('模板都能解析、映射到集合路径，主对象是同名的 kind，且不写命名空间', () => {
     for (const name of templateNames) {
-      const parsed = parseSingleObject(manifestTemplates[name]);
-      expect(parsed.ok && parsed.value.kind).toBe(name);
-      expect(parsed.ok && parsed.value.metadata.namespace).toBeUndefined();
+      const parsed = parseManifests(manifestTemplates[name]);
+      expect(parsed.ok).toBe(true);
+      const objects = parsed.ok ? parsed.value : [];
+      expect(objects.at(-1)?.kind).toBe(name);
+      for (const object of objects) {
+        expect(object.metadata.namespace).toBeUndefined();
+      }
+      expect(planManifests(manifestTemplates[name], { cluster: 'host', defaultNamespace: 'n' }).ok).toBe(true);
     }
+  });
+
+  it('StatefulSet 模板带无头 Service，serviceName 指向它，不带 volumeClaimTemplates，单副本', () => {
+    const parsed = parseManifests(manifestTemplates.StatefulSet);
+    const [service, sts] = (parsed.ok ? parsed.value : []) as (KubeObject & { spec: Record<string, unknown> })[];
+    expect(service?.kind).toBe('Service');
+    expect(service?.spec.clusterIP).toBe('None');
+    expect(sts?.spec.serviceName).toBe(service?.metadata.name);
+    expect(sts?.spec.replicas).toBe(1);
+    expect(sts?.spec.volumeClaimTemplates).toBeUndefined();
+    expect((sts?.spec.selector as { matchLabels: unknown }).matchLabels).toEqual(service?.spec.selector);
+  });
+
+  it('Secret 模板是 Opaque，值写在 stringData（由服务端编码）', () => {
+    const parsed = parseSingleObject(manifestTemplates.Secret);
+    expect(parsed.ok && parsed.value).toMatchObject({ kind: 'Secret', type: 'Opaque', stringData: { username: 'web' } });
+    expect(parsed.ok && (parsed.value as { data?: unknown }).data).toBeUndefined();
   });
 
   it('只能编辑一个对象', () => {

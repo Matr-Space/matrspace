@@ -24,6 +24,7 @@ import { NotFoundPage } from './routes/not-found';
 import { OverviewPage } from './routes/overview';
 import { ProjectDetailPage } from './routes/project-detail';
 import { ResourceDetailPage } from './routes/resource/detail';
+import { validateObjectSearch } from './routes/resource/object-search';
 import { ResourceListPage } from './routes/resource/list';
 import { UsersPage } from './routes/users';
 import { WorkspaceDetailPage } from './routes/workspace-detail';
@@ -92,12 +93,14 @@ const resourceListRoute = createRoute({
 const clusterObjectRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/clusters/$cluster/$resource/$name',
+  validateSearch: validateObjectSearch,
   component: ResourceDetailPage,
 });
 
 const namespacedObjectRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/clusters/$cluster/namespaces/$namespace/$resource/$name',
+  validateSearch: validateObjectSearch,
   component: ResourceDetailPage,
 });
 

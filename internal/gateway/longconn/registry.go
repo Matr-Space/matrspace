@@ -167,9 +167,9 @@ type connState struct {
 	ctx      context.Context // 登记上下文（含最长寿命的计时器）
 	cancel   context.CancelCauseFunc
 	now      func() time.Time // Options.Now，空闲判定用
-	fired    atomic.Bool  // 已被 fire 取消过
-	bytesIn  atomic.Int64 // 客户端到网关
-	bytesOut atomic.Int64 // 网关到客户端
+	fired    atomic.Bool      // 已被 fire 取消过
+	bytesIn  atomic.Int64     // 客户端到网关
+	bytesOut atomic.Int64     // 网关到客户端
 }
 
 // fire 以 cause 取消登记上下文，报告是不是这一次让它结束的。上下文已经结束（被别的原因取消、到期、

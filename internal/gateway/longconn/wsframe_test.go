@@ -144,10 +144,10 @@ func TestFrameScanner(t *testing.T) {
 			wsFrame(true, opText, false, []byte("ignored"), lenMinimal)), 0, false, true, false},
 	}
 	splits := map[string][]int{
-		"一次喂完":   nil,
-		"逐字节":    {1},
+		"一次喂完":  nil,
+		"逐字节":   {1},
 		"2-3-5": {2, 3, 5},
-		"帧头边界":   {1, 1, 2, 4, 8, 13},
+		"帧头边界":  {1, 1, 2, 4, 8, 13},
 	}
 	rng := rand.New(rand.NewPCG(1, 2))
 	for _, tc := range cases {

@@ -551,8 +551,11 @@ func TestBrokenClientScannerCountsBytes(t *testing.T) {
 	if _, err := c.Write([]byte{0x83, 0x80, 1, 2, 3, 4}); err != nil { // 保留 opcode 0x3
 		t.Fatal(err)
 	}
-	start := time.Now()
+	// 12 × 50ms 的字节流是空闲上限的两倍：期间断开说明损坏之后的字节没有算活动。lastByte 取最后一个
+	// 字节发出之前的时刻，网关记活动只会更晚。
+	var lastByte time.Time
 	for range 12 {
+		lastByte = time.Now()
 		if _, err := c.Write([]byte{0}); err != nil {
 			t.Fatal(err)
 		}
@@ -561,8 +564,8 @@ func TestBrokenClientScannerCountsBytes(t *testing.T) {
 	if rest := readRest(t, br); !bytes.Equal(rest, closeFrame(4002, "idle timeout")) {
 		t.Fatalf("收到 %x", rest)
 	}
-	if el := time.Since(start); el < 600*time.Millisecond+idle {
-		t.Fatalf("字节流期间就断开了：%v", el)
+	if el := time.Since(lastByte); el < idle {
+		t.Fatalf("最后一个字节之后 %v 就断开，空闲上限 %v", el, idle)
 	}
 }
 

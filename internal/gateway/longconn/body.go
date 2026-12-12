@@ -44,7 +44,7 @@ func DeadlineBody(ctx context.Context, rc io.ReadCloser) io.ReadCloser {
 	b.stop = context.AfterFunc(ctx, func() {
 		// 先置位再关：被关闭打断的 Read 看到 expired 就把错误换成 io.EOF。
 		b.expired.Store(true)
-		b.closeOnce()
+		_ = b.closeOnce()
 	})
 	return b
 }

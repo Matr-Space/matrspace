@@ -90,9 +90,9 @@ func (w *responseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	c := &clientConn{Conn: conn, ctx: w.ctx, st: w.st, ws: w.ws, idle: w.idle, done: make(chan struct{})}
 	if brw != nil && brw.Reader != nil {
 		if n := brw.Reader.Buffered(); n > 0 {
-			p, _ := brw.Reader.Peek(n)
+			p, _ := brw.Peek(n)
 			c.pending = bytes.Clone(p)
-			_, _ = brw.Reader.Discard(n)
+			_, _ = brw.Discard(n)
 		}
 	}
 	c.startIdle()
@@ -199,10 +199,10 @@ func (c *clientConn) Close() error {
 		close(c.done)
 		// 先设写截止再取写锁：正卡在 Write 里的协程（客户端不读）因此返回、放开写锁。那次写只写了一部分，
 		// 服务端方向就不在帧边界上，下面不会补关闭帧。
-		_ = c.Conn.SetWriteDeadline(time.Now().Add(closeFrameTimeout))
+		_ = c.SetWriteDeadline(time.Now().Add(closeFrameTimeout))
 		c.wmu.Lock()
 		if code, text, ok := c.injectable(); ok {
-			_ = c.Conn.SetWriteDeadline(time.Now().Add(closeFrameTimeout))
+			_ = c.SetWriteDeadline(time.Now().Add(closeFrameTimeout))
 			n, _ := c.Conn.Write(closeFrame(code, text))
 			c.st.bytesOut.Add(int64(n))
 		}

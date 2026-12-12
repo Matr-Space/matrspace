@@ -157,6 +157,9 @@ func serve(t *testing.T, h http.Handler) *url.URL {
 func wsDial(t *testing.T, gw *httptest.Server, path string, h http.Header) *websocket.Conn {
 	t.Helper()
 	c, resp, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(gw.URL, "http")+path, h)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
 	if err != nil {
 		t.Fatalf("WebSocket 握手失败：%v %v", err, resp)
 	}
@@ -213,15 +216,6 @@ func (r *wsReader) expectClose(t *testing.T, code int, text string) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatalf("等不到关闭码 %d", code)
-	}
-}
-
-func (r *wsReader) expectOpen(t *testing.T, d time.Duration) {
-	t.Helper()
-	select {
-	case err := <-r.err:
-		t.Fatalf("连接不应结束：%v", err)
-	case <-time.After(d):
 	}
 }
 

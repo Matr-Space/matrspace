@@ -230,9 +230,10 @@ func refScan(b []byte) refResult {
 			return r
 		}
 		hl := 2
-		if l7 == 126 {
+		switch l7 {
+		case 126:
 			hl += 2
-		} else if l7 == 127 {
+		case 127:
 			hl += 8
 		}
 		if b1&0x80 != 0 {

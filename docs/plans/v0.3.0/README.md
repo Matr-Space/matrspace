@@ -18,11 +18,13 @@
 
 ## 读法与优先级
 
-- 定稿 RFC 的正文优先于这些文件；RFC 没写、或这些文件与 RFC 不一致的地方，以决定记录为准。顺序是：2026-12-10 的记录 > 2026-12-11 的补充记录 > `plan.md` > 单份规格；补充记录明写修订某条 K 的除外（补充记录第二节）。例如工具链取 go1.27.5（决定 K-1）；构建的版本名（决定 K-69、XK-34）。
-- 四份 X 规格按收进仓库时的原文保存，补充记录改了的写法不回改原文，读时以补充记录为准，尤其是：
-  - `lifecycle.md` §7.3、§7.6 的主机池令牌端点与 `matrctl host enroll-command`：v0.3.0 网关不提供这个端点，脚本入网用本地 hub 管理员 kubeconfig 签发（决定 XK-47）；
+- 定稿 RFC 的正文优先于这些文件；RFC 没写、或这些文件与 RFC 不一致的地方，以决定记录为准。顺序是：2026-12-10 的记录 > 2026-12-11 的补充记录 > `plan.md` > 单份规格；补充记录明写修订某条 K 的除外（补充记录第二节：K-7；K-39 的第 ③ 条，Cluster API 与主机 provider 各组的重新认证行到 v0.6）。例如工具链取 go1.27.5（决定 K-1）；构建的版本名（决定 K-69、XK-34）。
+- 四份 X 规格与 `plan.md` §12 按收进仓库时的原文保存，补充记录改了的写法不回改原文，读时以补充记录为准，尤其是：
+  - `lifecycle.md` 里主机池令牌端点与 `matrctl host enroll-command` 的各处（§3.1、§3.2 的 P2.1 行、§5.1、§7.3、§7.6、§10.2 的网关一行、§14 的 X1-4c 行）：v0.3.0 网关不提供这个端点，脚本入网用本地 hub 管理员 kubeconfig 签发，`--hostname` 绑定上报的主机名（决定 XK-47）；
+  - `plan.md` 里写这个端点的段落（决定 XK-47）：§12.1 的 XK37、XK39、XK40；§12.2.3 端点一行里的 `/registration/v1/hostpools/{p}/enrollment-tokens`（名字留给 v0.6，v0.3.0 不提供）；§12.2.4 的 P2.1 行（`registration.Handlers.HostPools`）与 P3.4 行；§12.3 的 X1-4c 行与批次 3 冲突核对里它的两处（改为只做 `cmd/matrctl/host_enroll.go` 与测试，依赖 X1-4a 与 X1-13 的钩子，约 3 人日）；§12.6 里 P2.1、X1-4c 的人日；
+  - `plan.md` §3 K39 一行的“CAPI/provider rows with X1”：v0.3.0 不加这些行，随 RFC 0004 §21 的 `/apis` 行在 v0.6 加入（补充记录第二节对 K-39 第 ③ 条的修订）；
   - `lifecycle.md` §10.4 的 H4、H5、A1、P4 与 `multicluster.md` 准入策略一节对 `system:masters` 的放行：hub 管理员 kubeconfig 的组是 `kubeadm:cluster-admins`，两个组都放行（决定 XK-48）；
-  - `lifecycle.md` L-21 与 §5.1、§7.2、§7.3 里 Initial 主机 Enrollment 的主机 ID：批准时分配，写在 `status.hostID`（决定 XK-49）；
+  - `lifecycle.md` L-21 与 §5.1、§6.7、§7.2、§7.3 里 Initial 主机 Enrollment 的主机 ID：批准时分配，写在 `status.hostID`，一经写入不可变、只由 `matr-controller-manager` 写（决定 XK-49）；
   - `observability.md` OB-12 的 hub 一半（决定 XK-5）与 §7 的 Go 登记（决定 XK-2）；`gpu.md` §7 的预检接口（决定 XK-26）。
 - 这些文件按 RFC 0001–0004 的编号引用章节（“§”），按决定记录引用决定（“决定 X-n”）；规格内部的编号（MC-*、T*、W*、SC-*、C*、AM-*、R*、实验室的检查行与 Gate）只在本目录里有意义。
 - 实施过程中要改 `plan.md` §3 或 §12.2 的共用接口、或改某条决定的，先写一条带日期的决定（决定 H-11 的“要改先写决定”），再改代码与这些文件。

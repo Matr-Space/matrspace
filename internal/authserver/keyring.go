@@ -37,10 +37,11 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"matrspace.com/matrspace/internal/assertion/jws"
+	"matrspace.com/matrspace/internal/rbac/names"
 )
 
-// KeysNamespace 是签名密钥所在的命名空间（RFC 0001 §7.2）。
-const KeysNamespace = "matr-keys"
+// KeysNamespace 是签名密钥所在的命名空间（RFC 0001 §7.2；名字取自 internal/rbac/names）。
+const KeysNamespace = names.KeysNamespace
 
 // 密钥 Secret 的名字、键、标签与注解。每种用途一个 Secret（RFC 0001 §7.2）：key 是密钥材料（对称用途
 // 是 32 字节随机数，非对称用途是 P-256 私钥的 PKCS#8 DER），kid 是密钥标识。

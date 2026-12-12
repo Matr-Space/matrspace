@@ -20,20 +20,23 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+
+	"matrspace.com/matrspace/internal/rbac/names"
 )
 
-// hub 上的命名空间（RFC 0002 §15；chart 的 templates/namespaces.yaml 建它们）。
+// hub 上的命名空间（RFC 0002 §15；chart 的 templates/namespaces.yaml 建它们）。名字取自 internal/rbac/names
+// （集成计划 §3.5 的单一出处），这里只给 PKI 的调用方一个就近的名字。
 const (
 	// NamespacePKI 放 agent、主机、网关三个中间 CA 与根证书的 ConfigMap；只有注册控制器能读里面的 Secret。
-	NamespacePKI = "matr-pki"
+	NamespacePKI = names.PKINamespace
 	// NamespacePKIServer 放服务端中间 CA、入口证书与仓库证书；网关与仓库只按名字读各自那一份。
-	NamespacePKIServer = "matr-pki-server"
+	NamespacePKIServer = names.PKIServerNamespace
 	// NamespacePKIExt 只放扩展服务中间 CA（cert-manager 集群级签发器的“集群资源命名空间”）。
-	NamespacePKIExt = "matr-pki-ext"
+	NamespacePKIExt = names.PKIExtNamespace
 	// NamespaceRegistration 放 join 令牌、恢复令牌与接管记录。
-	NamespaceRegistration = "matr-registration"
+	NamespaceRegistration = names.RegistrationNamespace
 	// NamespaceGatewayCerts 放网关的隧道客户端证书。
-	NamespaceGatewayCerts = "matr-gateway-certs"
+	NamespaceGatewayCerts = names.GatewayCertsNamespace
 )
 
 // hub 上的对象名（决定 K-48；多集群规格 MC-02 的落点表）。

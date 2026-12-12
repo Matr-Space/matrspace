@@ -140,7 +140,7 @@ func publishLeaf(ctx context.Context, c client.Client, name string, l *pki.Leaf,
 		return Result{}, err
 	}
 	if err := checkHubPKI(ctx, c, l, root); err != nil {
-		return Result{}, fmt.Errorf("Secret %s/%s: %w", pki.NamespacePKIServer, name, err)
+		return Result{}, fmt.Errorf("refusing to write %s/%s: %w", pki.NamespacePKIServer, name, err)
 	}
 	out, err := apply(ctx, c, []op{o})
 	if err != nil {

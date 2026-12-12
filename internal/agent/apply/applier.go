@@ -21,6 +21,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/go-logr/logr"
@@ -561,11 +563,7 @@ func (a *Applier) exec(ctx context.Context, cl client.Client, src Source, force 
 		if op.Action == ActionApply {
 			setOwnerLabel(obj, src.Owner)
 		}
-		opts := []client.ApplyOption{client.FieldOwner(src.FieldManager())}
-		if force {
-			opts = append(opts, client.ForceOwnership)
-		}
-		if err := cl.Apply(ctx, client.ApplyConfigurationFromUnstructured(obj), opts...); err != nil {
+		if err := a.ssa(ctx, cl, src, force, obj); err != nil {
 			return err
 		}
 		if op.Action == ActionDisable {
@@ -604,6 +602,60 @@ func (a *Applier) exec(ctx context.Context, cl client.Client, src Source, force 
 		return nil
 	}
 	return fmt.Errorf("unknown action %q", op.Action)
+}
+
+// ssa 以 src 的字段管理者 server-side apply obj。
+//
+// 租户类不强制接管（RFC 0002 §6.3）：两个来源（两个企业空间，或企业空间与 tenant.roles）写到同一个字段上时报冲突，
+// 不强写。占着字段的若全是平台应用器之外的管理者（成员集群管理员的 kubectl edit、命名空间里的用户先建了同名的
+// 绑定），那是漂移或抢注，不是来源之间的冲突：这时强制写回，漂移修正才修得回来（RFC 0002 §6.9“被人放宽的规则
+// 改回”），命名空间里的用户也不能靠先建同名对象让平台的绑定一直卡在冲突里。
+func (a *Applier) ssa(ctx context.Context, cl client.Client, src Source, force bool, obj *unstructured.Unstructured) error {
+	opts := []client.ApplyOption{client.FieldOwner(src.FieldManager())}
+	if force {
+		opts = append(opts, client.ForceOwnership)
+	}
+	// 出错时响应不会写进 obj，重试仍用原来的配置。
+	err := cl.Apply(ctx, client.ApplyConfigurationFromUnstructured(obj), opts...)
+	if force || !apierrors.IsConflict(err) {
+		return err
+	}
+	managers := conflictManagers(err)
+	if len(managers) == 0 || slices.ContainsFunc(managers, platformManager) {
+		return &conflictError{fmt.Sprintf("fields are owned by another source (%s): %v", strings.Join(managers, ", "), err)}
+	}
+	a.opts.Log.Info("taking back fields written outside the platform", "source", src.Owner, "object", RefOf(obj).String(), "managers", managers)
+	return cl.Apply(ctx, client.ApplyConfigurationFromUnstructured(obj), client.FieldOwner(src.FieldManager()), client.ForceOwnership)
+}
+
+// platformManager 报告字段管理者是不是平台应用器的某个来源（matr-agent/<来源>）；认不出的名字按平台处理，不强写。
+func platformManager(m string) bool {
+	return m == "" || strings.HasPrefix(m, names.AgentFieldManager(""))
+}
+
+// conflictManagers 从 server-side apply 的 409 里取出占着字段的字段管理者（kube-apiserver 的写法：每个原因
+// type 为 FieldManagerConflict，message 为 conflict with "<管理者>"[ using <版本>]）。认不出的原因记为空串。
+func conflictManagers(err error) []string {
+	var st apierrors.APIStatus
+	if !errors.As(err, &st) || st.Status().Details == nil {
+		return nil
+	}
+	var out []string
+	for _, c := range st.Status().Details.Causes {
+		if c.Type != metav1.CauseTypeFieldManagerConflict {
+			continue
+		}
+		name := ""
+		if rest, ok := strings.CutPrefix(c.Message, "conflict with "); ok {
+			if q, err := strconv.QuotedPrefix(rest); err == nil {
+				name, _ = strconv.Unquote(q)
+			}
+		}
+		if !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // deleteExact 删除 live 这一个对象（UID 前置条件）：不存在或已被同名的新对象取代时什么也不做。

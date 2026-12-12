@@ -34,7 +34,6 @@ import (
 
 	"github.com/go-logr/logr"
 	"github.com/prometheus/client_golang/prometheus"
-	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 const goodToken = "good.token.sig"
@@ -391,7 +390,7 @@ func TestServerInFlightLimit(t *testing.T) {
 	}
 	<-entered
 	<-entered
-	if got := testutil.ToFloat64(s.m.inFlight); got != 2 {
+	if got := metricValues(t, reg)[metricInFlight]; got != 2 {
 		t.Errorf("in_flight = %v，期望 2", got)
 	}
 	read := false
@@ -413,7 +412,7 @@ func TestServerInFlightLimit(t *testing.T) {
 	if c := serve(s, writeRequest(goodToken, []byte("data"))).Code; c != http.StatusNoContent {
 		t.Fatalf("名额空出后 = %d", c)
 	}
-	if got := testutil.ToFloat64(s.m.inFlight); got != 0 {
+	if got := metricValues(t, reg)[metricInFlight]; got != 0 {
 		t.Errorf("in_flight = %v，期望 0", got)
 	}
 }
@@ -474,6 +473,23 @@ func TestServerMetrics(t *testing.T) {
 		metricAuth + `{result="busy"}`:        0,
 		metricAuth + `{result="unavailable"}`: 0,
 	}
+	got := metricValues(t, reg)
+	for k, v := range expect {
+		if got[k] != v {
+			t.Errorf("%s = %v，期望 %v", k, got[k], v)
+		}
+	}
+	// 只有这些序列：标签都是固定的取值，不带令牌、ServiceAccount 或地址。
+	for k := range got {
+		if _, ok := expect[k]; !ok {
+			t.Errorf("意外的序列 %s", k)
+		}
+	}
+}
+
+// metricValues 把 reg 里的计数器与仪表读成“名字{标签="值"}”到值的映射。
+func metricValues(t *testing.T, reg *prometheus.Registry) map[string]float64 {
+	t.Helper()
 	families, err := reg.Gather()
 	if err != nil {
 		t.Fatal(err)
@@ -493,15 +509,7 @@ func TestServerMetrics(t *testing.T) {
 			}
 		}
 	}
-	for k, v := range expect {
-		if got[k] != v {
-			t.Errorf("%s = %v，期望 %v", k, got[k], v)
-		}
-	}
-	// 每个标签都是固定的取值，不带令牌、ServiceAccount 或地址。
-	if n, err := testutil.GatherAndCount(reg); err != nil || n > 20 {
-		t.Errorf("序列数 %d（%v）", n, err)
-	}
+	return got
 }
 
 // TestMetricsSharedPerRegistry：同一注册处上建多个 Server 不会重复注册而 panic。

@@ -28,7 +28,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 
 	"matrspace.com/matrspace/internal/health"
-	"matrspace.com/matrspace/internal/hostops"
+	"matrspace.com/matrspace/internal/hostops/preflight"
 	"matrspace.com/matrspace/internal/logging"
 	matrversion "matrspace.com/matrspace/internal/version"
 )
@@ -39,7 +39,7 @@ const usage = `用法：matr-hostagent [参数] [子命令]
 
 子命令：
   run         作为 systemd 服务运行（默认）
-  preflight   运行本机的只读预检并打印结果
+  preflight   运行本机的只读预检并打印结果（preflight -h 看参数；有拒绝项时退出码为 1）
   version     打印版本
 
 参数：
@@ -77,7 +77,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 
 	switch sub {
 	case "preflight":
-		return preflight(ctx, stdout, stderr)
+		return runPreflight(ctx, fs.Args()[1:], stdout, stderr)
 	case "", "run":
 		return serve(ctx, logOpts, *healthAddr, *metricsAddr)
 	default:
@@ -87,17 +87,50 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 }
 
-// preflight 运行只读预检。在 Linux 之外的系统上给出不支持的提示，退出码为 0。
+// preflightEnv 返回独立运行预检时的输入；测试换成夹具。
+var preflightEnv = func() *preflight.Env { return &preflight.Env{} }
+
+// runPreflight 以给定档位运行 RFC 0004 §6.2 的主机本地预检（lifecycle §9.4）并打印结果；有阻断项（Reject，
+// 或没能完成的检查）时退出码为 1。不是 Linux 时每项都是 Skipped，退出码为 0。
 //
-// TODO(RFC 0004 §6.2)：完整的检查目录按 RFC 0004 定稿的判定表补上；由 HostTask 驱动的预检结果经
-// /host/v1/ 上报（RFC 0002 §11.5）。
-func preflight(ctx context.Context, stdout, stderr io.Writer) int {
-	results := hostops.Preflight{Checks: []hostops.Check{hostops.SystemInfoCheck{}}}.Run(ctx)
-	if err := hostops.Print(stdout, results); err != nil {
+// TODO(X1-3b)：独立运行时没有 hub 配置、安装清单、系统基线与 CNI 适配层的要求，依赖它们的检查是 Skipped
+// 或只按平台自己的要求判定；由 HostTask 驱动的 Preflight 操作在 agent 里填好 Env.Params、Env.Hub
+// （CNI 取 hostops/cni 的 Cilium 适配器），结果经 /host/v1/ 写进 Host.status.preflight（RFC 0002 §11.5）。
+func runPreflight(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	pf := flag.NewFlagSet(binaryName+" preflight", flag.ContinueOnError)
+	pf.SetOutput(stderr)
+	profile := pf.String("profile", string(preflight.ProfileInstall), fmt.Sprintf("档位：%v", preflight.Profiles()))
+	output := pf.String("o", "text", "输出格式：text 或 json")
+	if err := pf.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	p, err := preflight.ParseProfile(*profile)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return 2
+	}
+	if *output != "text" && *output != "json" {
+		_, _ = fmt.Fprintf(stderr, "未知的输出格式 %q（text 或 json）\n", *output)
+		return 2
+	}
+	results, err := preflight.Run(ctx, preflightEnv(), p)
+	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
 	}
-	if hostops.Blocked(results) {
+	if *output == "json" {
+		err = preflight.PrintJSON(stdout, results)
+	} else {
+		err = preflight.Print(stdout, results)
+	}
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if preflight.Blocked(results) {
 		return 1
 	}
 	return 0

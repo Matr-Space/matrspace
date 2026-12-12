@@ -311,22 +311,26 @@ func ScaffoldingReady(ctx context.Context, r client.Reader, c *clusterv1alpha1.C
 	case ns.Labels[clusterv1alpha1.LabelClusterID] != c.Spec.ClusterID:
 		return false, "namespace " + namespace + " does not carry this Cluster's ID", nil
 	}
-	want := []client.Object{
-		&rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: ControllerManagerBinding}},
-		&rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: names.RoleAgent}},
-		&rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: names.RoleGatewayTokenAgent}},
-		&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: clusterv1alpha1.AgentServiceAccount}},
-		&coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: clusterv1alpha1.HeartbeatLeaseName}},
-		&clusterv1alpha1.ClusterReport{ObjectMeta: metav1.ObjectMeta{Name: clusterv1alpha1.ReportName}},
+	type item struct {
+		kind string
+		obj  client.Object
+	}
+	want := []item{
+		{"rolebinding", &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: ControllerManagerBinding}}},
+		{"rolebinding", &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: names.RoleAgent}}},
+		{"rolebinding", &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: names.RoleGatewayTokenAgent}}},
+		{"serviceaccount", &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: clusterv1alpha1.AgentServiceAccount}}},
+		{"lease", &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: clusterv1alpha1.HeartbeatLeaseName}}},
+		{"clusterreport", &clusterv1alpha1.ClusterReport{ObjectMeta: metav1.ObjectMeta{Name: clusterv1alpha1.ReportName}}},
 	}
 	if c.Spec.Type != clusterv1alpha1.ClusterTypeHub {
-		want = append(want, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: clusterv1alpha1.AgentIdentitySecret}})
+		want = append(want, item{"secret", &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: clusterv1alpha1.AgentIdentitySecret}}})
 	}
-	for _, o := range want {
-		key := client.ObjectKey{Namespace: namespace, Name: o.GetName()}
-		switch err := r.Get(ctx, key, o); {
+	for _, w := range want {
+		key := client.ObjectKey{Namespace: namespace, Name: w.obj.GetName()}
+		switch err := r.Get(ctx, key, w.obj); {
 		case apierrors.IsNotFound(err):
-			return false, fmt.Sprintf("%T %s/%s does not exist", o, namespace, o.GetName()), nil
+			return false, fmt.Sprintf("%s %s/%s does not exist", w.kind, namespace, key.Name), nil
 		case err != nil:
 			return false, "", err
 		}

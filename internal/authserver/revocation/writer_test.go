@@ -292,7 +292,7 @@ func TestQuotaExceeded(t *testing.T) {
 }
 
 // 一次性标记（RFC 0001 §6.10、§8.3）：第一次创建成功，第二次 ErrAlreadyUsed；配额满时 ErrListFull，不升级；
-// 已过期的凭据不放行。
+// 已过期的凭据 ErrExpired，不写标记。
 func TestMarkUsed(t *testing.T) {
 	c := newClock()
 	base := fake.NewClientBuilder().WithScheme(newScheme(t)).Build()
@@ -318,7 +318,7 @@ func TestMarkUsed(t *testing.T) {
 	if m.Spec.Type != iamv1alpha1.RevocationToken || m.Spec.Reason != iamv1alpha1.RevocationReasonOneTimeUsed {
 		t.Fatalf("标记 = %+v", m.Spec)
 	}
-	if err := w.MarkUsed(ctx, "jti-2", c.Now()); !errors.Is(err, ErrAlreadyUsed) {
+	if err := w.MarkUsed(ctx, "jti-2", c.Now()); !errors.Is(err, ErrExpired) {
 		t.Fatalf("已过期的凭据不应放行：%v", err)
 	}
 	if err := w.MarkUsed(ctx, "", exp); err == nil {

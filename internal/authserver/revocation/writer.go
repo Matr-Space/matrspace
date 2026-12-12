@@ -57,6 +57,8 @@ var (
 	ErrListFull = errors.New("revocation list is full")
 	// ErrAlreadyUsed 表示一次性凭据已被使用过（MarkUsed 撞上已有的标记）：重放，调用方拒绝。
 	ErrAlreadyUsed = errors.New("one-time credential has already been used")
+	// ErrExpired 表示一次性凭据已过期（MarkUsed 不为它写标记），调用方拒绝。
+	ErrExpired = errors.New("one-time credential has expired")
 )
 
 // Entry 的写入形式见 Request。
@@ -174,8 +176,8 @@ func (w *Writer) RevokeRequest(ctx context.Context, req Request) error {
 }
 
 // MarkUsed 标记一次性凭据已使用（RFC 0001 §6.10、§8.3）：以 id 的哈希为名直接创建 Token 条目，不经缓存，
-// 创建成功才算第一次使用。已存在返回 ErrAlreadyUsed（重放）；配额满返回包着 ErrListFull 的错误——标记
-// 写不进时凭据不能放行，不升级（升级成 User 条目会把这次请求本身也撤掉）。
+// 创建成功才算第一次使用。已存在返回 ErrAlreadyUsed（重放）；已过期返回 ErrExpired（不占配额）；配额满
+// 返回包着 ErrListFull 的错误——标记写不进时凭据不能放行，不升级（升级成 User 条目会把这次请求本身也撤掉）。
 func (w *Writer) MarkUsed(ctx context.Context, id string, expiresAt time.Time) error {
 	req := Request{Type: iamv1alpha1.RevocationToken, Subject: id, ExpiresAt: expiresAt, Reason: iamv1alpha1.RevocationReasonOneTimeUsed}
 	if err := validate(req); err != nil {
@@ -183,7 +185,7 @@ func (w *Writer) MarkUsed(ctx context.Context, id string, expiresAt time.Time) e
 	}
 	if !expiresAt.After(w.now()) {
 		// 凭据已过期：验证时本来就该拒绝，这里也不放行。
-		return fmt.Errorf("one-time credential %w: already expired", ErrAlreadyUsed)
+		return ErrExpired
 	}
 	err := w.Client.Create(ctx, w.object(req))
 	switch {

@@ -113,7 +113,7 @@ func TestValidate(t *testing.T) {
 		{"hosts 条目过多", func(c *config.Config) {
 			c.HostsEntries = nil
 			for i := range 33 {
-				c.HostsEntries = append(c.HostsEntries, config.HostsEntry{IP: "10.0.0.1", Names: []string{"h" + strings.Repeat("x", i) + ".example"}})
+				c.HostsEntries = append(c.HostsEntries, config.HostsEntry{IP: "192.0.2.1", Names: []string{"h" + strings.Repeat("x", i) + ".example"}})
 			}
 		}},
 		{"发布构建带开发根", func(c *config.Config) { c.DevTrustRoots = []string{"/etc/matr-hostagent/dev-root.pub"} }},

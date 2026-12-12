@@ -286,6 +286,7 @@ func (s *Server) PeerHandler() http.Handler {
 		if err != nil {
 			return
 		}
+		ws.SetReadLimit(maxTunnelMessage)
 		if !enableWriteTimeout(ws.NetConn(), s.m.writeTimeouts.Inc) {
 			s.m.noWriteTimeout.Inc()
 		}
@@ -573,11 +574,16 @@ func (ps *peerSet) connectOnce(ctx context.Context, l *peerLink) (time.Duration,
 	if err != nil {
 		return 0, err
 	}
+	ws.SetReadLimit(maxTunnelMessage)
 	sess := remotedialer.NewClientSessionWithDialer(denyConnect, ws, nil)
 	installHandlers(ws, nil)
+	lc := &linkConn{sess: sess, conns: newConnSet()}
 	serveDone := make(chan error, 1)
 	go func() {
 		_, serr := sess.Serve(ctx)
+		// 先置位再关会话：Session.Close 以“tunnel disconnect”关闭每条流，被唤醒的读写要已经看得到置位，
+		// 错误才归为 ErrSessionLost（与 AgentHandler 先 dropLocked 再关会话同理）。
+		lc.conns.markLost()
 		_ = ws.Close()
 		sess.Close() // 与 Serve 在同一个协程里（上游 #269）
 		serveDone <- serr
@@ -585,7 +591,6 @@ func (ps *peerSet) connectOnce(ctx context.Context, l *peerLink) (time.Duration,
 	stop := context.AfterFunc(ctx, func() { _ = ws.Close() })
 	defer stop()
 
-	lc := &linkConn{sess: sess, conns: newConnSet()}
 	rc, err := sess.Dial(ctx, registryProto, registryProto)
 	if err != nil {
 		_ = ws.Close()

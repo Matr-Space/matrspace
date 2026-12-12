@@ -175,7 +175,9 @@ func (s *Server) AgentHandler() http.Handler {
 			return
 		}
 		id, err := s.o.Authenticate(req)
-		if err != nil || id == "" {
+		// 集群 ID 还要照原样写进 peer 链路上按行分隔的会话登记（"+ <ID>\n"），所以字符集在这里再核对一遍，
+		// 不依赖认证中间件给出的值一定合规。
+		if err != nil || !clusterIDRE.MatchString(string(id)) {
 			s.m.rejected.WithLabelValues(rejectUnauthenticated).Inc()
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
@@ -236,6 +238,7 @@ func (s *Server) AgentHandler() http.Handler {
 			s.m.rejected.WithLabelValues(rejectUpgrade).Inc()
 			return // Upgrade 已经写了错误响应
 		}
+		ws.SetReadLimit(maxTunnelMessage)
 		if !enableWriteTimeout(ws.NetConn(), s.m.writeTimeouts.Inc) {
 			s.m.noWriteTimeout.Inc()
 			s.warnNoWriteTimeout.Do(func() {

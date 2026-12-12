@@ -39,6 +39,18 @@ import (
 	"github.com/rancher/remotedialer"
 )
 
+// maxTunnelMessage 是隧道 WebSocket（agent 会话两端、peer 链路两端）上单条消息的上限（gorilla 的
+// SetReadLimit；默认为 0，即不限）。remotedialer 把一条消息整条读进内存：SyncConnections 用 io.ReadAll 读消息体、
+// 不需要打开的流，Data 整条拷进流的接收缓冲。没有上限时，持有有效证书的 agent（比如失陷的成员集群，RFC 0002
+// §7.4）一帧就能让网关分配任意多的内存。合法的消息都远小于它：Data 每条至多 maxWriteChunk（本包的 trackedConn
+// 切分；库的 pipe 用 io.Copy 的 32 KiB 缓冲）加几十字节的头，Connect、Error、AddClient 的内容库已截断，
+// SyncConnections 每条活着的流约 10 字节。超过上限时 gorilla 发 1009 关闭帧、读出错，会话随之结束。
+const maxTunnelMessage = 1 << 20
+
+// maxWriteChunk 是 trackedConn 一次交给库的最大字节数：库把一次 Write 整个做成一条 Data 消息，调用方一次写
+// 几 MiB 时不能让消息越过对端的 maxTunnelMessage。
+const maxWriteChunk = 32 << 10
+
 // DefaultWriteTimeout 是隧道连接上每次写的超时：取库的 PingWaitDuration（60 秒），与库原来的写超时同量级
 // （RFC 0002 §9.7）。
 const DefaultWriteTimeout = remotedialer.PingWaitDuration

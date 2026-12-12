@@ -36,4 +36,12 @@ limitations under the License.
 // 上游的三处数据竞争（总体设计 4.4 引用的 #269、#254，以及验证 3 发现的 ping/pong 处理函数写超时竞争）
 // 都在本包规避，回归用例（*_test.go）在 CI 里以 -race -count=3 运行（mk/tunnel.mk）；只用上游库与标准库的
 // 复现用例默认跳过，设 MATR_TUNNEL_UPSTREAM_REPRO=1 才跑，用来核对换版本时它们是否还在。
+//
+// 包装层绕不开的库内缺陷改在库里：go.mod 用 replace 接入 third_party/remotedialer（v0.6.2 加补丁，RFC 0002
+// §9.2 的补丁分支备选；补丁与换版本的步骤见那里的 MATRSPACE.md）。补丁 1 修正反压：上游的接收方缓冲越过
+// 2 MiB 时连自己的写也停住，双向流（exec、attach、端口转发）会永久停住；回归用例是 backpressure_test.go。
+//
+// 每条 WebSocket（agent 会话两端、peer 链路两端）都设读上限 maxTunnelMessage：库把一条消息整条读进内存
+// （SyncConnections 的 io.ReadAll、Data 整条拷进流的接收缓冲），没有上限时持有有效证书的 agent 一帧就能
+// 让网关分配任意多的内存。本端发出的 Data 消息由 trackedConn 按 maxWriteChunk 切分，远在上限之下。
 package remote

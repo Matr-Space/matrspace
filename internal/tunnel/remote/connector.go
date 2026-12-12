@@ -295,6 +295,8 @@ func (c *Connector) connectOnce(ctx context.Context, localDial remotedialer.Dial
 	if resp != nil && resp.Body != nil {
 		_ = resp.Body.Close()
 	}
+	// 读上限同网关一侧（maxTunnelMessage）：hub 不应发出更大的消息，超过时结束会话、退避重连。
+	ws.SetReadLimit(maxTunnelMessage)
 	sess := remotedialer.NewClientSessionWithDialer(authorize, ws, localDial)
 	installHandlers(ws, nil)
 	start := time.Now()

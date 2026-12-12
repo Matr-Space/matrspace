@@ -331,3 +331,38 @@ func TestPeerAuth(t *testing.T) {
 		t.Fatal("网关一侧不接受任何拨号")
 	}
 }
+
+// TestPeerLinkLostFromFarSide：链路从对端（持有会话的副本 A）一侧断开时，B 经它拨出的连接读写同样报
+// ErrSessionLost。B 的链路会话在关闭流（库的“tunnel disconnect”）之前先把链路的连接表置为已断开，否则读方被
+// 唤醒时可能还看不到置位，拿到一个未归类的错误。
+func TestPeerLinkLostFromFarSide(t *testing.T) {
+	for i := 0; i < 20; i++ {
+		pp := newPeerPair(t)
+		id := clusterID(1)
+		a := pp.a.connector(t, id)
+		localTo(a, echoListener(t))
+		stop := run(t, a, http.NotFoundHandler())
+		waitFor(t, "B 看到会话", func() bool { return pp.b.Connected(id) })
+		c, err := pp.b.Dial(context.Background(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Write([]byte("ping")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.ReadFull(c, make([]byte, 4)); err != nil {
+			t.Fatal(err)
+		}
+		pp.a.srv.mu.Lock()
+		for ws := range pp.a.srv.incoming {
+			_ = ws.Close()
+		}
+		pp.a.srv.mu.Unlock()
+		_ = c.SetReadDeadline(time.Now().Add(10 * time.Second))
+		if _, err := c.Read(make([]byte, 8)); !errors.Is(err, tunnel.ErrSessionLost) {
+			t.Fatalf("第 %d 轮：A 一侧断开链路后经 peer 读：%v，期望 ErrSessionLost", i, err)
+		}
+		_ = c.Close()
+		stop()
+	}
+}

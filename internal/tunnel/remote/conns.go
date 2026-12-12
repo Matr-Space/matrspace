@@ -115,9 +115,19 @@ func (c *trackedConn) Read(b []byte) (int, error) {
 	return n, c.wrap(err)
 }
 
+// Write 按 maxWriteChunk 切分：每段是一条 Data 消息，不会越过对端的读上限（maxTunnelMessage）。
 func (c *trackedConn) Write(b []byte) (int, error) {
-	n, err := c.Conn.Write(b)
-	return n, c.wrap(err)
+	n := 0
+	for len(b) > 0 {
+		k := min(len(b), maxWriteChunk)
+		m, err := c.Conn.Write(b[:k])
+		n += m
+		if err != nil {
+			return n, c.wrap(err)
+		}
+		b = b[k:]
+	}
+	return n, nil
 }
 
 // Close 关闭连接并从会话的连接表里移除；另一端读到 EOF。

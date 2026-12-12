@@ -1,4 +1,6 @@
 这一组金样是暂定的：按 CABPK v1.15.0 的 cloud-init 模板（bootstrap/kubeadm/pkg/cloudinit）与 lc §7.6.3 的
-集群模板手工渲染，不是从运行中的控制器采集的。X1-14 在 kind 的 hub 上采集真实输出（lc §13.3 K2），放进
-testdata/cabpk-v1.15 后删掉本目录；适配器的允许清单在那之后才冻结。
-证书与私钥的位置写的是 @@PEM <文件>@@ 占位，测试运行时换成新生成的测试密钥，仓库里不放私钥。
+集群模板手工渲染，不是从运行中的控制器采集的。它是拒绝用例、Run 测试与模糊测试种子的底稿，一直留着；
+X1-14 采集的真实输出（lc §13.3 K2）放在旁边的 testdata/cabpk-v1.15，不替换本目录。
+手写的内容不是允许清单的证据：TestAllowlistsBackedByGoldens 跳过带本文件的组。
+证书与私钥的位置写的是 @@PEM <文件>@@ 占位，测试运行时换成新生成的测试密钥（RSA-2048，私钥为 PKCS#1 的
+RSA PRIVATE KEY，同 CABPK 在 encryptionAlgorithm 未设时的输出），仓库里不放私钥。

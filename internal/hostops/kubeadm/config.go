@@ -39,8 +39,9 @@ import (
 const KubeadmAPIVersion = "kubeadm.k8s.io/v1beta4"
 
 // 暂定的允许清单（lc §9.6 约束表）。v0.3.0 都为空：集群模板（lc §7.6.3）不设这些字段，按 CABPK v1.15.0 的
-// 源码 KCP 与 CABPK 也不往里加。X1-14 采集到真实输出（K2）后冻结；之后加任何一项都要有金样证明 KCP 或
-// CABPK 确实会写它（TestAllowlistsBackedByGoldens 检查这一点）。
+// 源码 KCP 与 CABPK 也不往里加（InitConfiguration.skipPhases 的 addon/kube-proxy 是 lc L-25 要求的，另算）。
+// X1-14 采集到真实输出（K2）后冻结；之后加任何一项都要有采集的金样（不是手写的暂定金样）证明 KCP 或 CABPK
+// 确实在同一位置写它（TestAllowlistsBackedByGoldens 检查这一点）。
 var (
 	// allowedExtraArgs 是各组件 extraArgs 允许的参数名。apiServer 的审计与认证配置参数（§15.3）是阶段二。
 	allowedExtraArgs = map[string][]string{

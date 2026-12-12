@@ -21,8 +21,9 @@ limitations under the License.
 //   - 预检（internal/hostops/preflight）按 KernelMin 判 K-02，按 KernelConfig 判 K-04，按 Sysctls 判 K-05，
 //     按 Ports 判 N-06、N-07，按 NMUnmanaged 判 C-04；
 //   - 修复（internal/hostops/remedy）按同样的清单加载模块、写 NetworkManager 配置、放行防火墙端口；
-//   - 清理（internal/hostops/cleanup）只删 CleanupNames 列出的名字（RFC 0004 §11.2 的白名单），
-//     安装清单在 Bootstrap 时按 Patterns 登记这些名字（lc §9.2.4）。
+//   - 清理（internal/hostops/cleanup）只删 CleanupNames 列出的名字（RFC 0004 §11.2 的白名单）。
+//     这些名字由 kubeadm.Run 在 Bootstrap 时按 Patterns 登记进安装清单（类别 CNI，lc §9.2.4），在 kubeadm
+//     运行之前：Cilium 由 provider 之后装进成员集群，名字登记在先，清理才覆盖得到它留下的东西。
 //
 // 1.0 只有一种实现：cni/cilium（决定 A-3、S-1）。CNI 本身由 provider 经连接 (1) 装进成员集群（lc §8.6.2），
 // 不在主机上安装，所以这里没有“安装”一项。
@@ -126,8 +127,11 @@ type CleanupSpec struct {
 	TCFilters []string `json:"tcFilters"`
 	// XDPPrograms 是挂在接口上的 XDP 程序名的模式，只卸下名字匹配的程序，不动别人的 XDP。
 	XDPPrograms []string `json:"xdpPrograms"`
-	// BPFPaths 是 bpffs 下的路径（含模式）。
-	BPFPaths []string `json:"bpfPaths"`
+	// BPFPins 是 bpffs 下单个钉住的对象（map、程序）的路径或模式，按文件逐个删（unlink）。
+	BPFPins []string `json:"bpfPins"`
+	// BPFDirs 是 CNI 在 bpffs 下建的目录（Cilium 在 /sys/fs/bpf/cilium 下按 devices/、socketlb/ 等再分层钉住
+	// 对象），连同里面的东西一起删。只能是确切的路径，不带模式。
+	BPFDirs []string `json:"bpfDirs"`
 	// Mounts 是 CNI 自己做的挂载点，先卸载再删目录。
 	Mounts []string `json:"mounts"`
 	// IPRulePrefs 是策略路由规则的优先级（ip rule del pref N）。
@@ -136,7 +140,7 @@ type CleanupSpec struct {
 	RouteTables []int `json:"routeTables"`
 	// IPTablesChainPrefixes 是 iptables 链名前缀：删除这些链和跳到它们的规则，不清空整张表。
 	IPTablesChainPrefixes []string `json:"iptablesChainPrefixes"`
-	// Dirs 是 CNI 的状态目录。
+	// Dirs 是 CNI 的状态目录，连同里面的东西一起删。只能是确切的路径，不带模式。
 	Dirs []string `json:"dirs"`
 	// Files 是 CNI 写在主机上的单个文件（含 CNI 插件二进制与 sysctl 覆盖文件）。
 	Files []string `json:"files"`
@@ -155,12 +159,16 @@ const (
 
 // Pattern 是登记进安装清单的一个名字（可以带末尾的 *）。Path 对文件与目录是绝对路径；对网络规则是
 // “<类别>:<名字>”，类别取 iptables-chain、ip-rule-pref、route-table、tc-filter、xdp-program。
+//
+// Kind 决定清理的删法：KindDir 连同内容一起删，KindFile 只删这一项（目录删不掉）。所以 bpffs 下的目录
+// （BPFDirs）登记为 KindDir，钉住的单个对象（BPFPins）登记为 KindFile。
 type Pattern struct {
 	Kind string `json:"kind"`
 	Path string `json:"path"`
 }
 
-// Patterns 把 CleanupSpec 展开成安装清单条目，顺序固定：清单与清理看到的是同一份名字。
+// Patterns 把 CleanupSpec 展开成安装清单条目，顺序固定：清单与清理看到的是同一份名字。kubeadm.Run 在
+// Bootstrap 时把它们登记进安装清单（类别 CNI，lc §9.2.4），清理按登记的条目删。
 func (s CleanupSpec) Patterns() []Pattern {
 	var out []Pattern
 	add := func(kind string, paths []string) {
@@ -178,7 +186,8 @@ func (s CleanupSpec) Patterns() []Pattern {
 	for _, p := range s.XDPPrograms {
 		out = append(out, Pattern{Kind: KindNetRule, Path: "xdp-program:" + p})
 	}
-	add(KindFile, s.BPFPaths)
+	add(KindFile, s.BPFPins)
+	add(KindDir, s.BPFDirs)
 	add(KindMount, s.Mounts)
 	for _, p := range s.IPRulePrefs {
 		out = append(out, Pattern{Kind: KindNetRule, Path: fmt.Sprintf("ip-rule-pref:%d", p)})
@@ -194,6 +203,9 @@ func (s CleanupSpec) Patterns() []Pattern {
 	add(KindFile, s.CNIConfigs)
 	return out
 }
+
+// bpffsRoot 是 bpffs 的挂载点。
+const bpffsRoot = "/sys/fs/bpf"
 
 // namePattern 是网络对象名（接口、命名空间、BPF 程序、链名前缀）里允许的字符，外加末尾一个 *。
 var namePattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+\*?$`)
@@ -260,13 +272,25 @@ func Validate(a Adapter) error {
 			return fmt.Errorf("cni adapter %s: cleanup name %q is not a name or name prefix", a.Name(), n)
 		}
 	}
-	for _, p := range slices.Concat(s.BPFPaths, s.Mounts, s.Dirs, s.Files, s.CNIConfigs) {
+	for _, p := range slices.Concat(s.BPFPins, s.BPFDirs, s.Mounts, s.Dirs, s.Files, s.CNIConfigs) {
 		if !pathPattern.MatchString(p) || strings.Contains(p+"/", "/../") || strings.Contains(p+"/", "/./") {
 			return fmt.Errorf("cni adapter %s: cleanup path %q is not an absolute path or path pattern", a.Name(), p)
 		}
 		// 一段以 * 开头的模式（/etc/cni/net.d/*.x）至少要带后缀，且父目录不是根下的系统目录本身。
 		if dir, last := splitLast(p); last == "*" || strings.Count(dir, "/") < 2 {
 			return fmt.Errorf("cni adapter %s: cleanup path %q is too broad", a.Name(), p)
+		}
+	}
+	// 目录连同内容一起删，模式一旦写宽，删掉的就是整片别人的东西，所以目录只能是确切的路径。
+	for _, p := range slices.Concat(s.BPFDirs, s.Dirs) {
+		if strings.Contains(p, "*") {
+			return fmt.Errorf("cni adapter %s: cleanup directory %q must be an exact path (directories are removed recursively)", a.Name(), p)
+		}
+	}
+	// bpffs 的两类只在 bpffs 里：钉住的对象与目录都不能指到别的文件系统上。
+	for _, p := range slices.Concat(s.BPFPins, s.BPFDirs) {
+		if !strings.HasPrefix(p, bpffsRoot+"/") {
+			return fmt.Errorf("cni adapter %s: BPF cleanup path %q is not under %s", a.Name(), p, bpffsRoot)
 		}
 	}
 	for _, n := range slices.Concat(s.IPRulePrefs, s.RouteTables) {

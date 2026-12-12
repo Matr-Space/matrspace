@@ -52,7 +52,7 @@ func good() fake {
 		nm:      []string{"interface-name:x_*"},
 		cleanup: CleanupSpec{
 			Links: []string{"x_*"}, NetNamespaces: []string{"x-*"}, TCFilters: []string{"x_*"}, XDPPrograms: []string{"x_*"},
-			BPFPaths: []string{"/sys/fs/bpf/x"}, Mounts: []string{"/run/x/cgroupv2"}, IPRulePrefs: []int{9}, RouteTables: []int{2004},
+			BPFPins: []string{"/sys/fs/bpf/tc/globals/x_*"}, BPFDirs: []string{"/sys/fs/bpf/x"}, Mounts: []string{"/run/x/cgroupv2"}, IPRulePrefs: []int{9}, RouteTables: []int{2004},
 			IPTablesChainPrefixes: []string{"X_"}, Dirs: []string{"/var/lib/x"}, Files: []string{"/opt/cni/bin/x"},
 			CNIConfigs: []string{"/etc/cni/net.d/05-x.conflist", "/etc/cni/net.d/*.x_bak"},
 		},
@@ -87,6 +87,10 @@ func TestValidate(t *testing.T) {
 		{"相对路径", func(f *fake) { f.cleanup.Files = []string{"opt/cni/bin/x"} }, "cleanup path"},
 		{"上级目录", func(f *fake) { f.cleanup.Files = []string{"/opt/cni/../../etc"} }, "cleanup path"},
 		{"路由表号", func(f *fake) { f.cleanup.RouteTables = []int{0} }, "rule or table"},
+		{"目录带模式", func(f *fake) { f.cleanup.Dirs = []string{"/var/lib/x*"} }, "exact path"},
+		{"bpffs 目录带模式", func(f *fake) { f.cleanup.BPFDirs = []string{"/sys/fs/bpf/x*"} }, "exact path"},
+		{"BPF 目录不在 bpffs", func(f *fake) { f.cleanup.BPFDirs = []string{"/var/lib/x"} }, "not under /sys/fs/bpf"},
+		{"BPF 对象不在 bpffs", func(f *fake) { f.cleanup.BPFPins = []string{"/run/x/x_*"} }, "not under /sys/fs/bpf"},
 		{"宿主二进制带路径", func(f *fake) { f.bins = []string{"/usr/bin/x"} }, "host binary"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -109,7 +113,8 @@ func TestPatterns(t *testing.T) {
 		{KindMount, "/var/run/netns/x-*"},
 		{KindNetRule, "tc-filter:x_*"},
 		{KindNetRule, "xdp-program:x_*"},
-		{KindFile, "/sys/fs/bpf/x"},
+		{KindFile, "/sys/fs/bpf/tc/globals/x_*"},
+		{KindDir, "/sys/fs/bpf/x"},
 		{KindMount, "/run/x/cgroupv2"},
 		{KindNetRule, "ip-rule-pref:9"},
 		{KindNetRule, "route-table:2004"},

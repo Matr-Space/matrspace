@@ -27,8 +27,8 @@ import (
 )
 
 // FuzzParseCloudConfig：引导数据来自 hub，主机 agent 把它当不可信输入。对任意输入，解析不 panic；被拒时
-// 返回 *RejectError；接受时 Plan 满足解析契约：路径都在 RFC 的路径表里且不在禁止前缀下、权限不超过 0640、
-// 恰好一份 kubeadm 配置且补全了节点名与 imagePullPolicy、控制面有整套 CA 而工作节点没有。
+// 返回 *RejectError；接受时 Plan 通过 Plan.Validate，并满足解析契约：路径都在 RFC 的路径表里且不在禁止前缀下、
+// 权限不超过 0640、恰好一份 kubeadm 配置且补全了节点名与 imagePullPolicy、控制面有整套 CA 而工作节点没有。
 func FuzzParseCloudConfig(f *testing.F) {
 	// 种子是暂定金样的原样字节，证书位置还是占位：每次执行时才换成测试密钥（substitutePEMs），
 	// 所以模糊测试写进 testdata/fuzz 的失败输入里不会有私钥。
@@ -64,6 +64,10 @@ func FuzzParseCloudConfig(f *testing.F) {
 		}
 		if plan.Mode.ControlPlane() != o.ControlPlane {
 			t.Fatalf("模式 %s 与参数的角色不符", plan.Mode)
+		}
+		// ParseCloudConfig 接受的 Plan，Run 的核对也接受。
+		if err := plan.Validate(); err != nil {
+			t.Fatalf("接受的 Plan 没有通过 Plan.Validate：%v", err)
 		}
 		configs := 0
 		for _, f := range plan.Files {

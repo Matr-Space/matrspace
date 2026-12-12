@@ -17,9 +17,11 @@ limitations under the License.
 package kubeadm
 
 import (
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -37,50 +39,89 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-// testPEMs 是金样里 @@PEM <文件>@@ 占位换成的内容：每个测试进程生成一次的 ECDSA 测试 CA 与密钥。
+// testPEMs 是金样里 @@PEM <文件>@@ 占位换成的内容：每个测试进程生成一次的测试 CA 与密钥。形状与 CABPK v1.15
+// 在 encryptionAlgorithm 未设时的输出相同（util/secret 经 util/certs 生成）：RSA-2048，私钥为 PKCS#1 的
+// “RSA PRIVATE KEY”，sa.pub 为 PKIX 的 “PUBLIC KEY”。ECDSA 与 PKCS#8 的写法见 otherKeyPEMs。
 var testPEMs = sync.OnceValue(func() map[string]string {
 	out := map[string]string{}
 	for _, name := range []string{"ca", "etcd/ca", "front-proxy-ca"} {
-		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		if err != nil {
-			panic(err)
-		}
-		tmpl := &x509.Certificate{
-			SerialNumber:          big.NewInt(1),
-			Subject:               pkix.Name{CommonName: "test-" + name},
-			NotBefore:             time.Now().Add(-time.Hour),
-			NotAfter:              time.Now().Add(time.Hour),
-			IsCA:                  true,
-			BasicConstraintsValid: true,
-			KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
-		}
-		der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
-		if err != nil {
-			panic(err)
-		}
-		kder, err := x509.MarshalECPrivateKey(key)
-		if err != nil {
-			panic(err)
-		}
-		out[name+".crt"] = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
-		out[name+".key"] = string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kder}))
+		key := newRSAKey()
+		out[name+".crt"] = selfSignedCAPEM(key, "test-"+name)
+		out[name+".key"] = string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))
 	}
-	sa, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		panic(err)
-	}
-	pub, err := x509.MarshalPKIXPublicKey(&sa.PublicKey)
-	if err != nil {
-		panic(err)
-	}
-	priv, err := x509.MarshalPKCS8PrivateKey(sa)
-	if err != nil {
-		panic(err)
-	}
-	out["sa.pub"] = string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pub}))
-	out["sa.key"] = string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: priv}))
+	sa := newRSAKey()
+	out["sa.pub"] = mustPKIXPEM(&sa.PublicKey)
+	out["sa.key"] = string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(sa)}))
 	return out
 })
+
+// otherKeyPEMs 是 CABPK 在别的 encryptionAlgorithm 下、或别的工具会写的私钥形状：ECDSA 的 SEC 1
+// “EC PRIVATE KEY”、ECDSA 与 RSA 的 PKCS#8 “PRIVATE KEY”。
+var otherKeyPEMs = sync.OnceValue(func() map[string]string {
+	ec, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		panic(err)
+	}
+	sec1, err := x509.MarshalECPrivateKey(ec)
+	if err != nil {
+		panic(err)
+	}
+	ecPKCS8, err := x509.MarshalPKCS8PrivateKey(ec)
+	if err != nil {
+		panic(err)
+	}
+	rsaPKCS8, err := x509.MarshalPKCS8PrivateKey(newRSAKey())
+	if err != nil {
+		panic(err)
+	}
+	return map[string]string{
+		// 同一把 ECDSA 密钥的 CA 证书、SEC 1 私钥、PKIX 公钥与 PKCS#8 私钥。
+		"ec-ca.crt": selfSignedCAPEM(ec, "test-ec"),
+		"ec-sec1":   string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: sec1})),
+		"ec-pub":    mustPKIXPEM(&ec.PublicKey),
+		"ec-pkcs8":  string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: ecPKCS8})),
+		"rsa-pkcs8": string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: rsaPKCS8})),
+	}
+})
+
+func newRSAKey() *rsa.PrivateKey {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		panic(err)
+	}
+	return key
+}
+
+func mustPKIXPEM(pub any) string {
+	der, err := x509.MarshalPKIXPublicKey(pub)
+	if err != nil {
+		panic(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
+}
+
+// selfSignedCAPEM 返回一张自签的 CA 证书（CABPK 的 NewSelfSignedCACert 的用途与基本约束）。
+func selfSignedCAPEM(key crypto.Signer, cn string) string {
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: cn},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
+	if err != nil {
+		panic(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+}
+
+// indentPEM 把一段 PEM 写成金样里块标量的样子（六个空格缩进、没有末尾换行），供在引导数据里找到并替换它。
+func indentPEM(s string) string {
+	return "      " + strings.ReplaceAll(strings.TrimSuffix(s, "\n"), "\n", "\n      ")
+}
 
 var pemPlaceholder = regexp.MustCompile(`(?m)^( *)@@PEM ([a-z/.-]+)@@$`)
 

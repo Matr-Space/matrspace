@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/base64"
+	"encoding/pem"
 	"errors"
 	"slices"
 	"strings"
@@ -37,6 +38,61 @@ const (
 // extraFile 返回一条插在占位文件之前的 write_files 条目。
 func extraFile(path, perm, content string) string {
 	return "-   path: " + path + "\n    owner: root:root\n    permissions: '" + perm + "'\n    content: |\n      " + content + "\n" + placeholderEntry
+}
+
+// swapPEM 把引导数据里 @@PEM name@@ 填进去的那段 PEM 换成 replace 的结果（replace 收到原来的 PEM）。
+func swapPEM(name string, replace func(t *testing.T, orig string) string) func(*testing.T, []byte, *AdapterOptions) ([]byte, string) {
+	return func(t *testing.T, data []byte, _ *AdapterOptions) ([]byte, string) {
+		orig := testPEMs()[name]
+		return replaceOnce(t, data, indentPEM(orig), indentPEM(replace(t, orig))), FormatCloudConfig
+	}
+}
+
+// reencodePEM 解出 orig 的 PEM 块，按 change 改它的 DER，再以 typ 为块类型编码。
+func reencodePEM(t *testing.T, orig, typ string, change func([]byte) []byte) string {
+	t.Helper()
+	block, _ := pem.Decode([]byte(orig))
+	if block == nil {
+		t.Fatal("测试密钥不是 PEM")
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: typ, Bytes: change(block.Bytes)}))
+}
+
+// TestPrivateKeyShapes：CABPK 默认写 RSA 的 PKCS#1（金样走的就是这一支）；encryptionAlgorithm 设成 ECDSA 时写
+// SEC 1 的 EC PRIVATE KEY，别的工具常写 PKCS#8。这几种都接受，写进 Plan 的是原样的字节。
+func TestPrivateKeyShapes(t *testing.T) {
+	other := otherKeyPEMs()
+	for _, tc := range []struct {
+		name  string
+		swaps map[string]string
+	}{
+		{"ECDSA：SEC 1 的 CA 私钥、PKCS#8 的 sa.key", map[string]string{
+			"ca.crt": other["ec-ca.crt"], "ca.key": other["ec-sec1"], "sa.pub": other["ec-pub"], "sa.key": other["ec-pkcs8"],
+		}},
+		{"RSA 的 PKCS#8", map[string]string{"front-proxy-ca.key": other["rsa-pkcs8"]}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data, o := provisionalCase(t, "init-cp")
+			for name, pemText := range tc.swaps {
+				data = replaceOnce(t, data, indentPEM(testPEMs()[name]), indentPEM(pemText))
+			}
+			plan, err := ParseCloudConfig(data, FormatCloudConfig, o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for name, pemText := range tc.swaps {
+				if f, _ := plan.File(PKIDir + "/" + name); string(f.Content) != pemText {
+					t.Errorf("%s 的内容不是原样的字节", name)
+				}
+			}
+		})
+	}
+	// 金样本身用的是 CABPK 默认的形状。
+	for _, name := range []string{"ca.key", "etcd/ca.key", "front-proxy-ca.key", "sa.key"} {
+		if block, _ := pem.Decode([]byte(testPEMs()[name])); block == nil || block.Type != "RSA PRIVATE KEY" {
+			t.Errorf("%s 的测试密钥不是 PKCS#1 的 RSA PRIVATE KEY", name)
+		}
+	}
 }
 
 // TestRejections：lc §13.1 列出的每种拒绝（以及约束表与补全的其余几条），各在一份合法的金样上改一处。
@@ -112,8 +168,7 @@ func TestRejections(t *testing.T) {
 		{"缺占位文件", "join-worker", edit(placeholderEntry+"    owner: root:root\n    permissions: '0640'\n    content: \"This placeholder file is used to create the /run/cluster-api sub directory in a way that is compatible with both Linux and Windows (mkdir -p /run/cluster-api does not work with Windows)\"\n", ""), RuleWriteFiles, "placeholder"},
 		{"工作节点带 CA", "join-worker", edit(placeholderEntry, extraFile("/etc/kubernetes/pki/ca.crt", "0640", "x")), RuleWriteFiles, "must not receive"},
 		{"控制面缺 CA 私钥", "join-cp", func(t *testing.T, data []byte, _ *AdapterOptions) ([]byte, string) {
-			indent := "      " + strings.ReplaceAll(strings.TrimSuffix(testPEMs()["ca.key"], "\n"), "\n", "\n      ")
-			entry := "-   path: /etc/kubernetes/pki/ca.key\n    owner: root:root\n    permissions: '0600'\n    content: |\n" + indent + "\n      \n"
+			entry := "-   path: /etc/kubernetes/pki/ca.key\n    owner: root:root\n    permissions: '0600'\n    content: |\n" + indentPEM(testPEMs()["ca.key"]) + "\n      \n"
 			return replaceOnce(t, data, entry, ""), FormatCloudConfig
 		}, RuleWriteFiles, "a control plane needs the cluster CA files"},
 		{"缺 InitConfiguration 文档", "init-cp", edit("      ---\n      apiVersion: kubeadm.k8s.io/v1beta4\n      kind: InitConfiguration\n      localAPIEndpoint: {}\n      nodeRegistration:\n        imagePullPolicy: Never\n        taints: null\n      skipPhases:\n      - addon/kube-proxy\n", ""), RuleKubeadmConfig, "document is missing"},
@@ -124,23 +179,32 @@ func TestRejections(t *testing.T) {
 			return []byte(string(data[:start]) + "    content: \"\"\n" + string(data[end:])), FormatCloudConfig
 		}, RuleKubeadmConfig, "no documents"},
 		{"私钥组可读", "init-cp", edit("-   path: /etc/kubernetes/pki/sa.key\n    owner: root:root\n    permissions: '0600'\n", "-   path: /etc/kubernetes/pki/sa.key\n    owner: root:root\n    permissions: '0640'\n"), RuleWriteFiles, "private key must not be readable"},
-		{"证书不是 PEM", "init-cp", func(t *testing.T, data []byte, _ *AdapterOptions) ([]byte, string) {
-			body := strings.TrimSuffix(testPEMs()["front-proxy-ca.crt"], "\n")
-			indented := "      " + strings.ReplaceAll(body, "\n", "\n      ")
-			return replaceOnce(t, data, indented, "      garbage"), FormatCloudConfig
-		}, RuleWriteFiles, "front-proxy-ca.crt"},
-		{"证书换成私钥", "join-cp", func(t *testing.T, data []byte, _ *AdapterOptions) ([]byte, string) {
-			indent := func(s string) string {
-				return "      " + strings.ReplaceAll(strings.TrimSuffix(s, "\n"), "\n", "\n      ")
-			}
-			return replaceOnce(t, data, indent(testPEMs()["etcd/ca.crt"]), indent(testPEMs()["etcd/ca.key"])), FormatCloudConfig
-		}, RuleWriteFiles, "want CERTIFICATE"},
-		{"不是 CA 的证书", "join-cp", func(t *testing.T, data []byte, _ *AdapterOptions) ([]byte, string) {
-			indent := func(s string) string {
-				return "      " + strings.ReplaceAll(strings.TrimSuffix(s, "\n"), "\n", "\n      ")
-			}
-			return replaceOnce(t, data, indent(testPEMs()["ca.crt"]), indent(leafPEM(t))), FormatCloudConfig
-		}, RuleWriteFiles, "not a CA certificate"},
+		{"证书不是 PEM", "init-cp", swapPEM("front-proxy-ca.crt", func(*testing.T, string) string { return "garbage" }), RuleWriteFiles, "front-proxy-ca.crt"},
+		{"证书换成私钥", "join-cp", swapPEM("etcd/ca.crt", func(*testing.T, string) string { return testPEMs()["etcd/ca.key"] }), RuleWriteFiles, "want CERTIFICATE"},
+		{"不是 CA 的证书", "join-cp", swapPEM("ca.crt", func(t *testing.T, _ string) string { return leafPEM(t) }), RuleWriteFiles, "not a CA certificate"},
+		// CABPK 默认的 RSA 私钥（PKCS#1）坏了：截断（没有 END 行）、DER 只剩一半、PKCS#1 的内容标成 PKCS#8、
+		// 公钥放在私钥的位置。
+		{"RSA 私钥被截断", "init-cp", swapPEM("front-proxy-ca.key", func(_ *testing.T, key string) string {
+			lines := strings.Split(strings.TrimSuffix(key, "\n"), "\n")
+			return strings.Join(lines[:len(lines)/2], "\n")
+		}), RuleWriteFiles, "front-proxy-ca.key: must hold exactly one PEM block"},
+		{"RSA 私钥内容损坏", "init-cp", swapPEM("sa.key", func(t *testing.T, key string) string {
+			return reencodePEM(t, key, "RSA PRIVATE KEY", func(der []byte) []byte { return der[:len(der)/2] })
+		}), RuleWriteFiles, "sa.key: cannot be parsed"},
+		{"RSA 私钥的一位翻转", "join-cp", swapPEM("etcd/ca.key", func(t *testing.T, key string) string {
+			return reencodePEM(t, key, "RSA PRIVATE KEY", func(der []byte) []byte {
+				der = bytes.Clone(der)
+				der[1] ^= 0x7f // 外层 SEQUENCE 的长度
+				return der
+			})
+		}), RuleWriteFiles, "etcd/ca.key: cannot be parsed"},
+		{"PKCS#1 标成 PKCS#8", "init-cp", swapPEM("ca.key", func(t *testing.T, key string) string {
+			return reencodePEM(t, key, "PRIVATE KEY", func(der []byte) []byte { return der })
+		}), RuleWriteFiles, "ca.key: cannot be parsed"},
+		{"公钥放在私钥的位置", "join-cp", swapPEM("sa.key", func(*testing.T, string) string { return testPEMs()["sa.pub"] }), RuleWriteFiles, "want a private key"},
+		{"RSA 公钥块", "init-cp", swapPEM("sa.key", func(t *testing.T, key string) string {
+			return reencodePEM(t, key, "RSA PUBLIC KEY", func(der []byte) []byte { return der })
+		}), RuleWriteFiles, "want a private key"},
 		{"init 与 join 配置都有", "init-cp", edit(placeholderEntry, extraFile(JoinConfigPath, "0640", "x")), RuleWriteFiles, "both init and join"},
 		{"缺 runcmd 指的配置", "join-worker", edit("-   path: /run/kubeadm/kubeadm-join-config.yaml\n", "-   path: /run/kubeadm/kubeadm.yaml\n"), RuleWriteFiles, "missing"},
 		// kubeadm 配置的文档与类型。

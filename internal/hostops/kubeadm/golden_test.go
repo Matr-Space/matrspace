@@ -57,6 +57,9 @@ func TestGoldens(t *testing.T) {
 				if plan.NodeName != c.NodeName || plan.KubernetesVersion != c.KubernetesVersion || plan.Verbosity != -1 {
 					t.Fatalf("plan %+v", plan)
 				}
+				if err := plan.Validate(); err != nil {
+					t.Fatalf("Plan 没有通过 Run 的核对：%v", err)
+				}
 
 				wantPaths := []string{PlaceholderPath, plan.ConfigPath}
 				if plan.Mode.ControlPlane() {

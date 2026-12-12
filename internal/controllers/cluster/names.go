@@ -120,4 +120,6 @@ const (
 )
 
 // clusterNamespace 返回 c 的专属命名空间名。
-func clusterNamespace(c *clusterv1alpha1.Cluster) string { return clusterv1alpha1.NamespaceName(c.Name) }
+func clusterNamespace(c *clusterv1alpha1.Cluster) string {
+	return clusterv1alpha1.NamespaceName(c.Name)
+}

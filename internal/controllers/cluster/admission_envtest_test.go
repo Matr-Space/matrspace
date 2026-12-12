@@ -18,6 +18,7 @@ package cluster
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -191,7 +192,9 @@ func TestAdmissionPolicies(t *testing.T) {
 	}
 	lease := &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Namespace: vapNS, Name: "agent"}}
 	token := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: names.RegistrationNamespace, Name: "jt-tokenaaaaa"}}
-	ns := func(name string) *corev1.Namespace { return &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}} }
+	ns := func(name string) *corev1.Namespace {
+		return &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}}
+	}
 	withReserved := func(name, key string) *clusterv1alpha1.Cluster {
 		c := managed(name, "")
 		c.Labels = map[string]string{key: "x"}
@@ -432,7 +435,7 @@ func TestAdmissionPolicies(t *testing.T) {
 			o := ns(vapNS)
 			return update(o, func() { o.Labels["team"] = "x" })(ctx, c)
 		}, ""},
-		{"console creates a cluster-labelled namespace", adminW, create(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+		{"console creates a cluster-labeled namespace", adminW, create(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
 			Name: "matr-cluster-x", Labels: map[string]string{clusterv1alpha1.LabelClusterID: "x"}}}), "matr-cluster-namespace-labels"},
 		{"console deletes a cluster namespace", adminW, del(ns(vapNS)), "matr-cluster-namespace-labels"},
 		{"controller deletes a cluster namespace", cmW, del(ns(vapNS)), ""},
@@ -446,7 +449,7 @@ func TestAdmissionPolicies(t *testing.T) {
 	}
 	h.eventually("requireReauth takes effect", time.Minute, func() error {
 		if err := setNBF("revoke")(ctx, h.as(adminW)); !deniedBy(err, "matr-cluster-agent-revocation") {
-			return fmt.Errorf("not denied yet: %v", err)
+			return errors.Join(errors.New("not denied yet"), err)
 		}
 		return nil
 	})

@@ -117,6 +117,16 @@ type harness struct {
 	clients map[string]client.Client
 }
 
+var (
+	logsOnce sync.Once
+	logsBuf  = &lockedBuffer{}
+)
+
+func testLogs() *lockedBuffer {
+	logsOnce.Do(func() { logf.SetLogger(zap.New(zap.UseDevMode(true), zap.WriteTo(logsBuf))) })
+	return logsBuf
+}
+
 // lockedBuffer 收集 Manager 的日志，测试失败时再打印。
 type lockedBuffer struct {
 	mu  sync.Mutex
@@ -156,9 +166,9 @@ func startEnvtest(t *testing.T) *harness {
 			t.Logf("停止 envtest 失败：%v", err)
 		}
 	})
-	// 起好之后再接日志：envtest 自己装 CRD 的调试日志没有用。
-	logs := &lockedBuffer{}
-	logf.SetLogger(zap.New(zap.UseDevMode(true), zap.WriteTo(logs)))
+	// 起好之后再接日志：envtest 自己装 CRD 的调试日志没有用。controller-runtime 的日志只能设一次（之后的
+	// SetLogger 不生效），所以全包共用一个缓冲区。
+	logs := testLogs()
 	t.Cleanup(func() {
 		if t.Failed() {
 			t.Logf("日志：\n%s", logs.String())
@@ -210,9 +220,7 @@ func (h *harness) as(id identity) client.Client {
 	if c, ok := h.clients[key]; ok {
 		return c
 	}
-	cfg := rest.CopyConfig(h.cfg)
-	cfg.Impersonate = rest.ImpersonationConfig{UserName: id.user, Groups: id.groups, Extra: id.extra}
-	c, err := client.New(cfg, client.Options{Scheme: h.scheme})
+	c, err := client.New(impersonating(h.cfg, id), client.Options{Scheme: h.scheme})
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -273,6 +281,15 @@ func (h *harness) eventually(what string, timeout time.Duration, f func() error)
 	}
 }
 
+// impersonating 返回以 id 身份发请求的 rest 配置：管理员（system:masters）经 impersonation 扮成 id，kube-apiserver 的
+// RBAC 与准入策略看到的就是 id 的用户名、组与附加信息。附加信息只能这样带上（客户端证书只有用户名与组），所以测试
+// 在这里构造 impersonation；产品代码里的这道门禁（.golangci.yml 的 forbidigo，RFC 0001 §5.1 第 3 点）不受影响。
+func impersonating(cfg *rest.Config, id identity) *rest.Config {
+	c := rest.CopyConfig(cfg)
+	c.Impersonate = rest.ImpersonationConfig{UserName: id.user, Groups: id.groups, Extra: id.extra} //nolint:forbidigo // 测试以 impersonation 模拟各身份，见上
+	return c
+}
+
 // deniedBy 报告 err 是不是准入策略 policy 的拒绝。
 func deniedBy(err error, policy string) bool {
 	return err != nil && strings.Contains(err.Error(), "ValidatingAdmissionPolicy '"+policy+"'")
@@ -330,7 +347,7 @@ func (h *harness) waitForPolicies() {
 			if deniedBy(err, policy) {
 				return nil
 			}
-			return fmt.Errorf("probe not denied by %s yet: %v", policy, err)
+			return errors.Join(errors.New("probe not denied by "+policy+" yet"), err)
 		})
 	}
 }

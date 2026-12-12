@@ -150,7 +150,7 @@ func applyStatus(c *clusterv1alpha1.Cluster, o observation) []warning {
 func setIDConflict(s conditionSetter, o observation) {
 	if len(o.conflictWith) > 0 {
 		s.set(clusterv1alpha1.ClusterIDConflict, metav1.ConditionTrue, ReasonDuplicateID,
-			"clusters "+strings.Join(o.conflictWith, ", ")+" declare the same clusterID; the gateway rejects certificates for this ID until only one remains")
+			"the same clusterID is declared by "+strings.Join(o.conflictWith, ", ")+"; the gateway rejects certificates for this ID until only one Cluster declares it")
 		return
 	}
 	s.set(clusterv1alpha1.ClusterIDConflict, metav1.ConditionFalse, ReasonUniqueID, "")

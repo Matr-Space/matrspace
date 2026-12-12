@@ -313,7 +313,9 @@ func TestLoadRegistry(t *testing.T) {
 	}
 	unavailable := apierrors.NewServiceUnavailable("etcd")
 	c := fake.NewClientBuilder().WithScheme(scheme).WithInterceptorFuncs(interceptor.Funcs{
-		Get: func(context.Context, client.WithWatch, client.ObjectKey, client.Object, ...client.GetOption) error { return unavailable },
+		Get: func(context.Context, client.WithWatch, client.ObjectKey, client.Object, ...client.GetOption) error {
+			return unavailable
+		},
 	}).Build()
 	_, err = LoadRegistry(ctx, c, "matr-system")
 	if !errors.Is(err, unavailable) || errors.Is(err, ErrRegistryNotConfigured) || errors.Is(err, ErrRegistryInvalid) {

@@ -427,7 +427,7 @@ func FuzzParseChartManifest(f *testing.F) {
 		f.Fatal(err)
 	}
 	p := newChartParts(f, ctx, tgt, "0.1.0")
-	p.m.Versioned.SchemaVersion = 2
+	p.m.SchemaVersion = 2
 	p.m.MediaType = ocispec.MediaTypeImageManifest
 	good, err := json.Marshal(p.m)
 	if err != nil {

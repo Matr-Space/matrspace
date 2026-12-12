@@ -365,7 +365,7 @@ func TestLoad(t *testing.T) {
 		name    string
 		objs    []client.Object
 		getErr  error
-		wantErr error // nil 表示成功；errAPI 表示既不是 ErrNotConfigured 也不是 ErrInvalid
+		wantErr error // getErr 与 wantErr 都为 nil 表示成功
 	}{
 		{name: "valid", objs: []client.Object{secret(map[string][]byte{trust.SecretKey: good})}},
 		{name: "absent", wantErr: trust.ErrNotConfigured},
@@ -377,8 +377,9 @@ func TestLoad(t *testing.T) {
 		{name: "key missing", objs: []client.Object{secret(map[string][]byte{})}, wantErr: trust.ErrInvalid},
 		{name: "extra key", objs: []client.Object{secret(map[string][]byte{trust.SecretKey: good, "trust.yaml": nil})}, wantErr: trust.ErrInvalid},
 		{name: "invalid content", objs: []client.Object{secret(map[string][]byte{trust.SecretKey: []byte(`{"version":1}`)})}, wantErr: trust.ErrInvalid},
-		{name: "apiserver unavailable", getErr: apierrors.NewServiceUnavailable("etcd"), wantErr: errAPI},
-		{name: "forbidden", getErr: apierrors.NewForbidden(corev1.Resource("secrets"), trust.SecretName, errors.New("rbac")), wantErr: errAPI},
+		// 读不到时原样返回（既不是 ErrNotConfigured 也不是 ErrInvalid），由调用方重试。
+		{name: "apiserver unavailable", getErr: apierrors.NewServiceUnavailable("etcd")},
+		{name: "forbidden", getErr: apierrors.NewForbidden(corev1.Resource("secrets"), trust.SecretName, errors.New("rbac"))},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -389,20 +390,20 @@ func TestLoad(t *testing.T) {
 				}})
 			}
 			got, err := trust.Load(ctx, b.Build(), "matr-system")
-			switch c.wantErr {
-			case nil:
-				if err != nil {
-					t.Fatal(err)
-				}
-				if !reflect.DeepEqual(got, f) {
-					t.Fatalf("Load = %+v, want %+v", got, f)
-				}
-			case errAPI:
+			switch {
+			case c.getErr != nil:
 				if err == nil || errors.Is(err, trust.ErrNotConfigured) || errors.Is(err, trust.ErrInvalid) {
 					t.Fatalf("API error must be passed through for a retry, got %v", err)
 				}
 				if !errors.Is(err, c.getErr) {
 					t.Fatalf("error %v does not wrap %v", err, c.getErr)
+				}
+			case c.wantErr == nil:
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(got, f) {
+					t.Fatalf("Load = %+v, want %+v", got, f)
 				}
 			default:
 				if !errors.Is(err, c.wantErr) {
@@ -412,8 +413,6 @@ func TestLoad(t *testing.T) {
 		})
 	}
 }
-
-var errAPI = errors.New("api error")
 
 // trust.json 来自 Secret，管理员手写或工具生成都可能出错；解析不能崩溃，接受的内容必须处处合规则，
 // 编码再解析得到同一个文件。

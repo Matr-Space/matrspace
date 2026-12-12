@@ -220,8 +220,7 @@ func (r RegistryConfig) OCIEndpoint() (oci.Endpoint, error) {
 		if err != nil {
 			return oci.Endpoint{}, err
 		}
-		// StaticCredential 只对这个 host 给出凭据：仓库把令牌服务放在别的 host 时，oras-go 仍按仓库的
-		// host 取凭据，不会把它交给别的仓库。
+		// StaticCredential 只在访问这个 host 时给出凭据，别的 host 得到空凭据。
 		o.Credential = auth.StaticCredential(host, cred)
 	}
 	ep, err := oci.NewRegistry(host, prefix, o)

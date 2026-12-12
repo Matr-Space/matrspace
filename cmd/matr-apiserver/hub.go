@@ -44,14 +44,18 @@ import (
 // 本文件只放网关进程的共用部分：hubDeps、共用缓存与启动顺序。各子系统的接线各在一个 wire_*.go 里，
 // 文件之间只经 hubDeps 交换东西；后续各项只改自己那一个 wire_*.go（v0.3.0 计划 K55）。
 
-// singleClusterOptions 是单集群模式的参数（RFC 0002 §13.1）：hub 自己注册为 Hub 类型的平台 Cluster，
-// agent 的 impersonation 代理跑在网关进程里，经本地隧道接到集群代理。
+// singleClusterOptions 是 main.go 在 gateway.Options 之外交给 hubDeps 的参数：单集群模式的参数（RFC 0002
+// §13.1：hub 自己注册为 Hub 类型的平台 Cluster，agent 的 impersonation 代理跑在网关进程里，经本地隧道
+// 接到集群代理），外加各块接线自己的参数 wire。
 type singleClusterOptions struct {
 	hubClusterName     string
 	platformNamespace  string
 	agentNamespace     string
 	hubImpersonator    string
 	memberImpersonator string
+
+	// wire 是各块接线自己的参数，随本类型一起绑定（见 wireOptions）。
+	wire wireOptions
 }
 
 func (o *singleClusterOptions) bindFlags(fs *flag.FlagSet) {
@@ -61,6 +65,45 @@ func (o *singleClusterOptions) bindFlags(fs *flag.FlagSet) {
 	fs.StringVar(&o.agentNamespace, "agent-namespace", "matr-system", "成员角色的身份所在的命名空间（RFC 0002 §13.2）")
 	fs.StringVar(&o.hubImpersonator, "hub-impersonator", "matr-hub-impersonator-console", "hub 侧 console 通道 impersonator 的 ServiceAccount")
 	fs.StringVar(&o.memberImpersonator, "member-impersonator", "matr-impersonator-console", "成员侧 console 通道 impersonator 的 ServiceAccount")
+	o.wire.bindFlags(fs)
+}
+
+// wireOptions 是各块接线自己的命令行参数，一块一个字段；字段的类型、bindFlags 与 validate 写在那块的
+// wire_*.go 里。main.go 只绑定 singleClusterOptions，hubDeps.opts 原样带着它，所以接线要加参数时只改
+// 自己的 wire_*.go，不改 main.go 与本文件（v0.3.0 计划 XK12：之后的各项都不改 hub.go）。
+//
+// 绑定在解析命令行之前，而 wiringList 在解析之后（newHubDeps 里）才调用，所以参数不能挂在 wiring 上。
+// validate 在 newHubDeps 的开头调用：参数不对时网关不起来，不必等缓存同步。
+//
+// 只有接线自己用的参数放这里；几块共用、或属于监听与过滤器链的参数仍放 gateway.Options。
+type wireOptions struct {
+	observability observabilityOptions // wire_observability.go
+	host          hostOptions          // wire_host.go
+}
+
+// wireFlagHook 是一块接线的参数。
+type wireFlagHook interface {
+	bindFlags(fs *flag.FlagSet)
+	validate() error
+}
+
+// hooks 按字段顺序列出各块的参数（TestWireOptionsHooks 核对每个字段都在、顺序一致）。
+func (o *wireOptions) hooks() []wireFlagHook {
+	return []wireFlagHook{&o.observability, &o.host}
+}
+
+func (o *wireOptions) bindFlags(fs *flag.FlagSet) {
+	for _, hk := range o.hooks() {
+		hk.bindFlags(fs)
+	}
+}
+
+func (o *wireOptions) validate() error {
+	var errs []error
+	for _, hk := range o.hooks() {
+		errs = append(errs, hk.validate())
+	}
+	return errors.Join(errs...)
 }
 
 // hubDeps 是各块接线共用的依赖。
@@ -86,6 +129,12 @@ type hubDeps struct {
 	local  *authserver.Local               // wire_authn.go
 	authed func(http.Handler) http.Handler // wire_authn.go：浏览器会话的认证链
 	tunnel lazyDialer                      // wire_agent_local.go：本地隧道，就绪前拨号返回 ErrNoSession
+
+	// 下面三个由 wire_machine.go 在它的 mount 里读、交给机器端点与 /registration/v1/（v0.3.0 计划 XK12、
+	// XK13、XK37）。在 machineWiring() 构造时读不到：那时各块都还没有 mount。为空表示那一项没有开启。
+	metricsWrite http.Handler // wire_observability.go：POST /agent/v1/metrics/write → machine.Options.MetricsWrite
+	hostPlane    http.Handler // wire_host.go：/host/v1/... → machine.Options.Host
+	hostPools    http.Handler // wire_host.go：/registration/v1/hostpools/... → registration.Handlers.HostPools
 }
 
 // wiring 是一块接线（一个 wire_*.go）。各部分都可以为空。
@@ -109,23 +158,29 @@ type cacheSpec struct {
 	by  *cache.ByObject
 }
 
-// wiringList 是网关的全部接线，顺序就是挂载顺序：认证在前，其余处理器都包在它给的认证链里。
+// wiringList 是网关的全部接线，顺序就是挂载顺序：认证在前，其余处理器都包在它给的认证链里；可观测与
+// 主机面在机器端点之前，它们填的 hubDeps 字段由 wire_machine.go 在 mount 时取用（v0.3.0 计划 XK12）。
 func (h *hubDeps) wiringList() []wiring {
 	return []wiring{
-		h.authnWiring(),        // wire_authn.go
-		h.oauthWiring(),        // wire_oauth.go
-		h.reauthWiring(),       // wire_reauth.go
-		h.longConnWiring(),     // wire_longconn.go
-		h.hubProxyWiring(),     // wire_hubproxy.go
-		h.clusterProxyWiring(), // wire_clusterproxy.go
-		h.agentLocalWiring(),   // wire_agent_local.go
-		h.machineWiring(),      // wire_machine.go
-		h.mcpWiring(),          // wire_mcp.go
-		h.queryWiring(),        // wire_query.go
+		h.authnWiring(),         // wire_authn.go
+		h.oauthWiring(),         // wire_oauth.go
+		h.reauthWiring(),        // wire_reauth.go
+		h.longConnWiring(),      // wire_longconn.go
+		h.hubProxyWiring(),      // wire_hubproxy.go
+		h.clusterProxyWiring(),  // wire_clusterproxy.go
+		h.agentLocalWiring(),    // wire_agent_local.go
+		h.observabilityWiring(), // wire_observability.go
+		h.hostWiring(),          // wire_host.go
+		h.machineWiring(),       // wire_machine.go
+		h.mcpWiring(),           // wire_mcp.go
+		h.queryWiring(),         // wire_query.go
 	}
 }
 
 func newHubDeps(cfg *rest.Config, gw gateway.Options, opts singleClusterOptions, log logr.Logger) (*hubDeps, error) {
+	if err := opts.wire.validate(); err != nil {
+		return nil, fmt.Errorf("invalid flags: %w", err)
+	}
 	s, err := scheme.New()
 	if err != nil {
 		return nil, err

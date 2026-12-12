@@ -68,10 +68,10 @@ const InstallerServiceAccount = "matr-installer"
 
 // 取回内容的上限（实现规格 X3 §6.5、§7.3）。
 const (
-	// MaxChartBytes 是 chart 层（tar+gzip）的上限。
-	MaxChartBytes = 10 << 20
-	// MaxValuesBytes 是 values Secret 内容的上限。
-	MaxValuesBytes = 256 << 10
+	// maxChartLayerBytes 是 chart 层（tar+gzip）的上限。
+	maxChartLayerBytes = 10 << 20
+	// maxValuesSecretBytes 是 values Secret 内容的上限。
+	maxValuesSecretBytes = 256 << 10
 	// maxVerifiedDigests 是 Record 里记住的已验签 chart digest 个数。
 	maxVerifiedDigests = 20
 )
@@ -83,10 +83,10 @@ const (
 )
 
 var (
-	digestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
-	// repositoryRE 与 BundleDeployment 的 spec.source.oci.repository 的 CRD 校验相同（实现规格 X3 §4.2）：
+	chartDigestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	// chartRepositoryRE 与 BundleDeployment 的 spec.source.oci.repository 的 CRD 校验相同（实现规格 X3 §4.2）：
 	// 相对路径，没有 ..、冒号与 @，取 chart 时不会跳出本集群仓库的前缀。
-	repositoryRE = regexp.MustCompile(`^[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*$`)
+	chartRepositoryRE = regexp.MustCompile(`^[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*$`)
 )
 
 // Side 是 engine 运行在哪一侧。
@@ -302,10 +302,10 @@ func (e *Engine) identity(req Request) (string, error) {
 }
 
 func validateRequest(b string, req Request) error {
-	if !digestRE.MatchString(req.ChartDigest) {
+	if !chartDigestRE.MatchString(req.ChartDigest) {
 		return Fail(ReasonChartInvalid, fmt.Errorf("chart digest %q is not sha256:<64 hex>", req.ChartDigest))
 	}
-	if len(req.Repository) > 255 || !repositoryRE.MatchString(req.Repository) {
+	if len(req.Repository) > 255 || !chartRepositoryRE.MatchString(req.Repository) {
 		return Fail(ReasonChartInvalid, fmt.Errorf("chart repository %q is not a relative repository path", req.Repository))
 	}
 	if err := componentname.CheckValuesSecret(b, req.ValuesDigest, req.ValuesSecret); err != nil {
@@ -337,16 +337,16 @@ func (e *Engine) installer(ctx context.Context) (*rest.Config, client.Client, er
 // RetryAfter 安排重试。
 func (e *Engine) Apply(ctx context.Context, req Request, prev *Record) (Result, error) {
 	start := e.o.Now()
-	st := newStatus(e.o.Side, req.Generation, start)
+	st := newApplyStatus(e.o.Side, req.Generation, start)
 	res, err := e.apply(ctx, req, prev, st)
-	e.o.Metrics.observeApply(bundleLabel(req.Name), res, err, e.o.Now().Sub(start))
+	e.o.Metrics.observeApply(metricsBundleLabel(req.Name), res, err, e.o.Now().Sub(start))
 	if err != nil {
 		e.o.Log.Info("component apply failed", "bundleDeployment", req.Name, "reason", ReasonFor(err), "error", err.Error())
 	}
 	return res, err
 }
 
-func (e *Engine) apply(ctx context.Context, req Request, prev *Record, st *status) (Result, error) {
+func (e *Engine) apply(ctx context.Context, req Request, prev *Record, st *applyStatus) (Result, error) {
 	rec := prev.clone()
 	// 1. 身份。
 	b, err := e.identity(req)
@@ -382,8 +382,8 @@ func (e *Engine) apply(ctx context.Context, req Request, prev *Record, st *statu
 	if err == nil && manifest.Digest.String() != req.ChartDigest {
 		err = Fail(ReasonChartInvalid, fmt.Errorf("registry returned %s for %s", manifest.Digest, req.ChartDigest))
 	}
-	if err == nil && len(archive) > MaxChartBytes {
-		err = Fail(ReasonChartInvalid, fmt.Errorf("chart layer is %d bytes, more than %d", len(archive), MaxChartBytes))
+	if err == nil && len(archive) > maxChartLayerBytes {
+		err = Fail(ReasonChartInvalid, fmt.Errorf("chart layer is %d bytes, more than %d", len(archive), maxChartLayerBytes))
 	}
 	if err != nil {
 		err = failDefault(ReasonChartFetchFailed, err)
@@ -396,7 +396,7 @@ func (e *Engine) apply(ctx context.Context, req Request, prev *Record, st *statu
 	}
 
 	// 5. 载入 chart。
-	ch, err := loadChart(archive)
+	ch, err := loadChartArchive(archive)
 	if err != nil {
 		return st.fail(err, rec), err
 	}
@@ -470,7 +470,7 @@ func (e *Engine) apply(ctx context.Context, req Request, prev *Record, st *statu
 
 // noop 判断能否跳过 Helm：Record 的输入与 Request 相同，没有进行中的标记，release 最新一版就是记录里的
 // 那一版且是 deployed。
-func (e *Engine) noop(ctx context.Context, cfg *rest.Config, c client.Client, req Request, prev *Record, rel helmx.Release, st *status) (Result, bool) {
+func (e *Engine) noop(ctx context.Context, cfg *rest.Config, c client.Client, req Request, prev *Record, rel helmx.Release, st *applyStatus) (Result, bool) {
 	if prev == nil || prev.InProgress != nil || prev.HelmRevision == 0 ||
 		prev.ChartDigest != req.ChartDigest || prev.ValuesDigest != req.ValuesDigest ||
 		prev.Release != req.Release || prev.Namespace != req.Namespace ||
@@ -497,7 +497,7 @@ func (e *Engine) noop(ctx context.Context, cfg *rest.Config, c client.Client, re
 	return res, true
 }
 
-func (e *Engine) verify(ctx context.Context, req Request, b string, manifest ocispec.Descriptor, rec *Record, st *status) error {
+func (e *Engine) verify(ctx context.Context, req Request, b string, manifest ocispec.Descriptor, rec *Record, st *applyStatus) error {
 	if e.o.Side == SideHub {
 		st.verifiedNotRequired()
 		return nil
@@ -516,7 +516,7 @@ func (e *Engine) verify(ctx context.Context, req Request, b string, manifest oci
 	return nil
 }
 
-func loadChart(archive []byte) (*chart.Chart, error) {
+func loadChartArchive(archive []byte) (*chart.Chart, error) {
 	ch, err := loader.LoadArchive(bytes.NewReader(archive))
 	if err != nil {
 		return nil, Fail(ReasonChartInvalid, fmt.Errorf("load chart: %w", err))
@@ -579,8 +579,8 @@ func (e *Engine) Delete(ctx context.Context, req Request, rec *Record) error {
 	return nil
 }
 
-// bundleLabel 是指标的 bundle 标签值；名字不合规时用 invalid，避免把任意字符串写进标签。
-func bundleLabel(bd string) string {
+// metricsBundleLabel 是指标的 bundle 标签值；名字不合规时用 invalid，避免把任意字符串写进标签。
+func metricsBundleLabel(bd string) string {
 	b, err := componentname.BundleFromBD(bd)
 	if err != nil {
 		return "invalid"

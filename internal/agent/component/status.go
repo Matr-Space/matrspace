@@ -82,9 +82,9 @@ const (
 
 // 状态字段的上限（RFC 0002 §6.3：状态总大小不超过 16 KiB）。
 const (
-	maxMessageBytes = 1024
-	maxFailures     = 10
-	maxFailureBytes = 512
+	statusMaxMessageBytes = 1024
+	statusMaxFailures     = 10
+	statusMaxFailureBytes = 512
 )
 
 // Failure 是带条件原因的失败。Options 里的函数可以用 Fail 返回更具体的原因；没有原因的错误按出错的
@@ -175,7 +175,7 @@ type Result struct {
 
 // status 在 Apply 的过程中累积条件：前面的步骤成功时它们的条件照样报告（例如验签通过而 Helm 失败时
 // Verified=True、Applied=False）。
-type status struct {
+type applyStatus struct {
 	side         Side
 	gen          int64
 	now          metav1.Time
@@ -183,20 +183,20 @@ type status struct {
 	helmRevision int32
 }
 
-func newStatus(side Side, gen int64, now time.Time) *status {
-	return &status{side: side, gen: gen, now: metav1.NewTime(now)}
+func newApplyStatus(side Side, gen int64, now time.Time) *applyStatus {
+	return &applyStatus{side: side, gen: gen, now: metav1.NewTime(now)}
 }
 
-func (s *status) cond(t string, st metav1.ConditionStatus, reason, msg string) metav1.Condition {
-	return metav1.Condition{Type: t, Status: st, Reason: reason, Message: truncate(msg, maxMessageBytes), ObservedGeneration: s.gen, LastTransitionTime: s.now}
+func (s *applyStatus) cond(t string, st metav1.ConditionStatus, reason, msg string) metav1.Condition {
+	return metav1.Condition{Type: t, Status: st, Reason: reason, Message: clipMessage(msg, statusMaxMessageBytes), ObservedGeneration: s.gen, LastTransitionTime: s.now}
 }
 
-func (s *status) verifiedNow() {
+func (s *applyStatus) verifiedNow() {
 	c := s.cond(ConditionVerified, metav1.ConditionTrue, ReasonSignatureValid, "signature verified against matr-system/matr-trust")
 	s.verified = &c
 }
 
-func (s *status) verifiedCached() {
+func (s *applyStatus) verifiedCached() {
 	if s.side == SideHub {
 		s.verifiedNotRequired()
 		return
@@ -205,13 +205,13 @@ func (s *status) verifiedCached() {
 	s.verified = &c
 }
 
-func (s *status) verifiedNotRequired() {
+func (s *applyStatus) verifiedNotRequired() {
 	c := s.cond(ConditionVerified, metav1.ConditionUnknown, ReasonNotRequiredOnHub, "the hub does not verify its own components (RFC 0003 §5.12)")
 	s.verified = &c
 }
 
 // fail 把失败写成 Result。
-func (s *status) fail(err error, rec *Record) Result {
+func (s *applyStatus) fail(err error, rec *Record) Result {
 	reason := ReasonFor(err)
 	if reason == "" {
 		reason = ReasonHelmFailed
@@ -232,7 +232,7 @@ func (s *status) fail(err error, rec *Record) Result {
 }
 
 // applied 是应用成功（或无需执行 Helm）的 Result。
-func (s *status) applied(req Request, rec *Record, h healthReport) Result {
+func (s *applyStatus) applied(req Request, rec *Record, h healthReport) Result {
 	res := Result{
 		Phase:             deliveryv1alpha1.BundleDeploymentApplied,
 		AppliedRevision:   req.Revision,
@@ -258,14 +258,14 @@ func (s *status) applied(req Request, rec *Record, h healthReport) Result {
 // HeldResult 是拉取循环自己决定暂停时的 Result，例如 Extension 类（ReasonUnsupported）或 hub 上没开
 // matr-installer（ReasonInstallerUnavailable，此时不去取令牌）。
 func HeldResult(reason, message string, generation int64, now time.Time) Result {
-	s := newStatus(SideMember, generation, now)
+	s := newApplyStatus(SideMember, generation, now)
 	return Result{Phase: deliveryv1alpha1.BundleDeploymentHeld, Reason: reason,
 		Conditions: []metav1.Condition{s.cond(deliveryv1alpha1.ConditionHeld, metav1.ConditionTrue, reason, message)}}
 }
 
 // WaitingResult 是 dependsOn 里的 BundleDeployment 还没就绪时的 Result（实现规格 X3 §7.9）。
 func WaitingResult(message string, generation int64, now time.Time) Result {
-	s := newStatus(SideMember, generation, now)
+	s := newApplyStatus(SideMember, generation, now)
 	return Result{Phase: deliveryv1alpha1.BundleDeploymentPending, Reason: ReasonWaitingForDependency,
 		Conditions: []metav1.Condition{s.cond(deliveryv1alpha1.ConditionApplied, metav1.ConditionFalse, ReasonWaitingForDependency, message)}}
 }
@@ -273,7 +273,7 @@ func WaitingResult(message string, generation int64, now time.Time) Result {
 // ApplyingResult 是 Helm 动作开始前写的状态（Applying，Applied=Unknown/InProgress）：Helm 的等待可能长达
 // 时限，其间状态要能看出它在做什么。
 func ApplyingResult(generation int64, now time.Time) Result {
-	s := newStatus(SideMember, generation, now)
+	s := newApplyStatus(SideMember, generation, now)
 	return Result{Phase: deliveryv1alpha1.BundleDeploymentApplying,
 		Conditions: []metav1.Condition{s.cond(deliveryv1alpha1.ConditionApplied, metav1.ConditionUnknown, ReasonInProgress, "")}}
 }
@@ -293,7 +293,7 @@ func RetryAfter(attempt int) time.Duration {
 	return timescale.Scale(d)
 }
 
-func truncate(s string, n int) string {
+func clipMessage(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}

@@ -71,7 +71,7 @@ func TestStatusMappingTable(t *testing.T) {
 		if (row{phase, typ, st}) != want {
 			t.Errorf("%s: (%s, %s, %s), want %+v", reason, phase, typ, st, want)
 		}
-		res := newStatus(SideMember, 7, time.Unix(0, 0)).fail(Fail(reason, errors.New("x")), &Record{})
+		res := newApplyStatus(SideMember, 7, time.Unix(0, 0)).fail(Fail(reason, errors.New("x")), &Record{})
 		if res.Phase != want.phase || res.Reason != reason {
 			t.Errorf("%s: fail() phase %s reason %s", reason, res.Phase, res.Reason)
 		}
@@ -111,7 +111,7 @@ func TestReasonFor(t *testing.T) {
 }
 
 func TestStatusKeepsEarlierConditions(t *testing.T) {
-	s := newStatus(SideMember, 3, time.Unix(0, 0))
+	s := newApplyStatus(SideMember, 3, time.Unix(0, 0))
 	s.verifiedNow()
 	res := s.fail(Fail(ReasonHelmFailed, errors.New("boom")), &Record{HelmRevision: 2})
 	if c := findCond(res.Conditions, ConditionVerified); c == nil || c.Status != metav1.ConditionTrue {
@@ -120,7 +120,7 @@ func TestStatusKeepsEarlierConditions(t *testing.T) {
 	if res.HelmRevision != 2 {
 		t.Fatalf("HelmRevision = %d, want the deployed revision 2", res.HelmRevision)
 	}
-	hub := newStatus(SideHub, 3, time.Unix(0, 0))
+	hub := newApplyStatus(SideHub, 3, time.Unix(0, 0))
 	hub.verifiedCached()
 	if hub.verified.Reason != ReasonNotRequiredOnHub || hub.verified.Status != metav1.ConditionUnknown {
 		t.Fatalf("hub verified = %+v", hub.verified)
@@ -177,11 +177,11 @@ func TestDriftSchedule(t *testing.T) {
 
 func TestTruncate(t *testing.T) {
 	s := strings.Repeat("签", 600) // 每个字 3 字节
-	got := truncate(s, maxMessageBytes)
-	if len(got) > maxMessageBytes || !utf8.ValidString(got) || !strings.HasSuffix(got, "…") {
-		t.Fatalf("truncate: %d bytes, valid %v", len(got), utf8.ValidString(got))
+	got := clipMessage(s, statusMaxMessageBytes)
+	if len(got) > statusMaxMessageBytes || !utf8.ValidString(got) || !strings.HasSuffix(got, "…") {
+		t.Fatalf("clipMessage: %d bytes, valid %v", len(got), utf8.ValidString(got))
 	}
-	if truncate("short", 10) != "short" {
+	if clipMessage("short", 10) != "short" {
 		t.Fatal("short string changed")
 	}
 }

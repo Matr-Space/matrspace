@@ -41,14 +41,14 @@ func (e *Engine) loadValues(ctx context.Context, req Request, bundle, endpoint s
 	if err != nil {
 		return nil, helmx.Platform{}, failDefault(ReasonValuesUnavailable, fmt.Errorf("read values secret %s: %w", req.ValuesSecret, err))
 	}
-	if len(data) > MaxValuesBytes {
-		return nil, helmx.Platform{}, Fail(ReasonValuesInvalid, fmt.Errorf("values are %d bytes, more than %d", len(data), MaxValuesBytes))
+	if len(data) > maxValuesSecretBytes {
+		return nil, helmx.Platform{}, Fail(ReasonValuesInvalid, fmt.Errorf("values are %d bytes, more than %d", len(data), maxValuesSecretBytes))
 	}
 	sum := sha256.Sum256(data)
 	if got := "sha256:" + hex.EncodeToString(sum[:]); got != req.ValuesDigest {
 		return nil, helmx.Platform{}, Fail(ReasonValuesDigestMismatch, fmt.Errorf("values secret %s has digest %s, the bundle deployment expects %s", req.ValuesSecret, got, req.ValuesDigest))
 	}
-	vals, err := decodeValues(data)
+	vals, err := decodeValuesJSON(data)
 	if err != nil {
 		return nil, helmx.Platform{}, Fail(ReasonValuesInvalid, err)
 	}
@@ -65,8 +65,8 @@ func (e *Engine) loadValues(ctx context.Context, req Request, bundle, endpoint s
 	return vals, p, nil
 }
 
-// decodeValues 把 values.json 解码成对象。
-func decodeValues(data []byte) (map[string]any, error) {
+// decodeValuesJSON 把 values.json 解码成对象。
+func decodeValuesJSON(data []byte) (map[string]any, error) {
 	var v any
 	if err := json.Unmarshal(data, &v); err != nil {
 		return nil, fmt.Errorf("values are not valid JSON: %w", err)

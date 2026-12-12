@@ -91,7 +91,7 @@ func (e *Engine) Check(ctx context.Context, rec *Record, correct bool) (CheckRes
 	}
 	out := CheckResult{Record: rec.clone()}
 	out.Record.InProgress = nil
-	st := newStatus(e.o.Side, rec.AppliedGeneration, e.o.Now())
+	st := newApplyStatus(e.o.Side, rec.AppliedGeneration, e.o.Now())
 	cfg, c, err := e.installer(ctx)
 	if err != nil {
 		return out, err
@@ -122,7 +122,7 @@ func (e *Engine) Check(ctx context.Context, rec *Record, correct bool) (CheckRes
 	if err != nil {
 		return out, err
 	}
-	h, err := inspect(ctx, c, rel.Namespace, refs, rec.Options.HealthChecks)
+	h, err := inspectRelease(ctx, c, rel.Namespace, refs, rec.Options.HealthChecks)
 	if err != nil {
 		return out, err
 	}
@@ -149,7 +149,7 @@ func (e *Engine) Check(ctx context.Context, rec *Record, correct bool) (CheckRes
 				out.Record.HelmRevision = int32(res.Revision)
 				drift = st.cond(deliveryv1alpha1.ConditionDrifted, metav1.ConditionFalse, ReasonCorrected, msg+"; re-created by a same-input upgrade")
 				if refs2, err := helmx.ManifestObjects(res.Manifest); err == nil {
-					if h2, err := inspect(ctx, c, rel.Namespace, refs2, rec.Options.HealthChecks); err == nil {
+					if h2, err := inspectRelease(ctx, c, rel.Namespace, refs2, rec.Options.HealthChecks); err == nil {
 						h = h2
 					}
 				}

@@ -47,13 +47,13 @@ type healthReport struct {
 	failures []deliveryv1alpha1.ApplyFailure
 }
 
-// unchecked 是不做健康检查时的报告：对象数照记，都算就绪。
-func unchecked(refs []helmx.ObjectRef) healthReport {
+// uncheckedHealth 是不做健康检查时的报告：对象数照记，都算就绪。
+func uncheckedHealth(refs []helmx.ObjectRef) healthReport {
 	n := int32(len(refs))
 	return healthReport{objects: n, ready: n}
 }
 
-func (h healthReport) condition(s *status) metav1.Condition {
+func (h healthReport) condition(s *applyStatus) metav1.Condition {
 	switch {
 	case !h.checked:
 		return s.cond(deliveryv1alpha1.ConditionReady, metav1.ConditionTrue, ReasonHealthChecksDisabled, "health checks are disabled (healthChecks: None)")
@@ -69,14 +69,14 @@ func (h *healthReport) fail(obj, msg string) {
 	if h.firstBad == "" {
 		h.firstBad = obj + ": " + msg
 	}
-	if len(h.failures) < maxFailures {
-		h.failures = append(h.failures, deliveryv1alpha1.ApplyFailure{Object: truncate(obj, maxFailureBytes), Message: truncate(msg, maxFailureBytes)})
+	if len(h.failures) < statusMaxFailures {
+		h.failures = append(h.failures, deliveryv1alpha1.ApplyFailure{Object: clipMessage(obj, statusMaxFailureBytes), Message: clipMessage(msg, statusMaxFailureBytes)})
 	}
 }
 
-// inspect 逐个 GET release 清单里的对象（以 matr-installer 的身份），记下缺失的对象；health 为真时再用
+// inspectRelease 逐个 GET release 清单里的对象（以 matr-installer 的身份），记下缺失的对象；health 为真时再用
 // kstatus 计算就绪。清单里没写命名空间的命名空间级对象落在 release 命名空间（Helm 安装时就是这样填的）。
-func inspect(ctx context.Context, c client.Client, ns string, refs []helmx.ObjectRef, health bool) (healthReport, error) {
+func inspectRelease(ctx context.Context, c client.Client, ns string, refs []helmx.ObjectRef, health bool) (healthReport, error) {
 	h := healthReport{checked: health, objects: int32(len(refs))}
 	for _, ref := range refs {
 		gv, err := schema.ParseGroupVersion(ref.APIVersion)
@@ -140,9 +140,9 @@ func inspect(ctx context.Context, c client.Client, ns string, refs []helmx.Objec
 // 对象写进状态。读失败时不让 Apply 失败（Helm 动作已经成功），报 Degraded。
 func (e *Engine) health(ctx context.Context, c client.Client, ns string, refs []helmx.ObjectRef, enabled bool) healthReport {
 	if !enabled {
-		return unchecked(refs)
+		return uncheckedHealth(refs)
 	}
-	h, err := inspect(ctx, c, ns, refs, true)
+	h, err := inspectRelease(ctx, c, ns, refs, true)
 	if err != nil {
 		h.fail("health check", err.Error())
 	}

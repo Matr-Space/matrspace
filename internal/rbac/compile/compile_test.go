@@ -274,6 +274,14 @@ func TestHubClusterAuthorizedByDefault(t *testing.T) {
 		!reflect.DeepEqual(b.Subjects, []rbacv1.Subject{serviceAccount("matr-system", "matr-impersonator-console")}) {
 		t.Errorf("hub environment binding = %+v", b)
 	}
+	// 绑定带着声明 UID，系统类应用器据此只在归平台的命名空间里建它（RFC 0002 §13.3 ③）。
+	claim := tenantv1alpha1.NamespaceClaimName(hubClusterID, "lab-demo-dev")
+	if got, want := p.HubEnvironmentBindings[0].Annotations[AnnotationOwnerClaim], "uid-claim-"+claim; got != want {
+		t.Errorf("owner-claim annotation = %q, want %q", got, want)
+	}
+	if got := p.Workspaces[0].Namespaces[0].Labels[names.LabelNamespaceOwner]; got != p.HubEnvironmentBindings[0].Annotations[AnnotationOwnerClaim] {
+		t.Errorf("binding owner-claim %q differs from the namespace owner label %q", p.HubEnvironmentBindings[0].Annotations[AnnotationOwnerClaim], got)
+	}
 }
 
 func TestClusterErrors(t *testing.T) {

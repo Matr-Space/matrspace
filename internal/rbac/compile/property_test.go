@@ -348,6 +348,7 @@ func checkClusterInvariants(t *testing.T, p *ClusterProducts, o Options) {
 	}
 	var rbs int32
 	allNS := map[string]bool{}
+	owners := map[string]string{}
 	for _, w := range p.Workspaces {
 		live := map[string]bool{}
 		for _, n := range w.Namespaces {
@@ -355,6 +356,7 @@ func checkClusterInvariants(t *testing.T, p *ClusterProducts, o Options) {
 				t.Errorf("%s: namespace %s rendered twice", p.Cluster, n.Name)
 			}
 			allNS[n.Name] = true
+			owners[n.Name] = n.Labels[names.LabelNamespaceOwner]
 			if n.Labels[names.LabelNamespaceOwner] == "" || n.Labels[labelPSAEnforce] != "baseline" {
 				t.Errorf("%s: namespace %s labels %v", p.Cluster, n.Name, n.Labels)
 			}
@@ -386,6 +388,9 @@ func checkClusterInvariants(t *testing.T, p *ClusterProducts, o Options) {
 	for _, b := range p.HubEnvironmentBindings {
 		if !allNS[b.Namespace] {
 			t.Errorf("%s: hub environment binding in unknown namespace %s", p.Cluster, b.Namespace)
+		}
+		if got := b.Annotations[AnnotationOwnerClaim]; got == "" || got != owners[b.Namespace] {
+			t.Errorf("%s: hub environment binding in %s carries owner claim %q, namespace owner is %q", p.Cluster, b.Namespace, got, owners[b.Namespace])
 		}
 	}
 	if p.RBAC.RoleBindings != rbs || p.RBAC.GroupNames != int32(len(groups)) {

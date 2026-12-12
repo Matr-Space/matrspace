@@ -70,6 +70,7 @@ type ClusterProducts struct {
 	ImpersonationGroups []GroupShard
 	// HubEnvironmentBindings → system.impersonation（只 Hub 类型）：每个环境命名空间里的 RoleBinding
 	// matr:impersonator:console:environment，主体 matr-system/matr-impersonator-console（RFC 0002 §13.3 ③）。
+	// 每个带注解 AnnotationOwnerClaim，值是该命名空间的声明 UID。
 	HubEnvironmentBindings []*rbacv1.RoleBinding
 
 	// RBAC 是两项预算的用量（Cluster.status.rbac），条件原因见 BudgetReason。
@@ -137,6 +138,16 @@ const (
 	// 项目控制器已经拦下；声明仍指向它时编译器也不渲染，免得给系统命名空间打上租户的归属标签与绑定。
 	SkipReserved = "ReservedNamespace"
 )
+
+// AnnotationOwnerClaim 记在 HubEnvironmentBindings 的每个 RoleBinding 上，值是该环境命名空间的 NamespaceClaim
+// UID，即租户分片里这个命名空间的归属标签 matrspace.com/owner 的值。
+//
+// system.impersonation 由系统类应用器应用，不经租户同步器的归属规则（RFC 0002 §6.5）。项目引用 hub 上一个已有、
+// 不归平台的命名空间时，租户分片报冲突、不应用，但这个绑定若照样建出来，成员角色 impersonator 就在不属于任何
+// 环境的命名空间里拿到 impersonate-on 写，违反 RFC 0002 §13.3 ③。所以应用器要在活的命名空间的
+// matrspace.com/owner 等于这个值时才建或更新绑定，否则报这个对象失败（跟进项：P2.7 的进程内系统应用器）。
+// 编译器看不到成员集群上活的命名空间，只能把归属带过去。
+const AnnotationOwnerClaim = "matrspace.com/owner-claim"
 
 // reservedNamespace 报告 ns 是不是保留命名空间（RFC 0001 §10.5 第 2 条的固定部分；管理员在参数对象里追加的
 // 名单由准入策略执行，编译器看不到）。
@@ -267,8 +278,10 @@ func (c *Compiled) Cluster(name string) (*ClusterProducts, error) {
 			}
 			if pl.profile == ProfileHub {
 				env := names.ImpersonatorRole(names.SideMember, names.ChannelConsole, names.ImpersonatorEnvironment)
-				out.HubEnvironmentBindings = append(out.HubEnvironmentBindings, newRoleBinding(e.namespace, env, "ClusterRole", env,
-					[]rbacv1.Subject{serviceAccount(names.SystemNamespace, names.ImpersonatorServiceAccount(names.SideMember, names.ChannelConsole))}, nil))
+				b := newRoleBinding(e.namespace, env, "ClusterRole", env,
+					[]rbacv1.Subject{serviceAccount(names.SystemNamespace, names.ImpersonatorServiceAccount(names.SideMember, names.ChannelConsole))}, nil)
+				b.Annotations = map[string]string{AnnotationOwnerClaim: e.claimUID}
+				out.HubEnvironmentBindings = append(out.HubEnvironmentBindings, b)
 			}
 		}
 		slices.SortFunc(shard.Namespaces, byNamespacedName)

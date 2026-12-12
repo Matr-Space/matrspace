@@ -4,6 +4,8 @@ hubEnvironmentBindings:
 - apiVersion: rbac.authorization.k8s.io/v1
   kind: RoleBinding
   metadata:
+    annotations:
+      matrspace.com/owner-claim: uid-claim-c-0a1b2c3d4e5f.lab-demo-dev
     name: matr:impersonator:console:environment
     namespace: lab-demo-dev
   roleRef:
@@ -17,6 +19,8 @@ hubEnvironmentBindings:
 - apiVersion: rbac.authorization.k8s.io/v1
   kind: RoleBinding
   metadata:
+    annotations:
+      matrspace.com/owner-claim: uid-claim-c-0a1b2c3d4e5f.shop-web-dev
     name: matr:impersonator:console:environment
     namespace: shop-web-dev
   roleRef:

@@ -115,8 +115,9 @@ var errNoHubAddress = errors.New("no nodeIP and no hub address to select one")
 // errNodeIPAbsent 表示 nodeIP 不在任何接口上，或到 hub 的路由选不出地址。
 var errNodeIPAbsent = errors.New("node IP not found")
 
-// SelectNodeAddr 按 N-02 选节点地址：Host.spec.network.nodeIP 必须在某个接口上；没填时取到 hub 入口的路由
-// 的源地址。
+// SelectNodeAddr 按 N-02 选节点地址：Host.spec.network.nodeIP 必须在某个接口上（声明了接口时还须在那个
+// 接口上）；没填 nodeIP 而声明了接口时，取那个接口上唯一的 IPv4 地址；都没填时取到 hub 入口的路由的源地址。
+// 选不出唯一的地址都算“选不出”。
 func SelectNodeAddr(ctx context.Context, e *Env) (NodeAddr, error) {
 	return memoize(e, "node-addr", func() (NodeAddr, error) {
 		out, err := e.runner().Run(ctx, "ip", "-j", "-4", "addr", "show")
@@ -147,6 +148,22 @@ func SelectNodeAddr(ctx context.Context, e *Env) (NodeAddr, error) {
 				return NodeAddr{}, fmt.Errorf("%w: nodeIP %s is on %s, not on the declared interface %s", errNodeIPAbsent, ip, a.Interface, e.Params.Interface)
 			}
 			return NodeAddr{Addr: a}, nil
+		}
+		if iface := e.Params.Interface; iface != "" {
+			var on []Addr
+			for _, a := range addrs {
+				if a.Interface == iface && !a.Prefix.Addr().IsLoopback() {
+					on = append(on, a)
+				}
+			}
+			switch len(on) {
+			case 1:
+				return NodeAddr{Addr: on[0], Selected: true}, nil
+			case 0:
+				return NodeAddr{}, fmt.Errorf("%w: interface %s has no IPv4 address", errNodeIPAbsent, iface)
+			default:
+				return NodeAddr{}, fmt.Errorf("%w: interface %s has %d IPv4 addresses; declare nodeIP", errNodeIPAbsent, iface, len(on))
+			}
 		}
 		hub := e.Params.HubDialAddress
 		if hub == "" {
@@ -200,7 +217,10 @@ func checkNodeIP(ctx context.Context, e *Env) Result {
 		return failed(id, err)
 	}
 	how := "declared"
-	if a.Selected {
+	switch {
+	case a.Selected && e.Params.Interface != "":
+		how = "the only address on the declared interface; confirm it in Host.spec.network"
+	case a.Selected:
 		how = "selected by the route to the hub; confirm it in Host.spec.network"
 	}
 	if a.Dynamic {

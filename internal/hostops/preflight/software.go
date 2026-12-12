@@ -25,6 +25,7 @@ import (
 	"io"
 	"io/fs"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -45,6 +46,7 @@ const (
 	kindSysctl      = "Sysctl"
 	kindNMConfig    = "NMConfig"
 	kindHostsBlock  = "HostsBlock"
+	kindPackage     = "Package"
 )
 
 // RequiredBinaries 返回 S-01 要求的宿主二进制：平台的，加 CNI 适配层的。
@@ -329,7 +331,45 @@ func (e *Env) manifestModules() map[string]bool {
 	return out
 }
 
-func checkPersistence(_ context.Context, e *Env) Result {
+// packageUnits 返回安装清单登记的包（平台从离线软件源装的）带来的单元文件名：它们是平台装的，不是持久化
+// 迹象。包已经不在时跳过。
+func (e *Env) packageUnits(ctx context.Context) (map[string]bool, error) {
+	out := map[string]bool{}
+	o, err := e.osRelease()
+	if err != nil {
+		return nil, err
+	}
+	for _, it := range e.Params.Manifest {
+		if it.Kind != kindPackage {
+			continue
+		}
+		if !packageNameRE.MatchString(it.Path) {
+			return nil, fmt.Errorf("invalid package name %q in the install manifest", it.Path)
+		}
+		var files string
+		switch {
+		case o.IsEL():
+			files, err = e.output(ctx, "rpm", "-ql", it.Path)
+		case o.IsDebian():
+			files, err = e.output(ctx, "dpkg-query", "-L", it.Path)
+		default:
+			continue
+		}
+		if err != nil {
+			continue
+		}
+		for f := range strings.SplitSeq(files, "\n") {
+			if f = strings.TrimSpace(f); isUnitPath(f) {
+				out[path.Base(f)] = true
+			}
+		}
+	}
+	return out, nil
+}
+
+var packageNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9+._-]{0,127}$`)
+
+func checkPersistence(ctx context.Context, e *Env) Result {
 	const id = "S-06"
 	if e.Params.Baseline == nil {
 		return skipped(id, "no-baseline", "no system baseline was recorded at enrollment")
@@ -342,7 +382,10 @@ func checkPersistence(_ context.Context, e *Env) Result {
 	if err != nil {
 		return failed(id, fmt.Errorf("read loaded modules: %w", err))
 	}
-	ownUnits := map[string]bool{}
+	ownUnits, err := e.packageUnits(ctx)
+	if err != nil {
+		return failed(id, err)
+	}
 	for _, it := range e.Params.Manifest {
 		switch {
 		case it.Kind == kindSystemdUnit:

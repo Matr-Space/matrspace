@@ -271,6 +271,23 @@ func TestProbeSystem(t *testing.T) {
 	}
 }
 
+func TestSSHHostKeyFingerprints(t *testing.T) {
+	// 向量由 ssh-keygen 生成并用 ssh-keygen -lf 取指纹（只用于测试的公钥）。
+	fsys := fstest.MapFS{
+		"etc/ssh/ssh_host_ed25519_key.pub": file("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMvqyshmtQc8Z63fr/57dgW63pps88Kmg6kIbB+b1ztm root@x\n"),
+		"etc/ssh/ssh_host_rsa_key.pub":     file("garbage\n"),
+		"etc/ssh/ssh_host_dsa_key.pub":     file("ssh-dss !!!notbase64\n"),
+		"etc/ssh/ssh_host_ed25519_key":     file("private"),
+	}
+	got := SSHHostKeyFingerprints(fsys)
+	if want := []string{"SHA256:qPC/+hgncD4KWF+QPZySVRQpb4KBGogPkS0r71gITrc"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("得到 %v", got)
+	}
+	if SSHHostKeyFingerprints(fstest.MapFS{}) != nil {
+		t.Fatal("没有主机密钥时为 nil")
+	}
+}
+
 func TestMachineIDUninitialized(t *testing.T) {
 	if got := MachineID(fstest.MapFS{"etc/machine-id": file("uninitialized\n")}); got != "" {
 		t.Fatalf("uninitialized 应当算空，得到 %q", got)

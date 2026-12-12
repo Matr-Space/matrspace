@@ -19,6 +19,8 @@ package hostops
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -448,6 +450,9 @@ type SystemInfo struct {
 	Interfaces []Interface
 	// DefaultRoute 报告 IPv4 路由表里是否有默认路由（/proc/net/route）。
 	DefaultRoute bool
+	// SSHHostKeys 是 SSH 主机公钥的指纹（SHA256:<base64>，与 ssh-keygen -l 相同），排序；hub 侧的 I-04 比对
+	// 它们（RFC 0004 §6.2）。接口的 IP 地址不在这里：/sys 里没有，主机 agent 另用 ip -j addr 取。
+	SSHHostKeys []string
 }
 
 // ProbeSystem 从以根目录为起点的文件系统里读取主机事实，只读。fsys 通常是 os.DirFS("/")；测试里可以换成
@@ -490,7 +495,38 @@ func ProbeSystem(fsys fs.FS) (SystemInfo, error) {
 	}
 	info.Interfaces, _ = ReadInterfaces(fsys)
 	info.DefaultRoute, _ = HasDefaultRoute(fsys)
+	info.SSHHostKeys = SSHHostKeyFingerprints(fsys)
 	return info, nil
+}
+
+// SSHHostKeyFingerprints 读 /etc/ssh/ssh_host_*_key.pub，返回各公钥的 SHA256 指纹（OpenSSH 的写法：
+// “SHA256:” 加公钥数据的 SHA-256 的无填充 base64），排序、去重。读不了或格式不对的文件跳过。
+func SSHHostKeyFingerprints(fsys fs.FS) []string {
+	names, err := fs.Glob(fsys, "etc/ssh/ssh_host_*_key.pub")
+	if err != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, n := range names {
+		data, err := ReadFileLimit(fsys, n, 64<<10)
+		if err != nil {
+			continue
+		}
+		f := strings.Fields(string(data))
+		if len(f) < 2 {
+			continue
+		}
+		blob, err := base64.StdEncoding.DecodeString(f[1])
+		if err != nil || len(blob) == 0 {
+			continue
+		}
+		sum := sha256.Sum256(blob)
+		seen["SHA256:"+base64.RawStdEncoding.EncodeToString(sum[:])] = true
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	return sortedKeys(seen)
 }
 
 // MachineID 返回 /etc/machine-id 的值；文件不存在、为空或是 systemd 首次启动前的 “uninitialized” 时返回空。

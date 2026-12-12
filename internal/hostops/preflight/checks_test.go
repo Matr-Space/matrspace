@@ -354,6 +354,14 @@ func TestSoftwareChecks(t *testing.T) {
 			f.fs["etc/modules-load.d/90-matrspace.conf"] = file("# x\ndummy-mod\n")
 			f.env.Params.Manifest = []ManifestItem{{Kind: "ModulesLoad", Path: "/etc/modules-load.d/90-matrspace.conf"}}
 		}},
+		{name: "平台装的包带来的单元", id: "S-06", status: StatusPass, mutate: both(set("usr/lib/systemd/system/chrony.service", ""),
+			cmd("dpkg-query -L chrony", "/.\n/etc/chrony/chrony.conf\n/usr/lib/systemd/system/chrony.service\n", nil),
+			cmd("dpkg-query -L gone", "dpkg-query: package 'gone' is not installed", errExit), func(f *fixture) {
+				f.env.Params.Manifest = []ManifestItem{{Kind: "Package", Path: "chrony", Category: "OSPackage"}, {Kind: "Package", Path: "gone", Category: "OSPackage"}}
+			})},
+		{name: "清单里的包名不合法", id: "S-06", status: StatusError, mutate: func(f *fixture) {
+			f.env.Params.Manifest = []ManifestItem{{Kind: "Package", Path: "-x; rm"}}
+		}},
 		{name: "外来的静态 Pod", id: "S-06", status: StatusWarn, contains: "static Pods +miner.yaml",
 			mutate: both(set("etc/kubernetes/manifests/miner.yaml", ""), set("etc/kubernetes/manifests/kube-apiserver.yaml", ""))},
 	})
@@ -455,6 +463,12 @@ func TestNetworkChecks(t *testing.T) {
 		{name: "声明的地址不在", id: "N-02", status: StatusReject, code: "no-node-ip", mutate: func(f *fixture) { f.env.Params.NodeIP = "192.0.2.99" }},
 		{name: "声明的网卡不对", id: "N-02", status: StatusReject, code: "no-node-ip", contains: "eth1",
 			mutate: func(f *fixture) { f.env.Params.NodeIP, f.env.Params.Interface = nodeIP, "eth1" }},
+		{name: "只声明网卡", id: "N-02", status: StatusPass, contains: "the only address on the declared interface",
+			mutate: func(f *fixture) { f.env.Params.Interface = "ens3" }},
+		{name: "声明的网卡没有地址", id: "N-02", status: StatusReject, contains: "eth9 has no IPv4 address",
+			mutate: func(f *fixture) { f.env.Params.Interface = "eth9" }},
+		{name: "声明的网卡有两个地址", id: "N-02", status: StatusReject, contains: "declare nodeIP", mutate: both(func(f *fixture) { f.env.Params.Interface = "ens3" },
+			cmd("ip -j -4 addr show", `[{"ifname":"ens3","addr_info":[{"family":"inet","local":"192.0.2.21","prefixlen":24},{"family":"inet","local":"192.0.2.22","prefixlen":24}]}]`, nil))},
 		{name: "DHCP 地址", id: "N-02", status: StatusWarn, code: "dhcp-address", mutate: dhcp},
 		{name: "没有到 hub 的路由", id: "N-02", status: StatusReject, code: "no-node-ip", mutate: cmd("ip -j -4 route get "+hubIP, "RTNETLINK answers: Network is unreachable", errExit)},
 		{name: "hub 是名字", id: "N-02", status: StatusPass, mutate: func(f *fixture) {

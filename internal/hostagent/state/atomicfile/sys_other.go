@@ -28,6 +28,8 @@ import (
 
 const oNoFollow = 0
 
+const oDirectory = 0
+
 func isSymlinkErr(string, error) bool { return false }
 
 func flock(*os.File, bool) error { return errors.ErrUnsupported }

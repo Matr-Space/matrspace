@@ -29,6 +29,9 @@ import (
 // oNoFollow 让打开符号链接直接失败：agent 的文件都在 root 独占的目录里，出现链接本身就不正常。
 const oNoFollow = syscall.O_NOFOLLOW
 
+// oDirectory 让打开非目录直接失败（ENOTDIR），不会在命名管道之类的文件上阻塞。
+const oDirectory = syscall.O_DIRECTORY
+
 func isSymlinkErr(path string, err error) bool {
 	if !errors.Is(err, syscall.ELOOP) {
 		return false

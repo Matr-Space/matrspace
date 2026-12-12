@@ -238,6 +238,16 @@ func TestLayout(t *testing.T) {
 			t.Fatalf("%s：%v, %v", d, st, err)
 		}
 	}
+	// 事先建好的 0755 的身份目录收紧到 0700（lifecycle §9.1），不照收。
+	if err := os.Chmod(u.IdentityDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := u.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Stat(u.IdentityDir()); err != nil || st.Mode().Perm() != 0o700 {
+		t.Fatalf("身份目录 %v, %v，应收紧到 0700", st.Mode().Perm(), err)
+	}
 	if err := os.Chmod(u.IdentityDir(), 0o777); err != nil {
 		t.Fatal(err)
 	}

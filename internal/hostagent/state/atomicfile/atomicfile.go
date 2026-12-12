@@ -155,13 +155,28 @@ func OpenFile(path string, flag int, perm fs.FileMode) (*os.File, error) {
 	return os.OpenFile(path, flag|oNoFollow, perm)
 }
 
-// EnsurePrivateDir 创建目录 dir（不存在时，权限 perm，父目录按需创建），再核对它是本进程有效用户
-// 所有、不是符号链接、组与其他用户不可写的目录。agent 的数据目录（0700）都经它创建或检查。
+// EnsurePrivateDir 创建目录 dir（不存在时，权限 perm，父目录按需创建），核对它是本进程有效用户
+// 所有、不是符号链接、组与其他用户不可写的目录，再把它的权限设成 perm。agent 的数据目录（0700）都经
+// 它创建或检查。
+//
+// 已存在的目录比 perm 宽（例如事先建好的 0755 的 id/）时收紧到 perm，而不是照收：函数承诺的是私有
+// 目录，实现规格 lifecycle §9.1 要求这些目录 0700。组或其他用户可写的目录不收紧而是报错：那样的
+// 目录里可能已经被别人放了东西，收紧权限掩盖不了。核对与改权限经同一个打开的描述符（不跟随符号
+// 链接），核对之后路径被换掉也改不到别处。
 func EnsurePrivateDir(dir string, perm fs.FileMode) error {
+	perm = perm.Perm()
 	if err := os.MkdirAll(dir, perm); err != nil {
 		return err
 	}
-	st, err := os.Lstat(dir)
+	f, err := os.OpenFile(dir, os.O_RDONLY|oNoFollow|oDirectory, 0)
+	if err != nil {
+		if st, lerr := os.Lstat(dir); lerr == nil && st.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("%s: %w: symbolic link", dir, ErrUnsafeFile)
+		}
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	st, err := f.Stat()
 	if err != nil {
 		return err
 	}
@@ -173,6 +188,11 @@ func EnsurePrivateDir(dir string, perm fs.FileMode) error {
 	}
 	if err := checkOwner(st); err != nil {
 		return fmt.Errorf("%s: %w: %w", dir, ErrUnsafeFile, err)
+	}
+	if st.Mode().Perm() != perm {
+		if err := f.Chmod(perm); err != nil {
+			return fmt.Errorf("%s: set permissions %v: %w", dir, perm, err)
+		}
 	}
 	return nil
 }

@@ -256,6 +256,22 @@ func TestEnsurePrivateDir(t *testing.T) {
 	if err := atomicfile.EnsurePrivateDir(dir, 0o700); err != nil {
 		t.Fatalf("已存在时应通过：%v", err)
 	}
+	// 事先建好的、比要求宽的目录（例如 0755 的 id/）收紧到要求的权限，不照收。
+	for _, mode := range []os.FileMode{0o755, 0o711, 0o500} {
+		wide := filepath.Join(base, "wide-"+mode.String())
+		if err := os.Mkdir(wide, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(wide, mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := atomicfile.EnsurePrivateDir(wide, 0o700); err != nil {
+			t.Fatalf("%v 的目录应被收紧而不是拒绝：%v", mode, err)
+		}
+		if st, err := os.Stat(wide); err != nil || st.Mode().Perm() != 0o700 {
+			t.Fatalf("%v 的目录收紧之后是 %v, %v，应为 0700", mode, st.Mode().Perm(), err)
+		}
+	}
 	loose := filepath.Join(base, "loose")
 	if err := os.Mkdir(loose, 0o700); err != nil {
 		t.Fatal(err)

@@ -31,6 +31,7 @@ import (
 // BundleDeployment 条件的原因。
 const (
 	ReasonApplied        = "Applied"
+	ReasonApplying       = "Applying"
 	ReasonApplyFailed    = "ApplyFailed"
 	ReasonConflict       = "Conflict"
 	ReasonNoConflict     = "NoConflict"
@@ -48,10 +49,15 @@ const (
 )
 
 // FillStatus 把 bd 的一次应用结果 r 写进 st（远端 agent 的拉取模块与 hub 进程内 agent 共用，状态的写法只有一份）：
-// observedGeneration；全部应用时的 appliedGeneration、appliedEpoch、appliedDigest、lastAppliedTime；phase；条件
-// Applied、Ready（系统类与租户类以 apply 成功为准，RFC 0002 §6.3）、Conflict（消息逐个点名冲突的对象）；summary；
-// 至多 10 条 failures；租户分片的 namespaces.deleting/deleted。序列化后超过 16 KiB 时依次截短 namespaces 与
-// failures。contentErr 不为空表示内容不合契约（ErrInvalidContent），这时 Applied 为假、原因 InvalidContent。
+// observedGeneration；两步都做完（r.Complete）时的 appliedGeneration、appliedEpoch、appliedDigest、
+// lastAppliedTime；phase；条件 Applied、Ready（系统类与租户类以 apply 成功为准，RFC 0002 §6.3）、Conflict（消息
+// 逐个点名冲突的对象）；summary；至多 10 条 failures；租户分片的 namespaces.deleting/deleted。序列化后超过
+// 16 KiB 时依次截短 namespaces 与 failures。contentErr 不为空表示内容不合契约（ErrInvalidContent），这时 Applied
+// 为假、原因 InvalidContent。
+//
+// 只做了第一步的结果（ModeTightenOnly：一轮里的收紧阶段、断连太久之后的漂移修正）报 Applying，不动 applied*：
+// 新版的新增与放宽还没写，hub 不能据此认为这一版已应用（K-37 的 MCPPolicyApplied、租户控制器的桶搬家都看
+// appliedDigest）。
 func FillStatus(st *deliveryv1alpha1.BundleDeploymentStatus, bd *deliveryv1alpha1.BundleDeployment, r Result, contentErr error, now metav1.Time) {
 	st.ObservedGeneration = bd.Generation
 	gen := bd.Generation
@@ -63,6 +69,11 @@ func FillStatus(st *deliveryv1alpha1.BundleDeploymentStatus, bd *deliveryv1alpha
 		st.Phase = deliveryv1alpha1.BundleDeploymentFailed
 		cond(deliveryv1alpha1.ConditionApplied, metav1.ConditionFalse, ReasonInvalidContent, truncate(contentErr.Error()))
 		cond(deliveryv1alpha1.ConditionReady, metav1.ConditionFalse, ReasonInvalidContent, "content was not applied")
+	case r.Applied && !r.Complete:
+		st.Phase = deliveryv1alpha1.BundleDeploymentApplying
+		msg := "removals and narrowing are applied; additions are not applied yet"
+		cond(deliveryv1alpha1.ConditionApplied, metav1.ConditionFalse, ReasonApplying, msg)
+		cond(deliveryv1alpha1.ConditionReady, metav1.ConditionFalse, ReasonApplying, msg)
 	case r.Applied:
 		st.Phase = deliveryv1alpha1.BundleDeploymentApplied
 		st.AppliedGeneration = gen

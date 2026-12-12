@@ -81,7 +81,13 @@ type Record struct {
 	// Objects 是这个 BundleDeployment 应用出的对象。新对象在写进集群之前先记在这里。
 	Objects []ObjectRef `json:"objects"`
 	// Content 是最近一版内容（ValidateContent 整理过的对象数组），供断连期间的漂移修正与同一来源其余分片的合并。
+	// 它在应用之前就先写成新一版（先写意图），不一定已经写进集群：哪些对象还没有确认写成见 Pending。
 	Content json.RawMessage `json:"content,omitempty"`
+	// Pending 是 Content 里还没有确认写成的对象：最近一次两步都做完之后内容变过的，以及冲突、失败、被挡下没有
+	// 写的。集群里它们可能是任何一版，计划不拿 Content 里的写法当它们“上次的内容”（见 merge）。
+	Pending []ObjectRef `json:"pending,omitempty"`
+	// Deleting 为真表示这个 BundleDeployment 正在删除（清理还没做完）：没有内容，不重放，不进组索引。
+	Deleting bool `json:"deleting,omitempty"`
 	// Corrupt 为真表示这条记录读不回来（分片缺失或摘要不符）：只有目录里的名字、类别与来源，对象与内容未知，
 	// 下次应用同一 BundleDeployment 时被新记录取代。这期间它应用过、后来从内容里删掉的对象清理不了。
 	Corrupt bool `json:"-"`
@@ -136,6 +142,7 @@ func encodeContent(objs []*unstructured.Unstructured) (json.RawMessage, error) {
 
 func (r Record) clone() Record {
 	r.Objects = slices.Clone(r.Objects)
+	r.Pending = slices.Clone(r.Pending)
 	if r.AppliedEpoch != nil {
 		e := *r.AppliedEpoch
 		r.AppliedEpoch = &e

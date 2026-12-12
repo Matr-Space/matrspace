@@ -47,6 +47,17 @@ type objKey struct{ group, kind, namespace, name string }
 
 func (r ObjectRef) key() objKey { return objKey{r.Group, r.Kind, r.Namespace, r.Name} }
 
+// isNamespace 报告键是不是一个 Namespace。
+func (k objKey) isNamespace() bool { return k.group == "" && k.kind == kindNamespace }
+
+// scope 返回对象所属的命名空间：Namespace 本身是它的名字，带命名空间的对象是所在命名空间，集群级对象是空串。
+func (k objKey) scope() string {
+	if k.isNamespace() {
+		return k.name
+	}
+	return k.namespace
+}
+
 // GVK 返回写入时用的组、版本、种类。
 func (r ObjectRef) GVK() schema.GroupVersionKind {
 	return schema.GroupVersionKind{Group: r.Group, Version: r.Version, Kind: r.Kind}
@@ -155,9 +166,11 @@ type kindSpec struct {
 	namespaced bool
 }
 
-// 内容里允许的种类按类别列出（多集群规格 MC-11 的白名单）。系统类另允许 RoleBinding（Hub 类型集群的
-// system.impersonation 在每个环境命名空间里有 matr:impersonator:console:environment，决定 K-24）与 ConfigMap
-// （system.guards 的保留命名空间参数，决定 K-27）。
+// 内容里允许的种类（多集群规格 MC-11 的白名单）。系统类另允许 RoleBinding（Hub 类型集群的 system.impersonation
+// 在每个环境命名空间里有 matr:impersonator:console:environment，决定 K-24）与 ConfigMap（system.guards 的保留
+// 命名空间参数，决定 K-27）。租户类按 BundleDeployment 名再收窄（RFC 0002 §6.5 的切分表）：tenant.roles 只有
+// 编译出的角色，tenant.cluster 只有集群级绑定，企业空间分片只有环境命名空间与其中的绑定、配额、LimitRange、
+// NetworkPolicy。这样一个租户 BundleDeployment 不能带着别处的种类绕过命名空间规则表（tenantsync）。
 var (
 	specNamespace          = kindSpec{gvk: schema.GroupVersionKind{Version: "v1", Kind: kindNamespace}}
 	specClusterRole        = kindSpec{gvk: schema.GroupVersionKind{Group: groupRBAC, Version: "v1", Kind: kindClusterRole}}
@@ -171,15 +184,30 @@ var (
 	specVAPBinding         = kindSpec{gvk: schema.GroupVersionKind{Group: groupAdmission, Version: "v1", Kind: kindVAPBinding}}
 	specCRD                = kindSpec{gvk: schema.GroupVersionKind{Group: groupAPIExt, Version: "v1", Kind: kindCRD}}
 
-	allowedKinds = map[deliveryv1alpha1.BundleClass][]kindSpec{
-		deliveryv1alpha1.BundleClassSystem: {specClusterRole, specClusterRoleBinding, specRoleBinding, specVAP, specVAPBinding, specCRD, specConfigMap},
-		deliveryv1alpha1.BundleClassTenant: {specNamespace, specClusterRole, specClusterRoleBinding, specRoleBinding, specResourceQuota, specLimitRange, specNetworkPolicy},
-	}
+	systemKinds = []kindSpec{specClusterRole, specClusterRoleBinding, specRoleBinding, specVAP, specVAPBinding, specCRD, specConfigMap}
+	shardKinds  = []kindSpec{specNamespace, specRoleBinding, specResourceQuota, specLimitRange, specNetworkPolicy}
 )
 
-// lookupKind 返回 class 的内容里 gvk 对应的种类；不允许时返回 false。
-func lookupKind(class deliveryv1alpha1.BundleClass, gvk schema.GroupVersionKind) (kindSpec, bool) {
-	for _, s := range allowedKinds[class] {
+// kindsFor 返回 BundleDeployment bdName（类别 class）的内容里允许的种类；名字不是该类别认得的写法时返回错误。
+func kindsFor(class deliveryv1alpha1.BundleClass, bdName string) ([]kindSpec, error) {
+	if class == deliveryv1alpha1.BundleClassSystem {
+		return systemKinds, nil
+	}
+	switch {
+	case bdName == deliveryv1alpha1.TenantRoles:
+		return []kindSpec{specClusterRole}, nil
+	case bdName == deliveryv1alpha1.TenantCluster:
+		return []kindSpec{specClusterRoleBinding}, nil
+	case workspaceShard(bdName):
+		return shardKinds, nil
+	}
+	return nil, invalidf("tenant bundle deployment %q is none of %s, %s, %s<workspace>.<bucket>", bdName,
+		deliveryv1alpha1.TenantRoles, deliveryv1alpha1.TenantCluster, deliveryv1alpha1.TenantWorkspacePrefix)
+}
+
+// lookupKind 返回 kinds 里 gvk 对应的种类；不允许时返回 false。
+func lookupKind(kinds []kindSpec, gvk schema.GroupVersionKind) (kindSpec, bool) {
+	for _, s := range kinds {
 		if s.gvk == gvk {
 			return s, true
 		}
@@ -231,9 +259,14 @@ func workspaceName(bdName string) string {
 // ValidateContent 核对 BundleDeployment bdName（类别 class）的内容，返回整理后的对象与来源的归属标签值。
 //
 // 规则（多集群规格 MC-11 的白名单与 RFC 0002 §6.5）：
-//   - 类别只能是 System 或 Tenant，名字前缀与类别一致；
-//   - 每个对象的 apiVersion、kind 在该类别的白名单里，带命名空间与否与种类一致，有名字、没有 generateName，
-//     同一对象不出现两次；租户类的 ClusterRole 名以 matr:role: 开头；
+//   - 类别只能是 System 或 Tenant，名字前缀与类别一致；租户类的名字只能是 tenant.roles、tenant.cluster 或
+//     tenant.ws.<企业空间>.<桶号>；
+//   - 每个对象的 apiVersion、kind 在该 BundleDeployment 的白名单里（kindsFor），带命名空间与否与种类一致，有名字、
+//     没有 generateName，同一对象不出现两次；
+//   - 租户类的 ClusterRole 名以 matr:role: 开头，租户类的绑定只引用这样的 ClusterRole（编译出的角色，RFC 0001 §10.3）；
+//   - 企业空间分片里每个带命名空间的对象，所在命名空间都要作为 Namespace 列在同一分片里：命名空间规则表只看
+//     内容里列出的 Namespace，不列 Namespace、只往别人的命名空间里放绑定的内容会绕过它。渲染器把一个环境
+//     命名空间与其中的对象放进同一个桶（RFC 0002 §6.5 的“桶”）；
 //   - 归属标签：企业空间分片的每个对象都要带 tenant.ws.<企业空间 UID>，且全部相同（BundleDeployment 名里只有
 //     企业空间名，UID 只能从内容里来）；其余来源的对象可以不带，带了就必须等于 BundleDeployment 名；
 //   - 租户类的 Namespace 必须带 matrspace.com/owner（NamespaceClaim 的 UID），否则按不了 §6.5 的命名空间规则。
@@ -256,6 +289,10 @@ func ValidateContent(class deliveryv1alpha1.BundleClass, bdName string, objs []*
 	if wsShard && (class != deliveryv1alpha1.BundleClassTenant || workspaceName(bdName) == "") {
 		return nil, "", invalidf("malformed workspace shard name %q", bdName)
 	}
+	kinds, err := kindsFor(class, bdName)
+	if err != nil {
+		return nil, "", err
+	}
 	owner := ""
 	if !wsShard {
 		owner = bdName
@@ -267,9 +304,9 @@ func ValidateContent(class deliveryv1alpha1.BundleClass, bdName string, objs []*
 			return nil, "", invalidf("object %d is null", i)
 		}
 		gvk := in.GroupVersionKind()
-		spec, ok := lookupKind(class, gvk)
+		spec, ok := lookupKind(kinds, gvk)
 		if !ok {
-			return nil, "", invalidf("object %d: %s is not allowed in %s content", i, gvk, class)
+			return nil, "", invalidf("object %d: %s is not allowed in %s content", i, gvk, bdName)
 		}
 		name := in.GetName()
 		if name == "" || in.GetGenerateName() != "" {
@@ -285,6 +322,9 @@ func ValidateContent(class deliveryv1alpha1.BundleClass, bdName string, objs []*
 		}
 		if class == deliveryv1alpha1.BundleClassTenant && spec == specClusterRole && !strings.HasPrefix(name, tenantRolePrefix) {
 			return nil, "", invalidf("tenant ClusterRole %q must be named %s<level>:<role>", name, tenantRolePrefix)
+		}
+		if class == deliveryv1alpha1.BundleClassTenant && (spec == specRoleBinding || spec == specClusterRoleBinding) && !tenantRoleRef(in) {
+			return nil, "", invalidf("%s: a tenant binding must refer to a ClusterRole named %s<level>:<role>", RefOf(in), tenantRolePrefix)
 		}
 		k := keyOf(in)
 		if seen[k] {
@@ -314,10 +354,31 @@ func ValidateContent(class deliveryv1alpha1.BundleClass, bdName string, objs []*
 		}
 		out = append(out, sanitize(in, spec == specNamespace))
 	}
+	if wsShard {
+		declared := map[string]bool{}
+		for _, u := range out {
+			if keyOf(u).isNamespace() {
+				declared[u.GetName()] = true
+			}
+		}
+		for _, u := range out {
+			if ns := u.GetNamespace(); ns != "" && !declared[ns] {
+				return nil, "", invalidf("%s: namespace %q is not declared as a Namespace in this shard", RefOf(u), ns)
+			}
+		}
+	}
 	for _, u := range out {
 		setOwnerLabel(u, owner)
 	}
 	return out, owner, nil
+}
+
+// tenantRoleRef 报告绑定 u 的 roleRef 是 ClusterRole matr:role:*。
+func tenantRoleRef(u *unstructured.Unstructured) bool {
+	group, _, _ := unstructured.NestedString(u.Object, "roleRef", "apiGroup")
+	kind, _, _ := unstructured.NestedString(u.Object, "roleRef", "kind")
+	name, _, _ := unstructured.NestedString(u.Object, "roleRef", "name")
+	return group == groupRBAC && kind == kindClusterRole && strings.HasPrefix(name, tenantRolePrefix)
 }
 
 // sanitize 返回 in 的副本：去掉 status 与服务端写的元数据；namespace 为真时按 Namespace 的规则只留平台的键。

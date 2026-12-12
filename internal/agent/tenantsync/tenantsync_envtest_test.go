@@ -295,7 +295,8 @@ func TestEnvtestAlpha1Adoption(t *testing.T) {
 }
 
 // TestEnvtestDisableInsteadOfDelete：内容里删掉的命名空间不删除：平台的绑定与配额删掉、标为停用、清掉归属标签，
-// NetworkPolicy 与用户的标签留着；被别人认领了的不停用；整个分片删除时同样只停用。
+// NetworkPolicy 与用户的标签留着；被别人认领了的不停用，每次都报冲突；整个分片删除时同样只停用，被别人认领
+// 了的命名空间不动，但其中本分片的绑定与配额删掉（留下的同名绑定会被以后同名的组继承）。
 func TestEnvtestDisableInsteadOfDelete(t *testing.T) {
 	f := newFixture(t, false)
 	ctx := t.Context()
@@ -321,6 +322,10 @@ func TestEnvtestDisableInsteadOfDelete(t *testing.T) {
 	r := f.apply(bundle("ts3", "tenant.ws.ts3.0", 2, shard(t, owner, c)))
 	if !r.Applied {
 		t.Fatalf("%+v", r)
+	}
+	// ts3-b 已不在内容里，但还记在本分片的清单里：照样报冲突，不悄悄留着。
+	if got := conflictsOn(r); !slices.Equal(got, []string{"core/Namespace ts3-b"}) {
+		t.Fatalf("a held namespace removed from the content must be reported: conflicts %v", got)
 	}
 	n = f.ns("ts3-a")
 	if n == nil {
@@ -348,17 +353,29 @@ func TestEnvtestDisableInsteadOfDelete(t *testing.T) {
 	}
 	// 停用后同一内容再加回来：没有归属标签，按冲突处理（释放后只能走导入）。
 	r = f.apply(bundle("ts3", "tenant.ws.ts3.0", 3, shard(t, owner, a, c)))
-	if got := conflictsOn(r); !slices.Equal(got, []string{"core/Namespace ts3-a"}) {
+	if got := conflictsOn(r); !slices.Equal(got, []string{"core/Namespace ts3-a", "core/Namespace ts3-b"}) {
 		t.Fatalf("re-adding a released namespace: conflicts %v", got)
 	}
+	if !f.has(rb("ts3-b")) {
+		t.Fatal("the binding in a namespace claimed elsewhere is left alone while the shard lives")
+	}
 
-	// 整个分片删除：其余命名空间同样停用，记录去掉。
+	// 整个分片删除：其余命名空间同样停用，记录去掉；被别人认领的 ts3-b 本身不动、报冲突，其中本分片的绑定删掉。
 	r, err := f.ts.Delete(ctx, bundle("ts3", "tenant.ws.ts3.0", 4, nil))
-	if err != nil || !r.Applied {
+	if err != nil || !r.Applied || !r.Complete {
 		t.Fatalf("delete: %+v %v", r, err)
+	}
+	if got := conflictsOn(r); !slices.Equal(got, []string{"core/Namespace ts3-b"}) {
+		t.Fatalf("delete: conflicts %v", got)
 	}
 	if f.ns("ts3-c").Labels[names.LabelNamespaceState] != names.NamespaceStateDisabled || f.has(rb("ts3-c")) {
 		t.Fatal("deleting the shard must disable its namespaces")
+	}
+	if f.has(rb("ts3-b")) {
+		t.Fatal("deleting the shard must not orphan its binding in a namespace claimed elsewhere")
+	}
+	if nb := f.ns("ts3-b"); nb.Labels[names.LabelNamespaceOwner] != "c-someone-else" || nb.Labels[names.LabelNamespaceState] != "" {
+		t.Fatalf("the namespace claimed elsewhere was touched: %+v", nb.Labels)
 	}
 	if _, ok := f.ts.opts.Applier.Inventory().Get("ts3"); ok {
 		t.Fatal("record kept after the shard was cleaned up")

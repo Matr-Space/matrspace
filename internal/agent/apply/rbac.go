@@ -271,15 +271,6 @@ func compareRules(a, b rbacv1.PolicyRule) int {
 	)
 }
 
-func sortedKeys(m map[string]bool) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	slices.Sort(out)
-	return out
-}
-
 // subjectKey 是绑定主体的比较键。User 与 Group 的 apiGroup 缺省为 rbac.authorization.k8s.io，ServiceAccount
 // 的缺省为空（与 kube-apiserver 的默认值一致），所以写法不同的同一主体算同一个。
 type subjectKey struct{ kind, apiGroup, namespace, name string }

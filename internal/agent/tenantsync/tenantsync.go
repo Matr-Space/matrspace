@@ -150,10 +150,11 @@ func (t *Tenant) sync(ctx context.Context, req apply.Request) (apply.Result, err
 		if err != nil {
 			return nil, err
 		}
+		// 挡下的命名空间由应用器逐个报告为冲突（本分片内容或记录里有的，删除分片时也报）。
 		hold := map[string]string{}
 		for ns, d := range decisions {
 			if d.Hold {
-				hold[ns] = d.Message
+				hold[ns] = d.Reason + ": " + d.Message
 			}
 		}
 		return hold, nil
@@ -164,7 +165,7 @@ func (t *Tenant) sync(ctx context.Context, req apply.Request) (apply.Result, err
 		return res, err
 	}
 
-	// 只报告本分片内容里的命名空间：其余分片的由它们自己的状态报告。
+	// 删除进度只报告本分片内容里的命名空间：其余分片的由它们自己的状态报告。
 	own := map[string]*unstructured.Unstructured{}
 	if !req.Deleting {
 		for _, u := range req.Bundle.Objects {
@@ -174,13 +175,7 @@ func (t *Tenant) sync(ctx context.Context, req apply.Request) (apply.Result, err
 		}
 	}
 	for _, ns := range sortedKeys(own) {
-		d := decisions[ns]
-		if d.Hold {
-			res.Conflicts = append(res.Conflicts, apply.Failure{Object: "core/Namespace " + ns, Message: d.Reason + ": " + d.Message})
-			res.Failed++
-			continue
-		}
-		if own[ns].GetAnnotations()[names.AnnotationNamespaceDeletion] != names.NamespaceDeletionRequested {
+		if decisions[ns].Hold || own[ns].GetAnnotations()[names.AnnotationNamespaceDeletion] != names.NamespaceDeletionRequested {
 			continue
 		}
 		gone, err := t.absent(ctx, ns)
@@ -193,14 +188,12 @@ func (t *Tenant) sync(ctx context.Context, req apply.Request) (apply.Result, err
 			res.NamespacesDeleting = append(res.NamespacesDeleting, ns)
 		}
 	}
-	slices.SortFunc(res.Conflicts, func(a, b apply.Failure) int { return strings.Compare(a.Object, b.Object) })
 	return res, nil
 }
 
 // admit 读内容里与清单里每个命名空间的现状，按规则表判断。
 func (t *Tenant) admit(ctx context.Context, v apply.View) (map[string]Decision, error) {
 	desired := namespaces(v.Desired)
-	previous := namespaces(v.Previous)
 	check := map[string]bool{}
 	for ns := range desired {
 		check[ns] = true
@@ -216,7 +209,7 @@ func (t *Tenant) admit(ctx context.Context, v apply.View) (map[string]Decision, 
 		if err != nil {
 			return nil, err
 		}
-		d := Decide(live, desired[ns], previous[ns], t.opts.AdoptAlpha1Namespaces)
+		d := Decide(live, desired[ns], v.Source, t.opts.AdoptAlpha1Namespaces)
 		if d.Adopt {
 			t.opts.Log.Info("adopting alpha.1 environment namespace", "namespace", ns, "source", v.Source.Owner)
 		}
@@ -225,7 +218,7 @@ func (t *Tenant) admit(ctx context.Context, v apply.View) (map[string]Decision, 
 	return out, nil
 }
 
-// namespace 读命名空间的元数据；不存在时返回 nil。
+// namespace 读命名空间的元数据（含 managedFields，Decide 据此判断归属标签是谁写的）；不存在时返回 nil。
 func (t *Tenant) namespace(ctx context.Context, name string) (*metav1.ObjectMeta, error) {
 	m := &metav1.PartialObjectMetadata{}
 	m.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("Namespace"))
@@ -261,7 +254,7 @@ func (t *Tenant) NamespacesForGroups(groups []string) []string {
 func (t *Tenant) rebuildIndex() {
 	sets := map[string]map[string]bool{}
 	for _, r := range t.opts.Applier.Inventory().Records() {
-		if r.Class != deliveryv1alpha1.BundleClassTenant || r.Corrupt || !strings.HasPrefix(r.Source, deliveryv1alpha1.TenantWorkspacePrefix) {
+		if r.Class != deliveryv1alpha1.BundleClassTenant || r.Corrupt || r.Deleting || !strings.HasPrefix(r.Source, deliveryv1alpha1.TenantWorkspacePrefix) {
 			continue
 		}
 		objs, err := r.ContentObjects()

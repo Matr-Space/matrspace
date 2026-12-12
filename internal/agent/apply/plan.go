@@ -39,8 +39,9 @@ const (
 	ActionApply Action = "Apply"
 	// ActionDelete 删除对象（只删带本来源标记的）。
 	ActionDelete Action = "Delete"
-	// ActionDisable 停用命名空间：写 Op.Object（只剩 matrspace.com/state: disabled 与原有的 Pod 安全标签），
-	// 由 server-side apply 的字段归属去掉归属标签与本来源写过的其余平台键（RFC 0002 §6.5）。
+	// ActionDisable 停用命名空间：写 Op.Object（只剩 matrspace.com/state: disabled 与本来源拥有的 Pod 安全标签），
+	// 由 server-side apply 的字段归属去掉归属标签与本来源写过的其余平台键（RFC 0002 §6.5）。命名空间里有对象
+	// 没有删成时不做（见 Applier.run）。
 	ActionDisable Action = "Disable"
 	// ActionDeleteNamespace 删除内容里带 matrspace.com/deletion: Requested 的命名空间（K-28）。
 	ActionDeleteNamespace Action = "DeleteNamespace"
@@ -63,7 +64,7 @@ type Steps struct {
 	// Widen 是第二步：新增与放宽。第一步有失败时不做。
 	Widen []Op
 	// Release 是不删除、只从本地清单里去掉的对象：被停用或被删除的命名空间里，不属于绑定与配额的其余对象
-	// （NetworkPolicy 等）留在原处，随命名空间一起脱离平台管理。
+	// （NetworkPolicy 等）留在原处，随命名空间一起脱离平台管理。所在命名空间这次停用或删除做成了才放手。
 	Release []ObjectRef
 }
 
@@ -76,6 +77,11 @@ type PlanInput struct {
 	Previous []*unstructured.Unstructured
 	// Desired 是这次要达到的内容（已经 ValidateContent 整理、盖好归属标签，已合并同一来源的全部分片）。
 	Desired []*unstructured.Unstructured
+	// FieldManager 是本来源的字段管理者。停用命名空间时据现状的 managedFields 留下本来源拥有的 Pod 安全标签。
+	FieldManager string
+	// Orphaned 是删除整个分片时被挡下（别人认领了）的命名空间：命名空间本身不在现状与目标里、不动，其中
+	// 本来源的对象按停用的规则处理——授权与配额删除，其余放手。
+	Orphaned map[string]bool
 }
 
 // Plan 算出从现状到目标的两步（RFC 0002 §6.5、§6.8；多集群规格 MC-11 的表）。
@@ -83,7 +89,8 @@ type PlanInput struct {
 // 一个对象只在现状里（目标里删掉了）：
 //   - ClusterRole、Role、RoleBinding、ClusterRoleBinding 在第一步删除；
 //   - Namespace 不删除，在第一步最后停用；它里面的 RoleBinding、ResourceQuota、LimitRange 在第一步删除（护栏 1
-//     只允许租户应用身份在带归属标签的命名空间里写，所以要赶在去掉归属标签之前），其余对象只从清单里去掉；
+//     只允许租户应用身份在带归属标签的命名空间里写，所以要赶在去掉归属标签之前，其中有删除没做成时不停用），
+//     其余对象只从清单里去掉；PlanInput.Orphaned 里的命名空间同样处理其中的对象，命名空间本身不动；
 //   - ResourceQuota、LimitRange、NetworkPolicy、准入策略与其余种类在第二步删除（删限制是放宽）。
 //
 // 一个对象只在目标里（新增）：
@@ -122,7 +129,7 @@ func Plan(in PlanInput) (Steps, error) {
 	}
 
 	p := planner{
-		live: live, prev: prev, want: want,
+		live: live, prev: prev, want: want, manager: in.FieldManager, orphaned: in.Orphaned,
 		deleting: map[string]bool{}, created: map[string]bool{}, disabled: map[string]bool{},
 	}
 	for k, d := range want {
@@ -186,8 +193,10 @@ func Plan(in PlanInput) (Steps, error) {
 
 type planner struct {
 	live, prev, want map[objKey]*unstructured.Unstructured
-	// deleting：目标里带删除注解的命名空间；created：这次新建的命名空间；disabled：目标里删掉的命名空间。
-	deleting, created, disabled map[string]bool
+	manager          string
+	// deleting：目标里带删除注解的命名空间；created：这次新建的命名空间；disabled：目标里删掉的命名空间；
+	// orphaned：见 PlanInput.Orphaned。
+	deleting, created, disabled, orphaned map[string]bool
 
 	narrowDelete, narrowApply, disable, deleteNS []Op
 	widenApply, widenDelete                      []Op
@@ -211,11 +220,12 @@ func (p *planner) added(r ObjectRef, d *unstructured.Unstructured) {
 func (p *planner) removed(r ObjectRef, a *unstructured.Unstructured) {
 	c := categoryOf(r.Group, r.Kind)
 	del := Op{Action: ActionDelete, Ref: r, Live: a}
+	released := p.disabled[r.Namespace] || p.orphaned[r.Namespace]
 	switch {
 	case c == catNamespace:
-		p.disable = append(p.disable, Op{Action: ActionDisable, Ref: r, Object: disableConfig(a, p.prev[r.key()]), Live: a})
-	case r.Namespace != "" && (p.disabled[r.Namespace] || p.deleting[r.Namespace]):
-		if c.isGrant() || p.disabled[r.Namespace] && (c == catResourceQuota || c == catLimitRange) {
+		p.disable = append(p.disable, Op{Action: ActionDisable, Ref: r, Object: disableConfig(a, p.manager), Live: a})
+	case r.Namespace != "" && (released || p.deleting[r.Namespace]):
+		if c.isGrant() || released && (c == catResourceQuota || c == catLimitRange) {
 			p.narrowDelete = append(p.narrowDelete, del)
 		} else {
 			p.release = append(p.release, r)
@@ -349,18 +359,22 @@ func (p *planner) changed(r ObjectRef, a, prev, d *unstructured.Unstructured) er
 	return nil
 }
 
-// disableConfig 返回停用命名空间时要写的配置：只留 matrspace.com/state: disabled 与本来源上次写过、集群里仍在
-// 的 Pod 安全标签。server-side apply 把本来源拥有、配置里没有的字段去掉：归属标签 matrspace.com/owner、
-// 本来源标记、企业空间与项目标签、项目 UID 注解都随之去掉；Pod 安全标签留着，停用的命名空间不会因此放宽。
-// 去掉 matrspace.com/project-environment 与项目 UID 也让 alpha.1 的接管规则不会把它重新接管（释放后的命名空间
-// 只能走导入，RFC 0002 §6.5）。
-func disableConfig(live, prev *unstructured.Unstructured) *unstructured.Unstructured {
+// disableConfig 返回停用命名空间时要写的配置：只留 matrspace.com/state: disabled 与本来源（字段管理者 manager）
+// 在现状里拥有的 Pod 安全标签。server-side apply 只去掉本来源单独拥有、配置里没有的字段：归属标签
+// matrspace.com/owner、本来源标记、企业空间与项目标签、项目 UID 注解在只由本来源写过时随之去掉；Pod 安全标签
+// 留着，停用的命名空间不会因此放宽。哪些 Pod 安全标签归本来源，看现状的 managedFields，不看清单里的内容：内容
+// 在应用之前就先写成了新一版，上一次没做完时它不是集群里的样子。
+//
+// 别的管理者也拥有的键不会被去掉：接管来的 alpha.1 环境命名空间上，alpha.1 的项目控制器同样拥有
+// matrspace.com/project-environment 与项目 UID 注解，停用之后它们还在。所以“释放后的命名空间只能走导入”
+// （RFC 0002 §6.5）不靠这里去掉标记，靠命名空间规则表：带 matrspace.com/state: disabled 的命名空间一律不再
+// 应用、不再接管（tenantsync.Decide）。
+func disableConfig(live *unstructured.Unstructured, manager string) *unstructured.Unstructured {
 	labels := map[string]any{names.LabelNamespaceState: names.NamespaceStateDisabled}
-	if prev != nil {
-		for k := range prev.GetLabels() {
-			if v, ok := live.GetLabels()[k]; ok && psaKey(k) {
-				labels[k] = v
-			}
+	owned := ownedMetadataKeys(live.GetManagedFields(), manager, "labels")
+	for k, v := range live.GetLabels() {
+		if psaKey(k) && owned[k] {
+			labels[k] = v
 		}
 	}
 	return &unstructured.Unstructured{Object: map[string]any{
@@ -389,15 +403,18 @@ func needsWrite(d, live, prev *unstructured.Unstructured) bool {
 	return !subsetOf(comparable(d), live.Object)
 }
 
-// comparable 返回 d 里参与比较的部分：去掉 metadata 里名字、命名空间、标签、注解之外的字段。
+// comparable 返回 d 里参与比较的部分：去掉 metadata 里名字、命名空间、标签、注解之外的字段。标签与注解是
+// 别的管理者也会加键的映射，内容里没有键的不参与比较。
 func comparable(d *unstructured.Unstructured) map[string]any {
 	out := maps.Clone(d.Object)
 	if meta, ok := d.Object["metadata"].(map[string]any); ok {
 		m := map[string]any{}
 		for _, f := range []string{"name", "namespace", "labels", "annotations"} {
-			if v, ok := meta[f]; ok {
-				m[f] = v
+			v, ok := meta[f]
+			if !ok || (f == "labels" || f == "annotations") && isEmpty(v) {
+				continue
 			}
+			m[f] = v
 		}
 		out["metadata"] = m
 	}
@@ -405,11 +422,16 @@ func comparable(d *unstructured.Unstructured) map[string]any {
 }
 
 // subsetOf 报告 want 的每个字段都在 have 里且取值相同。列表按位置比较、长度要相同（RBAC 的规则、主体等都是
-// 原子列表）；空值（null、空对象、空列表）与缺省相同；数字按值比较。
+// 原子列表）；数字按值比较。want 里的空值（null、空对象、空列表）要求 have 也是空值或缺省：空对象往往就是
+// 意思本身（NetworkPolicy 的 podSelector: {} 选中全部 Pod，被人改成带 matchLabels 就窄了），不能当作“任何
+// 取值都包含它”。
 func subsetOf(want, have any) bool {
 	switch w := want.(type) {
 	case map[string]any:
 		h, _ := have.(map[string]any)
+		if len(w) == 0 {
+			return isEmpty(have)
+		}
 		for k, wv := range w {
 			hv, ok := h[k]
 			if !ok {

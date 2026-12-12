@@ -110,9 +110,28 @@ func withOwner(owner string, us ...*unstructured.Unstructured) []*unstructured.U
 	return us
 }
 
+// admitAll 是测试用的命名空间规则表：不挡任何命名空间。规则表本身（tenantsync）有自己的测试；这里测应用器。
+func admitAll(context.Context, View) (map[string]string, error) { return nil, nil }
+
+// sync 应用 req；租户类没有带 Admit 时用 admitAll。
+func (f *fixture) sync(ctx context.Context, req Request) (Result, error) {
+	if req.Bundle.Class == deliveryv1alpha1.BundleClassTenant && req.Admit == nil {
+		req.Admit = admitAll
+	}
+	return f.a.Sync(ctx, req)
+}
+
+func (f *fixture) replay(uid types.UID, mode Mode) (Result, error) {
+	req, err := f.a.ReplayRequest(uid, mode)
+	if err != nil {
+		return Result{}, err
+	}
+	return f.sync(f.t.Context(), req)
+}
+
 func (f *fixture) mustApply(b Bundle) Result {
 	f.t.Helper()
-	r, err := f.a.Apply(f.t.Context(), b)
+	r, err := f.sync(f.t.Context(), Request{Bundle: b})
 	if err != nil {
 		f.t.Fatalf("apply %s: %v", b.Name, err)
 	}
@@ -320,7 +339,7 @@ func TestEnvtestNarrowAcrossBundles(t *testing.T) {
 	}
 	round := []Bundle{roles(2, podsGet, servicesGet), shard(2, "t2-g2", "t2-g3")}
 	for _, b := range round {
-		if _, err := f.a.Sync(t.Context(), Request{Bundle: b, Mode: ModeTightenOnly}); err != nil {
+		if _, err := f.sync(t.Context(), Request{Bundle: b, Mode: ModeTightenOnly}); err != nil {
 			t.Fatal(err)
 		}
 		// 收紧阶段只朝收窄走：任何时候都不比旧版宽。
@@ -423,7 +442,7 @@ func TestEnvtestGuardDenialDoesNotResurrect(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = wait.PollUntilContextTimeout(ctx, 100*time.Millisecond, 30*time.Second, true, func(ctx context.Context) (bool, error) {
-		r, err := f.a.Apply(ctx, content(2, "matr:project:t3-blocked"))
+		r, err := f.sync(ctx, Request{Bundle: content(2, "matr:project:t3-blocked")})
 		return err == nil && r.Applied, nil
 	})
 	if err != nil || !f.exists(blocked.DeepCopy()) || f.exists(oldRB.DeepCopy()) {
@@ -531,7 +550,7 @@ func TestEnvtestReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := f.a.Replay(ctx, "t5-shard", ModeTightenOnly); err != nil {
+	if _, err := f.replay("t5-shard", ModeTightenOnly); err != nil {
 		t.Fatal(err)
 	}
 	if !f.exists(np.DeepCopy()) {
@@ -546,7 +565,7 @@ func TestEnvtestReplay(t *testing.T) {
 	if len(rbB.Subjects) != 1 {
 		t.Fatalf("widened subjects not removed: %+v", rbB.Subjects)
 	}
-	if r, err := f.a.Replay(ctx, "t5-shard", ModeNormal); err != nil || !r.Applied {
+	if r, err := f.replay("t5-shard", ModeNormal); err != nil || !r.Applied {
 		t.Fatalf("full replay: %+v %v", r, err)
 	}
 	if !f.exists(rbA.DeepCopy()) {
@@ -624,7 +643,7 @@ func TestEnvtestRejectsSourceTakeover(t *testing.T) {
 	if r := f.mustApply(bundle("t7-a", "tenant.ws.t7a.0", deliveryv1alpha1.BundleClassTenant, 1, withOwner(owner, nsU(t, "t7-a", nil, nil))...)); !r.Applied {
 		t.Fatalf("%+v", r)
 	}
-	_, err := f.a.Apply(t.Context(), bundle("t7-b", "tenant.ws.t7b.0", deliveryv1alpha1.BundleClassTenant, 1, withOwner(owner, nsU(t, "t7-b", nil, nil))...))
+	_, err := f.sync(t.Context(), Request{Bundle: bundle("t7-b", "tenant.ws.t7b.0", deliveryv1alpha1.BundleClassTenant, 1, withOwner(owner, nsU(t, "t7-b", nil, nil))...)})
 	if err == nil || !strings.Contains(err.Error(), "already used") {
 		t.Fatalf("err = %v", err)
 	}

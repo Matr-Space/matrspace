@@ -111,6 +111,18 @@ func genericU(apiVersion, kind, ns, name string, data map[string]any) *unstructu
 
 func objs(us ...*unstructured.Unstructured) []*unstructured.Unstructured { return us }
 
+// managed 给 u 加一条 managedFields：manager 以 op 拥有 labels 里的这些键（apiserver 的 FieldsV1 写法）。
+func managed(u *unstructured.Unstructured, manager string, op metav1.ManagedFieldsOperationType, labels ...string) *unstructured.Unstructured {
+	fields := `{"f:metadata":{"f:labels":{".":{}`
+	for _, k := range labels {
+		fields += fmt.Sprintf(`,"f:%s":{}`, k)
+	}
+	fields += `}}}`
+	u.SetManagedFields(append(u.GetManagedFields(), metav1.ManagedFieldsEntry{Manager: manager, Operation: op, APIVersion: "v1",
+		FieldsType: "FieldsV1", FieldsV1: &metav1.FieldsV1{Raw: []byte(fields)}}))
+	return u
+}
+
 // opLine 把一个操作写成“动作 种类 [命名空间/]名字”，表驱动的期望好读。
 func opLine(op Op) string {
 	n := op.Ref.Name
@@ -149,9 +161,11 @@ var (
 
 func TestPlanTable(t *testing.T) {
 	ws := "shop-web-dev"
+	manager := names.AgentFieldManager(testOwner)
 	cases := []struct {
 		name                 string
 		live, prev, desired  []*unstructured.Unstructured
+		orphaned             []string
 		narrow, widen, relse []string
 		check                func(t *testing.T, s Steps)
 	}{
@@ -280,19 +294,46 @@ func TestPlanTable(t *testing.T) {
 			},
 		},
 		{
-			name:   "disabled namespace keeps the PSA labels this source wrote",
-			live:   objs(nsU(t, "gone", map[string]string{labelPSAEnforce: "restricted", "pod-security.kubernetes.io/warn": "restricted"}, nil)),
-			prev:   objs(nsU(t, "gone", map[string]string{labelPSAEnforce: "restricted"}, nil)),
+			// 哪些 Pod 安全标签归本来源看现状的 managedFields，不看上次的内容（上次没做完时内容不是集群里的样子）。
+			name: "disabled namespace keeps the PSA labels this source owns",
+			live: objs(managed(managed(nsU(t, "gone", map[string]string{labelPSAEnforce: "restricted", "pod-security.kubernetes.io/warn": "restricted",
+				"pod-security.kubernetes.io/audit": "restricted"}, nil),
+				manager, metav1.ManagedFieldsOperationApply, names.LabelNamespaceOwner, labelPSAEnforce),
+				"kubectl", metav1.ManagedFieldsOperationUpdate, "pod-security.kubernetes.io/warn")),
+			prev:   objs(nsU(t, "gone", map[string]string{"pod-security.kubernetes.io/audit": "restricted"}, nil)),
 			narrow: []string{"Disable Namespace gone"},
 			check: func(t *testing.T, s Steps) {
 				l := s.Narrow[0].Object.GetLabels()
 				if l[labelPSAEnforce] != "restricted" {
 					t.Fatalf("enforce label dropped: %v", l)
 				}
-				if _, ok := l["pod-security.kubernetes.io/warn"]; ok {
-					t.Fatal("a label this source never wrote must not be claimed")
+				for _, k := range []string{"pod-security.kubernetes.io/warn", "pod-security.kubernetes.io/audit"} {
+					if _, ok := l[k]; ok {
+						t.Fatalf("label %s that this source does not own must not be claimed: %v", k, l)
+					}
 				}
 			},
+		},
+		{
+			name: "orphaned namespace: grants and quotas deleted, the rest released, the namespace itself untouched",
+			live: objs(rbU(t, "held", "rb", "r", "g"), rqU(t, "held", "q", rl("cpu", "1")), npU(t, "held", "p", false),
+				rbU(t, "other", "rb", "r", "g"), npU(t, "other", "p", false)),
+			orphaned: []string{"held"},
+			narrow:   []string{"Delete RoleBinding other/rb", "Delete RoleBinding held/rb", "Delete ResourceQuota held/q"},
+			widen:    []string{"Delete NetworkPolicy other/p"},
+			relse:    []string{"NetworkPolicy held/p"},
+		},
+		{
+			// 内容里的空选择器就是“全部 Pod”：被人改成只选一部分是放宽，要写回。
+			name: "network policy with an empty pod selector narrowed by someone is written back",
+			live: objs(func() *unstructured.Unstructured {
+				u := npU(t, ws, "p", false)
+				_ = unstructured.SetNestedStringMap(u.Object, map[string]string{"app": "x"}, "spec", "podSelector", "matchLabels")
+				return u
+			}()),
+			prev:    objs(npU(t, ws, "p", false)),
+			desired: objs(npU(t, ws, "p", false)),
+			widen:   []string{"Apply NetworkPolicy shop-web-dev/p"},
 		},
 		{
 			name: "explicit namespace deletion",
@@ -339,7 +380,11 @@ func TestPlanTable(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			s, err := Plan(PlanInput{Live: c.live, Previous: c.prev, Desired: c.desired})
+			orphaned := map[string]bool{}
+			for _, ns := range c.orphaned {
+				orphaned[ns] = true
+			}
+			s, err := Plan(PlanInput{Live: c.live, Previous: c.prev, Desired: c.desired, FieldManager: manager, Orphaned: orphaned})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -522,6 +567,13 @@ func TestSubsetOf(t *testing.T) {
 		{map[string]any{"a": nil}, map[string]any{}, true},
 		{map[string]any{"a": "x"}, map[string]any{"a": "y"}, false},
 		{map[string]any{"a": "x"}, map[string]any{}, false},
+		// 空对象、空列表要求对方也为空：podSelector: {} 选中全部 Pod，带 matchLabels 的只选一部分。
+		{map[string]any{"podSelector": map[string]any{}}, map[string]any{"podSelector": map[string]any{"matchLabels": map[string]any{"app": "x"}}}, false},
+		{map[string]any{"podSelector": map[string]any{}}, map[string]any{"podSelector": map[string]any{}}, true},
+		{map[string]any{"podSelector": map[string]any{}}, map[string]any{"podSelector": nil}, true},
+		{map[string]any{"ingress": []any{map[string]any{}}}, map[string]any{"ingress": []any{map[string]any{"from": []any{"x"}}}}, false},
+		{map[string]any{"a": []any{}}, map[string]any{"a": []any{"x"}}, false},
+		{map[string]any{"a": nil}, map[string]any{"a": "x"}, false},
 	}
 	for i, c := range cases {
 		if got := subsetOf(c.want, c.have); got != c.ok {

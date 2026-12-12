@@ -58,6 +58,17 @@ func TestValidateContent(t *testing.T) {
 	ns := func(name string, labels map[string]string) *unstructured.Unstructured {
 		return obj("v1", "Namespace", "", name, labels, nil)
 	}
+	ref := func(kind, name string) map[string]any {
+		return map[string]any{"roleRef": map[string]any{"apiGroup": "rbac.authorization.k8s.io", "kind": kind, "name": name}}
+	}
+	rb := func(ns, name, owner string, roleRef map[string]any) *unstructured.Unstructured {
+		kind := "RoleBinding"
+		if ns == "" {
+			kind = "ClusterRoleBinding"
+		}
+		return obj("rbac.authorization.k8s.io/v1", kind, ns, name, owned(owner), roleRef)
+	}
+	member := ref("ClusterRole", "matr:role:workspace:admin")
 	cases := []struct {
 		name      string
 		class     deliveryv1alpha1.BundleClass
@@ -80,12 +91,54 @@ func TestValidateContent(t *testing.T) {
 		{name: "empty registration", class: sys, bd: "system.registration", wantOwner: "system.registration"},
 		{name: "tenant roles", class: ten, bd: "tenant.roles", wantOwner: "tenant.roles",
 			objs: []*unstructured.Unstructured{obj("rbac.authorization.k8s.io/v1", "ClusterRole", "", "matr:role:global:viewer", owned("tenant.roles"), nil)}},
+		{name: "tenant cluster", class: ten, bd: "tenant.cluster", wantOwner: "tenant.cluster",
+			objs: []*unstructured.Unstructured{rb("", "matr:global:viewer", "tenant.cluster", ref("ClusterRole", "matr:role:global:viewer"))}},
 		{name: "workspace shard", class: ten, bd: "tenant.ws.shop.0", wantOwner: wsOwner,
 			objs: []*unstructured.Unstructured{
 				ns("shop-web-dev", owned(wsOwner, names.LabelNamespaceOwner, "claim-1")),
-				obj("rbac.authorization.k8s.io/v1", "RoleBinding", "shop-web-dev", "matr:workspace:admin", owned(wsOwner), nil),
+				rb("shop-web-dev", "matr:workspace:admin", wsOwner, member),
+				obj("v1", "ResourceQuota", "shop-web-dev", "matr-quota", owned(wsOwner), nil),
+				obj("v1", "LimitRange", "shop-web-dev", "matr-limits", owned(wsOwner), nil),
+				obj("networking.k8s.io/v1", "NetworkPolicy", "shop-web-dev", "matr-default", owned(wsOwner), nil),
 			}},
 		{name: "empty workspace shard", class: ten, bd: "tenant.ws.shop.0", wantOwner: ""},
+
+		// 租户类按 BundleDeployment 名收窄种类（RFC 0002 §6.5 的切分表）。
+		{name: "unknown tenant bundle deployment", class: ten, bd: "tenant.extra", wantErr: "none of"},
+		{name: "binding in tenant roles", class: ten, bd: "tenant.roles",
+			objs: []*unstructured.Unstructured{rb("", "matr:global:viewer", "tenant.roles", ref("ClusterRole", "matr:role:global:viewer"))}, wantErr: "not allowed"},
+		{name: "role in tenant cluster", class: ten, bd: "tenant.cluster",
+			objs: []*unstructured.Unstructured{obj("rbac.authorization.k8s.io/v1", "ClusterRole", "", "matr:role:global:x", nil, nil)}, wantErr: "not allowed"},
+		{name: "role binding in tenant cluster", class: ten, bd: "tenant.cluster",
+			objs: []*unstructured.Unstructured{rb("a", "x", "tenant.cluster", member)}, wantErr: "not allowed"},
+		{name: "namespace in tenant cluster", class: ten, bd: "tenant.cluster",
+			objs: []*unstructured.Unstructured{ns("a", map[string]string{names.LabelNamespaceOwner: "c"})}, wantErr: "not allowed"},
+		{name: "cluster role in a workspace shard", class: ten, bd: "tenant.ws.shop.0",
+			objs: []*unstructured.Unstructured{obj("rbac.authorization.k8s.io/v1", "ClusterRole", "", "matr:role:global:x", owned(wsOwner), nil)}, wantErr: "not allowed"},
+		{name: "cluster role binding in a workspace shard", class: ten, bd: "tenant.ws.shop.0",
+			objs: []*unstructured.Unstructured{rb("", "matr:global:x", wsOwner, ref("ClusterRole", "matr:role:global:x"))}, wantErr: "not allowed"},
+		{name: "tenant binding to a built-in role", class: ten, bd: "tenant.cluster",
+			objs: []*unstructured.Unstructured{rb("", "matr:global:x", "tenant.cluster", ref("ClusterRole", "cluster-admin"))}, wantErr: "must refer"},
+		{name: "tenant binding to a Role", class: ten, bd: "tenant.ws.shop.0",
+			objs: []*unstructured.Unstructured{
+				ns("a", owned(wsOwner, names.LabelNamespaceOwner, "c")),
+				rb("a", "x", wsOwner, ref("Role", "matr:role:workspace:admin")),
+			}, wantErr: "must refer"},
+		{name: "tenant binding without a roleRef", class: ten, bd: "tenant.ws.shop.0",
+			objs: []*unstructured.Unstructured{
+				ns("a", owned(wsOwner, names.LabelNamespaceOwner, "c")),
+				rb("a", "x", wsOwner, nil),
+			}, wantErr: "must refer"},
+		// 企业空间分片里的对象只能在同一分片列出的命名空间里：命名空间规则表只看列出的 Namespace。
+		{name: "binding in a namespace the shard does not declare", class: ten, bd: "tenant.ws.shop.0",
+			objs: []*unstructured.Unstructured{
+				ns("a", owned(wsOwner, names.LabelNamespaceOwner, "c")),
+				rb("someone-elses", "matr:workspace:admin", wsOwner, member),
+			}, wantErr: "not declared"},
+		{name: "network policy without any namespace", class: ten, bd: "tenant.ws.shop.0",
+			objs: []*unstructured.Unstructured{obj("networking.k8s.io/v1", "NetworkPolicy", "a", "p", owned(wsOwner), nil)}, wantErr: "not declared"},
+		{name: "system role binding outside declared namespaces is fine", class: sys, bd: "system.impersonation", wantOwner: "system.impersonation",
+			objs: []*unstructured.Unstructured{obj("rbac.authorization.k8s.io/v1", "RoleBinding", "env-a", "matr:impersonator:console:environment", nil, ref("ClusterRole", "matr:impersonator:console:environment"))}},
 
 		{name: "component class", class: deliveryv1alpha1.BundleClassComponent, bd: "component.x", wantErr: "not applied"},
 		{name: "name does not match class", class: sys, bd: "tenant.roles", wantErr: "does not match class"},
@@ -114,7 +167,7 @@ func TestValidateContent(t *testing.T) {
 		{name: "shard objects disagree on owner", class: ten, bd: "tenant.ws.shop.0",
 			objs: []*unstructured.Unstructured{
 				ns("a", owned(wsOwner, names.LabelNamespaceOwner, "c")),
-				obj("rbac.authorization.k8s.io/v1", "RoleBinding", "a", "matr:workspace:admin", owned("tenant.ws.other"), nil),
+				rb("a", "matr:workspace:admin", "tenant.ws.other", member),
 			}, wantErr: "differs"},
 		{name: "namespace without claim", class: ten, bd: "tenant.ws.shop.0",
 			objs: []*unstructured.Unstructured{ns("a", owned(wsOwner))}, wantErr: "carries no"},
@@ -164,7 +217,8 @@ func TestValidateContentSanitizes(t *testing.T) {
 	in.SetResourceVersion("42")
 	in.SetUID("u1")
 	in.SetFinalizers([]string{"f"})
-	rb := obj("rbac.authorization.k8s.io/v1", "RoleBinding", "shop-web-dev", "matr:workspace:admin", owned(wsOwner, "app.kubernetes.io/managed-by", "matrspace"), nil)
+	rb := obj("rbac.authorization.k8s.io/v1", "RoleBinding", "shop-web-dev", "matr:workspace:admin", owned(wsOwner, "app.kubernetes.io/managed-by", "matrspace"),
+		map[string]any{"roleRef": map[string]any{"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "matr:role:workspace:admin"}})
 	rb.SetResourceVersion("7")
 	rb.SetManagedFields(nil)
 	rb.Object["metadata"].(map[string]any)["managedFields"] = []any{map[string]any{"manager": "x"}}

@@ -47,7 +47,7 @@ func TestFillStatusApplied(t *testing.T) {
 	bd := testBD()
 	now := metav1.NewTime(time.Unix(1800000000, 0))
 	var st deliveryv1alpha1.BundleDeploymentStatus
-	FillStatus(&st, bd, Result{Applied: true, Objects: 5,
+	FillStatus(&st, bd, Result{Applied: true, Complete: true, Objects: 5,
 		Conflicts:          []Failure{{Object: "core/Namespace shop-a", Message: "NamespaceOwnedElsewhere: x"}},
 		NamespacesDeleting: []string{"z", "y"}, NamespacesDeleted: []string{"x"}}, nil, now)
 	if st.Phase != deliveryv1alpha1.BundleDeploymentApplied || st.AppliedGeneration != 7 || st.AppliedDigest != bd.Spec.Source.Generated.Digest ||
@@ -63,6 +63,27 @@ func TestFillStatusApplied(t *testing.T) {
 	}
 	if st.Namespaces == nil || fmt.Sprint(st.Namespaces.Deleting) != "[y z]" || fmt.Sprint(st.Namespaces.Deleted) != "[x]" {
 		t.Fatalf("namespaces: %+v", st.Namespaces)
+	}
+}
+
+// TestFillStatusTightenOnly：只做了第一步的结果不能让 hub 以为这一版已应用。
+func TestFillStatusTightenOnly(t *testing.T) {
+	bd := testBD()
+	prev := "sha256:" + strings.Repeat("a", 64)
+	st := deliveryv1alpha1.BundleDeploymentStatus{AppliedGeneration: 6, AppliedDigest: prev}
+	FillStatus(&st, bd, Result{Applied: true, Objects: 5}, nil, metav1.Now())
+	if st.Phase != deliveryv1alpha1.BundleDeploymentApplying || st.AppliedGeneration != 6 || st.AppliedDigest != prev || st.LastAppliedTime != nil {
+		t.Fatalf("a tighten-only result must not move the applied version: %+v", st)
+	}
+	for _, c := range []string{deliveryv1alpha1.ConditionApplied, deliveryv1alpha1.ConditionReady} {
+		if cond := meta.FindStatusCondition(st.Conditions, c); cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != ReasonApplying {
+			t.Fatalf("%s: %+v", c, cond)
+		}
+	}
+	// 随后的完整应用才写 applied*。
+	FillStatus(&st, bd, Result{Applied: true, Complete: true, Objects: 5}, nil, metav1.Now())
+	if st.Phase != deliveryv1alpha1.BundleDeploymentApplied || st.AppliedGeneration != 7 || !meta.IsStatusConditionTrue(st.Conditions, deliveryv1alpha1.ConditionReady) {
+		t.Fatalf("complete apply: %+v", st)
 	}
 }
 

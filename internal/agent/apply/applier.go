@@ -71,12 +71,13 @@ const (
 )
 
 // View 是一次应用开始时、在来源锁内看到的输入，交给 Request.Admit 核对。
+//
+// 这里有意不给“上次的内容”：清单里的内容在应用之前就先写成了新一版（先写意图），上一次没做完时它不是集群里
+// 的样子。一个命名空间还归不归本来源，要看集群里的对象本身（归属标签与字段归属，见 OwnsLabel）。
 type View struct {
 	Source Source
 	// Desired 是合并了同一来源全部分片之后的目标内容。
 	Desired []*unstructured.Unstructured
-	// Previous 是这些分片上次交给应用器的内容。
-	Previous []*unstructured.Unstructured
 	// Recorded 是清单里这个来源的全部对象。
 	Recorded []ObjectRef
 }
@@ -88,10 +89,22 @@ type Request struct {
 	// 清理完成后去掉它的清单记录（RFC 0002 §6.3 的删除、§6.5“整个分片被删除”）。
 	Deleting bool
 	Mode     Mode
-	// Admit 在来源锁内、计划之前调用，返回这次不动的命名空间及原因（RFC 0002 §6.5 的冲突）：命名空间本身与
-	// 其中的对象不写、不删、不停用，清单里关于它们的记录原样保留。tenantsync 用它实现命名空间规则表。
+	// Admit 在来源锁内、计划之前调用，返回这次不动的命名空间及原因（RFC 0002 §6.5 的冲突）：命名空间本身不写、
+	// 不删、不停用，其中的对象也不写，清单里关于它们的记录原样保留；只有删除整个分片时，本分片记着、其余分片
+	// 不再列的授权与配额照样删掉（删它们只会收窄权限，留下的同名绑定会被以后同名的组继承，RFC 0002 §6.9）。
+	// 每个挡下的、本分片内容或记录里有的命名空间在 Result.Conflicts 里报一条。
+	//
+	// 租户类必须带 Admit（tenantsync 的命名空间规则表），否则 Sync 返回 ErrNoNamespacePolicy：没有它，租户内容
+	// 会写进别人认领的或没有归属的命名空间。
 	Admit func(ctx context.Context, v View) (hold map[string]string, err error)
 }
+
+// ErrNoNamespacePolicy 表示租户类的请求没有带命名空间规则表（Request.Admit）。租户类内容经 tenantsync 应用。
+var ErrNoNamespacePolicy = errors.New("apply: tenant content needs the namespace rule table (Request.Admit); apply it through tenantsync")
+
+// ErrRecordUnreadable 表示删除时本地清单里这个 BundleDeployment 的记录读不回来：它应用过哪些对象不知道，
+// 不能把“读不到”当成“没有”报告清理完成（RFC 0002 §6.9），终结器要留着。
+var ErrRecordUnreadable = errors.New("inventory record unreadable")
 
 // Failure 是一个没有写成的对象。
 type Failure struct {
@@ -102,9 +115,12 @@ type Failure struct {
 
 // Result 是一次应用的结果。
 type Result struct {
-	// Applied 为真表示两步都做完、除冲突外没有失败（TightenOnly 时是第一步做完）。Deleting 时表示清理完成，
-	// 拉取模块可以移除终结器。
+	// Applied 为真表示这次要做的都做完、除冲突外没有失败（TightenOnly 时只是第一步做完）。Deleting 时表示清理
+	// 完成，拉取模块可以移除终结器。
 	Applied bool
+	// Complete 为真表示两步都做完（Applied 且不是 TightenOnly）：只有这时这一版才算已应用，FillStatus 才写
+	// appliedGeneration、appliedDigest 与 Ready。
+	Complete bool
 	// Objects 是这个 BundleDeployment 内容里的对象数；Failed 是没有写成的个数（含冲突）。
 	Objects, Failed int
 	// Failures 是冲突之外的失败，按对象排序。
@@ -175,12 +191,12 @@ func (a *Applier) Init(ctx context.Context) error {
 	return nil
 }
 
-// Apply 应用 b。
+// Apply 应用 b。租户类要带命名空间规则表，经 tenantsync 应用；这里只接系统类，租户类返回 ErrNoNamespacePolicy。
 func (a *Applier) Apply(ctx context.Context, b Bundle) (Result, error) {
 	return a.Sync(ctx, Request{Bundle: b})
 }
 
-// Delete 清理带删除时间戳的 b：内容按空处理。Result.Applied 为真时清理完成。
+// Delete 清理带删除时间戳的 b：内容按空处理。Result.Applied 为真时清理完成。租户类同 Apply，经 tenantsync。
 func (a *Applier) Delete(ctx context.Context, b Bundle) (Result, error) {
 	return a.Sync(ctx, Request{Bundle: b, Deleting: true})
 }
@@ -188,15 +204,22 @@ func (a *Applier) Delete(ctx context.Context, b Bundle) (Result, error) {
 // ErrNoRecord 表示清单里没有这个 BundleDeployment 的记录。
 var ErrNoRecord = errors.New("no inventory record")
 
+// ErrRecordDeleting 表示这条记录属于一个正在删除的 BundleDeployment：它没有内容可重放，清理由拉取模块重试
+// Delete 完成。
+var ErrRecordDeleting = errors.New("inventory record belongs to a bundle deployment being deleted")
+
 // ReplayRequest 由清单里的记录组成重放的请求：漂移修正按本地保存的最近一版内容全量重放（RFC 0002 §6.8、
-// §6.9），断连期间同样可用。
+// §6.9），断连期间同样可用。租户类的请求要再带上 Admit（tenantsync.Replay）。
 func (a *Applier) ReplayRequest(uid types.UID, mode Mode) (Request, error) {
 	r, ok := a.opts.Inventory.Get(uid)
 	if !ok {
 		return Request{}, ErrNoRecord
 	}
 	if r.Corrupt {
-		return Request{}, fmt.Errorf("inventory record of %s is unreadable", r.Name)
+		return Request{}, fmt.Errorf("%w: %s", ErrRecordUnreadable, r.Name)
+	}
+	if r.Deleting {
+		return Request{}, fmt.Errorf("%w: %s", ErrRecordDeleting, r.Name)
 	}
 	objs, err := r.ContentObjects()
 	if err != nil {
@@ -206,7 +229,7 @@ func (a *Applier) ReplayRequest(uid types.UID, mode Mode) (Request, error) {
 		Digest: r.Digest, Objects: objs}, Mode: mode}, nil
 }
 
-// Replay 按清单重放 uid 的最近一版内容。
+// Replay 按清单重放 uid 的最近一版内容。租户类同 Apply，经 tenantsync。
 func (a *Applier) Replay(ctx context.Context, uid types.UID, mode Mode) (Result, error) {
 	req, err := a.ReplayRequest(uid, mode)
 	if err != nil {
@@ -235,10 +258,13 @@ func (a *Applier) clientFor(class deliveryv1alpha1.BundleClass) (client.Client, 
 }
 
 // Sync 做一次应用：核对内容，合并同一来源的分片，读现状，Admit，计划，先把要写的对象记进清单，第一步，
-// 第二步，最后更新清单。返回的错误只表示这次没能开始或没能记账（内容不合契约、读不到现状、写不了清单）；
-// 对象级的失败在 Result 里。
+// 第二步，最后更新清单。返回的错误只表示这次没能开始或没能记账（租户类没有带 Admit、内容不合契约、读不到现状、
+// 写不了清单、删除时记录读不回来）；对象级的失败在 Result 里。
 func (a *Applier) Sync(ctx context.Context, req Request) (Result, error) {
 	b := req.Bundle
+	if b.Class == deliveryv1alpha1.BundleClassTenant && req.Admit == nil {
+		return Result{}, ErrNoNamespacePolicy
+	}
 	inv := a.opts.Inventory
 	cl, force := a.clientFor(b.Class)
 
@@ -263,6 +289,14 @@ func (a *Applier) Sync(ctx context.Context, req Request) (Result, error) {
 	defer unlock()
 
 	rec, hadRec := inv.Get(b.UID)
+	if req.Deleting && rec.Corrupt {
+		// 记录读不回来：清理不了，也不能报告清理完成，否则拉取模块会移除终结器、对象永远留下。按来源标签列出
+		// 对象来清理不行：RFC 0002 §6.8 只清理记在清单里的对象。
+		err := fmt.Errorf("%w: %s; the objects it applied are unknown, so the cleanup needs manual confirmation "+
+			"(remove the objects labelled %s=%s that no other bundle deployment lists, then the finalizer)",
+			ErrRecordUnreadable, b.Name, deliveryv1alpha1.LabelOwner, owner)
+		return Result{Failures: []Failure{{Object: b.Name, Message: truncate(err.Error())}}}, err
+	}
 	if hadRec && rec.Source != "" && rec.Source != owner {
 		err := invalidf("%s used to apply as %q, now as %q", b.Name, rec.Source, owner)
 		return Result{Failures: []Failure{{Object: b.Name, Message: err.Error()}}}, err
@@ -288,34 +322,45 @@ func (a *Applier) Sync(ctx context.Context, req Request) (Result, error) {
 	}
 	var hold map[string]string
 	if req.Admit != nil {
-		hold, err = req.Admit(ctx, View{Source: src, Desired: desired, Previous: previous, Recorded: recorded})
+		hold, err = req.Admit(ctx, View{Source: src, Desired: desired, Recorded: recorded})
 		if err != nil {
 			return Result{}, err
 		}
 	}
-	held := func(namespace, kind, group, name string) bool {
-		if group == "" && kind == kindNamespace {
-			_, ok := hold[name]
-			return ok
-		}
-		_, ok := hold[namespace]
-		return namespace != "" && ok
+	held := func(k objKey) bool {
+		_, ok := hold[k.scope()]
+		return ok && k.scope() != ""
 	}
-	desired = slices.DeleteFunc(desired, func(u *unstructured.Unstructured) bool {
-		r := RefOf(u)
-		return held(r.Namespace, r.Kind, r.Group, r.Name)
-	})
-	previous = slices.DeleteFunc(previous, func(u *unstructured.Unstructured) bool {
-		r := RefOf(u)
-		return held(r.Namespace, r.Kind, r.Group, r.Name)
-	})
-	active := slices.DeleteFunc(slices.Clone(recorded), func(r ObjectRef) bool { return held(r.Namespace, r.Kind, r.Group, r.Name) })
+	// 删除整个分片时，挡下的命名空间里本分片记着、其余分片不再列的对象以后没有人清理：按停用的规则处理（授权与
+	// 配额删掉，其余从清单里放手），命名空间本身不动。
+	orphan := map[objKey]bool{}
+	orphaned := map[string]bool{}
+	if req.Deleting && len(hold) > 0 {
+		others := map[objKey]bool{}
+		for _, u := range desired {
+			others[keyOf(u)] = true
+		}
+		for _, s := range siblings {
+			for _, r := range s.Objects {
+				others[r.key()] = true
+			}
+		}
+		for _, r := range rec.Objects {
+			if k := r.key(); held(k) && !k.isNamespace() && !others[k] {
+				orphan[k] = true
+				orphaned[k.namespace] = true
+			}
+		}
+	}
+	desired = slices.DeleteFunc(desired, func(u *unstructured.Unstructured) bool { return held(keyOf(u)) })
+	previous = slices.DeleteFunc(previous, func(u *unstructured.Unstructured) bool { return held(keyOf(u)) })
+	active := slices.DeleteFunc(slices.Clone(recorded), func(r ObjectRef) bool { return held(r.key()) && !orphan[r.key()] })
 
 	liveMap, err := a.readLive(ctx, cl, owner, active, desired)
 	if err != nil {
 		return Result{}, err
 	}
-	steps, err := Plan(PlanInput{Live: values(liveMap), Previous: previous, Desired: desired})
+	steps, err := Plan(PlanInput{Live: values(liveMap), Previous: previous, Desired: desired, FieldManager: src.FieldManager(), Orphaned: orphaned})
 	if err != nil {
 		return Result{}, err
 	}
@@ -323,21 +368,23 @@ func (a *Applier) Sync(ctx context.Context, req Request) (Result, error) {
 	// 先写意图：这次可能新建的对象在写进集群之前记进清单。
 	next := rec
 	next.UID, next.Name, next.Class, next.Source, next.FieldManager = b.UID, b.Name, b.Class, owner, src.FieldManager()
+	next.Deleting = req.Deleting
 	if req.Deleting {
-		// 删除中的分片不再有内容：清理没做完时留下的记录不能被漂移修正拿去重放。
-		next.Content = nil
+		// 删除中的分片不再有内容：同一来源其余分片的合并、组索引与漂移修正都不再算它。
+		next.Content, next.Pending = nil, nil
 	} else {
 		next.Epoch, next.Generation, next.Digest = b.Epoch, b.Generation, b.Digest
 		if next.Content, err = encodeContent(own); err != nil {
 			return Result{}, err
 		}
+		next.Pending = pendingRefs(rec, own)
 	}
 	next.Objects = unionRefs(rec.Objects, refsOf(own))
 	if err := inv.Put(ctx, next); err != nil {
 		return Result{}, err
 	}
 
-	st := &runState{objects: liveMap, done: map[objKey]bool{}, skip: map[objKey]bool{}}
+	st := newRunState(liveMap)
 	impersonation := owner == deliveryv1alpha1.SystemImpersonation
 	if impersonation {
 		// 收窄先于 RBAC：组清单先收到新旧两版的交集，再写第一步。
@@ -350,17 +397,48 @@ func (a *Applier) Sync(ctx context.Context, req Request) (Result, error) {
 		}
 		ok = a.run(ctx, cl, src, force, steps.Widen, st)
 	}
+	// 放手的对象随所在命名空间：命名空间停用或删除做成了才放手；删除分片时挡下的命名空间，其中的删除都做成了
+	// 才放手。没做成的留在清单里，重试时还能清理。
 	for _, r := range steps.Release {
-		st.done[r.key()] = true
-		delete(st.objects, r.key())
+		ns := r.Namespace
+		if st.done[objKey{kind: kindNamespace, name: ns}] || orphaned[ns] && !st.troubled[ns] {
+			st.done[r.key()] = true
+			delete(st.objects, r.key())
+		}
 	}
 	if impersonation {
 		a.setGroups(values(st.objects))
 	}
 
+	// 挡下的命名空间：本分片内容或记录里有的各报一条冲突（内容里删掉了、记录里还有的也报，删除分片时也报）；
+	// 内容里落在其中的对象记为没有写成。其余分片的由它们自己报告。
+	mine := map[string]bool{}
+	for _, r := range rec.Objects {
+		mine[r.key().scope()] = true
+	}
+	heldObjects := 0
+	for _, u := range own {
+		k := keyOf(u)
+		mine[k.scope()] = true
+		if held(k) {
+			heldObjects++
+			st.unfinished[k] = true
+		}
+	}
+	nsConflicts := 0
+	for _, ns := range sortedKeys(hold) {
+		if ns != "" && mine[ns] {
+			nsConflicts++
+			st.conflicts = append(st.conflicts, Failure{Object: ObjectRef{Version: "v1", Kind: kindNamespace, Name: ns}.String(), Message: truncate(hold[ns])})
+		}
+	}
+
 	res := st.result(len(own))
+	// Failed 数的是没有写成的内容对象：一条命名空间冲突代表其中全部内容对象。
+	res.Failed += heldObjects - nsConflicts
 	res.Applied = ok
-	if err := a.record(ctx, next, siblings, own, desired, hold, st, ok && req.Mode == ModeNormal, req.Deleting); err != nil {
+	res.Complete = ok && req.Mode == ModeNormal
+	if err := a.record(ctx, next, siblings, own, desired, held, st, res.Complete, req.Deleting); err != nil {
 		return res, err
 	}
 	return res, nil
@@ -369,8 +447,9 @@ func (a *Applier) Sync(ctx context.Context, req Request) (Result, error) {
 // syncEmpty 处理既没有来源、也没有对象的应用：只记下版本，删除时去掉记录。
 func (a *Applier) syncEmpty(ctx context.Context, req Request) (Result, error) {
 	b, inv := req.Bundle, a.opts.Inventory
+	res := Result{Applied: true, Complete: req.Mode == ModeNormal}
 	if req.Deleting {
-		return Result{Applied: true}, inv.Delete(ctx, b.UID)
+		return res, inv.Delete(ctx, b.UID)
 	}
 	rec, _ := inv.Get(b.UID)
 	rec.UID, rec.Name, rec.Class = b.UID, b.Name, b.Class
@@ -378,31 +457,42 @@ func (a *Applier) syncEmpty(ctx context.Context, req Request) (Result, error) {
 	rec.AppliedGeneration, rec.AppliedDigest = b.Generation, b.Digest
 	e := b.Epoch
 	rec.AppliedEpoch = &e
-	rec.Content = nil
+	rec.Content, rec.Pending = nil, nil
 	if req.Mode != ModeNormal {
-		return Result{Applied: true}, nil
+		return res, nil
 	}
-	return Result{Applied: true}, inv.Put(ctx, rec)
+	return res, inv.Put(ctx, rec)
 }
 
 // merge 合并同一来源的分片：目标 = 本分片的新内容 ∪ 其余分片记录里的内容（同一对象以本分片为准）。
+//
+// previous 是计划判断“内容没变、不必再写”的基准：只取记录里已经确认写成的对象（不在 Record.Pending 里的）。
+// 先写意图之后、没做完之前的内容只是目标，集群里可能还是旧版或新旧之间的样子；拿它当基准，重试时新版去掉的
+// 字段（标签、选择器里的键）会被当作已经去掉。任何一条记录把一个对象记为待定，它就没有基准。
 func merge(own []*unstructured.Unstructured, rec Record, siblings []Record) (desired, previous []*unstructured.Unstructured, recorded []ObjectRef, err error) {
 	seen := map[objKey]bool{}
 	desired = append(desired, own...)
 	for _, u := range own {
 		seen[keyOf(u)] = true
 	}
-	prevSeen := map[objKey]bool{}
-	addPrev := func(r Record, intoDesired bool) error {
+	base := map[objKey]*unstructured.Unstructured{}
+	unknown := map[objKey]bool{}
+	add := func(r Record, intoDesired bool) error {
 		objs, err := r.ContentObjects()
 		if err != nil {
 			return err
 		}
+		pending := make(map[objKey]bool, len(r.Pending))
+		for _, p := range r.Pending {
+			pending[p.key()] = true
+		}
 		for _, u := range objs {
 			k := keyOf(u)
-			if !prevSeen[k] {
-				prevSeen[k] = true
-				previous = append(previous, u)
+			switch {
+			case pending[k]:
+				unknown[k] = true
+			case base[k] == nil:
+				base[k] = u
 			}
 			if intoDesired && !seen[k] {
 				seen[k] = true
@@ -411,23 +501,54 @@ func merge(own []*unstructured.Unstructured, rec Record, siblings []Record) (des
 		}
 		return nil
 	}
-	if err := addPrev(rec, false); err != nil {
+	if err := add(rec, false); err != nil {
 		return nil, nil, nil, err
 	}
 	recorded = slices.Clone(rec.Objects)
 	for _, s := range siblings {
-		if err := addPrev(s, true); err != nil {
+		if err := add(s, true); err != nil {
 			return nil, nil, nil, err
 		}
 		recorded = unionRefs(recorded, s.Objects)
 	}
+	for k, u := range base {
+		if !unknown[k] {
+			previous = append(previous, u)
+		}
+	}
+	slices.SortFunc(previous, func(x, y *unstructured.Unstructured) int { return compareRefs(RefOf(x), RefOf(y)) })
 	return desired, previous, recorded, nil
 }
 
+// pendingRefs 返回 own 里还没有确认写成的对象：上一条记录里已经待定的，加上内容与上一版不同的（新增的也算）。
+// 上一版读不出来时全部待定。
+func pendingRefs(rec Record, own []*unstructured.Unstructured) []ObjectRef {
+	last := map[objKey]*unstructured.Unstructured{}
+	if objs, err := rec.ContentObjects(); err == nil {
+		for _, u := range objs {
+			last[keyOf(u)] = u
+		}
+	}
+	was := make(map[objKey]bool, len(rec.Pending))
+	for _, r := range rec.Pending {
+		was[r.key()] = true
+	}
+	var out []ObjectRef
+	for _, u := range own {
+		k := keyOf(u)
+		if l := last[k]; was[k] || l == nil || !sameContent(l, u) {
+			out = append(out, RefOf(u))
+		}
+	}
+	slices.SortFunc(out, compareRefs)
+	return out
+}
+
 // record 在应用之后更新清单：本分片记下这次内容里的对象，加上仍在集群里、还没清理掉的旧对象；其余分片去掉
-// 这次清理掉的对象。挡下的命名空间里的记录原样保留。
+// 这次清理掉的对象。挡下的命名空间里没有清理掉的记录原样保留。Pending 在两步都做完时清空，再记上这次没有
+// 写成的内容对象。
 func (a *Applier) record(ctx context.Context, next Record, siblings []Record, own, desired []*unstructured.Unstructured,
-	hold map[string]string, st *runState, complete, deleting bool) error {
+	held func(objKey) bool, st *runState, complete, deleting bool) error {
 	inv := a.opts.Inventory
 	ownKeys := map[objKey]bool{}
 	for _, u := range own {
@@ -439,14 +560,11 @@ func (a *Applier) record(ctx context.Context, next Record, siblings []Record, ow
 	}
 	keep := func(r ObjectRef) (ObjectRef, bool) {
 		k := r.key()
-		if _, ok := hold[r.Namespace]; ok && r.Namespace != "" {
-			return r, true
-		}
-		if _, ok := hold[r.Name]; ok && r.Group == "" && r.Kind == kindNamespace {
-			return r, true
-		}
 		if st.done[k] {
 			return r, false
+		}
+		if held(k) {
+			return r, true
 		}
 		if u, ok := st.objects[k]; ok {
 			r.UID = u.GetUID()
@@ -470,6 +588,23 @@ func (a *Applier) record(ctx context.Context, next Record, siblings []Record, ow
 	}
 	slices.SortFunc(objs, compareRefs)
 	next.Objects = objs
+
+	pending := map[objKey]bool{}
+	if !complete {
+		for _, r := range next.Pending {
+			pending[r.key()] = true
+		}
+	}
+	for k := range st.unfinished {
+		pending[k] = true
+	}
+	next.Pending = nil
+	for _, u := range own {
+		if pending[keyOf(u)] {
+			next.Pending = append(next.Pending, RefOf(u))
+		}
+	}
+	slices.SortFunc(next.Pending, compareRefs)
 	if complete {
 		next.AppliedGeneration, next.AppliedDigest = next.Generation, next.Digest
 		e := next.Epoch
@@ -496,26 +631,34 @@ func (a *Applier) record(ctx context.Context, next Record, siblings []Record, ow
 	return inv.Put(ctx, next)
 }
 
-// runState 是执行中的状态：objects 是目前集群里本来源的对象（随写入与删除更新），done 是这次已经清理掉
-// （删除、停用、放手）的对象，skip 是这次已经冲突、后面不再碰的对象。
+// runState 是执行中的状态。
 type runState struct {
-	objects   map[objKey]*unstructured.Unstructured
-	done      map[objKey]bool
-	skip      map[objKey]bool
-	failures  []Failure
-	conflicts []Failure
+	// objects 是目前集群里本来源的对象（随写入与删除更新）。
+	objects map[objKey]*unstructured.Unstructured
+	// done 是这次已经清理掉（删除、停用、放手）的对象；skip 是这次已经冲突或被挡下、后面不再碰的对象。
+	done, skip map[objKey]bool
+	// unfinished 是这次没有写成（失败、冲突、被挡下）的对象，记进清单的 Pending。
+	unfinished map[objKey]bool
+	// blocked 是这次 Namespace 本身没有写成（应用、停用、删除失败或冲突）的命名空间：其中的对象这次两步都不再
+	// 写、不再删。Admit 读过之后别的来源抢先建了这个命名空间时，这样不会把本来源的绑定写进别人的命名空间
+	// （RFC 0002 §6.5“任何应用顺序都不越界”）。
+	blocked map[string]blockedNamespace
+	// troubled 是这次有对象没有处理成的命名空间：它不停用，其中其余对象也不从清单里放手，命名空间留着归属标签，
+	// 重试时还能在护栏 1 之内把剩下的绑定删掉。
+	troubled map[string]bool
+
+	failures, conflicts []Failure
+}
+
+type blockedNamespace struct{ conflict bool }
+
+func newRunState(live map[objKey]*unstructured.Unstructured) *runState {
+	return &runState{objects: live, done: map[objKey]bool{}, skip: map[objKey]bool{}, unfinished: map[objKey]bool{},
+		blocked: map[string]blockedNamespace{}, troubled: map[string]bool{}}
 }
 
 func (s *runState) result(objects int) Result {
-	byObject := func(a, b Failure) int {
-		if a.Object < b.Object {
-			return -1
-		}
-		if a.Object > b.Object {
-			return 1
-		}
-		return 0
-	}
+	byObject := func(a, b Failure) int { return strings.Compare(a.Object, b.Object) }
 	slices.SortFunc(s.failures, byObject)
 	slices.SortFunc(s.conflicts, byObject)
 	return Result{Objects: objects, Failed: len(s.failures) + len(s.conflicts), Failures: s.failures, Conflicts: s.conflicts}
@@ -527,7 +670,9 @@ type conflictError struct{ msg string }
 func (e *conflictError) Error() string { return e.msg }
 
 // run 依次执行 ops。冲突的对象记下后跳过它后面的操作；其余错误记为失败，返回 false，但继续执行彼此独立的
-// 其余操作，一次应用能报告出全部失败。
+// 其余操作，一次应用能报告出全部失败。命名空间之间的依赖：Namespace 本身没有写成时，其中的对象不再处理；
+// 命名空间里有对象没有删成时，不停用这个命名空间（停用去掉归属标签之后，护栏 1 不再允许租户应用身份在其中
+// 删除，剩下的绑定就再也清不掉了）。
 func (a *Applier) run(ctx context.Context, cl client.Client, src Source, force bool, ops []Op, st *runState) bool {
 	ok := true
 	for _, op := range ops {
@@ -535,12 +680,39 @@ func (a *Applier) run(ctx context.Context, cl client.Client, src Source, force b
 		if st.skip[k] {
 			continue
 		}
+		ns := k.scope()
+		if b, blocked := st.blocked[ns]; blocked && !k.isNamespace() {
+			st.skip[k], st.unfinished[k], st.troubled[ns] = true, true, true
+			f := Failure{Object: op.Ref.String(), Message: fmt.Sprintf("skipped: namespace %s was not written in this attempt", ns)}
+			if b.conflict {
+				st.conflicts = append(st.conflicts, f)
+			} else {
+				ok = false
+				st.failures = append(st.failures, f)
+			}
+			continue
+		}
+		if op.Action == ActionDisable && st.troubled[ns] {
+			ok = false
+			st.skip[k], st.unfinished[k] = true, true
+			st.failures = append(st.failures, Failure{Object: op.Ref.String(),
+				Message: "not disabled: objects in it were not removed; it keeps its owner label so that a retry can still remove them"})
+			continue
+		}
 		err := a.exec(ctx, cl, src, force, op, st)
 		if err == nil {
 			continue
 		}
+		st.unfinished[k] = true
+		if ns != "" {
+			st.troubled[ns] = true
+		}
 		var ce *conflictError
-		if errors.As(err, &ce) || (op.Action == ActionApply || op.Action == ActionDisable) && apierrors.IsConflict(err) {
+		conflict := errors.As(err, &ce) || (op.Action == ActionApply || op.Action == ActionDisable) && apierrors.IsConflict(err)
+		if k.isNamespace() {
+			st.blocked[ns] = blockedNamespace{conflict: conflict}
+		}
+		if conflict {
 			st.skip[k] = true
 			st.conflicts = append(st.conflicts, Failure{Object: op.Ref.String(), Message: truncate(err.Error())})
 			continue
@@ -569,8 +741,15 @@ func (a *Applier) exec(ctx context.Context, cl client.Client, src Source, force 
 		if op.Action == ActionDisable {
 			delete(st.objects, k)
 			st.done[k] = true
-		} else {
-			st.objects[k] = obj
+			return nil
+		}
+		st.objects[k] = obj
+		// obj 已是 apiserver 的响应。命名空间写完要确实带着内容给出的归属值，才往里面写对象：写入与 Admit 读之间
+		// 隔着一段时间，这里是最后一道核对。
+		if k.isNamespace() {
+			if want, got := op.Object.GetLabels()[names.LabelNamespaceOwner], obj.GetLabels()[names.LabelNamespaceOwner]; got != want {
+				return &conflictError{fmt.Sprintf("namespace carries %s=%q after the apply, not %q; nothing is written into it", names.LabelNamespaceOwner, got, want)}
+			}
 		}
 		return nil
 
@@ -604,12 +783,16 @@ func (a *Applier) exec(ctx context.Context, cl client.Client, src Source, force 
 	return fmt.Errorf("unknown action %q", op.Action)
 }
 
+// claimField 是 server-side apply 冲突原因里命名空间归属标签的字段路径。
+var claimField = ".metadata.labels." + names.LabelNamespaceOwner
+
 // ssa 以 src 的字段管理者 server-side apply obj。
 //
 // 租户类不强制接管（RFC 0002 §6.3）：两个来源（两个企业空间，或企业空间与 tenant.roles）写到同一个字段上时报冲突，
 // 不强写。占着字段的若全是平台应用器之外的管理者（成员集群管理员的 kubectl edit、命名空间里的用户先建了同名的
 // 绑定），那是漂移或抢注，不是来源之间的冲突：这时强制写回，漂移修正才修得回来（RFC 0002 §6.9“被人放宽的规则
-// 改回”），命名空间里的用户也不能靠先建同名对象让平台的绑定一直卡在冲突里。
+// 改回”），命名空间里的用户也不能靠先建同名对象让平台的绑定一直卡在冲突里。命名空间的归属标签例外：占着它的
+// 不论是谁，都说明命名空间在 Admit 读过之后被别人认领了（手工认领、导入工具），那是别人的命名空间，报冲突。
 func (a *Applier) ssa(ctx context.Context, cl client.Client, src Source, force bool, obj *unstructured.Unstructured) error {
 	opts := []client.ApplyOption{client.FieldOwner(src.FieldManager())}
 	if force {
@@ -624,6 +807,9 @@ func (a *Applier) ssa(ctx context.Context, cl client.Client, src Source, force b
 	if len(managers) == 0 || slices.ContainsFunc(managers, platformManager) {
 		return &conflictError{fmt.Sprintf("fields are owned by another source (%s): %v", strings.Join(managers, ", "), err)}
 	}
+	if slices.Contains(conflictFields(err), claimField) {
+		return &conflictError{fmt.Sprintf("namespace was claimed outside the platform (%s owns %s): %v", strings.Join(managers, ", "), names.LabelNamespaceOwner, err)}
+	}
 	a.opts.Log.Info("taking back fields written outside the platform", "source", src.Owner, "object", RefOf(obj).String(), "managers", managers)
 	return cl.Apply(ctx, client.ApplyConfigurationFromUnstructured(obj), client.FieldOwner(src.FieldManager()), client.ForceOwnership)
 }
@@ -633,18 +819,26 @@ func platformManager(m string) bool {
 	return m == "" || strings.HasPrefix(m, names.AgentFieldManager(""))
 }
 
-// conflictManagers 从 server-side apply 的 409 里取出占着字段的字段管理者（kube-apiserver 的写法：每个原因
-// type 为 FieldManagerConflict，message 为 conflict with "<管理者>"[ using <版本>]）。认不出的原因记为空串。
-func conflictManagers(err error) []string {
+// conflictCauses 返回 server-side apply 的 409 里的字段冲突原因。
+func conflictCauses(err error) []metav1.StatusCause {
 	var st apierrors.APIStatus
 	if !errors.As(err, &st) || st.Status().Details == nil {
 		return nil
 	}
-	var out []string
+	var out []metav1.StatusCause
 	for _, c := range st.Status().Details.Causes {
-		if c.Type != metav1.CauseTypeFieldManagerConflict {
-			continue
+		if c.Type == metav1.CauseTypeFieldManagerConflict {
+			out = append(out, c)
 		}
+	}
+	return out
+}
+
+// conflictManagers 从 server-side apply 的 409 里取出占着字段的字段管理者（kube-apiserver 的写法：每个原因
+// type 为 FieldManagerConflict，message 为 conflict with "<管理者>"[ using <版本>]）。认不出的原因记为空串。
+func conflictManagers(err error) []string {
+	var out []string
+	for _, c := range conflictCauses(err) {
 		name := ""
 		if rest, ok := strings.CutPrefix(c.Message, "conflict with "); ok {
 			if q, err := strconv.QuotedPrefix(rest); err == nil {
@@ -654,6 +848,15 @@ func conflictManagers(err error) []string {
 		if !slices.Contains(out, name) {
 			out = append(out, name)
 		}
+	}
+	return out
+}
+
+// conflictFields 从 server-side apply 的 409 里取出冲突的字段路径（kube-apiserver 的写法：.metadata.labels.<键>）。
+func conflictFields(err error) []string {
+	var out []string
+	for _, c := range conflictCauses(err) {
+		out = append(out, c.Field)
 	}
 	return out
 }
@@ -775,6 +978,15 @@ func list(ctx context.Context, cl client.Client, gvk schema.GroupVersionKind, op
 		out[i] = u
 	}
 	return out, nil
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
 }
 
 func values(m map[objKey]*unstructured.Unstructured) []*unstructured.Unstructured {

@@ -17,8 +17,24 @@ spec:
   scope: Cluster
   versions:
   - additionalPrinterColumns:
+    - jsonPath: .spec.class
+      name: Class
+      type: string
     - jsonPath: .status.conditions[?(@.type=="Ready")].status
       name: Ready
+      type: string
+    - jsonPath: .status.summary.targeted
+      name: Targeted
+      type: integer
+    - jsonPath: .status.summary.updated
+      name: Updated
+      type: integer
+    - jsonPath: .status.summary.failed
+      name: Failed
+      type: integer
+    - jsonPath: .status.rollout.updateRevision
+      name: Revision
+      priority: 1
       type: string
     - jsonPath: .metadata.creationTimestamp
       name: Age
@@ -28,15 +44,19 @@ spec:
       openAPIV3Schema:
         description: |-
           Bundle 表示“把一个制品按某种策略交付到一组集群”，面向平台管理员与平台控制器，
-          不面向租户（租户应用的多集群交付归 GitOps 扩展）。delivery 控制器按它为每个目标集群生成
-          BundleDeployment。
+          不面向租户（租户应用的多集群交付归 GitOps 扩展）。内容控制器按它为每个目标集群生成
+          component.<名> BundleDeployment。
 
           范围：集群级（RFC 0002 §6.2、§15）。
 
           依据：总体设计 3.2、4.4、第 6 节；RFC 0002 §6.2、§6.6、§6.7、§15、附录 B.3；RFC 0003
-          §5.4。
+          §5.4、§5.12、§12.3；组件包规格 §4.1。
 
-          名称已按 RFC 定稿；字段与短名（bdl）随实现写定，以 RFC 定稿文本为准。
+          名字：至多 50 个字符的 DNS 标签（它要拼进 BundleDeployment 名与归属标签的值 component.<名>，标签值
+          至多 63 个字符），不含点号，所以不会以 system.、tenant.、component.、extension. 开头（RFC 0002
+          §6.2）；不得以 -cluster 结尾，否则与另一个组件在 hub 上的成员集群侧命名空间撞名（RFC 0003 §3.8，
+          裁定 U0003-9）。release 名与命名空间由名字决定（阶段一的约定，RFC 0003 §12.3 第 1 条；决定 X3-D5）：
+          命名空间 matr-ext-<名>，release 名 <名>-cluster（成员集群侧）或 <名>（hub 侧）。
         properties:
           apiVersion:
             description: |-
@@ -56,13 +76,326 @@ spec:
           metadata:
             type: object
           spec:
-            description: Spec 是期望状态。
+            description: Spec 是期望状态。必填：类别不可变的转换规则只在新旧两边都有 spec 时求值。
+            properties:
+              applyOptions:
+                description: ApplyOptions 是应用选项，复制到每个 BundleDeployment。
+                properties:
+                  deletionPolicy:
+                    description: DeletionPolicy 默认 Delete。
+                    enum:
+                    - Delete
+                    - Orphan
+                    type: string
+                  driftCorrection:
+                    description: DriftCorrection 默认 Enabled。
+                    enum:
+                    - Enabled
+                    - Disabled
+                    type: string
+                  forceConflicts:
+                    description: |-
+                      ForceConflicts 表示 server-side apply 遇到其他字段管理者的冲突时强制接管。默认 false；内置
+                      Bundle 写 true，平台是它们唯一的写入者（组件包规格 §6.3）。
+                    type: boolean
+                  healthChecks:
+                    description: HealthChecks 默认 Default。
+                    enum:
+                    - Default
+                    - None
+                    type: string
+                  rollbackOnFailure:
+                    description: RollbackOnFailure 表示升级失败时在集群内回滚到上一修订、安装失败时卸载，默认 true（RFC
+                      0002 §6.2、§6.7）。
+                    type: boolean
+                  timeout:
+                    description: Timeout 是一次 Helm 安装或升级（含等待就绪）的时限，默认 10 分钟，至多 30 分钟。
+                    type: string
+                    x-kubernetes-validations:
+                    - message: timeout must be greater than 0 and at most 30m
+                      rule: duration(self) > duration('0s') && duration(self) <= duration('30m')
+                type: object
+              class:
+                description: Class 是类别，创建后不可变。
+                enum:
+                - System
+                - Tenant
+                - Component
+                - Extension
+                type: string
+                x-kubernetes-validations:
+                - message: class is immutable
+                  rule: self == oldSelf
+              compatibility:
+                description: Compatibility 是应用的前提；不满足的集群跳过并在状态里报告，不影响其他集群（总体设计 4.7）。
+                properties:
+                  agentContract:
+                    description: AgentContract 是应用这份内容所需的最低 agent 契约版本；agent 低于它时不应用，在状态里报告。
+                    format: int32
+                    minimum: 1
+                    type: integer
+                  kubernetesVersions:
+                    description: |-
+                      KubernetesVersions 是成员集群 Kubernetes 版本的范围，写成 Masterminds semver 的约束，如
+                      ">=1.36.0-0 <1.38.0-0"。不满足的集群由 hub 跳过（组件包规格 §6.4）；能否解析由写入方核对
+                      （版本清单的校验），CRD 只限字符集与长度。
+                    maxLength: 256
+                    minLength: 1
+                    pattern: ^[0-9A-Za-z.<>=!~^*+,| -]+$
+                    type: string
+                type: object
+              dependsOn:
+                description: DependsOn 是其他 Bundle 的名字：在同一个集群上先应用并就绪（RFC 0002 §6.2、§6.8）。
+                items:
+                  maxLength: 50
+                  pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                  type: string
+                maxItems: 8
+                type: array
+                x-kubernetes-list-type: set
+              helm:
+                description: Helm 是 release 名、命名空间与 values。
+                properties:
+                  namespace:
+                    description: |-
+                      Namespace 是 release 所在的命名空间 matr-ext-<Bundle 名>。hub 这个集群上成员集群侧的 release 在
+                      matr-ext-<Bundle 名>-cluster，这个按集群的值由内容控制器写进 BundleDeployment，不写在这里
+                      （组件包规格 §6.5）。
+                    maxLength: 63
+                    pattern: ^matr-ext-[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                    type: string
+                  releaseName:
+                    description: |-
+                      ReleaseName 是 release 名：成员集群侧为 <Bundle 名>-cluster，hub 侧为 <Bundle 名>（RFC 0003 §5.12、
+                      §12.3 第 1 条；对象一层的规则核对它与 Bundle 名的关系）。Helm 的 release 名至多 53 个字符。
+                    maxLength: 53
+                    minLength: 1
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                    type: string
+                  values:
+                    description: |-
+                      Values 是 chart 的 values，在 chart 自带的默认值之上合并；平台按集群注入的 matrspace 一块最后合并、
+                      不可覆盖，所以这里不得出现（RFC 0003 §3.6；计划 XK36）。
+                    properties:
+                      global:
+                        description: |-
+                          Global 是 Helm 的全局 values，子 chart 也读得到。必须是对象（Helm 只认对象形式的 global）；
+                          其中的 matrspace 是平台保留的键，不得设置。
+                        properties:
+                          matrspace:
+                            description: Matrspace 是平台保留的键，不得设置。
+                            type: object
+                            x-kubernetes-preserve-unknown-fields: true
+                        type: object
+                        x-kubernetes-preserve-unknown-fields: true
+                      matrspace:
+                        description: Matrspace 是平台保留的键，不得设置。
+                        type: object
+                        x-kubernetes-preserve-unknown-fields: true
+                    type: object
+                    x-kubernetes-preserve-unknown-fields: true
+                    x-kubernetes-validations:
+                    - message: 'values must not set matrspace: the platform injects
+                        it per cluster (RFC 0003 §3.6, decision XK36)'
+                      rule: '!has(self.matrspace)'
+                    - message: 'values must not set global.matrspace: the platform
+                        injects it per cluster (decision XK36)'
+                      rule: '!has(self.global) || !has(self.global.matrspace)'
+                required:
+                - namespace
+                - releaseName
+                type: object
+              priority:
+                description: Priority 决定同一集群内组件类之间的应用顺序，大的先应用（RFC 0002 §6.8）。
+                format: int32
+                type: integer
+              rollout:
+                description: Rollout 是发布设置；不写等同 AllAtOnce。
+                properties:
+                  strategy:
+                    description: Strategy 是发布策略，v0.3.0 只有 AllAtOnce。
+                    enum:
+                    - AllAtOnce
+                    - Batched
+                    type: string
+                required:
+                - strategy
+                type: object
+              source:
+                description: Source 是内容的来源：组件类是 OCI 里按摘要指定的 Helm chart。
+                minProperties: 1
+                properties:
+                  generated:
+                    description: Generated 是 hub 生成的内容。
+                    properties:
+                      digest:
+                        description: Digest 是整体未压缩的规范化内容的 SHA-256：sha256:<64 位十六进制>。
+                        pattern: ^sha256:[0-9a-f]{64}$
+                        type: string
+                      encoding:
+                        description: Encoding 固定为 gzip+json。
+                        enum:
+                        - gzip+json
+                        type: string
+                      parts:
+                        description: Parts 是各片，按顺序拼接。
+                        items:
+                          description: GeneratedPart 是生成内容的一片：存在集群命名空间里的一个不可变 ConfigMap。
+                          properties:
+                            configMapName:
+                              description: |-
+                                ConfigMapName 是承载这一片的 ConfigMap：bdc-<该片摘要的前 20 位十六进制>。名字取每片自己的摘要，
+                                内容只变了一片时其余片可以复用（RFC 0002 §6.4）。
+                              pattern: ^bdc-[0-9a-f]{20}$
+                              type: string
+                            digest:
+                              description: Digest 是这一片未压缩字节的 SHA-256：sha256:<64 位十六进制>。
+                              pattern: ^sha256:[0-9a-f]{64}$
+                              type: string
+                            size:
+                              description: Size 是这一片压缩后的字节数，即 ConfigMap 里 content.json.gz
+                                的长度；agent 取回后先核对它。
+                              format: int64
+                              maximum: 921600
+                              minimum: 1
+                              type: integer
+                          required:
+                          - configMapName
+                          - digest
+                          - size
+                          type: object
+                          x-kubernetes-validations:
+                          - message: configMapName must be bdc- followed by the first
+                              20 hex digits of the part digest
+                            rule: self.configMapName == 'bdc-' + self.digest.substring(7,
+                              27)
+                        maxItems: 5
+                        minItems: 1
+                        type: array
+                        x-kubernetes-list-type: atomic
+                    required:
+                    - digest
+                    - encoding
+                    - parts
+                    type: object
+                  oci:
+                    description: OCI 是 OCI 仓库里的制品。
+                    properties:
+                      artifactType:
+                        description: ArtifactType 是制品的类别。
+                        enum:
+                        - helm-chart
+                        type: string
+                      digest:
+                        description: Digest 是制品清单的摘要：sha256:<64 位十六进制>。只按摘要取，不认标签（RFC
+                          0002 §6.2）。
+                        pattern: ^sha256:[0-9a-f]{64}$
+                        type: string
+                      repository:
+                        description: |-
+                          Repository 是仓库内的路径，相对于本集群仓库端点（含前缀），如 charts/observability-cluster。
+                          语法取 OCI distribution 规范的仓库名。
+                        maxLength: 255
+                        minLength: 1
+                        pattern: ^[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*(/[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*)*$
+                        type: string
+                    required:
+                    - artifactType
+                    - digest
+                    - repository
+                    type: object
+                type: object
+                x-kubernetes-validations:
+                - message: source carries exactly one of generated and oci
+                  rule: '!(has(self.generated) && has(self.oci))'
+              targets:
+                description: Targets 选出投放到哪些集群。
+                properties:
+                  clusterSelector:
+                    description: ClusterSelector 对平台 Cluster 的标签求值。不写表示不按标签选；写成 {}
+                      表示每个非 Hub 集群。
+                    properties:
+                      matchExpressions:
+                        description: matchExpressions is a list of label selector
+                          requirements. The requirements are ANDed.
+                        items:
+                          description: |-
+                            A label selector requirement is a selector that contains values, a key, and an operator that
+                            relates the key and values.
+                          properties:
+                            key:
+                              description: key is the label key that the selector
+                                applies to.
+                              type: string
+                            operator:
+                              description: |-
+                                operator represents a key's relationship to a set of values.
+                                Valid operators are In, NotIn, Exists and DoesNotExist.
+                              type: string
+                            values:
+                              description: |-
+                                values is an array of string values. If the operator is In or NotIn,
+                                the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                                the values array must be empty. This array is replaced during a strategic
+                                merge patch.
+                              items:
+                                type: string
+                              type: array
+                              x-kubernetes-list-type: atomic
+                          required:
+                          - key
+                          - operator
+                          type: object
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      matchLabels:
+                        additionalProperties:
+                          type: string
+                        description: |-
+                          matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                          map is equivalent to an element of matchExpressions, whose key field is "key", the
+                          operator is "In", and the values array contains only "value". The requirements are ANDed.
+                        type: object
+                    type: object
+                    x-kubernetes-map-type: atomic
+                  clusters:
+                    description: Clusters 按名字点名的集群，是点到 Hub 类型集群的唯一办法。
+                    items:
+                      maxLength: 50
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    maxItems: 500
+                    type: array
+                    x-kubernetes-list-type: set
+                  excludeClusters:
+                    description: ExcludeClusters 排除的集群，优先于选择器与点名。
+                    items:
+                      maxLength: 50
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    maxItems: 500
+                    type: array
+                    x-kubernetes-list-type: set
+                type: object
+            required:
+            - class
+            - helm
+            - source
+            - targets
             type: object
+            x-kubernetes-validations:
+            - message: v0.3.0 serves Bundles of class Component only; Extension arrives
+                with the extension framework in v0.6 (decision X3-D3)
+              rule: self.class == 'Component'
+            - message: Component bundles use source.oci
+              rule: has(self.source.oci) && !has(self.source.generated)
+            - message: Batched rollout arrives in v0.6 (decision X3-D3)
+              rule: '!has(self.rollout) || self.rollout.strategy == ''AllAtOnce'''
           status:
             description: Status 是观测状态。
             properties:
               conditions:
-                description: Conditions 是标准条件，按 type 合并。
+                description: Conditions 是标准条件，按 type 合并：Ready、Resolved。
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -125,8 +458,129 @@ spec:
                 description: ObservedGeneration 是控制器最近一次处理的 metadata.generation。
                 format: int64
                 type: integer
+              problems:
+                description: Problems 是出问题的集群，按集群名排序，至多 50 条。
+                items:
+                  description: |-
+                    BundleProblem 是一个集群上的问题，只列跳过、失败、暂停与不可达的集群。逐对象的细节在该集群的
+                    BundleDeployment 状态里。
+                  properties:
+                    cluster:
+                      description: Cluster 是平台 Cluster 的名字。
+                      maxLength: 50
+                      minLength: 1
+                      type: string
+                    message:
+                      description: Message 是说明，至多 256 个字符。
+                      maxLength: 256
+                      type: string
+                    reason:
+                      description: |-
+                        Reason 是 CamelCase 的原因，取自目标求值（如 IncompatibleKubernetesVersion）或该集群
+                        BundleDeployment 的条件原因（如 SignatureInvalid）。
+                      maxLength: 64
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    state:
+                      description: State 是问题的类别。
+                      enum:
+                      - Skipped
+                      - Failed
+                      - Held
+                      - Unreachable
+                      type: string
+                  required:
+                  - cluster
+                  - reason
+                  - state
+                  type: object
+                maxItems: 50
+                type: array
+                x-kubernetes-list-map-keys:
+                - cluster
+                x-kubernetes-list-type: map
+              rollout:
+                description: Rollout 是发布的进度。
+                properties:
+                  phase:
+                    description: Phase 是阶段。
+                    enum:
+                    - Progressing
+                    - Complete
+                    type: string
+                  updateRevision:
+                    description: |-
+                      UpdateRevision 是目标修订：解析后的输入（来源、values、兼容性、应用选项、依赖）的哈希的前 10 位
+                      十六进制（RFC 0002 §6.2“修订”）。v0.3.0 不写修订记录 ConfigMap（决定 X3-D3）。
+                    pattern: ^[0-9a-f]{10}$
+                    type: string
+                type: object
+              summary:
+                description: Summary 是按集群计的交付情况。
+                properties:
+                  failed:
+                    description: Failed 是应用失败的集群数。
+                    format: int32
+                    minimum: 0
+                    type: integer
+                  held:
+                    description: Held 是 agent 暂停了这份内容的集群数。
+                    format: int32
+                    minimum: 0
+                    type: integer
+                  ready:
+                    description: Ready 是已应用目标修订且就绪的集群数。
+                    format: int32
+                    minimum: 0
+                    type: integer
+                  skipped:
+                    description: Skipped 是被选中、但因事实不满足（版本、仓库、依赖）而跳过的集群数。
+                    format: int32
+                    minimum: 0
+                    type: integer
+                  targeted:
+                    description: Targeted 是投放到的集群数。
+                    format: int32
+                    minimum: 0
+                    type: integer
+                  unreachable:
+                    description: Unreachable 是断连、状态无从得知的集群数。
+                    format: int32
+                    minimum: 0
+                    type: integer
+                  updated:
+                    description: Updated 是已应用目标修订的集群数。
+                    format: int32
+                    minimum: 0
+                    type: integer
+                required:
+                - failed
+                - held
+                - ready
+                - skipped
+                - targeted
+                - unreachable
+                - updated
+                type: object
             type: object
+        required:
+        - spec
         type: object
+        x-kubernetes-validations:
+        - message: Bundle names are DNS labels of at most 50 characters that do not
+            end in -cluster (RFC 0002 §6.2, RFC 0003 §3.8)
+          rule: size(self.metadata.name) <= 50 && self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')
+            && !self.metadata.name.endsWith('-cluster')
+        - message: spec.helm.namespace must be matr-ext-<bundle name> (RFC 0003 §12.3,
+            decision X3-D5)
+          rule: self.spec.helm.namespace == 'matr-ext-' + self.metadata.name
+        - message: spec.helm.releaseName must be <bundle name>-cluster, or <bundle
+            name> for a hub-side release (RFC 0003 §12.3, decision X3-D5)
+          rule: self.spec.helm.releaseName == self.metadata.name || self.spec.helm.releaseName
+            == self.metadata.name + '-cluster'
+        - message: a Bundle cannot depend on itself
+          rule: '!has(self.spec.dependsOn) || !(self.metadata.name in self.spec.dependsOn)'
     served: true
     storage: true
     subresources:

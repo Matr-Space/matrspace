@@ -97,6 +97,24 @@ type ReportAgent struct {
 	// +kubebuilder:validation:MaxLength=64
 	// +optional
 	KubeSystemUID string `json:"kubeSystemUID,omitempty"`
+
+	// RegistryEndpoint 是 agent 拉组件 chart 用的仓库：<主机>[:<端口>][/<前缀>]，取自成员集群本地的 Secret
+	// matr-system/matr-registry（安装 agent 时写入，hub 不写它；决定 X3-D10）。纳管集群上它与
+	// Cluster.spec.registry.endpoint 都有值又不同时，内容控制器冻结该集群的组件（RegistryMismatch），因为
+	// hub 注入 chart 的镜像仓库取自后者。格式与上限同 Cluster.spec.registry.endpoint；为空表示没有配置。
+	// +kubebuilder:validation:MaxLength=512
+	// +kubebuilder:validation:XValidation:rule="!self.contains('://')",message="registryEndpoint must not include a scheme"
+	// +optional
+	RegistryEndpoint string `json:"registryEndpoint,omitempty"`
+
+	// TrustSigners 是成员集群本地的 Secret matr-system/matr-trust 里组件签名者公钥的指纹
+	// （sha256:<SubjectPublicKeyInfo 的 SHA-256 十六进制>），至多 8 个。agent 只用这些公钥在本地验 chart 的
+	// 签名（RFC 0002 §7.3），上报只供核对与排障。
+	// +kubebuilder:validation:MaxItems=8
+	// +kubebuilder:validation:items:Pattern=`^sha256:[0-9a-f]{64}$`
+	// +listType=set
+	// +optional
+	TrustSigners []string `json:"trustSigners,omitempty"`
 }
 
 // ProbeResult 是受限 impersonation 探测的结论（RFC 0001 §9.3 的两步探测）。

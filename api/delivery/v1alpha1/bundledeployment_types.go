@@ -37,7 +37,9 @@ const (
 	// BundleClassTenant 是租户类：租户内容，名字 tenant.roles、tenant.cluster、tenant.ws.<企业空间>.<桶号>，
 	// 在成员集群由 matr-applier-tenant 应用（RFC 0002 §6.5）。
 	BundleClassTenant BundleClass = "Tenant"
-	// BundleClassComponent 是组件类：按 Bundle 生成，内容是 OCI 制品。v0.3.0 的 agent 不支持，报 Unsupported。
+	// BundleClassComponent 是组件类：内容控制器按 Bundle 生成，名字 component.<Bundle 名>，内容是 OCI 里
+	// 按摘要指定的 Helm chart，在成员集群由 matr-installer 以 Helm 4 SDK 应用（RFC 0002 §6.3、§7.1；
+	// 组件包规格 §7）。不支持它的 agent 报 Held/Unsupported（决定 X3-D9）。
 	BundleClassComponent BundleClass = "Component"
 	// BundleClassExtension 是扩展类：按 Installation 生成的 Bundle。v0.3.0 的 agent 不支持，报 Unsupported。
 	BundleClassExtension BundleClass = "Extension"
@@ -74,9 +76,11 @@ const (
 	// AgentCleanupFinalizer 由控制器在创建时加上，只有 agent 在按删除策略清理完成后移除（RFC 0002 §6.3、§6.9）。
 	AgentCleanupFinalizer = "delivery.matrspace.com/agent-cleanup"
 	// LabelOwner 标记成员集群上由某个 BundleDeployment 应用的对象，值是来源（system.<用途>、tenant.roles、
-	// tenant.cluster、tenant.ws.<企业空间 UID>）。
+	// tenant.cluster、tenant.ws.<企业空间 UID>、component.<Bundle 名>）。组件类只在 BundleDeployment
+	// 驱动的应用里加；hub 的引导安装不加（计划 XK11）。
 	LabelOwner = "delivery.matrspace.com/owner"
-	// LabelBundleDeployment 标记 hub 上承载生成内容的 ConfigMap，值是所属 BundleDeployment 的名字。
+	// LabelBundleDeployment 标记 hub 上属于某个 BundleDeployment 的对象（承载生成内容的 ConfigMap、组件类的
+	// values Secret）与组件类的 Helm release 记录，值是该 BundleDeployment 的名字。
 	LabelBundleDeployment = "delivery.matrspace.com/bundledeployment"
 	// ContentKey 是生成内容的 ConfigMap 里唯一的 binaryData 键。
 	ContentKey = "content.json.gz"
@@ -132,30 +136,99 @@ type GeneratedSource struct {
 	Parts []GeneratedPart `json:"parts"`
 }
 
-// BundleSource 是内容的来源。v0.3.0 只有 generated（系统类与租户类）；OCI 制品（组件类与扩展类）在 v0.6 加。
+// BundleSource 是内容的来源，二者取一：generated（系统类与租户类）或 oci（组件类；扩展类在 v0.6 加）。
+// Bundle 与 BundleDeployment 共用。RFC 0002 §6.2 的 source.inline 推迟到 v0.6（决定 X3-D3）。
 //
 // +kubebuilder:validation:MinProperties=1
+// +kubebuilder:validation:XValidation:rule="!(has(self.generated) && has(self.oci))",message="source carries exactly one of generated and oci"
 type BundleSource struct {
 	// Generated 是 hub 生成的内容。
 	// +optional
 	Generated *GeneratedSource `json:"generated,omitempty"`
+
+	// OCI 是 OCI 仓库里的制品。
+	// +optional
+	OCI *OCISource `json:"oci,omitempty"`
 }
 
-// Compatibility 是应用这份内容的前提（RFC 0002 §6.1、§6.2）。
+// Compatibility 是应用这份内容的前提（RFC 0002 §6.1、§6.2）。Bundle 与 BundleDeployment 共用。
 type Compatibility struct {
 	// AgentContract 是应用这份内容所需的最低 agent 契约版本；agent 低于它时不应用，在状态里报告。
 	// +kubebuilder:validation:Minimum=1
 	// +optional
 	AgentContract int32 `json:"agentContract,omitempty"`
+
+	// KubernetesVersions 是成员集群 Kubernetes 版本的范围，写成 Masterminds semver 的约束，如
+	// ">=1.36.0-0 <1.38.0-0"。不满足的集群由 hub 跳过（组件包规格 §6.4）；能否解析由写入方核对
+	// （版本清单的校验），CRD 只限字符集与长度。
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=256
+	// +kubebuilder:validation:Pattern=`^[0-9A-Za-z.<>=!~^*+,| -]+$`
+	// +optional
+	KubernetesVersions string `json:"kubernetesVersions,omitempty"`
+}
+
+// BundleRef 指向组件类与扩展类 BundleDeployment 的来源 Bundle（RFC 0002 §6.3 spec.bundleRef）。
+type BundleRef struct {
+	// Name 是 Bundle 的名字；BundleDeployment 的名字是 <类别小写>.<Name>。
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=50
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	Name string `json:"name"`
+
+	// UID 是 Bundle 的 metadata.uid：同名的 Bundle 删了重建时，旧的 BundleDeployment 与它对不上。
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	UID string `json:"uid"`
+
+	// Revision 是这份内容对应的 Bundle 修订：解析后的输入的哈希的前 10 位十六进制（RFC 0002 §6.2）。
+	// agent 应用完成后写进 status.appliedRevision。
+	// +kubebuilder:validation:Pattern=`^[0-9a-f]{10}$`
+	Revision string `json:"revision"`
+}
+
+// BundleDeploymentHelm 是一个集群上的 Helm release 与它的 values（RFC 0002 §6.3 spec.helm）。
+//
+// release 名与命名空间是内容控制器为这个集群算出的值（hub 这个集群上成员集群侧的命名空间带 -cluster
+// 后缀，组件包规格 §6.5）。CRD 只核对格式：agent 按阶段一的约定自己核对它们与 Bundle 名、本集群类型的
+// 关系，不符即不应用（决定 X3-D5，Verified=False/ReleaseIdentityMismatch）。核对放在 agent 一侧，是因为
+// hub 失守时 CRD 本身也可能被改。
+type BundleDeploymentHelm struct {
+	// ReleaseName 是 release 名。
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=53
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	ReleaseName string `json:"releaseName"`
+
+	// Namespace 是 release 所在的命名空间。
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	Namespace string `json:"namespace"`
+
+	// ValuesDigest 是该集群覆盖之后的 values（规范化 JSON）的 SHA-256：sha256:<64 位十六进制>。
+	// agent 取回 values Secret 后先核对它。
+	// +kubebuilder:validation:Pattern=`^sha256:[0-9a-f]{64}$`
+	ValuesDigest string `json:"valuesDigest"`
+
+	// ValuesSecretRef 是同命名空间里存放这份 values 的不可变 Secret：bdv-<Bundle 名>-<valuesDigest 的前
+	// 12 位十六进制>（RFC 0002 §6.4；对象一层的规则核对它与名字、摘要的关系）。
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^bdv-[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	ValuesSecretRef string `json:"valuesSecretRef"`
 }
 
 // BundleDeploymentSpec 是 BundleDeployment 的期望状态。
 //
-// v0.3.0 只有系统类与租户类用到的字段（RFC 0002 §6.3 的子集）：bundleRef、source.oci、helm、
-// secretRefs[]、ownerRef、adopts、applyOptions、dependsOn[]、install 随组件类与扩展类在 v0.6 加。
+// v0.3.0 的字段是 RFC 0002 §6.3 的子集：系统类与租户类用 source.generated；组件类（X3）另用 bundleRef、
+// source.oci、helm、applyOptions、dependsOn[]。secretRefs[]、ownerRef、adopts、install 随扩展类在 v0.6 加。
 // 系统类与租户类的应用选项是固定值（RFC 0002 §6.3 的固定应用选项表），不写在对象上。
 //
 // +kubebuilder:validation:XValidation:rule="(self.class != 'System' && self.class != 'Tenant') || has(self.source.generated)",message="System and Tenant bundle deployments carry generated content"
+// +kubebuilder:validation:XValidation:rule="!has(self.source.generated) || self.class == 'System' || self.class == 'Tenant'",message="only System and Tenant bundle deployments carry generated content"
+// +kubebuilder:validation:XValidation:rule="self.class != 'Component' || (has(self.source.oci) && has(self.helm) && has(self.bundleRef))",message="Component bundle deployments carry source.oci, helm and bundleRef"
+// +kubebuilder:validation:XValidation:rule="!has(self.source.oci) || self.class == 'Component' || self.class == 'Extension'",message="only Component and Extension bundle deployments carry source.oci"
+// +kubebuilder:validation:XValidation:rule="self.class == 'Component' || self.class == 'Extension' || (!has(self.helm) && !has(self.bundleRef) && !has(self.applyOptions) && !has(self.dependsOn))",message="helm, bundleRef, applyOptions and dependsOn are for Component and Extension bundle deployments; System and Tenant use the fixed options of RFC 0002 §6.3"
 type BundleDeploymentSpec struct {
 	// Class 是类别，创建后不可变。
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="class is immutable"
@@ -165,10 +238,31 @@ type BundleDeploymentSpec struct {
 	// （RFC 0002 §6.9、§12.1）。
 	Epoch opsv1alpha1.EpochRef `json:"epoch"`
 
+	// BundleRef 是来源 Bundle 与修订，只对组件类与扩展类。
+	// +optional
+	BundleRef *BundleRef `json:"bundleRef,omitempty"`
+
 	// Source 是内容的来源。
 	Source BundleSource `json:"source"`
 
-	// Priority 决定同一集群内的应用顺序，大的先应用；系统类总在租户类之前（RFC 0002 §6.8）。
+	// Helm 是这个集群上的 release 与 values，只对组件类与扩展类。
+	// +optional
+	Helm *BundleDeploymentHelm `json:"helm,omitempty"`
+
+	// ApplyOptions 是应用选项，从 Bundle 复制，只对组件类与扩展类。
+	// +optional
+	ApplyOptions *ApplyOptions `json:"applyOptions,omitempty"`
+
+	// DependsOn 是同一命名空间里须先应用并就绪的 BundleDeployment 的名字，从 Bundle 的 dependsOn
+	// 换算而来（component.<依赖的 Bundle 名>），只对组件类与扩展类。
+	// +kubebuilder:validation:MaxItems=8
+	// +kubebuilder:validation:items:MaxLength=60
+	// +kubebuilder:validation:items:Pattern=`^(component|extension)\.[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +listType=set
+	// +optional
+	DependsOn []string `json:"dependsOn,omitempty"`
+
+	// Priority 决定同一集群内的应用顺序，大的先应用；系统类总在租户类之前，组件类在二者之后（RFC 0002 §6.8）。
 	// +optional
 	Priority int32 `json:"priority,omitempty"`
 
@@ -191,8 +285,12 @@ const (
 	BundleDeploymentDeleting BundleDeploymentPhase = "Deleting"
 )
 
-// BundleDeployment 条件的类型（RFC 0002 §6.3；Verified、Adopted、OutsideUpgradeWindow 随扩展类在 v0.6 加）。
+// BundleDeployment 条件的类型（RFC 0002 §6.3；Adopted、OutsideUpgradeWindow 随扩展类在 v0.6 加）。组件类
+// 的原因见 component_types.go。
 const (
+	// ConditionVerified 表示内容的来源核对过：组件类是 chart 的签名与 release 的身份（RFC 0002 §7.3；
+	// 决定 X3-D4、X3-D5）。hub 这个集群不验签，置 Unknown（RFC 0003 §5.12 第 5 条）。
+	ConditionVerified = "Verified"
 	// ConditionApplied 表示当前内容已应用。
 	ConditionApplied = "Applied"
 	// ConditionReady 表示已应用且对象都就绪（系统类与租户类以 apply 成功为准）。
@@ -256,10 +354,22 @@ type BundleDeploymentStatus struct {
 	// +optional
 	AppliedEpoch *opsv1alpha1.EpochRef `json:"appliedEpoch,omitempty"`
 
-	// AppliedDigest 是已应用内容的整体摘要。
+	// AppliedRevision 是已应用的 Bundle 修订（等于当时的 spec.bundleRef.revision），只对组件类与扩展类。
+	// hub 的状态循环用它判断该集群是否已更新到目标修订。
+	// +kubebuilder:validation:Pattern=`^[0-9a-f]{10}$`
+	// +optional
+	AppliedRevision string `json:"appliedRevision,omitempty"`
+
+	// AppliedDigest 是已应用内容的摘要：生成的内容是整体摘要，组件类是 chart 制品的摘要。
 	// +kubebuilder:validation:Pattern=`^sha256:[0-9a-f]{64}$`
 	// +optional
 	AppliedDigest string `json:"appliedDigest,omitempty"`
+
+	// HelmRevision 是 release 当前的 Helm 修订号，只对组件类与扩展类。升级失败并回滚后是回滚到的修订
+	// （RFC 0002 §6.7）。
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	HelmRevision int32 `json:"helmRevision,omitempty"`
 
 	// Phase 是阶段，只供展示。
 	// +optional
@@ -301,9 +411,13 @@ type BundleDeploymentStatus struct {
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Namespaced,shortName=bdld
 // +kubebuilder:validation:XValidation:rule="self.metadata.name.startsWith(self.spec.class.lowerAscii() + '.')",message="the name must start with the lower-case class and a dot, e.g. system.admin or tenant.roles"
+// +kubebuilder:validation:XValidation:rule="!has(self.spec.bundleRef) || self.metadata.name == self.spec.class.lowerAscii() + '.' + self.spec.bundleRef.name",message="the name must be the lower-case class, a dot and spec.bundleRef.name, e.g. component.observability"
+// +kubebuilder:validation:XValidation:rule="!has(self.spec.helm) || !has(self.spec.bundleRef) || self.spec.helm.valuesSecretRef == 'bdv-' + self.spec.bundleRef.name + '-' + self.spec.helm.valuesDigest.substring(7, 19)",message="spec.helm.valuesSecretRef must be bdv-<bundle name>-<first 12 hex digits of valuesDigest>"
+// +kubebuilder:validation:XValidation:rule="!has(self.spec.dependsOn) || !(self.metadata.name in self.spec.dependsOn)",message="a bundle deployment cannot depend on itself"
 // +kubebuilder:printcolumn:name="Class",type="string",JSONPath=".spec.class"
 // +kubebuilder:printcolumn:name="Phase",type="string",JSONPath=".status.phase"
 // +kubebuilder:printcolumn:name="Ready",type="string",JSONPath=".status.conditions[?(@.type==\"Ready\")].status"
+// +kubebuilder:printcolumn:name="Revision",type="string",JSONPath=".status.appliedRevision",priority=1
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
 type BundleDeployment struct {
 	metav1.TypeMeta   `json:",inline"`

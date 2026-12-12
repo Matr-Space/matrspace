@@ -105,6 +105,17 @@ spec:
                     - Full
                     - Restricted
                     type: string
+                  registryEndpoint:
+                    description: |-
+                      RegistryEndpoint 是 agent 拉组件 chart 用的仓库：<主机>[:<端口>][/<前缀>]，取自成员集群本地的 Secret
+                      matr-system/matr-registry（安装 agent 时写入，hub 不写它；决定 X3-D10）。纳管集群上它与
+                      Cluster.spec.registry.endpoint 都有值又不同时，内容控制器冻结该集群的组件（RegistryMismatch），因为
+                      hub 注入 chart 的镜像仓库取自后者。格式与上限同 Cluster.spec.registry.endpoint；为空表示没有配置。
+                    maxLength: 512
+                    type: string
+                    x-kubernetes-validations:
+                    - message: registryEndpoint must not include a scheme
+                      rule: '!self.contains(''://'')'
                   startTime:
                     description: StartTime 是这个实例的启动时间。
                     format: date-time
@@ -113,6 +124,17 @@ spec:
                     description: TrustBundleVersion 是 agent 持有的信任包版本（RFC 0002 §4.3）。
                     format: int64
                     type: integer
+                  trustSigners:
+                    description: |-
+                      TrustSigners 是成员集群本地的 Secret matr-system/matr-trust 里组件签名者公钥的指纹
+                      （sha256:<SubjectPublicKeyInfo 的 SHA-256 十六进制>），至多 8 个。agent 只用这些公钥在本地验 chart 的
+                      签名（RFC 0002 §7.3），上报只供核对与排障。
+                    items:
+                      pattern: ^sha256:[0-9a-f]{64}$
+                      type: string
+                    maxItems: 8
+                    type: array
+                    x-kubernetes-list-type: set
                   version:
                     description: Version 是 agent 的版本。
                     maxLength: 64

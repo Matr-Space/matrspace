@@ -304,7 +304,7 @@ func (b *builder) finish(pkg string, a manifest.Artifact, desc ocispec.Descripto
 	a.Digest, a.MediaType, a.Size = desc.Digest, desc.MediaType, desc.Size
 	if sbomScope != "" {
 		doc := fmt.Sprintf(`{"spdxVersion":"SPDX-2.3","dataLicense":"CC0-1.0","SPDXID":"SPDXRef-DOCUMENT","name":%q}`, a.Name)
-		var target oci.Target = repo
+		target := repo
 		if b.o.SkipSBOMPush[a.Name] {
 			// 只算出 digest，不推进 layout。
 			scratch, err := oci.NewLayout(b.t.TempDir(), true)

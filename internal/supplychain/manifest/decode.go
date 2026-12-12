@@ -99,7 +99,15 @@ func checkDuplicateKeys(b []byte) error {
 	dec.UseNumber()
 	var stack []*frame
 	var lastKey string
+	started := false
 	for {
+		if started && len(stack) == 0 {
+			// 顶层的值已经读完，后面只能是空白。
+			if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+				return errors.New("trailing data after the JSON object")
+			}
+			return nil
+		}
 		tok, err := dec.Token()
 		if errors.Is(err, io.EOF) {
 			return nil
@@ -107,6 +115,7 @@ func checkDuplicateKeys(b []byte) error {
 		if err != nil {
 			return err
 		}
+		started = true
 		var top *frame
 		if len(stack) > 0 {
 			top = stack[len(stack)-1]

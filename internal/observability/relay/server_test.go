@@ -203,7 +203,7 @@ func TestServerRequestChecks(t *testing.T) {
 			code: http.StatusServiceUnavailable,
 		},
 		{
-			name: "复核名额满", req: func() *http.Request { return writeRequest(goodToken, nil) },
+			name: "复核排不上（名额满或超出限速）", req: func() *http.Request { return writeRequest(goodToken, nil) },
 			auth: authFunc(func(context.Context, string) error { return ErrBusy }),
 			code: http.StatusTooManyRequests, headers: map[string]string{"Retry-After": "2"},
 		},
@@ -421,7 +421,9 @@ type readFunc func([]byte) (int, error)
 
 func (f readFunc) Read(p []byte) (int, error) { return f(p) }
 
-// TestServerUnauthenticatedDoesNotUseSlots：没通过认证的请求不占转发名额（洪水挤不掉 vmagent）。
+// TestServerUnauthenticatedDoesNotUseSlots：没通过认证的请求不占转发名额，转发名额满时照样得 401。这里的
+// 认证器是替身，只核对转发名额这一层；伪造令牌对复核名额、限速与缓存的影响见 authn_test.go 的
+// TestFloodDoesNotStarvePassedToken、TestNewTokenReviewRate、TestServiceAccountLane。
 func TestServerUnauthenticatedDoesNotUseSlots(t *testing.T) {
 	release := make(chan struct{})
 	entered := make(chan struct{}, 1)

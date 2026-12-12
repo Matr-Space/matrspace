@@ -18,6 +18,7 @@ package relay
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"io"
 	"net"
@@ -69,13 +70,18 @@ func TestRelayAgainstAPIServer(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	var collectorSA *corev1.ServiceAccount
 	for _, sa := range []struct{ ns, name string }{
 		{MemberCollectorNamespace, CollectorServiceAccountName},
 		{MemberCollectorNamespace, "other"},
 		{tenantNS, CollectorServiceAccountName}, // 租户能在自己的命名空间里建同名的 ServiceAccount
 	} {
-		if _, err := cs.CoreV1().ServiceAccounts(sa.ns).Create(ctx, &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: sa.name}}, metav1.CreateOptions{}); err != nil {
+		created, err := cs.CoreV1().ServiceAccounts(sa.ns).Create(ctx, &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: sa.name}}, metav1.CreateOptions{})
+		if err != nil {
 			t.Fatal(err)
+		}
+		if sa.ns == MemberCollectorNamespace && sa.name == CollectorServiceAccountName {
+			collectorSA = created
 		}
 	}
 	pod := func(ns, name, sa string) *corev1.Pod {
@@ -151,6 +157,32 @@ func TestRelayAgainstAPIServer(t *testing.T) {
 			}
 		})
 	}
+
+	// 分路读的是令牌载荷里的 kubernetes.io.serviceaccount.uid：核对 apiserver 签发的令牌里确实有它、等于
+	// ServiceAccount 的 UID，也等于 TokenReview 给的用户 UID；同一 Pod 换出的新令牌因此走第二路，租户同名
+	// ServiceAccount 的令牌不会。
+	t.Run("轮换出的新令牌走第二路", func(t *testing.T) {
+		a := newTokenReviewAuthenticator(cs.AuthenticationV1().TokenReviews(), DefaultMemberOptions(), time.Now, denyCacheSize)
+		if c, ok := readClaims(good); !ok || c.serviceAccountUID != string(collectorSA.UID) || c.exp.IsZero() {
+			t.Fatalf("载荷里的声明 = %+v %v，ServiceAccount 的 UID = %s", c, ok, collectorSA.UID)
+		}
+		if err := a.Authenticate(ctx, good); err != nil {
+			t.Fatal(err)
+		}
+		if uid := a.serviceAccountUID.Load(); uid == nil || *uid != string(collectorSA.UID) {
+			t.Fatalf("通过之后应记下 ServiceAccount 的 UID：%v", uid)
+		}
+		rotated := token(MemberCollectorNamespace, CollectorServiceAccountName, relayAud, podRef(vmagent))
+		if l := a.classify(rotated, sha256.Sum256([]byte(rotated))); l != laneServiceAccount {
+			t.Fatalf("同一 Pod 换出的新令牌走了第 %d 路", l)
+		}
+		if l := a.classify(impostorToken, sha256.Sum256([]byte(impostorToken))); l != laneNew {
+			t.Fatalf("租户同名 ServiceAccount 的令牌走了第 %d 路", l)
+		}
+		if err := a.Authenticate(ctx, rotated); err != nil {
+			t.Fatal(err)
+		}
+	})
 
 	t.Run("经中继写入", func(t *testing.T) {
 		var mu sync.Mutex

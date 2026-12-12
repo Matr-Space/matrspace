@@ -18,6 +18,7 @@ package relay
 
 import (
 	"bufio"
+	"crypto/sha256"
 	"net/http"
 	"strings"
 	"testing"
@@ -68,27 +69,51 @@ func FuzzBearerToken(f *testing.F) {
 	})
 }
 
-// FuzzTokenParsing：令牌的形态检查与 exp 的读取都面对任意字符串（exp 只在 TokenReview 通过之后读，这里
-// 仍按不可信输入测）。不变式：不 panic；形态合格的令牌不超长、恰好三段；读出的 exp 在 1970 年之后、
-// 公元 10000 年之前。
+// FuzzTokenParsing：令牌的形态检查与载荷的读取都面对任意字符串（复核之前读载荷来分路，载荷完全由调用方
+// 决定）。不变式：不 panic；形态合格的令牌不超长、恰好三段；读出的 exp 在 1970 年之后、公元 10000 年之前，
+// 与 tokenExpiry 一致；分路的结果确定，还没有令牌通过时总是第三路。
 func FuzzTokenParsing(f *testing.F) {
 	for _, s := range []string{
 		jwt("seed", time.Time{}), jwt("seed", time.Unix(1800000000, 0)), "a.b.c", "a..c", "....", "",
 		"eyJ9.eyJleHAiOjF9.c2ln", "eyJ9.eyJleHAiOiIxZTk5OTkifQ.c2ln", "eyJ9.eyJleHAiOi0xfQ.c2ln",
 		strings.Repeat("A", MaxTokenBytes) + ".b.c",
+		saJWT("seed", "sa-uid", time.Unix(1800000000, 0)),
+		"eyJ9.eyJrdWJlcm5ldGVzLmlvIjp7InNlcnZpY2VhY2NvdW50Ijp7InVpZCI6MX19fQ.c2ln", // uid 是数字
+		"eyJ9.eyJrdWJlcm5ldGVzLmlvIjpudWxsfQ.c2ln",                                 // kubernetes.io 是 null
 	} {
 		f.Add(s)
 	}
+	fresh := newTokenReviewAuthenticator(nil, DefaultMemberOptions(), time.Now, denyCacheSize)
+	learned := newTokenReviewAuthenticator(nil, DefaultMemberOptions(), time.Now, denyCacheSize)
+	uid := "sa-uid"
+	learned.serviceAccountUID.Store(&uid)
 	f.Fuzz(func(t *testing.T, token string) {
 		if wellFormedToken(token) {
 			if len(token) > MaxTokenBytes || strings.Count(token, ".") != 2 {
 				t.Fatalf("形态合格的令牌 %q 超长或不是三段", token)
 			}
 		}
-		if exp, ok := tokenExpiry(token); ok {
-			if exp.Unix() <= 0 || exp.Year() >= 10000 {
-				t.Fatalf("exp = %v", exp)
-			}
+		c, ok := readClaims(token)
+		if !ok && c != (claims{}) {
+			t.Fatalf("读不出时返回了声明 %+v", c)
+		}
+		exp, expOK := tokenExpiry(token)
+		if expOK != !c.exp.IsZero() || !exp.Equal(c.exp) {
+			t.Fatalf("tokenExpiry = %v %v，readClaims 的 exp = %v", exp, expOK, c.exp)
+		}
+		if expOK && (exp.Unix() <= 0 || exp.Year() >= 10000) {
+			t.Fatalf("exp = %v", exp)
+		}
+		key := sha256.Sum256([]byte(token))
+		if l := fresh.classify(token, key); l != laneNew {
+			t.Fatalf("还没有令牌通过时走了第 %d 路", l)
+		}
+		want := laneNew
+		if ok && c.serviceAccountUID == uid {
+			want = laneServiceAccount
+		}
+		if l := learned.classify(token, key); l != want {
+			t.Fatalf("分路 = %d，期望 %d（声明 %+v）", l, want, c)
 		}
 	})
 }

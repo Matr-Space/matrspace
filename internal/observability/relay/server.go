@@ -47,7 +47,7 @@ const (
 
 	// 回给 vmagent 的 Retry-After 默认值。
 	retryAfterUnavailable = 10 * time.Second // 与写入代理的 503 一致（规格 X2 §4.2）
-	retryAfterBusy        = 2 * time.Second  // 本中继的名额满了
+	retryAfterBusy        = 2 * time.Second  // 本中继的转发名额满了，或认证的复核排不上
 	retryAfterThrottled   = 5 * time.Second  // 上游回 429 而没有给 Retry-After，与写入代理的限流一致
 
 	// logEvery 是同一类告警日志的最短间隔：hub 断开或有人拿伪造令牌刷中继时，vmagent 与对方都会反复
@@ -216,7 +216,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// handle 依次检查：路径（404）、方法（405）、Bearer 令牌与认证（401；复核不可用 503、名额满 429）、转发
+// handle 依次检查：路径（404）、方法（405）、Bearer 令牌与认证（401；复核不可用 503、排不上 429）、转发
 // 名额（429）、就绪（503）、请求体大小（413），然后转发并换算上游的状态码。认证在读请求体之前：没通过
 // 认证的请求不占转发名额，也不让中继读它的请求体。
 func (s *Server) handle(w http.ResponseWriter, r *http.Request) outcome {

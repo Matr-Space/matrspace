@@ -116,6 +116,15 @@ func jwt(id string, exp time.Time) string {
 	return enc([]byte(`{"alg":"RS256","kid":"k"}`)) + "." + enc([]byte(payload)) + "." + enc([]byte("signature-"+id))
 }
 
+// saJWT 造一个带 kubernetes.io.serviceaccount.uid 声明的令牌，形如绑定 Pod 的投射令牌（签名同样是假的）。
+func saJWT(id, saUID string, exp time.Time) string {
+	enc := base64.RawURLEncoding.EncodeToString
+	payload := fmt.Sprintf(`{"aud":[%q],"exp":%d,"jti":%q,"kubernetes.io":{"namespace":%q,"pod":{"name":"vmagent-0","uid":"pod-uid"},`+
+		`"serviceaccount":{"name":%q,"uid":%q}},"sub":%q}`,
+		testAudience, exp.Unix(), id, MemberCollectorNamespace, CollectorServiceAccountName, saUID, testUsername)
+	return enc([]byte(`{"alg":"RS256","kid":"k"}`)) + "." + enc([]byte(payload)) + "." + enc([]byte("signature-"+id))
+}
+
 func newTestAuthenticator(t *testing.T, reviews *fakeReviews, clock *fakeClock, size int) *tokenReviewAuthenticator {
 	t.Helper()
 	o := DefaultMemberOptions()
@@ -180,7 +189,7 @@ func TestTokenReviewJudgement(t *testing.T) {
 			reviews := &fakeReviews{respond: func(context.Context, authenticationv1.TokenReviewSpec) (authenticationv1.TokenReviewStatus, error) {
 				return tc.status, nil
 			}}
-			a := newTestAuthenticator(t, reviews, newFakeClock(), cacheSize)
+			a := newTestAuthenticator(t, reviews, newFakeClock(), denyCacheSize)
 			token := jwt(tc.name, time.Time{})
 			err := a.Authenticate(t.Context(), token)
 			if tc.reason == "" {
@@ -275,7 +284,7 @@ func TestTokenReviewCache(t *testing.T) {
 			reviews := &fakeReviews{respond: func(_ context.Context, spec authenticationv1.TokenReviewSpec) (authenticationv1.TokenReviewStatus, error) {
 				return tc.status(spec.Token), nil
 			}}
-			a := newTestAuthenticator(t, reviews, clock, cacheSize)
+			a := newTestAuthenticator(t, reviews, clock, denyCacheSize)
 			for i, s := range tc.steps {
 				clock.Step(s.advance)
 				_ = a.Authenticate(t.Context(), s.token)
@@ -287,25 +296,45 @@ func TestTokenReviewCache(t *testing.T) {
 	}
 }
 
+// TestTokenReviewCacheEviction：通过与拒绝各有各的 LRU。
 func TestTokenReviewCacheEviction(t *testing.T) {
-	reviews := &fakeReviews{respond: func(context.Context, authenticationv1.TokenReviewSpec) (authenticationv1.TokenReviewStatus, error) {
-		return allowedStatus(), nil
-	}}
-	a := newTestAuthenticator(t, reviews, newFakeClock(), 2)
-	for _, id := range []string{"a", "b", "c"} {
-		if err := a.Authenticate(t.Context(), jwt(id, time.Time{})); err != nil {
-			t.Fatal(err)
+	t.Run("通过的 LRU", func(t *testing.T) {
+		reviews := &fakeReviews{respond: func(context.Context, authenticationv1.TokenReviewSpec) (authenticationv1.TokenReviewStatus, error) {
+			return allowedStatus(), nil
+		}}
+		a := newTestAuthenticator(t, reviews, newFakeClock(), denyCacheSize)
+		for i := range passCacheSize + 1 {
+			if err := a.Authenticate(t.Context(), jwt(fmt.Sprint(i), time.Time{})); err != nil {
+				t.Fatal(err)
+			}
 		}
-	}
-	// 容量 2：a 被挤出，c 还在。
-	_ = a.Authenticate(t.Context(), jwt("c", time.Time{}))
-	if got := reviews.calls.Load(); got != 3 {
-		t.Fatalf("c 应命中缓存，TokenReview 次数 = %d", got)
-	}
-	_ = a.Authenticate(t.Context(), jwt("a", time.Time{}))
-	if got := reviews.calls.Load(); got != 4 {
-		t.Fatalf("a 应已被挤出缓存，TokenReview 次数 = %d", got)
-	}
+		// 容量 passCacheSize：第 0 个被挤出，最后一个还在。
+		_ = a.Authenticate(t.Context(), jwt(fmt.Sprint(passCacheSize), time.Time{}))
+		if got := reviews.calls.Load(); got != passCacheSize+1 {
+			t.Fatalf("最后一个应命中缓存，TokenReview 次数 = %d", got)
+		}
+		_ = a.Authenticate(t.Context(), jwt("0", time.Time{}))
+		if got := reviews.calls.Load(); got != passCacheSize+2 {
+			t.Fatalf("第 0 个应已被挤出缓存，TokenReview 次数 = %d", got)
+		}
+	})
+	t.Run("拒绝的 LRU", func(t *testing.T) {
+		reviews := &fakeReviews{respond: func(context.Context, authenticationv1.TokenReviewSpec) (authenticationv1.TokenReviewStatus, error) {
+			return authenticationv1.TokenReviewStatus{Error: "invalid"}, nil
+		}}
+		a := newTestAuthenticator(t, reviews, newFakeClock(), 2)
+		for _, id := range []string{"a", "b", "c"} {
+			_ = a.Authenticate(t.Context(), jwt(id, time.Time{}))
+		}
+		_ = a.Authenticate(t.Context(), jwt("c", time.Time{}))
+		if got := reviews.calls.Load(); got != 3 {
+			t.Fatalf("c 应命中缓存，TokenReview 次数 = %d", got)
+		}
+		_ = a.Authenticate(t.Context(), jwt("a", time.Time{}))
+		if got := reviews.calls.Load(); got != 4 {
+			t.Fatalf("a 应已被挤出缓存，TokenReview 次数 = %d", got)
+		}
+	})
 }
 
 func TestTokenReviewErrorsAreNotCached(t *testing.T) {
@@ -317,7 +346,7 @@ func TestTokenReviewErrorsAreNotCached(t *testing.T) {
 		}
 		return allowedStatus(), nil
 	}}
-	a := newTestAuthenticator(t, reviews, newFakeClock(), cacheSize)
+	a := newTestAuthenticator(t, reviews, newFakeClock(), denyCacheSize)
 	token := jwt("t", time.Time{})
 	err := a.Authenticate(t.Context(), token)
 	if !errors.Is(err, ErrUnavailable) || errors.Is(err, ErrUnauthenticated) {
@@ -337,7 +366,7 @@ func TestMalformedTokensSkipReview(t *testing.T) {
 		t.Error("不应发 TokenReview")
 		return allowedStatus(), nil
 	}}
-	a := newTestAuthenticator(t, reviews, newFakeClock(), cacheSize)
+	a := newTestAuthenticator(t, reviews, newFakeClock(), denyCacheSize)
 	good := jwt("g", time.Time{})
 	for _, token := range []string{
 		"",
@@ -379,7 +408,7 @@ func TestAuthenticatorMisconfigured(t *testing.T) {
 		{AllowedSA: "Bad_NS/x", Audience: testAudience},
 		{AllowedSA: testSA},
 	} {
-		a := newTokenReviewAuthenticator(reviews, o, time.Now, cacheSize)
+		a := newTokenReviewAuthenticator(reviews, o, time.Now, denyCacheSize)
 		err := a.Authenticate(t.Context(), jwt("t", time.Time{}))
 		if !errors.Is(err, ErrUnavailable) || errors.Is(err, ErrUnauthenticated) {
 			t.Errorf("%+v：期望 ErrUnavailable，得到 %v", o, err)
@@ -396,7 +425,7 @@ func TestConcurrentReviewsOfOneToken(t *testing.T) {
 		<-release
 		return allowedStatus(), nil
 	}}
-	a := newTestAuthenticator(t, reviews, newFakeClock(), cacheSize)
+	a := newTestAuthenticator(t, reviews, newFakeClock(), denyCacheSize)
 	token := jwt("same", time.Time{})
 
 	const n = 32
@@ -422,38 +451,321 @@ func TestConcurrentReviewsOfOneToken(t *testing.T) {
 	}
 }
 
-// TestReviewSlots：同时进行的复核到上限时，新的令牌立刻得到 ErrBusy，不排队；名额空出来后照常复核。
+// TestReviewSlots：没见过的令牌只用公共名额，满了立刻得到 ErrBusy，不排队；通过过的令牌重新复核时用保留
+// 名额；保留名额也占着时同样 ErrBusy。名额空出来后照常复核。
 func TestReviewSlots(t *testing.T) {
+	const open = maxConcurrentReviews - reservedReviews
+	clock := newFakeClock()
+	passed := jwt("passed", clock.Now().Add(time.Hour))
+	passed2 := jwt("passed-2", clock.Now().Add(time.Hour))
+	blocking := map[string]bool{passed: false, passed2: false}
+	for i := range open {
+		blocking[jwt(fmt.Sprintf("blocking-%d", i), time.Time{})] = true
+	}
+	var block atomic.Bool
 	entered := make(chan struct{}, maxConcurrentReviews)
 	release := make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(unblock) // 中途失败时放走卡住的复核
 	reviews := &fakeReviews{respond: func(_ context.Context, spec authenticationv1.TokenReviewSpec) (authenticationv1.TokenReviewStatus, error) {
-		if spec.Token != jwt("late", time.Time{}) {
+		if blocking[spec.Token] || (spec.Token == passed && block.Load()) {
 			entered <- struct{}{}
 			<-release
 		}
 		return allowedStatus(), nil
 	}}
-	a := newTestAuthenticator(t, reviews, newFakeClock(), cacheSize)
+	a := newTestAuthenticator(t, reviews, clock, denyCacheSize)
+	for _, tok := range []string{passed, passed2} {
+		if err := a.Authenticate(t.Context(), tok); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clock.Step(allowTTL + time.Second) // 两个通过的结果都到期，要重新复核
 
 	errs := make(chan error, maxConcurrentReviews)
-	for i := range maxConcurrentReviews {
-		go func() { errs <- a.Authenticate(t.Context(), jwt(fmt.Sprintf("blocking-%d", i), time.Time{})) }()
+	for tok, b := range blocking {
+		if b {
+			go func() { errs <- a.Authenticate(t.Context(), tok) }()
+		}
 	}
-	for range maxConcurrentReviews {
+	for range open {
 		<-entered
 	}
 	late := jwt("late", time.Time{})
 	if err := a.Authenticate(t.Context(), late); !errors.Is(err, ErrBusy) {
-		t.Fatalf("名额满时期望 ErrBusy，得到 %v", err)
+		t.Fatalf("公共名额满时没见过的令牌期望 ErrBusy，得到 %v", err)
 	}
-	close(release)
-	for range maxConcurrentReviews {
+	// 通过过的令牌占保留名额，复核卡在 apiserver 那里。
+	block.Store(true)
+	go func() { errs <- a.Authenticate(t.Context(), passed) }()
+	select {
+	case <-entered:
+	case err := <-errs:
+		t.Fatalf("公共名额满时通过过的令牌应占到保留名额，得到 %v", err)
+	}
+	if err := a.Authenticate(t.Context(), passed2); !errors.Is(err, ErrBusy) {
+		t.Fatalf("保留名额也占着时期望 ErrBusy，得到 %v", err)
+	}
+	unblock()
+	for range open + 1 {
 		if err := <-errs; err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := a.Authenticate(t.Context(), late); err != nil {
-		t.Fatalf("名额空出后应放行（繁忙不缓存），得到 %v", err)
+	for _, tok := range []string{late, passed2} {
+		if err := a.Authenticate(t.Context(), tok); err != nil {
+			t.Fatalf("名额空出后应放行（繁忙不缓存），得到 %v", err)
+		}
+	}
+}
+
+// TestFloodDoesNotStarvePassedToken：伪造令牌把拒绝缓存挤满、把公共名额与限速占光，通过过的 vmagent
+// 令牌仍在通过缓存里；60 秒的结果到期后它照常重新复核、放行，而不是 ErrBusy。
+func TestFloodDoesNotStarvePassedToken(t *testing.T) {
+	clock := newFakeClock()
+	vmagent := jwt("vmagent", clock.Now().Add(time.Hour))
+	release := make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(unblock) // 中途失败时放走卡住的复核
+	entered := make(chan struct{}, maxConcurrentReviews)
+	blocking := map[string]bool{}
+	for i := range maxConcurrentReviews - reservedReviews {
+		blocking[jwt(fmt.Sprintf("blocking-%d", i), time.Time{})] = true
+	}
+	reviews := &fakeReviews{respond: func(_ context.Context, spec authenticationv1.TokenReviewSpec) (authenticationv1.TokenReviewStatus, error) {
+		switch {
+		case spec.Token == vmagent:
+			return allowedStatus(), nil
+		case blocking[spec.Token]:
+			entered <- struct{}{}
+			<-release
+		}
+		return authenticationv1.TokenReviewStatus{Error: "invalid bearer token"}, nil
+	}}
+	// 限速之下拒绝缓存里同时活着的最多约 denyTTL·速率 = 100 项，填不满 1024；用容量 8 的拒绝缓存让 LRU
+	// 一直在淘汰。
+	const denySize = 8
+	a := newTestAuthenticator(t, reviews, clock, denySize)
+	if err := a.Authenticate(t.Context(), vmagent); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 远多于拒绝缓存容量的、各不相同的伪造令牌；每个之间隔 100 毫秒（限速恰好补回一个），一共 112 秒
+	//    多，vmagent 通过的结果早已到期。
+	for i := range denyCacheSize + 100 {
+		clock.Step(100 * time.Millisecond)
+		if err := a.Authenticate(t.Context(), jwt(fmt.Sprintf("forged-%d", i), time.Time{})); !errors.Is(err, ErrUnauthenticated) {
+			t.Fatalf("第 %d 个伪造令牌：%v", i, err)
+		}
+	}
+	if n := len(a.denials.Keys()); n != denySize {
+		t.Fatalf("拒绝缓存应已满：%d", n)
+	}
+	if _, ok := a.passes.Get(sha256Key(vmagent)); !ok {
+		t.Fatal("vmagent 的令牌被挤出了通过缓存")
+	}
+	// 2. 同一时刻用光限速的额度。
+	drained := false
+	for i := range newTokenReviewBurst + 1 {
+		if errors.Is(a.Authenticate(t.Context(), jwt(fmt.Sprintf("drain-%d", i), time.Time{})), ErrBusy) {
+			drained = true
+			break
+		}
+	}
+	if !drained {
+		t.Fatal("限速的额度应已用光")
+	}
+	// 3. 等额度恰好补回公共名额那么多个，占满公共名额（复核卡在 apiserver 那里）；额度随之又用光。
+	clock.Step(time.Duration(len(blocking)) * time.Second / newTokenReviewRate)
+	errs := make(chan error, len(blocking))
+	for tok := range blocking {
+		go func() { errs <- a.Authenticate(t.Context(), tok) }()
+	}
+	for range blocking {
+		select {
+		case <-entered:
+		case err := <-errs:
+			t.Fatalf("占公共名额的复核没有发出：%v", err)
+		}
+	}
+	// 4. 同一时刻再来一批伪造令牌：名额满、额度也没了，一律 ErrBusy。
+	for i := range 2 * newTokenReviewBurst {
+		if err := a.Authenticate(t.Context(), jwt(fmt.Sprintf("late-%d", i), time.Time{})); !errors.Is(err, ErrBusy) {
+			t.Fatalf("第 %d 个：期望 ErrBusy，得到 %v", i, err)
+		}
+	}
+	before := reviews.calls.Load()
+	if err := a.Authenticate(t.Context(), vmagent); err != nil {
+		t.Fatalf("vmagent 的重新复核：%v", err)
+	}
+	if got := reviews.calls.Load(); got != before+1 {
+		t.Fatalf("vmagent 应重新复核一次：%d → %d", before, got)
+	}
+	unblock()
+	for range blocking {
+		if err := <-errs; !errors.Is(err, ErrUnauthenticated) {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestNewTokenReviewRate：没见过的令牌的复核按 newTokenReviewRate 限速：一个时间窗里 N 个各不相同的伪造
+// 令牌，发出去的 TokenReview 不超过 burst + rate·t，其余 ErrBusy；通过过的令牌重新复核不受这个限速。
+func TestNewTokenReviewRate(t *testing.T) {
+	clock := newFakeClock()
+	vmagent := jwt("vmagent", clock.Now().Add(time.Hour))
+	reviews := &fakeReviews{respond: func(_ context.Context, spec authenticationv1.TokenReviewSpec) (authenticationv1.TokenReviewStatus, error) {
+		if spec.Token == vmagent {
+			return allowedStatus(), nil
+		}
+		return authenticationv1.TokenReviewStatus{Error: "invalid bearer token"}, nil
+	}}
+	a := newTestAuthenticator(t, reviews, clock, denyCacheSize)
+	if err := a.Authenticate(t.Context(), vmagent); err != nil {
+		t.Fatal(err)
+	}
+	clock.Step(allowTTL + time.Second)
+	base := reviews.calls.Load()
+
+	const (
+		n      = 3000
+		window = 3 * time.Second
+	)
+	var busy int
+	for i := range n {
+		clock.Step(window / n)
+		err := a.Authenticate(t.Context(), jwt(fmt.Sprintf("forged-%d", i), time.Time{}))
+		switch {
+		case errors.Is(err, ErrBusy):
+			busy++
+		case !errors.Is(err, ErrUnauthenticated):
+			t.Fatalf("第 %d 个：%v", i, err)
+		}
+	}
+	limit := newTokenReviewBurst + int32(newTokenReviewRate*window.Seconds())
+	got := reviews.calls.Load() - base
+	if got > limit || got < limit-1 {
+		t.Fatalf("%d 个伪造令牌在 %v 里发出 %d 次 TokenReview，期望约 %d（突发 + 速率·时间）", n, window, got, limit)
+	}
+	if busy != n-int(got) {
+		t.Fatalf("ErrBusy %d 次，期望 %d", busy, n-int(got))
+	}
+	// 限速的额度此刻已用光；通过过的令牌照常重新复核。
+	if err := a.Authenticate(t.Context(), vmagent); err != nil {
+		t.Fatalf("vmagent 的重新复核：%v", err)
+	}
+}
+
+// TestServiceAccountLane：同一 ServiceAccount 轮换出的新令牌（载荷里的 ServiceAccount UID 与通过过的令牌
+// 相同）不受没见过的令牌的限速；照抄这个 UID 的伪造令牌另受一份限速。
+func TestServiceAccountLane(t *testing.T) {
+	clock := newFakeClock()
+	exp := clock.Now().Add(time.Hour)
+	first := saJWT("vmagent-1", "sa-uid", exp)
+	rotated := saJWT("vmagent-2", "sa-uid", exp)
+	reviews := &fakeReviews{respond: func(_ context.Context, spec authenticationv1.TokenReviewSpec) (authenticationv1.TokenReviewStatus, error) {
+		if spec.Token == first || spec.Token == rotated {
+			return allowedStatus(), nil // allowedStatus 的用户 UID 是 sa-uid
+		}
+		return authenticationv1.TokenReviewStatus{Error: "invalid bearer token"}, nil
+	}}
+	a := newTestAuthenticator(t, reviews, clock, denyCacheSize)
+	if l := a.classify(rotated, sha256Key(rotated)); l != laneNew {
+		t.Fatalf("还没有令牌通过时应走第三路：%v", l)
+	}
+	if err := a.Authenticate(t.Context(), first); err != nil {
+		t.Fatal(err)
+	}
+	// 用光没见过的令牌的额度。
+	drained := false
+	for i := range newTokenReviewBurst + 1 {
+		if errors.Is(a.Authenticate(t.Context(), jwt(fmt.Sprintf("forged-%d", i), time.Time{})), ErrBusy) {
+			drained = true
+			break
+		}
+	}
+	if !drained {
+		t.Fatal("没见过的令牌的额度应已用光")
+	}
+	if l := a.classify(rotated, sha256Key(rotated)); l != laneServiceAccount {
+		t.Fatalf("轮换出的新令牌应走第二路：%v", l)
+	}
+	if err := a.Authenticate(t.Context(), rotated); err != nil {
+		t.Fatalf("轮换出的新令牌：%v", err)
+	}
+	// 照抄 UID 的伪造令牌：第二路的额度（突发 serviceAccountReviewBurst，上面用掉一个）用光后 ErrBusy。
+	before := reviews.calls.Load()
+	var busy int
+	for i := range 2 * serviceAccountReviewBurst {
+		err := a.Authenticate(t.Context(), saJWT(fmt.Sprintf("forged-sa-%d", i), "sa-uid", exp))
+		if errors.Is(err, ErrBusy) {
+			busy++
+		} else if !errors.Is(err, ErrUnauthenticated) {
+			t.Fatal(err)
+		}
+	}
+	if got := reviews.calls.Load() - before; got != serviceAccountReviewBurst-1 || busy != serviceAccountReviewBurst+1 {
+		t.Fatalf("照抄 UID 的伪造令牌：复核 %d 次、ErrBusy %d 次", got, busy)
+	}
+	// UID 不对的令牌走第三路，额度已用光。
+	other := saJWT("other", "other-uid", exp)
+	if l := a.classify(other, sha256Key(other)); l != laneNew {
+		t.Fatalf("别的 UID 应走第三路：%v", l)
+	}
+	if err := a.Authenticate(t.Context(), other); !errors.Is(err, ErrBusy) {
+		t.Fatalf("别的 UID：期望 ErrBusy，得到 %v", err)
+	}
+
+	t.Run("声明里的 UID 与 apiserver 给的用户 UID 对不上时不记", func(t *testing.T) {
+		reviews := &fakeReviews{respond: func(context.Context, authenticationv1.TokenReviewSpec) (authenticationv1.TokenReviewStatus, error) {
+			st := allowedStatus()
+			st.User.UID = "different"
+			return st, nil
+		}}
+		a := newTestAuthenticator(t, reviews, newFakeClock(), denyCacheSize)
+		if err := a.Authenticate(t.Context(), first); err != nil {
+			t.Fatal(err)
+		}
+		if uid := a.serviceAccountUID.Load(); uid != nil {
+			t.Fatalf("不应记下 UID：%q", *uid)
+		}
+	})
+}
+
+// TestRejectedPassedTokenLosesPriority：通过过的令牌重新复核被拒（Pod 删了），不再算通过过的：拒绝缓存
+// 10 秒，之后走第三路。
+func TestRejectedPassedTokenLosesPriority(t *testing.T) {
+	clock := newFakeClock()
+	var revoked atomic.Bool
+	reviews := &fakeReviews{respond: func(context.Context, authenticationv1.TokenReviewSpec) (authenticationv1.TokenReviewStatus, error) {
+		if revoked.Load() {
+			return authenticationv1.TokenReviewStatus{Error: "pod not found"}, nil
+		}
+		return allowedStatus(), nil
+	}}
+	a := newTestAuthenticator(t, reviews, clock, denyCacheSize)
+	token := jwt("vmagent", clock.Now().Add(time.Hour))
+	if err := a.Authenticate(t.Context(), token); err != nil {
+		t.Fatal(err)
+	}
+	clock.Step(allowTTL + time.Second)
+	if l := a.classify(token, sha256Key(token)); l != lanePassed {
+		t.Fatalf("到期的通过应走第一路：%v", l)
+	}
+	revoked.Store(true)
+	if err := a.Authenticate(t.Context(), token); DenialReason(err) != ReasonUnauthenticated {
+		t.Fatalf("期望拒绝，得到 %v", err)
+	}
+	if _, ok := a.passes.Get(sha256Key(token)); ok {
+		t.Fatal("被拒的令牌仍在通过缓存里")
+	}
+	_ = a.Authenticate(t.Context(), token)
+	if got := reviews.calls.Load(); got != 2 {
+		t.Fatalf("拒绝应缓存：TokenReview 次数 = %d", got)
+	}
+	clock.Step(denyTTL + time.Second)
+	if l := a.classify(token, sha256Key(token)); l != laneNew {
+		t.Fatalf("拒绝过期后应走第三路：%v", l)
 	}
 }
 
@@ -468,7 +780,7 @@ func TestCallerCancelDoesNotAbortSharedReview(t *testing.T) {
 		reviewCtxErr.Store(fmt.Sprint(ctx.Err()))
 		return allowedStatus(), nil
 	}}
-	a := newTestAuthenticator(t, reviews, newFakeClock(), cacheSize)
+	a := newTestAuthenticator(t, reviews, newFakeClock(), denyCacheSize)
 	token := jwt("cancel", time.Time{})
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -483,9 +795,9 @@ func TestCallerCancelDoesNotAbortSharedReview(t *testing.T) {
 	// 复核在后台完成并写进缓存；之后同一令牌命中缓存。
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		if v, ok := a.results.Get(sha256Key(token)); ok {
-			if v.(reviewResult).err != nil {
-				t.Fatalf("缓存的结果应是放行：%v", v.(reviewResult).err)
+		if hit, err := a.cached(sha256Key(token)); hit {
+			if err != nil {
+				t.Fatalf("缓存的结果应是放行：%v", err)
 			}
 			break
 		}

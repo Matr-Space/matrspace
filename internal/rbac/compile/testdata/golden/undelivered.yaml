@@ -1,0 +1,4 @@
+# 由 internal/rbac/compile 的 TestGolden 生成，不要手改：go test ./internal/rbac/compile -run TestGolden -update
+GlobalRole/platform-admin:
+- name: host
+  reason: ClusterAdminNotOnHub

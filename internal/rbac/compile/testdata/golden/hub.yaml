@@ -1,0 +1,847 @@
+# 由 internal/rbac/compile 的 TestGolden 生成，不要手改：go test ./internal/rbac/compile -run TestGolden -update
+clusterRoleBindings:
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: ClusterRoleBinding
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:cluster:host:viewer
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: matr:hub:cluster:host:viewer
+  subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: matr:cluster:host:viewer
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: ClusterRoleBinding
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:cluster:prod:admin
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: matr:hub:cluster:prod:admin
+  subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: matr:cluster:prod:admin
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: ClusterRoleBinding
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:global:platform-admin
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: matr:hub:role:global:platform-admin
+  subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: matr:global:platform-admin
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: ClusterRoleBinding
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:global:platform-viewer
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: matr:hub:role:global:platform-viewer
+  subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: matr:global:platform-viewer
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: ClusterRoleBinding
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:workspace:lab:viewer
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: matr:hub:workspace:lab:viewer
+  subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: matr:workspace:lab:viewer
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: ClusterRoleBinding
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:workspace:shop:admin
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: matr:hub:workspace:shop:admin
+  subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: matr:workspace:shop:admin
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: ClusterRoleBinding
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:workspace:shop:member
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: matr:hub:workspace:shop:member
+  subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: matr:workspace:shop:member
+clusterRoles:
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: ClusterRole
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:cluster:host:viewer
+  rules:
+  - apiGroups:
+    - cluster.matrspace.com
+    resourceNames:
+    - host
+    resources:
+    - clusters
+    verbs:
+    - get
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: ClusterRole
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:cluster:prod:admin
+  rules:
+  - apiGroups:
+    - cluster.matrspace.com
+    resourceNames:
+    - prod
+    resources:
+    - clusters
+    verbs:
+    - get
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: ClusterRole
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:role:cluster:admin
+  rules:
+  - apiGroups:
+    - iam.matrspace.com
+    resources:
+    - memberclusterroles
+    verbs:
+    - bind
+  - apiGroups:
+    - iam.matrspace.com
+    resources:
+    - memberclusterrolebindings
+    verbs:
+    - create
+    - delete
+    - deletecollection
+    - get
+    - list
+    - patch
+    - update
+    - watch
+  - apiGroups:
+    - cluster.matrspace.com
+    resources:
+    - clusterreports
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - observability.matrspace.com
+    resources:
+    - metrics
+    verbs:
+    - get
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: ClusterRole
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:role:cluster:viewer
+  rules:
+  - apiGroups:
+    - iam.matrspace.com
+    resources:
+    - memberclusterrolebindings
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - observability.matrspace.com
+    resources:
+    - metrics
+    verbs:
+    - get
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: ClusterRole
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:role:global:platform-admin
+  rules:
+  - apiGroups:
+    - cluster.matrspace.com
+    - delivery.matrspace.com
+    - extension.matrspace.com
+    - iam.matrspace.com
+    - observability.matrspace.com
+    - ops.matrspace.com
+    - tenant.matrspace.com
+    resources:
+    - '*'
+    verbs:
+    - '*'
+  - apiGroups:
+    - observability.matrspace.com
+    resources:
+    - metrics
+    verbs:
+    - get
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: ClusterRole
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:role:global:platform-viewer
+  rules:
+  - apiGroups:
+    - cluster.matrspace.com
+    - delivery.matrspace.com
+    - extension.matrspace.com
+    - iam.matrspace.com
+    - observability.matrspace.com
+    - ops.matrspace.com
+    - tenant.matrspace.com
+    resources:
+    - '*'
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - observability.matrspace.com
+    resources:
+    - metrics
+    verbs:
+    - get
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: ClusterRole
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:role:project:admin
+  rules:
+  - apiGroups:
+    - iam.matrspace.com
+    resources:
+    - projectroles
+    verbs:
+    - bind
+  - apiGroups:
+    - iam.matrspace.com
+    resources:
+    - projectrolebindings
+    verbs:
+    - create
+    - delete
+    - deletecollection
+    - get
+    - list
+    - patch
+    - update
+    - watch
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: ClusterRole
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:role:project:developer
+  rules:
+  - apiGroups:
+    - iam.matrspace.com
+    resources:
+    - projectrolebindings
+    verbs:
+    - get
+    - list
+    - watch
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: ClusterRole
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:role:project:viewer
+  rules:
+  - apiGroups:
+    - iam.matrspace.com
+    resources:
+    - projectrolebindings
+    verbs:
+    - get
+    - list
+    - watch
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: ClusterRole
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:role:workspace:admin
+  rules:
+  - apiGroups:
+    - iam.matrspace.com
+    resources:
+    - projectroles
+    - workspaceroles
+    verbs:
+    - bind
+  - apiGroups:
+    - iam.matrspace.com
+    resources:
+    - projectrolebindings
+    - workspacerolebindings
+    verbs:
+    - create
+    - delete
+    - deletecollection
+    - get
+    - list
+    - patch
+    - update
+    - watch
+  - apiGroups:
+    - tenant.matrspace.com
+    resources:
+    - projects
+    verbs:
+    - create
+    - delete
+    - get
+    - list
+    - patch
+    - update
+    - watch
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: ClusterRole
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:role:workspace:member
+  rules:
+  - apiGroups:
+    - iam.matrspace.com
+    resources:
+    - workspacerolebindings
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - tenant.matrspace.com
+    resources:
+    - projects
+    verbs:
+    - get
+    - list
+    - watch
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: ClusterRole
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:role:workspace:viewer
+  rules:
+  - apiGroups:
+    - iam.matrspace.com
+    resources:
+    - projectrolebindings
+    - workspacerolebindings
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - tenant.matrspace.com
+    resources:
+    - projects
+    verbs:
+    - get
+    - list
+    - watch
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: ClusterRole
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:workspace:lab:viewer
+  rules:
+  - apiGroups:
+    - tenant.matrspace.com
+    resourceNames:
+    - lab
+    resources:
+    - workspaces
+    verbs:
+    - get
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: ClusterRole
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:workspace:shop:admin
+  rules:
+  - apiGroups:
+    - tenant.matrspace.com
+    resourceNames:
+    - shop
+    resources:
+    - workspaces
+    verbs:
+    - get
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: ClusterRole
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:workspace:shop:member
+  rules:
+  - apiGroups:
+    - tenant.matrspace.com
+    resourceNames:
+    - shop
+    resources:
+    - workspaces
+    verbs:
+    - get
+groupNameBudget: 5000
+groupNames: 11
+groupShards:
+- groups:
+  - matr:authenticated
+  - matr:cluster:host:viewer
+  - matr:cluster:prod:admin
+  - matr:global:platform-admin
+  - matr:global:platform-viewer
+  name: platform
+- groups:
+  - matr:project:lab:demo:admin
+  - matr:workspace:lab:viewer
+  name: ws:lab
+- groups:
+  - matr:project:shop:api:viewer
+  - matr:project:shop:web:developer
+  - matr:workspace:shop:admin
+  - matr:workspace:shop:member
+  name: ws:shop
+roleBindings:
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: RoleBinding
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:cluster:viewer
+    namespace: matr-cluster-host
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: matr:hub:role:cluster:viewer
+  subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: matr:cluster:host:viewer
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: RoleBinding
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:cluster:admin
+    namespace: matr-cluster-prod
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: matr:hub:role:cluster:admin
+  subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: matr:cluster:prod:admin
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: RoleBinding
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:project:admin
+    namespace: matr-proj-uid-project-lab-demo
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: matr:hub:role:project:admin
+  subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: matr:project:lab:demo:admin
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: RoleBinding
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:workspace:viewer
+    namespace: matr-proj-uid-project-lab-demo
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: matr:hub:role:workspace:viewer
+  subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: matr:workspace:lab:viewer
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: RoleBinding
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:project:viewer
+    namespace: matr-proj-uid-project-shop-api
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: matr:hub:role:project:viewer
+  subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: matr:project:shop:api:viewer
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: RoleBinding
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:workspace:admin
+    namespace: matr-proj-uid-project-shop-api
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: matr:hub:role:workspace:admin
+  subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: matr:workspace:shop:admin
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: RoleBinding
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:workspace:member
+    namespace: matr-proj-uid-project-shop-api
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: matr:hub:role:workspace:member
+  subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: matr:workspace:shop:member
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: RoleBinding
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:project:developer
+    namespace: matr-proj-uid-project-shop-web
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: matr:hub:role:project:developer
+  subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: matr:project:shop:web:developer
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: RoleBinding
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:workspace:admin
+    namespace: matr-proj-uid-project-shop-web
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: matr:hub:role:workspace:admin
+  subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: matr:workspace:shop:admin
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: RoleBinding
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:workspace:member
+    namespace: matr-proj-uid-project-shop-web
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: matr:hub:role:workspace:member
+  subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: matr:workspace:shop:member
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: RoleBinding
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:project:demo:admin
+    namespace: matr-ws-lab
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: Role
+    name: matr:hub:project:demo:admin
+  subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: matr:project:lab:demo:admin
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: RoleBinding
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:workspace:viewer
+    namespace: matr-ws-lab
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: matr:hub:role:workspace:viewer
+  subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: matr:workspace:lab:viewer
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: RoleBinding
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:project:api:viewer
+    namespace: matr-ws-shop
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: Role
+    name: matr:hub:project:api:viewer
+  subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: matr:project:shop:api:viewer
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: RoleBinding
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:project:web:developer
+    namespace: matr-ws-shop
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: Role
+    name: matr:hub:project:web:developer
+  subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: matr:project:shop:web:developer
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: RoleBinding
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:workspace:admin
+    namespace: matr-ws-shop
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: matr:hub:role:workspace:admin
+  subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: matr:workspace:shop:admin
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: RoleBinding
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:workspace:member
+    namespace: matr-ws-shop
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: matr:hub:role:workspace:member
+  subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: matr:workspace:shop:member
+roles:
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: Role
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:project:demo:admin
+    namespace: matr-ws-lab
+  rules:
+  - apiGroups:
+    - tenant.matrspace.com
+    resourceNames:
+    - demo
+    resources:
+    - projects
+    verbs:
+    - get
+    - patch
+    - update
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: Role
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:project:api:viewer
+    namespace: matr-ws-shop
+  rules:
+  - apiGroups:
+    - tenant.matrspace.com
+    resourceNames:
+    - api
+    resources:
+    - projects
+    verbs:
+    - get
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: Role
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+    name: matr:hub:project:web:developer
+    namespace: matr-ws-shop
+  rules:
+  - apiGroups:
+    - tenant.matrspace.com
+    resourceNames:
+    - web
+    resources:
+    - projects
+    verbs:
+    - get
+shardBindings:
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: ClusterRoleBinding
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+      iam.matrspace.com/impersonator-groups: hub
+    name: matr:hub-impersonator:console:groups:platform
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: matr:hub-impersonator:console:groups:platform
+  subjects:
+  - kind: ServiceAccount
+    name: matr-hub-impersonator-console
+    namespace: matr-platform
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: ClusterRoleBinding
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+      iam.matrspace.com/impersonator-groups: hub
+    name: matr:hub-impersonator:console:groups:ws:lab
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: matr:hub-impersonator:console:groups:ws:lab
+  subjects:
+  - kind: ServiceAccount
+    name: matr-hub-impersonator-console
+    namespace: matr-platform
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: ClusterRoleBinding
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+      iam.matrspace.com/impersonator-groups: hub
+    name: matr:hub-impersonator:console:groups:ws:shop
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: matr:hub-impersonator:console:groups:ws:shop
+  subjects:
+  - kind: ServiceAccount
+    name: matr-hub-impersonator-console
+    namespace: matr-platform
+shardRoles:
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: ClusterRole
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+      iam.matrspace.com/impersonator-groups: hub
+    name: matr:hub-impersonator:console:groups:platform
+  rules:
+  - apiGroups:
+    - authentication.k8s.io
+    resourceNames:
+    - matr:authenticated
+    - matr:cluster:host:viewer
+    - matr:cluster:prod:admin
+    - matr:global:platform-admin
+    - matr:global:platform-viewer
+    resources:
+    - groups
+    verbs:
+    - impersonate:user-info
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: ClusterRole
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+      iam.matrspace.com/impersonator-groups: hub
+    name: matr:hub-impersonator:console:groups:ws:lab
+  rules:
+  - apiGroups:
+    - authentication.k8s.io
+    resourceNames:
+    - matr:project:lab:demo:admin
+    - matr:workspace:lab:viewer
+    resources:
+    - groups
+    verbs:
+    - impersonate:user-info
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: ClusterRole
+  metadata:
+    labels:
+      iam.matrspace.com/compiled: hub
+      iam.matrspace.com/impersonator-groups: hub
+    name: matr:hub-impersonator:console:groups:ws:shop
+  rules:
+  - apiGroups:
+    - authentication.k8s.io
+    resourceNames:
+    - matr:project:shop:api:viewer
+    - matr:project:shop:web:developer
+    - matr:workspace:shop:admin
+    - matr:workspace:shop:member
+    resources:
+    - groups
+    verbs:
+    - impersonate:user-info

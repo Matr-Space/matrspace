@@ -59,6 +59,11 @@ export interface QueryOptions {
   /** 自动刷新；默认不刷新。 */
   refresh?: boolean;
   enabled?: boolean;
+  /**
+   * 挂载时总是重读，即使缓存还算新鲜（react-query 的 refetchOnMount: 'always'）。
+   * 要用“挂载之后读到的数据”时打开（配合 isFetchedAfterMount），例如回滚对话框打开时的快照。
+   */
+  refetchOnMount?: boolean;
 }
 
 export interface ListQueryOptions extends QueryOptions {
@@ -74,6 +79,7 @@ export function useResourceList<T extends KubeObject>(ref: ResourceRef, options:
     queryFn: () => client.resources.list<T>(ref, selector),
     refetchInterval: options.refresh === true ? REFRESH_INTERVAL : false,
     enabled: options.enabled,
+    refetchOnMount: options.refetchOnMount === true ? 'always' : true,
   });
 }
 
@@ -84,6 +90,7 @@ export function useResource<T extends KubeObject>(ref: ObjectRef, options: Query
     queryFn: () => client.resources.get<T>(ref),
     refetchInterval: options.refresh === true ? REFRESH_INTERVAL : false,
     enabled: options.enabled,
+    refetchOnMount: options.refetchOnMount === true ? 'always' : true,
   });
 }
 
@@ -130,5 +137,6 @@ export function useResourceTable(ref: ResourceRef, options: QueryOptions = {}) {
     getNextPageParam: (last) => last.metadata.continue,
     refetchInterval: options.refresh === true ? REFRESH_INTERVAL : false,
     enabled: options.enabled,
+    refetchOnMount: options.refetchOnMount === true ? 'always' : true,
   });
 }

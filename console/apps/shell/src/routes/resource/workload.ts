@@ -55,14 +55,22 @@ export function historyRef(cluster: string, kind: ResourceKind, namespace: strin
   };
 }
 
+export interface WorkloadHistoryOptions {
+  /** 自动刷新；默认刷新（版本记录页签）。 */
+  refresh?: boolean;
+  /** 挂载时总是重读（回滚对话框要的是打开之后读到的历史）。 */
+  refetchOnMount?: boolean;
+}
+
 /** 工作负载的历史（ReplicaSet 或 ControllerRevision，未按属主过滤；rollout.ts 按属主与版本号整理）。 */
-export function useWorkloadHistory(cluster: string, kind: ResourceKind, owner: KubeObject) {
+export function useWorkloadHistory(cluster: string, kind: ResourceKind, owner: KubeObject, options: WorkloadHistoryOptions = {}) {
   const labelSelector = workloadSelector(owner);
   return {
     labelSelector,
     query: useResourceList<KubeObject>(historyRef(cluster, kind, owner.metadata.namespace), {
       labelSelector,
-      refresh: true,
+      refresh: options.refresh ?? true,
+      refetchOnMount: options.refetchOnMount,
       enabled: kind.rollout !== undefined && labelSelector !== undefined,
     }),
   };

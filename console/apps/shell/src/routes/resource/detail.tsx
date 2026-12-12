@@ -289,7 +289,6 @@ function ResourceDetail({ cluster, kind, namespace, name }: ResourceDetailProps)
           kind={kind}
           owner={query.data}
           toRevision={rollbackTo}
-          reloadOwner={() => query.refetch()}
           onClose={() => {
             setRollbackTo(undefined);
           }}

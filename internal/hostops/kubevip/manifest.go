@@ -126,8 +126,13 @@ func (c Config) Validate() error {
 }
 
 // Endpoint 返回 kube-vip 宣告的控制面端点 <VIP>:<端口>，与 kubeadm 配置里的 controlPlaneEndpoint 对照。
+// 参数不合法时返回空串（先调用 Validate）。
 func (c Config) Endpoint() string {
-	return netip.AddrPortFrom(netip.MustParseAddr(c.Address), uint16(c.Port)).String()
+	addr, err := netip.ParseAddr(c.Address)
+	if err != nil || c.Port < 1 || c.Port > 65535 {
+		return ""
+	}
+	return netip.AddrPortFrom(addr, uint16(c.Port)).String()
 }
 
 // Pod 返回 kube-vip 静态 Pod。

@@ -176,4 +176,7 @@ func TestValidate(t *testing.T) {
 	if got := testConfig().Endpoint(); got != "192.0.2.10:6443" {
 		t.Fatalf("Endpoint() = %s", got)
 	}
+	if got := (Config{Address: "x", Port: 6443}).Endpoint(); got != "" {
+		t.Fatalf("不合法的地址应得到空串，得到 %q", got)
+	}
 }

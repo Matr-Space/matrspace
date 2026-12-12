@@ -18,14 +18,19 @@
 ```
 console/
 ├── apps/shell/        @matrspace/shell：控制台外壳。Rsbuild + React 19 + TanStack Router / Query，
-│                      Module Federation 2.x 宿主。v0.3.0-alpha.1 的页面：登录态（/oauth/userinfo，401 整页跳
+│                      Module Federation 2.x 宿主。页面：登录态（/oauth/userinfo，401 整页跳
 │                      /login?then=…）、概览、集群、企业空间与项目、用户、按 GVR 配置驱动的资源浏览（列表、
-│                      详情、YAML 查看与编辑、从 YAML 创建、删除、扩缩、Pod 日志）；中英双语。
-│                      src/api/ 是外壳内部的平台资源类型（Cluster、Workspace、Project、User 等，不进 SDK）与
-│                      内存里的模拟网关；src/resources/ 是资源浏览的配置（kinds.ts）与纯逻辑
+│                      详情、YAML 查看与编辑、从 YAML 创建（含 StatefulSet、Secret 模板）、删除、扩缩、Pod 日志、
+│                      工作负载的容器组与版本记录、按 kubectl rollout undo 算法回滚）、通用资源浏览器
+│                      “全部资源”（API 发现 + Table，覆盖 CRD）；操作按 SelfSubjectAccessReview 显示（长连接
+│                      规格 W11–W13）；中英双语。
+│                      src/api/ 是外壳内部的平台资源类型（Cluster、Workspace、Project、User 等，不进 SDK）、
+│                      访问检查的数据钩子与内存里的模拟网关；src/resources/ 是资源浏览的配置（kinds.ts）与纯逻辑
+│                      （回滚算法 rollout.ts、标签选择器 selector.ts、操作与动词 actions.ts）
 ├── packages/sdk/      @matrspace/sdk：插件面向的入口。同源的网关客户端（credentials、CSRF 头、
 │                      Status 解析成 ApiError、401 交宿主、503 的 Retry-After、流式响应）与 API 客户端
-│                      （平台资源与成员集群资源的通用增删改查、/scale、Pod 日志的逐行读取）、作用域上下文、
+│                      （平台资源与成员集群资源的通用增删改查、三种 PATCH、/scale、Pod 日志的逐行读取、
+│                      访问检查 SelfSubjectAccessReview、API 发现（聚合发现 v2 与旧格式）、Table 列表）、作用域上下文、
 │                      九类扩展点的类型与登记表、i18n、插件 API 版本常量
 ├── packages/ui/       @matrspace/ui：设计系统。底座 Radix 封装在包内；Button、Page、Stack、Card、Badge、
 │                      Callout、Table、Dialog、Tabs、Menu 与表单控件（TextField、TextArea、Select、Checkbox）；
@@ -46,8 +51,8 @@ console/
 | `pnpm test` | 各包的 vitest 单测（happy-dom） |
 | `pnpm lint` | ESLint，再对各包做 `tsc` 类型检查 |
 | `pnpm dev` | 本机运行外壳（Rsbuild dev server，页面在 `/console/`）；网关路径代理到 `MATR_DEV_HUB`。一般用根目录的 `make console-dev`：它同时设 `NODE_EXTRA_CA_CERTS` 信任开发 CA（`hack/.pki/ca.crt`） |
-| `PUBLIC_MATR_MOCK_API=true pnpm dev` | 不连网关、用内存里的模拟网关看页面（单集群模式的 hub、企业空间 shop、项目 storefront 与它的 dev 环境）。模拟网关按契约模拟 hub 在成员路径上的权限（系统命名空间只读、Secret 全集群不可读） |
-| `pnpm --filter @matrspace/shell run e2e` | Playwright 冒烟用例。脚手架阶段不下载浏览器、不进 `pnpm test`；用例自己以模拟网关（`PUBLIC_MATR_MOCK_API=true`）构建再 preview，运行前自行安装浏览器 |
+| `PUBLIC_MATR_MOCK_API=true pnpm dev` | 不连网关、用内存里的模拟网关看页面（hub 即集群 host，企业空间 shop、项目 storefront 与它的 dev 环境；另有纳管集群 member-1）。模拟网关按契约模拟 hub 在成员路径上的权限（系统命名空间只读、Secret 全集群不可读），member-1 上平台管理员是 cluster-admin；自查由同一个授权函数回答。另模拟工作负载的版本与回滚（ReplicaSet、ControllerRevision、Pod）、三种 PATCH、API 发现与 Table |
+| `pnpm --filter @matrspace/shell run e2e` | Playwright 用例（冒烟、切换集群、回滚、容器组、全部资源）。不下载浏览器、不进 `pnpm test`；用例自己以模拟网关（`PUBLIC_MATR_MOCK_API=true`）构建再 preview，运行前自行安装浏览器，或在本机的配置里改用已装的 Chrome（`channel: 'chrome'`） |
 
 ## 约定
 

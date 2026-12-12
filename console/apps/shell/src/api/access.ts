@@ -15,7 +15,7 @@ limitations under the License.
 */
 
 import { useApiClient, type AccessReviewAttributes, type ApiClient } from '@matrspace/sdk';
-import { useQuery } from '@tanstack/react-query';
+import { useQueries, useQuery } from '@tanstack/react-query';
 
 /*
  * 按权限显示操作（长连接规格 W12）：创建、编辑、删除、扩缩、回滚等按钮按 SelfSubjectAccessReview 的
@@ -68,4 +68,27 @@ export function useCan(attrs: AccessReviewAttributes | undefined): boolean | und
     retry: false,
   });
   return attrs === undefined ? undefined : query.data;
+}
+
+/**
+ * 几个检查都允许时为 true，任一不允许为 false，还有没回来的为 undefined（例如进终端要 pods/exec 的
+ * get 与 create 两个检查，resources/actions.ts 的 execAttributes）。缓存与失败的处理同 useCan。
+ */
+export function useCanAll(list: readonly AccessReviewAttributes[] | undefined): boolean | undefined {
+  const client = useApiClient();
+  const results = useQueries({
+    queries: (list ?? []).map((attrs) => ({
+      queryKey: accessKey(attrs),
+      queryFn: () => reviewOrAllow(client, attrs),
+      staleTime: ACCESS_STALE_TIME,
+      retry: false,
+    })),
+  });
+  if (list === undefined || list.length === 0) {
+    return undefined;
+  }
+  if (results.some((r) => r.data === false)) {
+    return false;
+  }
+  return results.every((r) => r.data === true) ? true : undefined;
 }

@@ -20,7 +20,9 @@ import { renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
 
-import { accessKey, useCan } from './access';
+import { execAttributes } from '../resources/actions';
+import { accessKey, useCan, useCanAll } from './access';
+import { viewerAuthorizer } from './mock-access';
 import { createMockGateway, type MockGateway } from './mock-gateway';
 
 function wrapperFor(gateway: Pick<MockGateway, 'fetch'>) {
@@ -147,5 +149,28 @@ describe('useCan', () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(result.current).toBeUndefined();
     expect(reviews(gateway)).toHaveLength(0);
+  });
+});
+
+describe('useCanAll', () => {
+  it('进终端的两个检查：项目环境里都允许，系统命名空间里不允许', async () => {
+    const gateway = createMockGateway();
+    const wrapper = wrapperFor(gateway);
+    const env = renderHook(() => useCanAll(execAttributes('host', 'shop-storefront-dev', 'redis-0')), { wrapper });
+    const system = renderHook(() => useCanAll(execAttributes('host', 'kube-system', 'etcd-matr-node-1')), { wrapper });
+    await waitFor(() => {
+      expect(env.result.current).toBe(true);
+      expect(system.result.current).toBe(false);
+    });
+    expect(reviews(gateway)).toHaveLength(4);
+  });
+
+  it('任一不允许即 false（只读用户没有 exec）；不给检查时 undefined', async () => {
+    const gateway = createMockGateway({ authorize: viewerAuthorizer });
+    const { result } = renderHook(() => useCanAll(execAttributes('host', 'shop-storefront-dev', 'redis-0')), { wrapper: wrapperFor(gateway) });
+    await waitFor(() => {
+      expect(result.current).toBe(false);
+    });
+    expect(renderHook(() => useCanAll(undefined), { wrapper: wrapperFor(gateway) }).result.current).toBeUndefined();
   });
 });

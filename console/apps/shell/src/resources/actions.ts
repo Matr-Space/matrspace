@@ -27,6 +27,10 @@ import type { AccessReviewAttributes } from '@matrspace/sdk';
  * | 删除 | DELETE 对象 | delete |
  * | 扩缩 | PATCH …/scale | patch，子资源 scale |
  * | 回滚 | PATCH 对象（JSON 补丁或策略合并补丁） | patch |
+ * | 进终端 | WebSocket GET 或 SPDY POST …/pods/<名字>/exec | pods/exec 的 get 与 create，两者都要 |
+ *
+ * exec 要两个动词：WebSocket 升级走 GET、SPDY 走 POST（验证 5），kube-apiserver 按请求的方法分别鉴权，
+ * kubectl exec 与控制台终端可能走任一种。
  */
 
 /** 对单个对象的操作。 */
@@ -65,4 +69,9 @@ export function objectActionAttributes(target: AccessTarget, name: string, actio
 /** 在某个命名空间（集群级资源不填）里创建这类资源所需的访问检查。 */
 export function createAttributes(target: AccessTarget): AccessReviewAttributes {
   return { cluster: target.cluster, namespace: target.namespace, group: target.group, resource: target.resource, verb: 'create' };
+}
+
+/** 进 Pod 的终端（exec）所需的两个访问检查：pods/exec 的 get 与 create，两者都允许才显示入口。 */
+export function execAttributes(cluster: string, namespace: string, pod: string): AccessReviewAttributes[] {
+  return ['get', 'create'].map((verb) => ({ cluster, namespace, group: '', resource: 'pods', subresource: 'exec', verb, name: pod }));
 }

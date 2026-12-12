@@ -16,7 +16,7 @@ limitations under the License.
 
 import { describe, expect, it } from 'vitest';
 
-import { createAttributes, objectActionAttributes } from './actions';
+import { createAttributes, execAttributes, objectActionAttributes } from './actions';
 
 const target = { cluster: 'member-1', group: 'apps', resource: 'deployments', namespace: 'shop' };
 
@@ -39,5 +39,12 @@ describe('操作与动词', () => {
       namespace: undefined,
       verb: 'create',
     });
+  });
+
+  it('进终端要 pods/exec 的 get（WebSocket）与 create（SPDY）两个检查', () => {
+    expect(execAttributes('host', 'shop', 'web-0')).toEqual([
+      { cluster: 'host', namespace: 'shop', group: '', resource: 'pods', subresource: 'exec', verb: 'get', name: 'web-0' },
+      { cluster: 'host', namespace: 'shop', group: '', resource: 'pods', subresource: 'exec', verb: 'create', name: 'web-0' },
+    ]);
   });
 });

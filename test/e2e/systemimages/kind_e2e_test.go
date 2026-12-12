@@ -149,10 +149,12 @@ func TestSystemImagesAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 	cluster := envOr(envCluster, "matr-hub")
+	profile := envOr(envProfile, "hub")
+	registryPrefix := os.Getenv(envRegistryPrefix)
 	var policies []NamespacePolicy
-	switch p := envOr(envProfile, "hub"); p {
+	switch p := profile; p {
 	case "hub":
-		policies = HubPolicies(os.Getenv(envRegistryPrefix))
+		policies = HubPolicies(registryPrefix)
 	case "member":
 		policies = MemberPolicies()
 	default:
@@ -173,6 +175,12 @@ func TestSystemImagesAudit(t *testing.T) {
 		var list corev1.PodList
 		kubectlJSON(t, cluster, &list, "get", "pods", "-n", pol.Namespace)
 		pods = append(pods, list.Items...)
+	}
+	// 系统扩展的组件必须按 digest 从 hub 仓库拉取（lc §11.2）；不知道仓库前缀就核对不了，直接失败而不是跑一遍
+	// 满是 NotFromRegistry 的审计。
+	if profile == "hub" && registryPrefix == "" && slices.ContainsFunc(pods, func(p corev1.Pod) bool { return p.Namespace == LifecycleNamespace }) {
+		t.Fatalf("命名空间 %s 里有 Pod，但没有设置 %s（hub 仓库的 <地址>/<前缀>）：无从核对它们经 hub 仓库按 digest 拉取",
+			LifecycleNamespace, envRegistryPrefix)
 	}
 	var nodes corev1.NodeList
 	kubectlJSON(t, cluster, &nodes, "get", "nodes")

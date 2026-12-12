@@ -73,23 +73,8 @@ func LoadImages(r io.Reader) ([]Image, error) {
 	}
 	seen := map[string]bool{}
 	for _, img := range imgs {
-		n, err := hostops.NormalizeImageRef(img.Ref)
-		if err != nil {
+		if _, err := checkImage(img); err != nil {
 			return nil, err
-		}
-		if n.Digest != "" || n.String() != img.Ref {
-			return nil, fmt.Errorf("image %q is not a normalized <repository>:<tag> name", img.Ref)
-		}
-		if err := img.Digest.Validate(); err != nil {
-			return nil, fmt.Errorf("image %s: invalid digest %q: %w", img.Ref, img.Digest, err)
-		}
-		if len(img.Roles) == 0 {
-			return nil, fmt.Errorf("image %s has no roles", img.Ref)
-		}
-		for _, r := range img.Roles {
-			if !roleRE.MatchString(r) {
-				return nil, fmt.Errorf("image %s: invalid role %q", img.Ref, r)
-			}
 		}
 		if seen[img.Ref] {
 			return nil, fmt.Errorf("image %s is listed twice", img.Ref)
@@ -97,6 +82,30 @@ func LoadImages(r io.Reader) ([]Image, error) {
 		seen[img.Ref] = true
 	}
 	return imgs, nil
+}
+
+// checkImage 核对镜像表里的一项：名字是规范的 <仓库>:<标签>，digest 合法，至少有一个合法的角色。返回规范化
+// 之后的名字。
+func checkImage(img Image) (hostops.ImageName, error) {
+	n, err := hostops.NormalizeImageRef(img.Ref)
+	if err != nil {
+		return hostops.ImageName{}, err
+	}
+	if n.Digest != "" || n.String() != img.Ref {
+		return hostops.ImageName{}, fmt.Errorf("image %q is not a normalized <repository>:<tag> name", img.Ref)
+	}
+	if err := img.Digest.Validate(); err != nil {
+		return hostops.ImageName{}, fmt.Errorf("image %s: invalid digest %q: %w", img.Ref, img.Digest, err)
+	}
+	if len(img.Roles) == 0 {
+		return hostops.ImageName{}, fmt.Errorf("image %s has no roles", img.Ref)
+	}
+	for _, r := range img.Roles {
+		if !roleRE.MatchString(r) {
+			return hostops.ImageName{}, fmt.Errorf("image %s: invalid role %q", img.Ref, r)
+		}
+	}
+	return n, nil
 }
 
 // NamespacePolicy 是一个命名空间里的 Pod 要满足的规则。
@@ -117,16 +126,21 @@ type NamespacePolicy struct {
 	Optional bool
 }
 
+// LifecycleNamespace 是系统扩展 cluster-lifecycle 的命名空间：组件按 digest 从 hub 仓库拉取（lc §11.2）。
+const LifecycleNamespace = "matr-ext-cluster-lifecycle"
+
 // HubPolicies 是 hub 集群的审计规则（实现规格 supplychain §14.3，lc §11.2）。registryPrefix 是 hub 仓库的
-// <地址>/<前缀>；为空时不审计经仓库拉取的系统扩展命名空间的来源。
+// <地址>/<前缀>。系统扩展命名空间总是要求经 hub 仓库引用：registryPrefix 为空时无从核对来源，那里的每个容器
+// 都记一条 NotFromRegistry，而不是把经仓库的引用当成规范名去比（那样合规的引用对不上清单，直接拉上游的
+// 引用反倒通过）。
 func HubPolicies(registryPrefix string) []NamespacePolicy {
 	return []NamespacePolicy{
 		{Namespace: "kube-system", Roles: []string{RoleHubSystem}, RequirePinned: true},
 		{Namespace: "matr-platform", Roles: []string{RoleHubSystem}, RequirePinned: true},
 		{Namespace: "matr-system", Roles: []string{RoleHubSystem, RoleMemberSystem}, RequirePinned: true, Optional: true},
 		{
-			Namespace: "matr-ext-cluster-lifecycle", Roles: []string{RoleHubExtensionPrefix + "cluster-lifecycle"},
-			RequireDigest: true, RequireRegistry: registryPrefix != "", RegistryPrefix: registryPrefix, Optional: true,
+			Namespace: LifecycleNamespace, Roles: []string{RoleHubExtensionPrefix + "cluster-lifecycle"},
+			RequireDigest: true, RequireRegistry: true, RegistryPrefix: registryPrefix, Optional: true,
 		},
 	}
 }
@@ -167,6 +181,8 @@ func ParseCRIImages(data []byte) ([]CRIImage, error) {
 type Reason string
 
 const (
+	// ReasonInvalidImageEntry：Input.Images 里的一项不合法或重复（没经过 LoadImages 的输入），这一项不参与比对。
+	ReasonInvalidImageEntry     Reason = "InvalidImageEntry"
 	ReasonNamespaceMissing      Reason = "NamespaceMissing"
 	ReasonNamespaceEmpty        Reason = "NamespaceEmpty"
 	ReasonPullPolicyAlways      Reason = "PullPolicyAlways"
@@ -195,6 +211,9 @@ type Finding struct {
 
 func (f Finding) String() string {
 	where := f.Namespace
+	if where == "" {
+		where = "image list"
+	}
 	if f.Pod != "" {
 		where += "/" + f.Pod
 	}
@@ -216,7 +235,8 @@ func (f Finding) String() string {
 
 // Input 是一次审计的输入。
 type Input struct {
-	// Images 是版本清单里的镜像。
+	// Images 是版本清单里的镜像，通常由 LoadImages 读出；直接在代码里构造的也逐项核对，不合法或重复的一项记一条
+	// InvalidImageEntry。
 	Images []Image
 	// Policies 是要审计的命名空间及其规则。
 	Policies []NamespacePolicy
@@ -237,9 +257,18 @@ func Audit(in Input) []Finding {
 	byRef := map[string]Image{}
 	byDigest := map[string]Image{}
 	for _, img := range in.Images {
-		byRef[img.Ref] = img
-		repo := img.Ref[:strings.LastIndex(img.Ref, ":")]
-		byDigest[repo+"@"+img.Digest.String()] = img
+		n, err := checkImage(img)
+		if err != nil {
+			findings = append(findings, Finding{Image: img.Ref, Reason: ReasonInvalidImageEntry, Detail: err.Error()})
+			continue
+		}
+		key := n.Repository + ":" + n.Tag
+		if _, dup := byRef[key]; dup {
+			findings = append(findings, Finding{Image: img.Ref, Reason: ReasonInvalidImageEntry, Detail: "listed twice"})
+			continue
+		}
+		byRef[key] = img
+		byDigest[n.Repository+"@"+img.Digest.String()] = img
 	}
 	podsByNS := map[string][]corev1.Pod{}
 	for _, p := range in.Pods {
@@ -302,6 +331,10 @@ func (a containerAudit) run() []Finding {
 	}
 	if a.pol.RequireDigest && name.Digest == "" {
 		out = append(out, a.finding(ReasonDigestRequired, "images in this namespace must be referenced by digest"))
+	}
+	if a.pol.RequireRegistry && a.pol.RegistryPrefix == "" {
+		// 不知道 hub 仓库的前缀，既判断不了来源，也映射不回规范名；后面的比对都没有意义。
+		return append(out, a.finding(ReasonNotFromRegistry, "registry prefix not configured: cannot check that the image comes from the hub registry"))
 	}
 
 	// 经 hub 仓库的引用 <前缀>/images/<规范仓库> 映射回规范名。

@@ -217,6 +217,59 @@ func TestAuditLifecycleNamespace(t *testing.T) {
 	}
 }
 
+// TestAuditLifecycleWithoutRegistryPrefix：没给 hub 仓库的前缀时，系统扩展命名空间里经仓库的合规引用与直接拉
+// 上游的引用都只记一条 NotFromRegistry（无从核对来源），不会出现前者报 NotInManifest、后者通过的颠倒结果；
+// 那里没有 Pod 时仍然没有发现。
+func TestAuditLifecycleWithoutRegistryPrefix(t *testing.T) {
+	healthy := Audit(Input{Images: manifestImages, Policies: HubPolicies(""), Pods: healthyHubPods(), NodeImages: pinnedNode()})
+	if len(healthy) != 0 {
+		t.Fatalf("findings on a healthy hub without lifecycle Pods: %v", healthy)
+	}
+	for name, image := range map[string]string{
+		"digest via the hub registry": hubPrefix + "/images/" + repoOf(capiRef) + "@" + dg("capi").String(),
+		"upstream digest":             digestRef(capiRef, "capi"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			pods := append(healthyHubPods(), pod(LifecycleNamespace, "c", image))
+			got := Audit(Input{Images: manifestImages, Policies: HubPolicies(""), Pods: pods, NodeImages: pinnedNode()})
+			if r := reasons(got); !slices.Equal(r, []string{"c:NotFromRegistry"}) {
+				t.Fatalf("findings = %v, want [c:NotFromRegistry]", got)
+			}
+			if !strings.Contains(got[0].Detail, "registry prefix not configured") {
+				t.Errorf("detail = %q", got[0].Detail)
+			}
+		})
+	}
+}
+
+// TestAuditInvalidImageEntries：Input.Images 没经过 LoadImages 时逐项核对：没有标签、端口被当成标签、digest 不
+// 合法、没有角色、重复的项各记一条 InvalidImageEntry 而不是 panic 或被错拆；合法的项照常参与比对。
+func TestAuditInvalidImageEntries(t *testing.T) {
+	images := append(slices.Clone(manifestImages),
+		Image{Ref: "busybox", Digest: dg("busybox"), Roles: []string{RoleHubSystem}},
+		Image{Ref: "host:5000/app", Digest: dg("app"), Roles: []string{RoleHubSystem}},
+		Image{Ref: "registry.k8s.io/etcd:3.6.5", Digest: "sha256:1", Roles: []string{RoleHubSystem}},
+		Image{Ref: "registry.k8s.io/coredns/coredns:v1.13.1", Digest: dg("coredns")},
+		Image{Ref: pauseRef, Digest: dg("pause-again"), Roles: []string{RoleHubSystem}},
+	)
+	got := Audit(Input{Images: images, Policies: HubPolicies(hubPrefix), Pods: healthyHubPods(), NodeImages: pinnedNode()})
+	var invalid []string
+	for _, f := range got {
+		if f.Reason != ReasonInvalidImageEntry || f.Namespace != "" {
+			t.Errorf("unexpected finding %v", f)
+			continue
+		}
+		invalid = append(invalid, f.Image)
+	}
+	want := []string{"busybox", "host:5000/app", "registry.k8s.io/etcd:3.6.5", "registry.k8s.io/coredns/coredns:v1.13.1", pauseRef}
+	if !slices.Equal(invalid, want) {
+		t.Errorf("invalid entries = %v, want %v", invalid, want)
+	}
+	if s := got[0].String(); !strings.HasPrefix(s, "image list: InvalidImageEntry busybox: ") {
+		t.Errorf("String = %q", s)
+	}
+}
+
 // TestAuditMember：成员集群的系统 Pod 只能用 member-system 镜像；name:tag@digest 按 digest 名在节点上查。
 func TestAuditMember(t *testing.T) {
 	pods := []corev1.Pod{

@@ -21,8 +21,9 @@
 | `RoleNotAllowed` | 镜像的角色不是这个命名空间允许的（如 member-system 专用的 kube-vip 出现在 hub 的 kube-system） |
 | `RunningDigestMismatch` | 容器状态里正在运行的清单 digest 与版本清单不同 |
 | `NotOnNode`、`NotPinned` | 要求钉住的命名空间：所在节点的 CRI 视图按 Pod 写的引用解析不到这个镜像，或没有钉住 |
-| `DigestRequired`、`NotFromRegistry` | 系统扩展命名空间（`matr-ext-cluster-lifecycle`）：必须按 digest、经 hub 仓库引用 |
+| `DigestRequired`、`NotFromRegistry` | 系统扩展命名空间（`matr-ext-cluster-lifecycle`）：必须按 digest、经 hub 仓库引用；没给仓库前缀时那里的每个容器都记 `NotFromRegistry`（无从核对来源） |
 | `NamespaceMissing`、`NamespaceEmpty` | 非可选的系统命名空间不存在或没有 Pod：多半是连错了集群，空结果不能当作通过 |
+| `InvalidImageEntry` | 传给 `Audit` 的镜像表里有不合法（名字不是规范的 `<仓库>:<标签>`、digest 或角色不对）或重复的一项；它不参与比对。`LoadImages` 读出的镜像表不会有这一条 |
 
 | 集群 | 命名空间 | 允许的角色 | 钉住 |
 |---|---|---|---|
@@ -50,7 +51,7 @@ MATR_E2E_SYSTEM_IMAGES=<镜像表> MATR_E2E_REGISTRY_PREFIX=<地址>/matrspace \
 | `MATR_E2E_SYSTEMIMAGES_CLUSTER` | `matr-hub` | 审计或做导入试验的集群 |
 | `MATR_E2E_SYSTEMIMAGES_PROFILE` | `hub` | 审计规则：`hub` 或 `member` |
 | `MATR_E2E_SYSTEM_IMAGES` | 无 | 镜像表；未设置时审计用例跳过 |
-| `MATR_E2E_REGISTRY_PREFIX` | 无 | hub 仓库的 `<地址>/<前缀>`，审计系统扩展命名空间的来源用 |
+| `MATR_E2E_REGISTRY_PREFIX` | 无 | hub 仓库的 `<地址>/<前缀>`，审计系统扩展命名空间的来源用；`hub` 规则下 `matr-ext-cluster-lifecycle` 有 Pod 而它没设置时，审计用例直接失败 |
 
 ## 没做的
 

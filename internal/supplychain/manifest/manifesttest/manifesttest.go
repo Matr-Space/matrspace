@@ -125,7 +125,8 @@ type Options struct {
 	Version string
 	// Keys 默认新生成一组。
 	Keys *Keys
-	// OSRepos 是要带的离线软件源变体；nil 时取 rocky9.7 与 ubuntu24.04，空切片表示不带。
+	// OSRepos 是要带的离线软件源变体（rocky、ubuntu、debian 开头）；nil 时取 rocky9.7 与 ubuntu24.04，空切片
+	// 表示不带。
 	OSRepos []string
 	// ArtifactSigner 给每个制品选签名钥匙；返回 nil 时不签。默认都用发版钥匙。
 	ArtifactSigner func(artifact string) *sign.Keypair
@@ -520,6 +521,14 @@ func (b *builder) osrepo(pkg, variant string) {
 			{Name: "dists/noble-updates/InRelease", Data: []byte("Suite: noble-updates\n")},
 			{Name: "dists/noble-updates/main/binary-amd64/Packages.xz", Data: []byte("packages\n")},
 			{Name: "dists/noble-updates/universe/binary-amd64/Packages.xz", Data: []byte("packages\n")},
+			{Name: "pool/main/c/chrony/chrony_4.6-1_amd64.deb", Data: []byte("deb\n")},
+		}
+	case strings.HasPrefix(variant, "debian"):
+		info.Distro, info.VersionID, info.Format = "debian", strings.TrimPrefix(variant, "debian"), manifest.FormatDeb
+		info.VendorKeyring = "/usr/share/keyrings/debian-archive-keyring.gpg"
+		files = []oci.File{
+			{Name: "dists/trixie/InRelease", Data: []byte("Suite: stable\nCodename: trixie\n")},
+			{Name: "dists/trixie/main/binary-amd64/Packages.gz", Data: []byte("packages\n")},
 			{Name: "pool/main/c/chrony/chrony_4.6-1_amd64.deb", Data: []byte("deb\n")},
 		}
 	default:

@@ -366,7 +366,7 @@ func (s *layerStream) corrupt(err error) error {
 		return e
 	}
 	var pe *fs.PathError
-	if errors.As(err, &pe) {
+	if errors.As(err, &pe) && !errors.Is(err, ErrUnsafeEntry) {
 		return err
 	}
 	if _, derr := io.Copy(io.Discard, s.vr); derr != nil {

@@ -70,6 +70,30 @@ func TestExtractOSRepo(t *testing.T) {
 	}
 }
 
+// 实验室的小版本（计划 §12.2.4 对 P1.8 的修订）：rocky9.8、ubuntu24.04、debian13。
+func TestExtractOSRepoLabVariants(t *testing.T) {
+	ctx := context.Background()
+	variants := []string{"rocky9.8", "ubuntu24.04", "debian13"}
+	r := manifesttest.Build(t, t.TempDir(), manifesttest.Options{OSRepos: variants})
+	for _, v := range variants {
+		pkg := manifest.PackageName(manifest.CategoryOSRepo, v, "v0.3.0", "amd64")
+		repo, err := stage.ExtractOSRepo(ctx, r.Endpoint(t, pkg), r.Manifest, "osrepo/"+v, filepath.Join(t.TempDir(), v))
+		if err != nil {
+			t.Fatalf("%s: %v", v, err)
+		}
+		cfg, err := repo.RepoConfig()
+		if err != nil {
+			t.Fatalf("%s: %v", v, err)
+		}
+		if v == "debian13" && !strings.Contains(string(cfg), "/usr/share/keyrings/debian-archive-keyring.gpg check-valid-until=no] file:"+repo.Dir+" trixie main\n") {
+			t.Fatalf("debian13 config:\n%s", cfg)
+		}
+		if strings.Contains(string(cfg), "trusted=yes") || (repo.Format == manifest.FormatRPM && !strings.Contains(string(cfg), "gpgcheck=1\n")) {
+			t.Fatalf("%s config does not enforce package signatures:\n%s", v, cfg)
+		}
+	}
+}
+
 func TestExtractOSRepoMetadataMismatch(t *testing.T) {
 	ctx := context.Background()
 	r := manifesttest.Build(t, t.TempDir(), manifesttest.Options{OSRepos: []string{"rocky9.7"}, Mutate: func(m *manifest.Manifest) {

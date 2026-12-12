@@ -1,0 +1,392 @@
+/*
+Copyright 2026 The MatrSpace Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package write
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"google.golang.org/protobuf/encoding/protowire"
+	"k8s.io/apimachinery/pkg/util/validation"
+
+	"matrspace.com/matrspace/internal/observability/backend"
+)
+
+// Prometheus 远程写入 1.0 报文（prompb）里用到的字段号。只认这些字段：其余字段（含元数据）一律
+// 丢掉，不转给后端。
+const (
+	// WriteRequest.timeseries。WriteRequest 的另一个字段 metadata（3）丢弃：后端不需要，且带客户端
+	// 自报的说明文字。
+	fieldWriteRequestTimeseries = 1
+
+	fieldTimeSeriesLabels     = 1 // TimeSeries.labels
+	fieldTimeSeriesSamples    = 2 // TimeSeries.samples，原样复制
+	fieldTimeSeriesExemplars  = 3 // TimeSeries.exemplars，原样复制
+	fieldTimeSeriesHistograms = 4 // TimeSeries.histograms，原样复制
+
+	fieldLabelName  = 1 // Label.name
+	fieldLabelValue = 2 // Label.value
+)
+
+const (
+	// MaxLabelBytes 是标签名与标签值的上限（4 KiB）。超过的序列整条丢掉，不截断：截断会把不同的
+	// 序列合成一条。
+	MaxLabelBytes = 4 << 10
+	// MaxLabelsPerSeries 是改写后一条序列的标签数上限（含 __name__ 与 cluster_id），与
+	// VictoriaMetrics -maxLabelsPerTimeseries 的默认值 40 相同。超过的序列整条丢掉，而不是交给后端
+	// 去丢“多余的”标签：后端按顺序丢时可能丢的正是 cluster_id。
+	MaxLabelsPerSeries = 40
+)
+
+// ReservedLabels 是客户端不能自己写的标签：集群与租户的身份由网关决定（总体设计 4.1“覆盖写入集群
+// 标签，丢弃客户端自带的同名标签”），也不让客户端借 VictoriaMetrics 集群版的租户标签换租户。
+// 除了这些，所有以 "__" 开头的标签（__name__ 除外）也是保留的。
+var ReservedLabels = []string{
+	backend.ClusterIDLabel, "cluster", "cluster_name",
+	"tenant", "tenant_id", "workspace", "project",
+	"__tenant_id__", "vm_account_id", "vm_project_id",
+}
+
+const metricNameLabel = "__name__"
+
+// IsReserved 报告 name 是不是保留标签。
+func IsReserved(name string) bool { return isReserved([]byte(name)) }
+
+// isReserved 是 IsReserved 的字节版本；与字符串的比较不分配内存。
+func isReserved(name []byte) bool {
+	if len(name) >= 2 && name[0] == '_' && name[1] == '_' {
+		return string(name) != metricNameLabel
+	}
+	for _, r := range ReservedLabels {
+		if string(name) == r {
+			return true
+		}
+	}
+	return false
+}
+
+// DropReason 是整条序列被丢掉的原因。
+type DropReason int
+
+const (
+	// DropMissingName：没有 __name__ 或它的值为空。
+	DropMissingName DropReason = iota
+	// DropInvalidLabelName：标签名不合 ^[a-zA-Z_][a-zA-Z0-9_]*$ 或超过 4 KiB。
+	DropInvalidLabelName
+	// DropInvalidLabelValue：标签值不是 UTF-8 或超过 4 KiB。
+	DropInvalidLabelValue
+	// DropDuplicateLabel：同一个标签名出现两次（含两个 __name__）。
+	DropDuplicateLabel
+	// DropTooManyLabels：改写后超过 MaxLabelsPerSeries 个标签。
+	DropTooManyLabels
+
+	// NumDropReasons 是原因的个数。
+	NumDropReasons
+)
+
+// String 返回指标 matr_observability_write_dropped_total 的 reason 标签值。
+func (r DropReason) String() string {
+	switch r {
+	case DropMissingName:
+		return "missing_name"
+	case DropInvalidLabelName:
+		return "invalid_label_name"
+	case DropInvalidLabelValue:
+		return "invalid_label_value"
+	case DropDuplicateLabel:
+		return "duplicate_label"
+	case DropTooManyLabels:
+		return "too_many_labels"
+	}
+	return "unknown"
+}
+
+// Stats 是一次改写的计数。
+type Stats struct {
+	// In 是请求里的序列数。
+	In int
+	// Series 是改写后留下的序列数。
+	Series int
+	// Relabeled 是带了保留标签（已删去）的序列数，含因别的原因被丢掉的序列。它不为 0 说明客户端
+	// 在冒充别的集群或租户，或者采集配置写错了。
+	Relabeled int
+	// Dropped 按原因计数被丢掉的序列。
+	Dropped [NumDropReasons]int
+}
+
+// DroppedTotal 返回被丢掉的序列总数。
+func (s Stats) DroppedTotal() int {
+	n := 0
+	for _, d := range s.Dropped {
+		n += d
+	}
+	return n
+}
+
+var (
+	// ErrMalformed 表示报文不是合法的远程写入 1.0 WriteRequest。
+	ErrMalformed = errors.New("malformed remote-write request")
+	// ErrTooManySeries 表示请求里的序列数超过上限。
+	ErrTooManySeries = errors.New("too many series in one remote-write request")
+)
+
+// Rewrite 改写一个未压缩的远程写入 1.0 WriteRequest，是纯函数：
+//
+//   - 每条序列删掉保留标签（ReservedLabels 与 "__" 开头的，__name__ 除外）与值为空的标签（Prometheus
+//     里值为空的标签等于没有），追加 cluster_id=<clusterID>，按标签名排序；
+//   - 缺 __name__、标签名或值不合法、标签名重复、标签过多的序列整条丢掉，计入 st.Dropped；
+//   - 样本、exemplar 与原生直方图逐字节复制，不解码；
+//   - 元数据（字段 3）与不认识的字段丢掉。
+//
+// clusterID 必须是合法的集群 ID（DNS 标签，同 Cluster 的 spec.clusterID）。maxSeries > 0 时，请求里
+// 的序列数超过它就返回 ErrTooManySeries。报文不合法时返回 ErrMalformed。输出里每条序列恰好有
+// 一个 cluster_id，值就是 clusterID；对输出再调一次 Rewrite 得到相同的字节。
+func Rewrite(uncompressed []byte, clusterID string, maxSeries int) ([]byte, Stats, error) {
+	var st Stats
+	if errs := validation.IsDNS1123Label(clusterID); len(errs) > 0 {
+		return nil, st, fmt.Errorf("invalid cluster ID %q: %s", clusterID, strings.Join(errs, "; "))
+	}
+	rw := rewriter{clusterID: label{name: []byte(backend.ClusterIDLabel), value: []byte(clusterID)}}
+	// 输出与输入大小相当：每条序列多一个 cluster_id，少掉元数据与保留标签。
+	out := make([]byte, 0, len(uncompressed)+len(uncompressed)/8+64)
+	b := uncompressed
+	for len(b) > 0 {
+		num, typ, n := protowire.ConsumeTag(b)
+		if n < 0 {
+			return nil, st, fmt.Errorf("%w: %w", ErrMalformed, protowire.ParseError(n))
+		}
+		b = b[n:]
+		if num != fieldWriteRequestTimeseries {
+			// 元数据（字段 3）与不认识的字段：跳过（仍要能解析，否则整个报文不合法）。
+			m := protowire.ConsumeFieldValue(num, typ, b)
+			if m < 0 {
+				return nil, st, fmt.Errorf("%w: field %d: %w", ErrMalformed, num, protowire.ParseError(m))
+			}
+			b = b[m:]
+			continue
+		}
+		if typ != protowire.BytesType {
+			return nil, st, fmt.Errorf("%w: timeseries has wire type %d", ErrMalformed, typ)
+		}
+		ts, m := protowire.ConsumeBytes(b)
+		if m < 0 {
+			return nil, st, fmt.Errorf("%w: timeseries: %w", ErrMalformed, protowire.ParseError(m))
+		}
+		b = b[m:]
+		st.In++
+		if maxSeries > 0 && st.In > maxSeries {
+			return nil, st, fmt.Errorf("%w: more than %d", ErrTooManySeries, maxSeries)
+		}
+		var err error
+		if out, err = rw.appendSeries(out, ts, &st); err != nil {
+			return nil, st, err
+		}
+	}
+	return out, st, nil
+}
+
+type label struct{ name, value []byte }
+
+// rewriter 在序列之间复用切片，免得每条序列都分配。
+type rewriter struct {
+	clusterID label
+	labels    []label
+	kept      []label
+	raw       [][]byte
+}
+
+// appendSeries 解析一条 TimeSeries，改写后追加到 out；序列被丢掉时 out 不变。
+func (rw *rewriter) appendSeries(out, ts []byte, st *Stats) ([]byte, error) {
+	rw.labels, rw.raw = rw.labels[:0], rw.raw[:0]
+	b := ts
+	for len(b) > 0 {
+		field := b
+		num, typ, n := protowire.ConsumeTag(b)
+		if n < 0 {
+			return out, fmt.Errorf("%w: timeseries: %w", ErrMalformed, protowire.ParseError(n))
+		}
+		b = b[n:]
+		switch num {
+		case fieldTimeSeriesLabels, fieldTimeSeriesSamples, fieldTimeSeriesExemplars, fieldTimeSeriesHistograms:
+			if typ != protowire.BytesType {
+				return out, fmt.Errorf("%w: timeseries field %d has wire type %d", ErrMalformed, num, typ)
+			}
+			v, m := protowire.ConsumeBytes(b)
+			if m < 0 {
+				return out, fmt.Errorf("%w: timeseries field %d: %w", ErrMalformed, num, protowire.ParseError(m))
+			}
+			b = b[m:]
+			if num != fieldTimeSeriesLabels {
+				// 样本、exemplar、直方图：连同字段头逐字节留下。
+				rw.raw = append(rw.raw, field[:n+m])
+				continue
+			}
+			l, err := parseLabel(v)
+			if err != nil {
+				return out, err
+			}
+			rw.labels = append(rw.labels, l)
+		default:
+			m := protowire.ConsumeFieldValue(num, typ, b)
+			if m < 0 {
+				return out, fmt.Errorf("%w: timeseries field %d: %w", ErrMalformed, num, protowire.ParseError(m))
+			}
+			b = b[m:]
+		}
+	}
+
+	relabeled := false
+	rw.kept = rw.kept[:0]
+	for _, l := range rw.labels {
+		if isReserved(l.name) {
+			relabeled = true
+			continue
+		}
+		if len(l.value) == 0 {
+			continue
+		}
+		rw.kept = append(rw.kept, l)
+	}
+	if relabeled {
+		st.Relabeled++
+	}
+	if reason, ok := rw.check(); !ok {
+		st.Dropped[reason]++
+		return out, nil
+	}
+	// kept 已按名字排好序且不含 cluster_id，插到它该在的位置。
+	i, _ := slices.BinarySearchFunc(rw.kept, rw.clusterID, compareLabels)
+	rw.kept = slices.Insert(rw.kept, i, rw.clusterID)
+
+	size := 0
+	for _, l := range rw.kept {
+		size += protowire.SizeTag(fieldTimeSeriesLabels) + protowire.SizeBytes(labelSize(l))
+	}
+	for _, r := range rw.raw {
+		size += len(r)
+	}
+	out = protowire.AppendTag(out, fieldWriteRequestTimeseries, protowire.BytesType)
+	out = protowire.AppendVarint(out, uint64(size))
+	for _, l := range rw.kept {
+		out = protowire.AppendTag(out, fieldTimeSeriesLabels, protowire.BytesType)
+		out = protowire.AppendVarint(out, uint64(labelSize(l)))
+		out = protowire.AppendTag(out, fieldLabelName, protowire.BytesType)
+		out = protowire.AppendBytes(out, l.name)
+		out = protowire.AppendTag(out, fieldLabelValue, protowire.BytesType)
+		out = protowire.AppendBytes(out, l.value)
+	}
+	for _, r := range rw.raw {
+		out = append(out, r...)
+	}
+	st.Series++
+	return out, nil
+}
+
+// check 校验去掉保留标签之后的标签（就地排序），返回丢弃的原因。
+func (rw *rewriter) check() (DropReason, bool) {
+	hasName := false
+	for _, l := range rw.kept {
+		if string(l.name) == metricNameLabel {
+			hasName = true
+		}
+	}
+	if !hasName {
+		return DropMissingName, false
+	}
+	for _, l := range rw.kept {
+		if !validLabelName(l.name) {
+			return DropInvalidLabelName, false
+		}
+	}
+	for _, l := range rw.kept {
+		if len(l.value) > MaxLabelBytes || !utf8.Valid(l.value) {
+			return DropInvalidLabelValue, false
+		}
+	}
+	slices.SortFunc(rw.kept, compareLabels)
+	for i := 1; i < len(rw.kept); i++ {
+		if bytes.Equal(rw.kept[i-1].name, rw.kept[i].name) {
+			return DropDuplicateLabel, false
+		}
+	}
+	if len(rw.kept)+1 > MaxLabelsPerSeries {
+		return DropTooManyLabels, false
+	}
+	return 0, true
+}
+
+func compareLabels(a, b label) int { return bytes.Compare(a.name, b.name) }
+
+func labelSize(l label) int {
+	return protowire.SizeTag(fieldLabelName) + protowire.SizeBytes(len(l.name)) +
+		protowire.SizeTag(fieldLabelValue) + protowire.SizeBytes(len(l.value))
+}
+
+// parseLabel 解析一个 Label。同一字段出现多次时取最后一次（protobuf 的语义）；不认识的字段跳过。
+func parseLabel(b []byte) (label, error) {
+	var l label
+	for len(b) > 0 {
+		num, typ, n := protowire.ConsumeTag(b)
+		if n < 0 {
+			return l, fmt.Errorf("%w: label: %w", ErrMalformed, protowire.ParseError(n))
+		}
+		b = b[n:]
+		if num != fieldLabelName && num != fieldLabelValue {
+			m := protowire.ConsumeFieldValue(num, typ, b)
+			if m < 0 {
+				return l, fmt.Errorf("%w: label field %d: %w", ErrMalformed, num, protowire.ParseError(m))
+			}
+			b = b[m:]
+			continue
+		}
+		if typ != protowire.BytesType {
+			return l, fmt.Errorf("%w: label field %d has wire type %d", ErrMalformed, num, typ)
+		}
+		v, m := protowire.ConsumeBytes(b)
+		if m < 0 {
+			return l, fmt.Errorf("%w: label field %d: %w", ErrMalformed, num, protowire.ParseError(m))
+		}
+		b = b[m:]
+		if num == fieldLabelName {
+			l.name = v
+		} else {
+			l.value = v
+		}
+	}
+	return l, nil
+}
+
+// validLabelName 报告 name 是否合 ^[a-zA-Z_][a-zA-Z0-9_]*$ 且不超过 4 KiB（Prometheus 传统的标签名
+// 字符集；不接受 Prometheus 3 的 UTF-8 标签名）。
+func validLabelName(name []byte) bool {
+	if len(name) == 0 || len(name) > MaxLabelBytes {
+		return false
+	}
+	for i, c := range name {
+		switch {
+		case c == '_', c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z':
+		case c >= '0' && c <= '9' && i > 0:
+		default:
+			return false
+		}
+	}
+	return true
+}

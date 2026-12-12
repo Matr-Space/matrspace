@@ -586,14 +586,14 @@ func TestConcurrentCallsShareOneRead(t *testing.T) {
 	}
 }
 
-// TestCancelledCallerDoesNotPoisonCredentials：取消了的调用方不会让读 Secret 失败、拖累别的调用方。
-func TestCancelledCallerDoesNotPoisonCredentials(t *testing.T) {
+// TestCanceledCallerDoesNotPoisonCredentials：取消了的调用方不会让读 Secret 失败、拖累别的调用方。
+func TestCanceledCallerDoesNotPoisonCredentials(t *testing.T) {
 	h := newHarness(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	_, _ = h.c.Write(ctx, []byte("x"))
 	if code, err := h.c.Write(context.Background(), []byte("x")); err != nil || code != http.StatusNoContent {
-		t.Fatalf("Write after a cancelled caller = %d, %v", code, err)
+		t.Fatalf("Write after a canceled caller = %d, %v", code, err)
 	}
 	if n := h.secrets.count(); n != 1 {
 		t.Fatalf("secret read %d times, want 1", n)

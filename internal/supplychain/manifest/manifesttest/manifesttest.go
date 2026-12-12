@@ -15,9 +15,9 @@ limitations under the License.
 */
 
 // Package manifesttest 是供应链测试用的夹具：在离线包目录里构造一个完整、已签名的小版本（版本清单与根
-// 签名、镜像、系统镜像包、主机二进制、主机 agent、工具、chart、安装程序、文档、许可证、离线软件源，每个
-// 制品带发版钥匙的签名，要求 SBOM 的带 SPDX referrer）。形状与实现规格 supplychain §4、§5、§8 一致，
-// 内容是几字节的占位。只用于测试，不进产品代码。
+// 签名、镜像（其中一个是 docker schema 2 的上游镜像）、系统镜像包、主机二进制、主机 agent、工具、chart、
+// 安装程序、文档、许可证、离线软件源，每个制品带发版钥匙的签名，要求 SBOM 的带 SPDX referrer）。形状与
+// 实现规格 supplychain §4、§5、§8 一致，内容是几字节的占位。只用于测试，不进产品代码。
 package manifesttest
 
 import (
@@ -333,15 +333,22 @@ func (b *builder) finish(pkg string, a manifest.Artifact, desc ocispec.Descripto
 type image struct {
 	name, host, path, tag string
 	roles                 []string
+	// docker 为真时是 docker schema 2 的平台 manifest（上游镜像原样保留，决定 K-100），清单里的 artifactType
+	// 记成它的 config 媒体类型。
+	docker bool
 }
+
+// docker schema 2 镜像层的媒体类型。
+const mediaTypeDockerLayer = "application/vnd.docker.image.rootfs.diff.tar.gzip"
 
 func (b *builder) images(pkg string) {
 	b.t.Helper()
 	ep := b.eps[pkg]
 	imgs := []image{
-		{"image/kube-apiserver", "registry.k8s.io", "kube-apiserver", Kubernetes, []string{manifest.RoleHubSystem, manifest.RoleMemberSystem}},
-		{"image/pause", "registry.k8s.io", "pause", "3.10.1", []string{manifest.RoleHubSystem, manifest.RoleMemberSystem}},
-		{"image/matr-agent", "registry.matrspace.invalid", "matrspace/matr-agent", b.version, []string{manifest.RoleMemberSystem}},
+		{"image/kube-apiserver", "registry.k8s.io", "kube-apiserver", Kubernetes, []string{manifest.RoleHubSystem, manifest.RoleMemberSystem}, false},
+		{"image/pause", "registry.k8s.io", "pause", "3.10.1", []string{manifest.RoleHubSystem, manifest.RoleMemberSystem}, false},
+		{"image/matr-agent", "registry.matrspace.invalid", "matrspace/matr-agent", b.version, []string{manifest.RoleMemberSystem}, false},
+		{"image/coredns", "registry.k8s.io", "coredns/coredns", "v1.12.4", []string{manifest.RoleHubSystem}, true},
 	}
 	var children []ocispec.Descriptor
 	var names []string
@@ -352,7 +359,11 @@ func (b *builder) images(pkg string) {
 		if err != nil {
 			b.t.Fatal(err)
 		}
-		ld, err := oci.PushBlob(b.ctx, repo, ocispec.MediaTypeImageLayerGzip, layer)
+		layerType, configType := ocispec.MediaTypeImageLayerGzip, ocispec.MediaTypeImageConfig
+		if im.docker {
+			layerType, configType = mediaTypeDockerLayer, manifest.MediaTypeDockerImageConfig
+		}
+		ld, err := oci.PushBlob(b.ctx, repo, layerType, layer)
 		if err != nil {
 			b.t.Fatal(err)
 		}
@@ -362,17 +373,21 @@ func (b *builder) images(pkg string) {
 		if err != nil {
 			b.t.Fatal(err)
 		}
-		cd, err := oci.PushBlob(b.ctx, repo, ocispec.MediaTypeImageConfig, cfg)
+		cd, err := oci.PushBlob(b.ctx, repo, configType, cfg)
 		if err != nil {
 			b.t.Fatal(err)
 		}
-		desc, err := oci.PushManifest(b.ctx, repo, ocispec.Manifest{Config: cd, Layers: []ocispec.Descriptor{ld}})
-		if err != nil {
+		var desc ocispec.Descriptor
+		artifactType := "" // 普通镜像不写 artifactType
+		if im.docker {
+			desc = b.pushDockerManifest(repo, cd, ld)
+			artifactType = manifest.MediaTypeDockerImageConfig
+		} else if desc, err = oci.PushManifest(b.ctx, repo, ocispec.Manifest{Config: cd, Layers: []ocispec.Descriptor{ld}}); err != nil {
 			b.t.Fatal(err)
 		}
-		desc.ArtifactType = "" // 普通镜像不写 artifactType
+		desc.ArtifactType = ""
 		canonical := im.host + "/" + im.path + ":" + im.tag
-		b.finish(pkg, manifest.Artifact{Name: im.name, Kind: manifest.KindImage, Repository: repoPath, Tag: im.tag,
+		b.finish(pkg, manifest.Artifact{Name: im.name, Kind: manifest.KindImage, Repository: repoPath, Tag: im.tag, ArtifactType: artifactType,
 			Platform: "linux/amd64", Roles: im.roles, Image: &manifest.ImageInfo{Canonical: canonical}}, desc, manifest.ScopeImage)
 		if slices.Contains(im.roles, manifest.RoleMemberSystem) {
 			c := ocispec.Descriptor{MediaType: desc.MediaType, Digest: desc.Digest, Size: desc.Size,
@@ -391,6 +406,25 @@ func (b *builder) images(pkg string) {
 	b.finish(pkg, manifest.Artifact{Name: "host-images/" + Kubernetes, Kind: manifest.KindHostImages, Repository: "host/images",
 		Tag: b.version + "-" + Kubernetes + "-amd64", ArtifactType: oci.ArtifactTypeHostImages,
 		HostImages: &manifest.HostImagesInfo{Kubernetes: Kubernetes, Images: names}}, idx, "")
+}
+
+// pushDockerManifest 推一个 docker schema 2 的平台 manifest（没有 artifactType 字段）。
+func (b *builder) pushDockerManifest(repo oci.Target, config, layer ocispec.Descriptor) ocispec.Descriptor {
+	b.t.Helper()
+	data, err := json.Marshal(struct {
+		SchemaVersion int                  `json:"schemaVersion"`
+		MediaType     string               `json:"mediaType"`
+		Config        ocispec.Descriptor   `json:"config"`
+		Layers        []ocispec.Descriptor `json:"layers"`
+	}{2, manifest.MediaTypeDockerManifest, config, []ocispec.Descriptor{layer}})
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	desc, err := oci.PushBlob(b.ctx, repo, manifest.MediaTypeDockerManifest, data)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	return desc
 }
 
 // FileLayer 是一个文件层：gzip 压缩的单个文件，带标题、权限、解压后大小与 SHA-256 注解。

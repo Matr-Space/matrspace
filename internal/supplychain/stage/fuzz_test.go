@@ -21,11 +21,13 @@ import (
 	"bytes"
 	"io/fs"
 	"path/filepath"
+	"strings"
 	"testing"
+	"unicode"
 )
 
-// FuzzUntar 对任意 tar 字节解包：不论成功与否，目标目录里只能有普通文件与目录，记下的文件都在目录之内，
-// 写出的数据合计不超过输入的大小。
+// FuzzUntar 对任意 tar 字节解包：不论成功与否，目标目录里只能有普通文件与目录，记下的文件都在目录之内、
+// 路径里没有控制字符，写出的数据合计不超过输入的大小。
 func FuzzUntar(f *testing.F) {
 	for _, entries := range [][]tar.Header{
 		{{Name: "a", Typeflag: tar.TypeReg, Size: 1, Mode: 0o644}},
@@ -34,6 +36,7 @@ func FuzzUntar(f *testing.F) {
 		{{Name: "/abs", Typeflag: tar.TypeReg, Size: 1, Mode: 0o644}},
 		{{Name: "l", Typeflag: tar.TypeSymlink, Linkname: "../../etc"}},
 		{{Name: "h", Typeflag: tar.TypeLink, Linkname: "a"}},
+		{{Name: "dists/noble/main\ndeb [trusted=yes] file:x noble main/binary-amd64/Packages", Typeflag: tar.TypeReg, Size: 1, Mode: 0o644}},
 	} {
 		var buf bytes.Buffer
 		tw := tar.NewWriter(&buf)
@@ -60,6 +63,9 @@ func FuzzUntar(f *testing.F) {
 		for _, file := range x.files {
 			if !filepath.IsLocal(filepath.FromSlash(file.Path)) {
 				t.Fatalf("recorded path %q is not local", file.Path)
+			}
+			if strings.ContainsFunc(file.Path, unicode.IsControl) {
+				t.Fatalf("recorded path %q has a control character", file.Path)
 			}
 			total += file.Size
 		}

@@ -289,12 +289,14 @@ func (vc *verifyCtx) artifact(ctx context.Context, a manifest.Artifact) Artifact
 }
 
 // checkTop 取回制品的顶层 manifest 或 index，核对它与清单写的媒体类型、artifactType 相符；镜像另外核对
-// config 的平台。
+// config 的平台，文件类制品另外核对层的媒体类型与层数（与 stage 解出时同一条规则，核对通过的制品在主机上
+// 也能解出）。
 func checkTop(ctx context.Context, f content.Fetcher, a manifest.Artifact) error {
 	var top struct {
-		MediaType    string              `json:"mediaType"`
-		ArtifactType string              `json:"artifactType"`
-		Config       *ocispec.Descriptor `json:"config"`
+		MediaType    string               `json:"mediaType"`
+		ArtifactType string               `json:"artifactType"`
+		Config       *ocispec.Descriptor  `json:"config"`
+		Layers       []ocispec.Descriptor `json:"layers"`
 	}
 	if _, err := oci.FetchJSON(ctx, f, a.Descriptor(), &top); err != nil {
 		if errors.Is(err, content.ErrMismatchedDigest) || errors.Is(err, content.ErrTrailingData) ||
@@ -306,12 +308,19 @@ func checkTop(ctx context.Context, f content.Fetcher, a manifest.Artifact) error
 	if top.MediaType != "" && top.MediaType != a.MediaType {
 		return fmt.Errorf("%w: content declares %q, the release manifest says %q", stage.ErrMalformed, top.MediaType, a.MediaType)
 	}
+	// manifest 没写 artifactType 时以 config 的媒体类型为准：OCI 的规则；docker 的 schema 2 manifest 没有这个
+	// 字段，同样看 config（manifest.ImageConfigMediaType，Validate 按同一条规则配对）。
 	at := top.ArtifactType
-	if at == "" && top.Config != nil && a.MediaType == ocispec.MediaTypeImageManifest {
+	if at == "" && top.Config != nil && (a.MediaType == ocispec.MediaTypeImageManifest || a.MediaType == manifest.MediaTypeDockerManifest) {
 		at = top.Config.MediaType
 	}
 	if a.ArtifactType != "" && at != a.ArtifactType {
 		return fmt.Errorf("%w: artifactType %q, the release manifest says %q", stage.ErrMalformed, at, a.ArtifactType)
+	}
+	if stage.HoldsFiles(a.Kind) {
+		if err := stage.CheckLayers(a, top.Layers); err != nil {
+			return err
+		}
 	}
 	if a.Kind == manifest.KindImage && a.Platform != "" && top.Config != nil {
 		var cfg ocispec.Image

@@ -29,12 +29,13 @@ import (
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/errdef"
 
+	"matrspace.com/matrspace/internal/supplychain/manifest"
 	"matrspace.com/matrspace/internal/supplychain/oci"
 )
 
 // docker 的 manifest 类型：上游镜像的平台 manifest 可能是 schema 2。
 const (
-	mediaTypeDockerManifest     = "application/vnd.docker.distribution.manifest.v2+json"
+	mediaTypeDockerManifest     = manifest.MediaTypeDockerManifest
 	mediaTypeDockerManifestList = "application/vnd.docker.distribution.manifest.list.v2+json"
 )
 

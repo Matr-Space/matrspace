@@ -34,9 +34,27 @@ import (
 	"matrspace.com/matrspace/internal/supplychain/trust"
 )
 
-// docker 的 schema 2 manifest：上游镜像的 linux/amd64 平台 manifest 可能是这种（digest 保持上游原样，
-// 决定 K-100），所以镜像制品也接受它。
-const mediaTypeDockerManifest = "application/vnd.docker.distribution.manifest.v2+json"
+const (
+	// MediaTypeDockerManifest 是 docker 的 schema 2 manifest：上游镜像的 linux/amd64 平台 manifest 可能是
+	// 这种（digest 保持上游原样，决定 K-100），所以镜像制品也接受它。
+	MediaTypeDockerManifest = "application/vnd.docker.distribution.manifest.v2+json"
+	// MediaTypeDockerImageConfig 是 docker schema 2 manifest 里镜像 config 的媒体类型。
+	MediaTypeDockerImageConfig = "application/vnd.docker.container.image.v1+json"
+)
+
+// ImageConfigMediaType 返回镜像平台 manifest 的媒体类型对应的 config 媒体类型（OCI 配 OCI，docker 配
+// docker），其他类型返回 ""。镜像制品的 artifactType 要么不写，要么写这个值：OCI 的 manifest 不带
+// artifactType 时以 config 的媒体类型为准，docker 的 manifest 没有 artifactType 字段，也只能看 config。
+// Validate 与 mirror verify 用同一条规则，签过名的清单不会在核对时才被判为形状不对。
+func ImageConfigMediaType(manifestMediaType string) string {
+	switch manifestMediaType {
+	case ocispec.MediaTypeImageManifest:
+		return ocispec.MediaTypeImageConfig
+	case MediaTypeDockerManifest:
+		return MediaTypeDockerImageConfig
+	}
+	return ""
+}
 
 var (
 	// releaseVersionRE 是决定 K-69 允许的版本写法：正式版本，或 alpha、beta、rc 加一段数字、可再加一段数字
@@ -77,8 +95,9 @@ type kindRule struct {
 }
 
 var kindRules = map[string]kindRule{
-	KindImage: {repo: "images/", artifactTypes: []string{"", ocispec.MediaTypeImageConfig, "application/vnd.docker.container.image.v1+json"},
-		mediaTypes: []string{ocispec.MediaTypeImageManifest, mediaTypeDockerManifest}, sbomRequired: true, sbomScopes: []string{ScopeImage, ScopeConsoleNPM}},
+	// 镜像的 artifactType 还要与 manifest 的媒体类型配对，见 ImageConfigMediaType。
+	KindImage: {repo: "images/", artifactTypes: []string{"", ocispec.MediaTypeImageConfig, MediaTypeDockerImageConfig},
+		mediaTypes: []string{ocispec.MediaTypeImageManifest, MediaTypeDockerManifest}, sbomRequired: true, sbomScopes: []string{ScopeImage, ScopeConsoleNPM}},
 	KindHostImages: {repo: "host/images", artifactTypes: []string{oci.ArtifactTypeHostImages}, mediaTypes: []string{ocispec.MediaTypeImageIndex}},
 	KindHostBinaries: {repo: "host/binaries", artifactTypes: []string{oci.ArtifactTypeHostBinaries}, mediaTypes: []string{ocispec.MediaTypeImageManifest},
 		sbomRequired: true, sbomScopes: []string{ScopeHostFiles}},
@@ -418,6 +437,9 @@ func validateRoles(p *problems, f string, roles []string) {
 }
 
 func validateImage(p *problems, f string, a *Artifact) {
+	if want := ImageConfigMediaType(a.MediaType); a.ArtifactType != "" && want != "" && a.ArtifactType != want {
+		p.add(f+".artifactType", "%q does not go with a %s; an image either omits artifactType or uses its config media type %q", a.ArtifactType, a.MediaType, want)
+	}
 	if a.Image == nil {
 		p.add(f+".image", "an image needs image.canonical")
 		return

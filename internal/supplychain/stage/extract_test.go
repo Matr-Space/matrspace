@@ -159,27 +159,61 @@ func TestReadFile(t *testing.T) {
 	if !bytes.Equal(data, r.Files[a.Name+"/matr-hostagent"]) || f.Digest != digest.FromBytes(data) || f.Mode != 0o755 {
 		t.Fatalf("read %q %+v", data, f)
 	}
-	if _, _, err := stage.ReadFile(ctx, ep, a, "matr-hostagent", 4); !errors.Is(err, stage.ErrSizeLimit) {
-		t.Fatalf("small limit: %v", err)
+
+	// 主机 agent 夹带一个离线软件源层：与解出时同一条层的规则。
+	stray, err := oci.NewLayout(t.TempDir(), true)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, _, err := stage.ReadFile(ctx, ep, a, "other", 1<<20); !errors.Is(err, stage.ErrMalformed) {
-		t.Fatalf("missing file: %v", err)
+	strayAgent := pushKind(t, stray, manifest.KindHostAgent, "host/agent", oci.ArtifactTypeHostAgent, []oci.Layer{
+		manifesttest.FileLayer(t, "matr-hostagent", 0o755, []byte("agent")),
+		archiveLayerOf(t, oci.MediaTypeOSRepoLayer, rawTar(t, []entry{{hdr: tar.Header{Name: "etc/x", Typeflag: tar.TypeReg}, data: []byte("x")}})),
+	})
+
+	cases := []struct {
+		name     string
+		ep       oci.Endpoint
+		a        manifest.Artifact
+		file     string
+		maxBytes int64
+		want     error // nil 表示只要求出错（参数错误没有专门的哨兵）
+	}{
+		{"smaller than the file", ep, a, "matr-hostagent", 4, stage.ErrSizeLimit},
+		// 0 与负数不是“不设上限”：整个文件要读进内存，不能退回解到磁盘时的 16 GiB 默认上限。
+		{"zero limit", ep, a, "matr-hostagent", 0, nil},
+		{"negative limit", ep, a, "matr-hostagent", -1, nil},
+		{"no such file layer", ep, a, "other", 1 << 20, stage.ErrMalformed},
+		{"layer that does not belong to the kind", stray, strayAgent, "matr-hostagent", 1 << 20, stage.ErrMalformed},
 	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			data, _, err := stage.ReadFile(ctx, c.ep, c.a, c.file, c.maxBytes)
+			if err == nil || (c.want != nil && !errors.Is(err, c.want)) {
+				t.Fatalf("err = %v (read %d bytes), want %v", err, len(data), c.want)
+			}
+		})
+	}
+}
+
+// pushKind 推一个种类为 kind 的文件类制品，层由测试给出，返回清单里会写的 Artifact。
+func pushKind(t *testing.T, ep oci.Endpoint, kind, repository, artifactType string, layers []oci.Layer) manifest.Artifact {
+	t.Helper()
+	repo, err := ep.Repo(repository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	desc, err := oci.PushArtifact(context.Background(), repo, artifactType, layers, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return manifest.Artifact{Name: kind + "/test", Kind: kind, Repository: repository,
+		Digest: desc.Digest, MediaType: desc.MediaType, Size: desc.Size, ArtifactType: artifactType}
 }
 
 // pushFiles 推一个 host-binaries 形状的制品，层由测试给出，返回清单里会写的 Artifact。
 func pushFiles(t *testing.T, ep oci.Endpoint, layers []oci.Layer) manifest.Artifact {
 	t.Helper()
-	repo, err := ep.Repo("host/binaries")
-	if err != nil {
-		t.Fatal(err)
-	}
-	desc, err := oci.PushArtifact(context.Background(), repo, oci.ArtifactTypeHostBinaries, layers, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return manifest.Artifact{Name: "host-binaries/v1.36.8", Kind: manifest.KindHostBinaries, Repository: "host/binaries",
-		Digest: desc.Digest, MediaType: desc.MediaType, Size: desc.Size, ArtifactType: oci.ArtifactTypeHostBinaries}
+	return pushKind(t, ep, manifest.KindHostBinaries, "host/binaries", oci.ArtifactTypeHostBinaries, layers)
 }
 
 type entry struct {
@@ -227,6 +261,87 @@ func gz(t *testing.T, b []byte) []byte {
 	return buf.Bytes()
 }
 
+// archiveLayerOf 把原始 tar 包成一个媒体类型为 mediaType 的内容归档层（注解写真实大小）。
+func archiveLayerOf(t *testing.T, mediaType string, tarBytes []byte) oci.Layer {
+	t.Helper()
+	return oci.Layer{MediaType: mediaType, Data: gz(t, tarBytes), Annotations: map[string]string{
+		oci.AnnotationUncompressedSize: strconv.Itoa(len(tarBytes))}}
+}
+
+// 层的媒体类型要与制品的种类配套（CheckLayers）：否则主机二进制可以夹带按条目路径解到目录根上的层，
+// 安装程序可以带一个单个文件层。
+func TestExtractLayerKinds(t *testing.T) {
+	ctx := context.Background()
+	tarBytes := rawTar(t, []entry{{hdr: tar.Header{Name: "etc/cron.d/job", Typeflag: tar.TypeReg}, data: []byte("* * * * * root x\n")}})
+	file := func(t *testing.T) oci.Layer { return manifesttest.FileLayer(t, "kubeadm", 0o755, []byte("x")) }
+	content := func(mediaType string) func(t *testing.T) oci.Layer {
+		return func(t *testing.T) oci.Layer { return archiveLayerOf(t, mediaType, tarBytes) }
+	}
+	chart := func(t *testing.T) oci.Layer {
+		return oci.Layer{MediaType: oci.MediaTypeHelmChart, Data: gz(t, tarBytes)}
+	}
+	cases := []struct {
+		name, kind, repo, artifactType string
+		layers                         []func(t *testing.T) oci.Layer
+		ok                             bool
+	}{
+		{"host binaries with an osrepo layer", manifest.KindHostBinaries, "host/binaries", oci.ArtifactTypeHostBinaries,
+			[]func(t *testing.T) oci.Layer{file, content(oci.MediaTypeOSRepoLayer)}, false},
+		{"host binaries with an installer layer", manifest.KindHostBinaries, "host/binaries", oci.ArtifactTypeHostBinaries,
+			[]func(t *testing.T) oci.Layer{content(oci.MediaTypeInstallerLayer)}, false},
+		{"host binaries with a docs layer", manifest.KindHostBinaries, "host/binaries", oci.ArtifactTypeHostBinaries,
+			[]func(t *testing.T) oci.Layer{file, content(oci.MediaTypeDocsLayer)}, false},
+		{"tool with a chart layer", manifest.KindTool, "tools/zot", oci.ArtifactTypeTool,
+			[]func(t *testing.T) oci.Layer{chart}, false},
+		{"installer with a file layer", manifest.KindInstaller, "installer", oci.ArtifactTypeInstaller,
+			[]func(t *testing.T) oci.Layer{content(oci.MediaTypeInstallerLayer), file}, false},
+		{"licenses with an installer layer", manifest.KindLicenses, "licenses", oci.ArtifactTypeLicenses,
+			[]func(t *testing.T) oci.Layer{content(oci.MediaTypeInstallerLayer)}, false},
+		{"docs with a licenses layer", manifest.KindDocs, "docs", oci.ArtifactTypeDocs,
+			[]func(t *testing.T) oci.Layer{content(oci.MediaTypeLicensesLayer)}, false},
+		// 许可证可以有两层（licenses/ 与 sources/，实现规格 supplychain §4.1）。
+		{"licenses with two licenses layers", manifest.KindLicenses, "licenses", oci.ArtifactTypeLicenses,
+			[]func(t *testing.T) oci.Layer{content(oci.MediaTypeLicensesLayer), func(t *testing.T) oci.Layer {
+				return archiveLayerOf(t, oci.MediaTypeLicensesLayer, rawTar(t, []entry{{hdr: tar.Header{Name: "sources/runc.tar.gz", Typeflag: tar.TypeReg}, data: []byte("src")}}))
+			}}, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ep, err := oci.NewLayout(t.TempDir(), true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var layers []oci.Layer
+			for _, l := range c.layers {
+				layers = append(layers, l(t))
+			}
+			a := pushKind(t, ep, c.kind, c.repo, c.artifactType, layers)
+			dst := filepath.Join(t.TempDir(), "out")
+			_, err = stage.ExtractFiles(ctx, ep, a, dst)
+			if c.ok {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if !errors.Is(err, stage.ErrMalformed) {
+				t.Fatalf("err = %v, want %v", err, stage.ErrMalformed)
+			}
+			if _, err := os.Stat(dst); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("destination exists after a failure: %v", err)
+			}
+		})
+	}
+	for _, kind := range []string{manifest.KindImage, manifest.KindHostImages, manifest.KindExtension, "release-manifest"} {
+		if stage.HoldsFiles(kind) {
+			t.Errorf("HoldsFiles(%s)", kind)
+		}
+		if err := stage.CheckLayers(manifest.Artifact{Name: kind, Kind: kind}, nil); !errors.Is(err, stage.ErrMalformed) {
+			t.Errorf("CheckLayers(%s) = %v", kind, err)
+		}
+	}
+}
+
 // archiveLayer 把原始 tar 包成一个上游归档层；size < 0 时注解写真实大小。
 func archiveLayer(t *testing.T, tarBytes []byte, size int64) oci.Layer {
 	t.Helper()
@@ -259,6 +374,12 @@ func TestExtractArchiveSanitization(t *testing.T) {
 		{"file over directory", []entry{{hdr: tar.Header{Name: "d/", Typeflag: tar.TypeDir, Mode: 0o755}}, reg("d")}, stage.ErrUnsafeEntry},
 		{"directory over file", []entry{reg("d"), reg("d/x")}, stage.ErrUnsafeEntry},
 		{"backslash", []entry{reg(`..\escape`)}, stage.ErrUnsafeEntry},
+		// 控制字符：路径会被写进源配置、清单与日志。
+		{"newline", []entry{reg("a\nb")}, stage.ErrUnsafeEntry},
+		{"terminal escape", []entry{reg("a\x1b[31mb")}, stage.ErrUnsafeEntry},
+		{"DEL", []entry{reg("a\x7f")}, stage.ErrUnsafeEntry},
+		{"C1 control", []entry{reg("a\u0085b")}, stage.ErrUnsafeEntry},
+		{"control character in a directory", []entry{{hdr: tar.Header{Name: "d\t/", Typeflag: tar.TypeDir, Mode: 0o755}}}, stage.ErrUnsafeEntry},
 	}
 	type rawCase struct {
 		name string

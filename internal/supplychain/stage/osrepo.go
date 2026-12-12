@@ -44,8 +44,18 @@ var ErrOSRepoMetadataMismatch = errors.New("stage: osrepo metadata does not matc
 // RepoID 是离线软件源在 dnf 里的仓库标识。
 const RepoID = "matrspace-osrepo"
 
-// repoDirRE 限制写进源配置的目录：绝对路径，没有空白与 dnf、apt 配置里有含义的字符。
-var repoDirRE = regexp.MustCompile(`^/[A-Za-z0-9._/+-]+$`)
+var (
+	// repoDirRE 限制写进源配置的目录：绝对路径，没有空白与 dnf、apt 配置里有含义的字符。
+	repoDirRE = regexp.MustCompile(`^/[A-Za-z0-9._/+-]+$`)
+	// debSuiteNameRE 与 debComponentRE 限制写进 apt 源列表行的 suite 与组件名。它们取自签名内容里的路径
+	// （dists/<suite>/InRelease、dists/<suite>/<组件>/binary-<架构>/Packages*），路径本身只排除了 NUL、
+	// 反斜杠与控制字符，空格或 [ ] 会让一行变成别的意思（多出一个组件、多出一段选项），所以按 Debian 的
+	// 习惯写法收紧：小写字母数字开头，之后是小写字母数字与 . + _ -（suite 与清单校验一致，只有 . -）。
+	debSuiteNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*$`)
+	debComponentRE = regexp.MustCompile(`^[a-z0-9][a-z0-9.+_-]*$`)
+	// variantRE 限制写进 dnf 仓库名的变体（与清单校验一致）。
+	variantRE = regexp.MustCompile(`^[a-z0-9]+(?:[.-][a-z0-9]+)*$`)
+)
 
 // DebSuite 是 deb 源里的一个 suite 与它带的组件。
 type DebSuite struct {
@@ -134,10 +144,17 @@ func checkMetadata(a *manifest.Artifact, got map[string]digest.Digest) error {
 	return nil
 }
 
+// debSuites 从元数据路径 dists/<suite>/InRelease 得到 suite，从解出的 dists/<suite>/<组件>/binary-<架构>/
+// Packages* 得到组件。suite 或组件名不能安全地写进 apt 源列表行时拒绝整个软件源（ErrMalformed）：它们来自
+// 签名的内容，但 stage 不信任签过名的内容一定无害。
 func debSuites(metadata []manifest.FileDigest, files []File, arch string) ([]DebSuite, error) {
 	var out []DebSuite
 	for _, md := range metadata {
-		suite := strings.TrimSuffix(strings.TrimPrefix(md.Path, "dists/"), "/InRelease")
+		rest, ok := strings.CutPrefix(md.Path, "dists/")
+		suite, ok2 := strings.CutSuffix(rest, "/InRelease")
+		if !ok || !ok2 || !debSuiteNameRE.MatchString(suite) {
+			return nil, fmt.Errorf("%w: deb metadata %q is not dists/<suite>/InRelease with a plain suite name", ErrMalformed, md.Path)
+		}
 		comps := map[string]bool{}
 		for _, f := range files {
 			rest, ok := strings.CutPrefix(f.Path, "dists/"+suite+"/")
@@ -146,6 +163,9 @@ func debSuites(metadata []manifest.FileDigest, files []File, arch string) ([]Deb
 			}
 			parts := strings.Split(rest, "/")
 			if len(parts) == 3 && parts[1] == "binary-"+arch && strings.HasPrefix(parts[2], "Packages") {
+				if !debComponentRE.MatchString(parts[0]) {
+					return nil, fmt.Errorf("%w: component %q of suite %s cannot be written into an apt source", ErrMalformed, parts[0], suite)
+				}
 				comps[parts[0]] = true
 			}
 		}
@@ -168,7 +188,9 @@ func debSuites(metadata []manifest.FileDigest, files []File, arch string) ([]Deb
 //   - deb：apt 的源列表，每个 suite 一行，signed-by 主机上的厂商密钥环，check-valid-until=no（快照里的
 //     InRelease 会过期，签名照样核对）。
 //
-// 从不写 trusted=yes：离线软件源强制开启包签名校验（总体设计 4.10；RFC 0004 §6.2 O-04）。
+// 从不写 trusted=yes：离线软件源强制开启包签名校验（总体设计 4.10；RFC 0004 §6.2 O-04）。写进配置的每个
+// 值（目录、密钥路径、变体、suite、组件）都先按白名单核对，调用方自己拼的 OSRepo 也不能借换行、空格或
+// [ ] 多写一行或一段选项。
 func (r *OSRepo) RepoConfig() ([]byte, error) {
 	if !repoDirRE.MatchString(r.Dir) || path.Clean(r.Dir) != r.Dir {
 		return nil, fmt.Errorf("stage: repository directory %q cannot be written into a source configuration", r.Dir)
@@ -179,6 +201,9 @@ func (r *OSRepo) RepoConfig() ([]byte, error) {
 	var b strings.Builder
 	switch r.Format {
 	case manifest.FormatRPM:
+		if !variantRE.MatchString(r.Variant) {
+			return nil, fmt.Errorf("stage: variant %q cannot be written into a source configuration", r.Variant)
+		}
 		fmt.Fprintf(&b, "[%s]\nname=MatrSpace offline repository %s\nbaseurl=file://%s\nenabled=0\ngpgcheck=1\nrepo_gpgcheck=0\ngpgkey=file://%s\n",
 			RepoID, r.Variant, r.Dir, r.VendorKeyring)
 	case manifest.FormatDeb:
@@ -186,6 +211,14 @@ func (r *OSRepo) RepoConfig() ([]byte, error) {
 			return nil, fmt.Errorf("stage: %s has no suites", r.Name)
 		}
 		for _, s := range r.Suites {
+			if !debSuiteNameRE.MatchString(s.Suite) || len(s.Components) == 0 {
+				return nil, fmt.Errorf("stage: suite %q (%d components) cannot be written into an apt source", s.Suite, len(s.Components))
+			}
+			for _, c := range s.Components {
+				if !debComponentRE.MatchString(c) {
+					return nil, fmt.Errorf("stage: component %q of suite %s cannot be written into an apt source", c, s.Suite)
+				}
+			}
 			fmt.Fprintf(&b, "deb [signed-by=%s check-valid-until=no] file:%s %s %s\n", r.VendorKeyring, r.Dir, s.Suite, strings.Join(s.Components, " "))
 		}
 	default:
@@ -262,8 +295,9 @@ func VerifyOSRepoMetadata(ctx context.Context, f content.Fetcher, a manifest.Art
 	if err != nil {
 		return ocispec.Descriptor{}, err
 	}
-	if len(om.Layers) != 1 || om.Layers[0].MediaType != oci.MediaTypeOSRepoLayer {
-		return ocispec.Descriptor{}, fmt.Errorf("%w: %s must have exactly one %s layer", ErrMalformed, a.Name, oci.MediaTypeOSRepoLayer)
+	// 与 ExtractOSRepo 同一条规则（恰好一层离线软件源层）：verify 通过的制品在主机上同样能解出。
+	if err := CheckLayers(a, om.Layers); err != nil {
+		return ocispec.Descriptor{}, err
 	}
 	var want []string
 	for _, md := range a.OSRepo.Metadata {

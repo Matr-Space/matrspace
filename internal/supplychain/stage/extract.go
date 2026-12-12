@@ -25,7 +25,8 @@ limitations under the License.
 // 在落盘之前核对：边读边算 digest，读完才把临时目录换到目标位置，核对不过时目标位置什么都没有。
 //
 // 解开压缩层时防的是“签过名但内容有害”的层（发布工具的缺陷、或签名钥匙之外的环节出错）：
-//   - tar 只接受普通文件与目录；绝对路径、含 .. 的路径、链接、设备、FIFO、稀疏文件一律拒绝；
+//   - 层的媒体类型与层数要与制品的种类配套（CheckLayers）；
+//   - tar 只接受普通文件与目录；绝对路径、含 .. 或控制字符的路径、链接、设备、FIFO、稀疏文件一律拒绝；
 //   - 每层要带 com.matrspace.file.uncompressed-size（解压后的字节数，签名覆盖），解压出的数据必须恰好
 //     是这么多，写出的文件总量也不超过它；所有层合计不超过 Options.MaxTotalBytes；
 //   - 文件权限只保留 0755 以内的位（不要 setuid、setgid、组与其他用户可写）。
@@ -45,9 +46,11 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
@@ -138,8 +141,7 @@ func Extract(ctx context.Context, ep oci.Endpoint, a manifest.Artifact, dstDir s
 
 // extract 是 ExtractFiles 的实现。check 非空时在改名之前对临时目录里的结果做额外核对。
 func extract(ctx context.Context, ep oci.Endpoint, a manifest.Artifact, dstDir string, o Options, check func([]File) error) ([]File, error) {
-	switch a.Kind {
-	case manifest.KindImage, manifest.KindHostImages, manifest.KindExtension:
+	if !HoldsFiles(a.Kind) {
 		return nil, fmt.Errorf("%w: a %s artifact holds no files (images are staged with StageImages)", ErrMalformed, a.Kind)
 	}
 	repo, err := ep.Repo(a.Repository)
@@ -150,8 +152,8 @@ func extract(ctx context.Context, ep oci.Endpoint, a manifest.Artifact, dstDir s
 	if err != nil {
 		return nil, err
 	}
-	if len(om.Layers) == 0 || len(om.Layers) > maxLayers {
-		return nil, fmt.Errorf("%w: %s has %d layers", ErrMalformed, a.Name, len(om.Layers))
+	if err := CheckLayers(a, om.Layers); err != nil {
+		return nil, err
 	}
 	tmp, commit, err := prepareDestination(dstDir)
 	if err != nil {
@@ -174,6 +176,57 @@ func extract(ctx context.Context, ep oci.Endpoint, a manifest.Artifact, dstDir s
 		return nil, err
 	}
 	return x.files, nil
+}
+
+// layerRule 是一种文件类制品允许的层。
+type layerRule struct {
+	mediaTypes []string
+	// max 是层数上限；0 表示只受 maxLayers 限制。
+	max int
+}
+
+// kindLayers 是各种文件类制品允许的层（实现规格 supplychain §4.1）。层的媒体类型决定它怎么解（单个文件、
+// 解到子目录的上游归档、按条目路径解到目录根上的内容归档、原样写出的 chart），所以必须与制品的种类配套：
+// 否则一个主机二进制制品可以夹带一个离线软件源层或安装程序层、按条目路径解到目录的根上，一个离线软件源也
+// 可以多带几层文件，与 mirror verify 只认一层的核对结果对不上。离线软件源与 chart 只能有一层：元数据的
+// 核对、chart 的文件名都以“只有这一层”为前提。
+var kindLayers = map[string]layerRule{
+	manifest.KindHostBinaries: {mediaTypes: []string{oci.MediaTypeHostFileGzip, oci.MediaTypeHostArchive}},
+	manifest.KindHostAgent:    {mediaTypes: []string{oci.MediaTypeHostFileGzip, oci.MediaTypeHostArchive}},
+	manifest.KindTool:         {mediaTypes: []string{oci.MediaTypeHostFileGzip, oci.MediaTypeHostArchive}},
+	manifest.KindInstaller:    {mediaTypes: []string{oci.MediaTypeInstallerLayer}},
+	manifest.KindDocs:         {mediaTypes: []string{oci.MediaTypeDocsLayer}},
+	manifest.KindLicenses:     {mediaTypes: []string{oci.MediaTypeLicensesLayer}},
+	manifest.KindOSRepo:       {mediaTypes: []string{oci.MediaTypeOSRepoLayer}, max: 1},
+	manifest.KindChart:        {mediaTypes: []string{oci.MediaTypeHelmChart}, max: 1},
+}
+
+// HoldsFiles 判断种类为 kind 的制品是不是文件类制品（用 ExtractFiles 解出；镜像、系统镜像包、扩展不是）。
+func HoldsFiles(kind string) bool {
+	_, ok := kindLayers[kind]
+	return ok
+}
+
+// CheckLayers 核对文件类制品 a 的层与它的种类配套：每层的媒体类型是这种制品允许的，层数在上限之内。
+// stage 解出之前、mirror verify 核对时都用它，核对通过的制品在主机上同样能解出。
+func CheckLayers(a manifest.Artifact, layers []ocispec.Descriptor) error {
+	rule, ok := kindLayers[a.Kind]
+	if !ok {
+		return fmt.Errorf("%w: a %s artifact holds no files", ErrMalformed, a.Kind)
+	}
+	limit := rule.max
+	if limit == 0 {
+		limit = maxLayers
+	}
+	if len(layers) == 0 || len(layers) > limit {
+		return fmt.Errorf("%w: %s has %d layers, a %s has 1 to %d", ErrMalformed, a.Name, len(layers), a.Kind, limit)
+	}
+	for _, l := range layers {
+		if !slices.Contains(rule.mediaTypes, l.MediaType) {
+			return fmt.Errorf("%w: %s has a %q layer; a %s only has %s layers", ErrMalformed, a.Name, l.MediaType, a.Kind, strings.Join(rule.mediaTypes, ", "))
+		}
+	}
+	return nil
 }
 
 // fetchArtifactManifest 按清单里的描述符取回制品的顶层 manifest（oras-go 核对 digest 与大小），核对媒体类型
@@ -568,7 +621,8 @@ func (e *exactReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// entryPath 检查 tar 条目的路径并返回规整后的相对路径（/ 分隔，去掉开头的 ./）；"" 表示归档的根。
+// entryPath 检查 tar 条目的路径并返回规整后的相对路径（/ 分隔，去掉开头的 ./）；"" 表示归档的根。绝对路径、
+// 含 .. 的路径、反斜杠与控制字符一律拒绝。
 func entryPath(hdr *tar.Header) (string, error) {
 	for k := range hdr.PAXRecords {
 		if strings.HasPrefix(k, "GNU.sparse.") {
@@ -576,7 +630,10 @@ func entryPath(hdr *tar.Header) (string, error) {
 		}
 	}
 	n := hdr.Name
-	if n == "" || len(n) > maxNameLen || strings.ContainsAny(n, "\x00\\") || strings.HasPrefix(n, "/") {
+	// 控制字符（换行、NUL、DEL 等）不会出现在正常的文件名里，却能把路径写进配置文件、校验和清单、日志时
+	// 拆成多行（离线软件源的组件名就取自条目路径）。
+	if n == "" || len(n) > maxNameLen || strings.ContainsFunc(n, func(r rune) bool { return r == '\\' || unicode.IsControl(r) }) ||
+		strings.HasPrefix(n, "/") {
 		return "", fmt.Errorf("%w: path %q", ErrUnsafeEntry, n)
 	}
 	for seg := range strings.SplitSeq(n, "/") {
@@ -660,14 +717,21 @@ func (x *extractor) chartLayer(ctx context.Context, om ocispec.Manifest, l ocisp
 }
 
 // ReadFile 把文件类制品 a 里标题为 name 的文件层解压到内存（例如 SSH 引导要上传的主机 agent，lc §8.7；
-// 包里的 bin/matrctl 与 tool/matrctl 的比对）。解压后超过 maxBytes 时拒绝。
+// 包里的 bin/matrctl 与 tool/matrctl 的比对）。解压后超过 maxBytes 时拒绝。maxBytes 必须为正：文件整个读进
+// 内存，不能像解到磁盘时那样退回 DefaultMaxTotalBytes（16 GiB），调用方按用途给上限（如 SSH 引导的 200 MiB）。
 func ReadFile(ctx context.Context, ep oci.Endpoint, a manifest.Artifact, name string, maxBytes int64) ([]byte, File, error) {
+	if maxBytes <= 0 {
+		return nil, File{}, fmt.Errorf("stage: ReadFile needs a positive size limit, got %d", maxBytes)
+	}
 	repo, err := ep.Repo(a.Repository)
 	if err != nil {
 		return nil, File{}, err
 	}
 	om, err := fetchArtifactManifest(ctx, repo, a)
 	if err != nil {
+		return nil, File{}, err
+	}
+	if err := CheckLayers(a, om.Layers); err != nil {
 		return nil, File{}, err
 	}
 	for _, l := range om.Layers {

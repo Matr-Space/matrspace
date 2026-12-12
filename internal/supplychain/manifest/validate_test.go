@@ -156,6 +156,15 @@ func TestValidate(t *testing.T) {
 			a.Image.Canonical = "registry.k8s.io:443/pause:3.10.1"
 		}, "port"},
 		{"image upstream digest", func(m *manifest.Manifest) { find(m, "image/pause").Image.UpstreamIndexDigest = "sha256:x" }, "upstreamIndexDigest"},
+		// 镜像的 artifactType 只能是它自己那种 manifest 的 config 类型（mirror verify 按 config 核对）。
+		{"docker image with an OCI config artifactType", func(m *manifest.Manifest) {
+			a := find(m, "image/pause")
+			a.MediaType, a.ArtifactType = manifest.MediaTypeDockerManifest, ocispec.MediaTypeImageConfig
+		}, "does not go with"},
+		{"OCI image with a docker config artifactType", func(m *manifest.Manifest) {
+			find(m, "image/pause").ArtifactType = manifest.MediaTypeDockerImageConfig
+		}, "does not go with"},
+		{"image with an artifact artifactType", func(m *manifest.Manifest) { find(m, "image/pause").ArtifactType = oci.ArtifactTypeTool }, "artifactType"},
 		{"unknown role", func(m *manifest.Manifest) { find(m, "image/pause").Roles = []string{"system"} }, "unknown role"},
 		{"duplicate role", func(m *manifest.Manifest) {
 			find(m, "image/pause").Roles = []string{manifest.RoleHubSystem, manifest.RoleHubSystem, manifest.RoleMemberSystem}
@@ -242,8 +251,13 @@ func TestValidate(t *testing.T) {
 			a.Roles = append(a.Roles, manifest.RoleHubExtensionPrefix+"cluster-lifecycle")
 		}},
 		{"docker schema 2 image", func(m *manifest.Manifest) {
-			find(m, "image/pause").MediaType = "application/vnd.docker.distribution.manifest.v2+json"
+			find(m, "image/pause").MediaType = manifest.MediaTypeDockerManifest
 		}},
+		{"docker schema 2 image with its config type", func(m *manifest.Manifest) {
+			a := find(m, "image/pause")
+			a.MediaType, a.ArtifactType = manifest.MediaTypeDockerManifest, manifest.MediaTypeDockerImageConfig
+		}},
+		{"OCI image with its config type", func(m *manifest.Manifest) { find(m, "image/pause").ArtifactType = ocispec.MediaTypeImageConfig }},
 		{"signer validity window", func(m *manifest.Manifest) {
 			nb := ts.Add(-time.Hour)
 			m.Signers.Artifacts[0].NotBefore, m.Signers.Artifacts[0].NotAfter = &nb, &ts

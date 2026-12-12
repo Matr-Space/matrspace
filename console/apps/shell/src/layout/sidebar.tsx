@@ -53,8 +53,11 @@ export function Sidebar({ cluster }: { cluster: string }) {
   const platformItems = navForScope(all, 'platform');
   const clusterSections = groupNav(navForScope(all, 'cluster'));
 
+  // “全部资源”的页面也带 $resource 参数（例如 /api-resources/core/v1/pods），只算“全部资源”这一项。
+  const onApiResources = routeId?.startsWith('/clusters/$cluster/api-resources') === true;
   const clusterItemActive = (path: string) =>
-    params.cluster === cluster && params.resource !== undefined && `/${params.resource}` === path;
+    params.cluster === cluster &&
+    (onApiResources ? path === '/api-resources' : params.resource !== undefined && `/${params.resource}` === path);
 
   return (
     <nav

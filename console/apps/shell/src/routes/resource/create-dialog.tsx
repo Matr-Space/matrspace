@@ -19,14 +19,16 @@ import { Badge, Button, Callout, Dialog, Select, Stack, TextArea } from '@matrsp
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { clusterKey } from '../../api/queries';
+import { clusterKey, discoveryQuery } from '../../api/queries';
 import { isEnvironmentNamespace } from '../../api/tenant';
 import { ErrorView } from '../../components/error-view';
 import {
+  isUnknownKind,
   manifestTemplates,
   ManifestParseError,
   planManifests,
   templateNames,
+  type TargetContext,
   type TemplateName,
 } from '../../resources/manifest';
 import { namespaceOptions } from './namespaces';
@@ -42,6 +44,8 @@ export interface CreateFromYamlDialogProps {
   cluster: string;
   /** 默认的模板。 */
   template?: TemplateName;
+  /** 初始的 YAML（通用资源浏览器给某类资源的骨架）；给出时不显示模板选择。 */
+  initialText?: string;
   /** 对象没写命名空间时用的命名空间（列表页当前的筛选）。 */
   defaultNamespace?: string;
   namespaces: readonly KubeObject[] | undefined;
@@ -49,22 +53,31 @@ export interface CreateFromYamlDialogProps {
 
 /**
  * “从 YAML 创建”：多文档 YAML（--- 分隔），先解析并把每个对象映射到集合路径，全部通过才逐个 POST。
+ * 映射表里没有的 kind 读一次这个集群的 API 发现再映射（CRD，长连接规格 W13）。
  * 某个对象失败不影响其后的对象（与 kubectl create -f 一致），结果逐个列出。
  * 对话框只在打开时挂载，关闭即丢弃状态。
  */
-export function CreateFromYamlDialog({ onClose, cluster, template, defaultNamespace, namespaces }: CreateFromYamlDialogProps) {
+export function CreateFromYamlDialog({ onClose, cluster, template, initialText, defaultNamespace, namespaces }: CreateFromYamlDialogProps) {
   const { t } = useI18n();
   const client = useApiClient();
   const queryClient = useQueryClient();
   const firstEnv = namespaces?.find((ns) => isEnvironmentNamespace(ns.metadata.labels))?.metadata.name;
   const [templateName, setTemplateName] = useState<TemplateName>(template ?? 'Deployment');
-  const [text, setText] = useState<string>(manifestTemplates[templateName]);
+  const [text, setText] = useState<string>(initialText ?? manifestTemplates[templateName]);
   const [namespace, setNamespace] = useState(defaultNamespace ?? firstEnv ?? '');
   const [results, setResults] = useState<CreateResult[] | null>(null);
 
   const mutation = useMutation({
     mutationFn: async () => {
-      const plan = planManifests(text, { cluster, defaultNamespace: namespace === '' ? undefined : namespace });
+      const context: TargetContext = { cluster, defaultNamespace: namespace === '' ? undefined : namespace };
+      let plan = planManifests(text, context);
+      if (!plan.ok && isUnknownKind(plan.error)) {
+        // 读不到发现时保留“不支持的类型”这个错误。
+        const discovered = await queryClient.query(discoveryQuery(client, cluster)).catch(() => undefined);
+        if (discovered !== undefined) {
+          plan = planManifests(text, { ...context, discovered });
+        }
+      }
       if (!plan.ok) {
         throw new ManifestParseError(plan.error);
       }
@@ -126,16 +139,18 @@ export function CreateFromYamlDialog({ onClose, cluster, template, defaultNamesp
     >
       <Stack gap={3}>
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          <Select
-            label={t('shell.create.template')}
-            value={templateName}
-            options={templateNames.map((name) => ({ value: name, label: name }))}
-            onChange={(value) => {
-              const next = value as TemplateName;
-              setTemplateName(next);
-              setText(manifestTemplates[next]);
-            }}
-          />
+          {initialText === undefined && (
+            <Select
+              label={t('shell.create.template')}
+              value={templateName}
+              options={templateNames.map((name) => ({ value: name, label: name }))}
+              onChange={(value) => {
+                const next = value as TemplateName;
+                setTemplateName(next);
+                setText(manifestTemplates[next]);
+              }}
+            />
+          )}
           <Select
             label={t('shell.create.namespace')}
             hint={t('shell.create.namespaceHint')}

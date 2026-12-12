@@ -610,6 +610,32 @@ export function mockSeed(now: number = Date.now()): MockSeed {
       spec: { accessModes: ['ReadWriteOnce'], storageClassName: 'local-path', volumeName: 'pvc-8f1c2a7e', resources: { requests: { storage: '1Gi' } } },
       status: { phase: 'Bound', capacity: { storage: '1Gi' }, accessModes: ['ReadWriteOnce'] },
     },
+    // 一个 CRD 与它的对象，供通用资源浏览器与按发现结果“从 YAML 创建”（长连接规格 W13）。
+    {
+      apiVersion: 'apiextensions.k8s.io/v1',
+      kind: 'CustomResourceDefinition',
+      metadata: meta('widgets.example.com', undefined, 3 * day),
+      spec: {
+        group: 'example.com',
+        names: { kind: 'Widget', listKind: 'WidgetList', plural: 'widgets', singular: 'widget', shortNames: ['wd'] },
+        scope: 'Namespaced',
+        versions: [
+          {
+            name: 'v1',
+            served: true,
+            storage: true,
+            schema: { openAPIV3Schema: { type: 'object', 'x-kubernetes-preserve-unknown-fields': true } },
+            additionalPrinterColumns: [
+              { name: 'Color', type: 'string', jsonPath: '.spec.color' },
+              { name: 'Size', type: 'integer', jsonPath: '.spec.size', priority: 1 },
+              { name: 'Age', type: 'date', jsonPath: '.metadata.creationTimestamp' },
+            ],
+          },
+        ],
+      },
+    },
+    { apiVersion: 'example.com/v1', kind: 'Widget', metadata: meta('blue', env, day), spec: { color: 'blue', size: 3 } },
+    { apiVersion: 'example.com/v1', kind: 'Widget', metadata: meta('green', 'default', 2 * day), spec: { color: 'green', size: 1 } },
     event(env, 'worker-8c4b6d9f7-p5r2w.1', 'Warning', 'BackOff', 'Pod', 'worker-8c4b6d9f7-p5r2w', 'Back-off restarting failed container worker in pod worker-8c4b6d9f7-p5r2w', 3500, 61),
     event(env, 'web-5f7d9c8b6-h8m4t.1', 'Normal', 'Pulled', 'Pod', 'web-5f7d9c8b6-h8m4t', 'Container image "nginx:1.29" already present on machine', 7200),
     event(env, 'web.1', 'Normal', 'ScalingReplicaSet', 'Deployment', 'web', 'Scaled up replica set web-5f7d9c8b6 from 1 to 2', 2 * day),

@@ -16,12 +16,24 @@ limitations under the License.
 
 import type { AccessReviewAttributes, KubeObject, SelfSubjectAccessReview, Status } from '@matrspace/sdk';
 
-import { lookupKind, lookupResource, splitApiVersion } from '../resources/manifest';
+import { splitApiVersion } from '../resources/manifest';
+import { hubClusterName } from './cluster';
 import type { UserInfo } from './iam';
 import { matchesSelectorTerms, parseLabelSelector } from '../resources/selector';
 import { defaultMockAuthorizer, forbiddenMessage, type MockAccessContext, type MockAuthorizer } from './mock-access';
 import { collectWorkload, syncDaemonSet, syncDeployment, syncStatefulSet, type ControllerStore } from './mock-controllers';
 import { mockSeed, mockUser, type MockSeed } from './mock-data';
+import {
+  aggregatedDiscovery,
+  apiResourceList,
+  findMockKind,
+  findMockResource,
+  legacyDiscovery,
+  mockClusterResources,
+  toTable,
+  wantsAggregatedDiscovery,
+  wantsTable,
+} from './mock-discovery';
 import { applyJsonPatch, mergePatch, PatchError, strategicMergePatch } from './mock-patch';
 import {
   isEnvironmentNamespace,
@@ -77,11 +89,12 @@ interface ResourceInfo {
   namespaced: boolean;
 }
 
+/** 成员路径上的资源按模拟的 API 发现（mock-discovery.ts），含模拟的 CRD。 */
 function resourceInfo(scope: string, group: string, resource: string): ResourceInfo | undefined {
   if (scope === HUB) {
     return platformKinds.find((k) => k.group === group && k.resource === resource);
   }
-  return lookupResource(group, resource);
+  return findMockResource(mockClusterResources(scope, hubClusterName), group, resource);
 }
 
 function resourceOfObject(scope: string, object: KubeObject): string | undefined {
@@ -89,7 +102,7 @@ function resourceOfObject(scope: string, object: KubeObject): string | undefined
   if (scope === HUB) {
     return platformKinds.find((k) => k.group === group && k.kind === object.kind)?.resource;
   }
-  return lookupKind(group, object.kind)?.resource;
+  return findMockKind(mockClusterResources(scope, hubClusterName), group, object.kind)?.resource;
 }
 
 /** 内存里的对象仓库。键：作用域（hub 或集群名）、组、资源、命名空间、名字。 */
@@ -454,6 +467,18 @@ export function createMockGateway(options: MockGatewayOptions = {}): MockGateway
       if (rest[0] === 'version') {
         return json(200, { major: '1', minor: '36', gitVersion: 'v1.36.6', platform: 'linux/amd64' });
       }
+      // API 发现（非资源路径，平台管理员与租户都可读）。
+      const discovered = mockClusterResources(scope, hubClusterName);
+      if (method === 'GET' && rest.length === 1 && (rest[0] === 'api' || rest[0] === 'apis')) {
+        const core = rest[0] === 'api';
+        return wantsAggregatedDiscovery(headers.get('Accept'))
+          ? json(200, aggregatedDiscovery(discovered, core))
+          : json(200, legacyDiscovery(discovered, core));
+      }
+      if (method === 'GET' && ((rest[0] === 'api' && rest.length === 2) || (rest[0] === 'apis' && rest.length === 3))) {
+        const list = rest[0] === 'api' ? apiResourceList(discovered, '', rest[1] ?? '') : apiResourceList(discovered, rest[1] ?? '', rest[2] ?? '');
+        return list === undefined ? statusResponse(404, 'NotFound', 'the server could not find the requested resource') : json(200, list);
+      }
       if (rest[0] === 'api') {
         group = '';
         version = rest[1] ?? '';
@@ -515,13 +540,17 @@ export function createMockGateway(options: MockGatewayOptions = {}): MockGateway
         const offset = Number(url.searchParams.get('continue') ?? '0');
         const items = limit > 0 ? all.slice(offset, offset + limit) : all;
         const more = limit > 0 && offset + limit < all.length;
+        const listMeta = {
+          resourceVersion: store.currentRevision(),
+          ...(more ? { continue: String(offset + limit), remainingItemCount: all.length - offset - limit } : {}),
+        };
+        if (scope !== HUB && wantsTable(headers.get('Accept'))) {
+          return json(200, toTable(resource, items, listMeta));
+        }
         return json(200, {
           apiVersion: group === '' ? version : `${group}/${version}`,
           kind: `${info.kind}List`,
-          metadata: {
-            resourceVersion: store.currentRevision(),
-            ...(more ? { continue: String(offset + limit), remainingItemCount: all.length - offset - limit } : {}),
-          },
+          metadata: listMeta,
           items,
         });
       }
@@ -598,7 +627,7 @@ export function createMockGateway(options: MockGatewayOptions = {}): MockGateway
     }
 
     if (method === 'GET') {
-      return json(200, existing);
+      return scope !== HUB && wantsTable(headers.get('Accept')) ? json(200, toTable(resource, [existing], {})) : json(200, existing);
     }
     if (method === 'PUT') {
       if (!isRecord(body) || !isRecord(body.metadata)) {

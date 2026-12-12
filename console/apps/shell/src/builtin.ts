@@ -64,6 +64,15 @@ export const builtinNav: readonly NavContribution[] = [
   cluster('secrets', 610),
   cluster('persistentvolumeclaims', 700),
   cluster('events', 800),
+  // 其余资源经通用资源浏览器（长连接规格 W13）。
+  {
+    type: 'nav',
+    id: 'shell.cluster.apiResources',
+    scope: 'cluster',
+    title: 'shell.nav.allResources',
+    path: '/api-resources',
+    order: 900,
+  },
 ];
 
 /**

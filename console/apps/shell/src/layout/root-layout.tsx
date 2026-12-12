@@ -15,7 +15,7 @@ limitations under the License.
 */
 
 import { ScopeProvider, type ScopeContextValue } from '@matrspace/sdk';
-import { Outlet, useNavigate, useParams } from '@tanstack/react-router';
+import { Outlet, useNavigate, useParams, useRouterState } from '@tanstack/react-router';
 import { useMemo, useState } from 'react';
 
 import { hubClusterName } from '../api/cluster';
@@ -31,6 +31,7 @@ import { Topbar } from './topbar';
  */
 export function RootLayout() {
   const params = useParams({ strict: false });
+  const routeId = useRouterState({ select: (state) => state.matches.at(-1)?.routeId });
   const navigate = useNavigate();
   // 不在集群页面时，侧栏的集群导航沿用上次选的集群；单集群模式下就是 host。
   const [selectedCluster, setSelectedCluster] = useState(hubClusterName);
@@ -40,9 +41,18 @@ export function RootLayout() {
     [params.cluster, params.workspace, params.project],
   );
 
+  // 切换集群（长连接规格 W12）：资源页跳到新集群的同类资源列表；“全部资源”里保留组、版本与资源
+  // （对象与命名空间属于原集群，不带过去）；其余页面跳到新集群的详情。
   const onClusterChange = (next: string) => {
     setSelectedCluster(next);
-    if (params.cluster !== undefined && params.resource !== undefined) {
+    if (routeId?.startsWith('/clusters/$cluster/api-resources/') === true && params.group !== undefined && params.version !== undefined && params.resource !== undefined) {
+      void navigate({
+        to: '/clusters/$cluster/api-resources/$group/$version/$resource',
+        params: { cluster: next, group: params.group, version: params.version, resource: params.resource },
+      });
+    } else if (routeId === '/clusters/$cluster/api-resources') {
+      void navigate({ to: '/clusters/$cluster/api-resources', params: { cluster: next } });
+    } else if (params.cluster !== undefined && params.resource !== undefined) {
       void navigate({ to: '/clusters/$cluster/$resource', params: { cluster: next, resource: params.resource } });
     } else {
       void navigate({ to: '/clusters/$cluster', params: { cluster: next } });

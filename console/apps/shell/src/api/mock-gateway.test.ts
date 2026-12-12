@@ -236,3 +236,47 @@ describe('模拟网关的工作负载控制器与 PATCH', () => {
     await expect(api.authorization.review({ cluster: 'member-1', group: '', resource: 'nodes', verb: 'delete' })).resolves.toBe(true);
   });
 });
+
+describe('模拟网关的 API 发现与 Table（W13）', () => {
+  it('聚合发现 v2：含 CRD；hub 上另有平台资源组；不能 list 的资源经 SDK 过滤掉', async () => {
+    const { api } = client();
+    const host = await api.discovery.resources('host');
+    const names = host.map((r) => `${r.group}/${r.resource}`);
+    expect(names).toContain('example.com/widgets');
+    expect(names).toContain('cluster.matrspace.com/clusters');
+    expect(names).toContain('/pods');
+    expect(names).not.toContain('authorization.k8s.io/selfsubjectaccessreviews');
+    const member = await api.discovery.resources('member-1');
+    expect(member.some((r) => r.group.endsWith('.matrspace.com'))).toBe(false);
+  });
+
+  it('服务端回落到旧格式时，SDK 得到与 v2 相同的资源', async () => {
+    const gateway = createMockGateway();
+    // 去掉 Accept 里的 v2，模拟不支持聚合发现的服务端。
+    const legacyFetch: typeof fetch = (input, init) => {
+      const headers = new Headers(init?.headers);
+      headers.set('Accept', 'application/json');
+      return gateway.fetch(input, { ...init, headers });
+    };
+    const legacy = createApiClient(createHttpClient({ fetch: legacyFetch, csrfToken: () => 't' }));
+    const modern = createApiClient(createHttpClient({ fetch: gateway.fetch, csrfToken: () => 't' }));
+    const key = (r: { group: string; version: string; resource: string; kind: string; namespaced: boolean }) =>
+      `${r.group}/${r.version}/${r.resource}/${r.kind}/${String(r.namespaced)}`;
+    const a = (await legacy.discovery.resources('host')).map(key).sort();
+    const b = (await modern.discovery.resources('host')).map(key).sort();
+    expect(a).toEqual(b);
+    expect(gateway.requests.some((r) => r.url === '/clusters/host/apis/apps/v1')).toBe(true);
+  });
+
+  it('Accept 要 Table 时列表与读取都给 Table；平台路径不受影响', async () => {
+    const { api } = client();
+    const table = await api.resources.table({ cluster: 'host', group: 'apps', version: 'v1', resource: 'controllerrevisions', namespace: env });
+    expect(table.columnDefinitions.map((c) => c.name)).toEqual(['Name', 'Controller', 'Revision', 'Age']);
+    expect(table.rows.map((r) => r.cells.slice(0, 3))).toEqual([
+      ['redis-5d4f8b7c6', 'statefulset.apps/redis', 2],
+      ['redis-7b9c5d8f4', 'statefulset.apps/redis', 1],
+    ]);
+    const generic = await api.resources.table({ cluster: 'host', group: '', version: 'v1', resource: 'configmaps', namespace: env });
+    expect(generic.columnDefinitions.map((c) => `${c.name}:${c.type}`)).toEqual(['Name:string', 'Created At:date']);
+  });
+});

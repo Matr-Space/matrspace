@@ -32,8 +32,8 @@ describe('资源浏览的配置', () => {
     }
   });
 
-  it('集群导航的每一项都对应一类资源', () => {
-    for (const item of builtinNav.filter((n) => n.scope === 'cluster')) {
+  it('集群导航的每一项都对应一类资源（“全部资源”除外）', () => {
+    for (const item of builtinNav.filter((n) => n.scope === 'cluster' && n.id !== 'shell.cluster.apiResources')) {
       expect(findResourceKind(item.path.slice(1))).toBeDefined();
     }
   });

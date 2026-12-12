@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import type { KubeObject, ResourceRef } from '@matrspace/sdk';
+import type { ApiResource, KubeObject, ResourceRef } from '@matrspace/sdk';
 import { parseAllDocuments, stringify } from 'yaml';
 
 /*
@@ -23,8 +23,8 @@ import { parseAllDocuments, stringify } from 'yaml';
  * - 多文档 YAML 的拆分（--- 分隔，kind: List 展开）；
  * - 详情页 YAML 的序列化与解析。
  *
- * 不做发现（/apis 的 API 发现）：alpha.1 只认映射表里的 kind，未知的 kind 给出明确的错误。
- * TODO(总体设计 4.8)：改为按成员集群的发现结果映射，覆盖 CRD。
+ * 映射表里没有的 kind 按成员集群的 API 发现结果映射（apiVersion 的组 + kind → 资源复数名与作用范围），
+ * 覆盖 CRD 与聚合 API（长连接规格 W13）；发现里也没有时给出明确的错误。
  */
 
 /** 一类 kind 在集群里的资源。 */
@@ -117,6 +117,13 @@ export interface TargetContext {
   cluster: string;
   /** 对象没写 metadata.namespace 时用的命名空间。 */
   defaultNamespace?: string;
+  /** 这个集群的 API 发现结果；映射表里没有的 kind 按它找资源名与作用范围。 */
+  discovered?: readonly ApiResource[];
+}
+
+/** 先查映射表，再查发现结果（同组同 kind；版本以对象自己的 apiVersion 为准）。 */
+function resolveKind(group: string, kind: string, discovered: readonly ApiResource[] | undefined): { resource: string; namespaced: boolean } | undefined {
+  return lookupKind(group, kind) ?? discovered?.find((r) => r.group === group && r.kind === kind);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -131,7 +138,7 @@ export function createTargetFor(object: KubeObject, context: TargetContext): Res
   if (group.endsWith('.matrspace.com')) {
     return { ok: false, error: { key: 'shell.manifest.platformKind', params: { kind: object.kind } } };
   }
-  const info = lookupKind(group, object.kind);
+  const info = resolveKind(group, object.kind, context.discovered);
   if (info === undefined) {
     return {
       ok: false,
@@ -236,6 +243,20 @@ export function planManifests(text: string, context: TargetContext): Result<Plan
     planned.push({ object, target: target.value });
   }
   return { ok: true, value: planned };
+}
+
+/** 映射失败是不是因为 kind 不认识（这时值得读一次 API 发现再试）。 */
+export function isUnknownKind(error: ManifestError): boolean {
+  return error.key === 'shell.manifest.unknownKind';
+}
+
+/**
+ * 通用资源浏览器里“从 YAML 创建”的初始内容：只有 apiVersion、kind 与 metadata.name 的骨架，
+ * 其余字段由用户按这类资源的 schema 填写。
+ */
+export function skeletonManifest(resource: Pick<ApiResource, 'group' | 'version' | 'kind'>): string {
+  const apiVersion = resource.group === '' ? resource.version : `${resource.group}/${resource.version}`;
+  return stringify({ apiVersion, kind: resource.kind, metadata: { name: `my-${resource.kind.toLowerCase()}` } }, { lineWidth: 0 });
 }
 
 /** 解析或映射失败时抛出的错误，带 i18n 键与参数，页面据此翻译。 */

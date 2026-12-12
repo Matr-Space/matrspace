@@ -54,6 +54,7 @@ describe('内置导航', () => {
       ['shell.navGroup.config', ['/configmaps', '/secrets']],
       ['shell.navGroup.storage', ['/persistentvolumeclaims']],
       ['', ['/events']],
+      ['', ['/api-resources']],
     ]);
   });
 

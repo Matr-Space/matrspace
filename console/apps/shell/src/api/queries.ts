@@ -14,8 +14,17 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { useApiClient, type KubeObject, type ListOptions, type ObjectRef, type ResourceRef } from '@matrspace/sdk';
-import { useQuery } from '@tanstack/react-query';
+import {
+  useApiClient,
+  type ApiClient,
+  type ApiResource,
+  type KubeObject,
+  type ListOptions,
+  type ObjectRef,
+  type ResourceRef,
+  type ResourceTable,
+} from '@matrspace/sdk';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 
 /*
  * 资源请求的缓存键与数据钩子。键的形状：['res', 集群或 hub, 组, 资源, 命名空间, (名字)]，
@@ -73,6 +82,52 @@ export function useResource<T extends KubeObject>(ref: ObjectRef, options: Query
   return useQuery({
     queryKey: objectKey(ref),
     queryFn: () => client.resources.get<T>(ref),
+    refetchInterval: options.refresh === true ? REFRESH_INTERVAL : false,
+    enabled: options.enabled,
+  });
+}
+
+/** API 发现结果缓存 5 分钟：资源的种类很少变；在这个集群上创建对象（可能是 CRD）后随集群前缀一起失效。 */
+export const DISCOVERY_STALE_TIME = 5 * 60_000;
+
+/** 某个集群的 API 发现的键（在集群前缀之下，“从 YAML 创建”之后随之失效）。 */
+export function discoveryKey(cluster: string): unknown[] {
+  return [...clusterKey(cluster), '#discovery'];
+}
+
+/** 读 API 发现的查询（useQuery 与 queryClient.fetchQuery 共用）。 */
+export function discoveryQuery(client: ApiClient, cluster: string) {
+  return {
+    queryKey: discoveryKey(cluster),
+    queryFn: () => client.discovery.resources(cluster),
+    staleTime: DISCOVERY_STALE_TIME,
+  };
+}
+
+export function useDiscovery(cluster: string) {
+  const client = useApiClient();
+  return useQuery<ApiResource[]>(discoveryQuery(client, cluster));
+}
+
+/** Table 形式的列表的键（在这类资源的前缀之下，变更后一起失效）。 */
+export function tableKey(ref: ResourceRef): unknown[] {
+  return [...listKey(ref), '#table'];
+}
+
+/** 每页的条数（Table 列表，“加载更多”按 continue 取下一页）。 */
+export const TABLE_PAGE_SIZE = 100;
+
+/**
+ * Table 形式的分页列表（通用资源浏览器）。自动刷新时 react-query 从第一页起按新的 continue 依次重取已加载的页。
+ */
+export function useResourceTable(ref: ResourceRef, options: QueryOptions = {}) {
+  const client = useApiClient();
+  return useInfiniteQuery<ResourceTable>({
+    queryKey: tableKey(ref),
+    queryFn: ({ pageParam }) =>
+      client.resources.table(ref, { limit: TABLE_PAGE_SIZE, continue: typeof pageParam === 'string' ? pageParam : undefined }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.metadata.continue,
     refetchInterval: options.refresh === true ? REFRESH_INTERVAL : false,
     enabled: options.enabled,
   });

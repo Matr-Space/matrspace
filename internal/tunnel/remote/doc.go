@@ -25,7 +25,9 @@ limitations under the License.
 //     不看 agent 自报的任何标识，库的 peer 认证头在公共端口上也没有意义；
 //   - 同一个集群 ID 已有活着的会话（本副本或 peer 上）时一律拒绝新连接，409 {"reason":"DuplicateSession"}，
 //     记 Warning 日志与 matr_tunnel_sessions_rejected_total{reason="duplicate"}；旧会话 60 秒没有心跳则
-//     视为已死，关闭它、接受新的（RFC 0002 §9.3）；
+//     视为已死，关闭它、接受新的（RFC 0002 §9.3）。两个副本在会话登记经 peer 链路互通之前各自接受了同一个
+//     集群时，登记互通后两边都记日志，副本名大的一方关掉自己的会话（closed{reason="duplicate"}，peer.go 的
+//     peerClaims）；
 //   - Dial 只拨固定伪地址 PseudoAddr，拿到的字节流交给 internal/tunnel/inner 做内层 TLS；会话断开时，经它
 //     拨出的连接读写报 tunnel.ErrSessionLost（与本地实现 internal/tunnel/local 的契约相同）；
 //   - peering（peer.go）：副本之间双向 TLS 的 WebSocket 链路，会话登记经链路订阅；v0.3.0 默认不启用。

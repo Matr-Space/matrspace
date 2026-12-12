@@ -90,6 +90,9 @@ type Server struct {
 
 	warnNoWriteTimeout sync.Once
 
+	// testAfterUpgrade 只用于测试：在升级完成、登记会话之前调用（制造“升级途中 peer 登记了同一集群”的时序）。
+	testAfterUpgrade atomic.Pointer[func(tunnel.ClusterID)]
+
 	mu       sync.Mutex
 	closing  bool
 	local    map[tunnel.ClusterID]*localSession
@@ -247,7 +250,15 @@ func (s *Server) AgentHandler() http.Handler {
 		}
 		sess = remotedialer.NewClientSessionWithDialer(denyConnect, ws, nil)
 		installHandlers(ws, ls.beat)
-		if !s.establish(ls, ws, sess) {
+		if hook := s.testAfterUpgrade.Load(); hook != nil {
+			(*hook)(id)
+		}
+		if ok, peer := s.establish(ls, ws, sess); !ok {
+			if peer != "" {
+				s.m.rejected.WithLabelValues(rejectDuplicate).Inc()
+				s.o.Log.Info("Rejected a duplicate tunnel session registered on a peer during the upgrade; the agent private key may have been copied",
+					"cluster", id, "existingOn", "peer "+peer, "remoteAddr", req.RemoteAddr)
+			}
 			return
 		}
 		established = true
@@ -283,17 +294,23 @@ func (s *Server) claim(id tunnel.ClusterID) (ls *localSession, stale *websocket.
 	return ls, stale, "", nil
 }
 
-// establish 在升级完成后登记会话；占位已被摘掉或被要求关闭时返回 false。
-func (s *Server) establish(ls *localSession, ws *websocket.Conn, sess *remotedialer.Session) bool {
+// establish 在升级完成后登记会话；占位已被摘掉或被要求关闭时返回 false。升级途中某个 peer 登记了同一集群、
+// 而按副本名本副本应当让位时（yieldsTo）也返回 false，peer 为那个 peer；不让位时照常登记，由对方在收到本副本的
+// 登记后关掉它的会话（peerClaims）。
+func (s *Server) establish(ls *localSession, ws *websocket.Conn, sess *remotedialer.Session) (ok bool, peer string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.local[ls.id] != ls || ls.doomed {
-		return false
+		return false, ""
+	}
+	if holder := s.peers.holder(ls.id); holder != "" && s.yieldsTo(holder) {
+		s.dropLocked(ls)
+		return false, holder
 	}
 	ls.ws, ls.sess = ws, sess
 	s.notify(ls.id, tunnel.SessionConnected)
 	s.publishLocked(regEvent{op: '+', id: ls.id})
-	return true
+	return true, ""
 }
 
 // dropLocked 把仍在登记表里的 ls 摘掉：此后 Dial 不再用它、新拨的连接登记不进来（ErrSessionLost），已建立的

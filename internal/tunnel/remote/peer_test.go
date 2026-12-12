@@ -366,3 +366,106 @@ func TestPeerLinkLostFromFarSide(t *testing.T) {
 		stop()
 	}
 }
+
+// TestDuplicateAcrossReplicasBeforeSync：两个副本在会话登记互通之前各自接受了同一个集群（决定 B-2 要补测的时间窗；
+// 同一身份两把私钥，模拟私钥被复制）。链路建起来、登记互通之后，按副本名让位的一方（gw-b）关掉自己的会话
+// （closed{duplicate}），另一方（gw-a）的会话不动；被关掉的 agent 重连时在 gw-b 上收到 409 DuplicateSession。
+func TestDuplicateAcrossReplicasBeforeSync(t *testing.T) {
+	p := newTestPKI(t)
+	fa := newFixtureWithPKI(t, p, true, func(o *Options) { o.ReplicaID = "gw-a"; o.Peer = p.peerOptions() })
+	fb := newFixtureWithPKI(t, p, true, func(o *Options) { o.ReplicaID = "gw-b"; o.Peer = p.peerOptions() })
+	id := clusterID(1)
+	x := fa.connector(t, id)
+	rejected := make(chan *HandshakeError, 64)
+	y := fb.connector(t, id, func(o *ConnectorOptions) {
+		o.OnError = func(err error) {
+			var he *HandshakeError
+			if errors.As(err, &he) {
+				select {
+				case rejected <- he:
+				default:
+				}
+			}
+		}
+	})
+	run(t, x, http.NotFoundHandler())
+	run(t, y, http.NotFoundHandler())
+	waitFor(t, "两个副本各有一个会话", func() bool {
+		return len(fa.srv.LocalSessions()) == 1 && len(fb.srv.LocalSessions()) == 1
+	})
+	xConnects := x.connects.Load()
+
+	pa, pb := peerServer(t, fa.srv, p), peerServer(t, fb.srv, p)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := fa.srv.AddPeer(ctx, "gw-b", pb.Listener.Addr().String()); err != nil {
+		t.Fatal(err)
+	}
+	if err := fb.srv.AddPeer(ctx, "gw-a", pa.Listener.Addr().String()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "gw-b 让位", func() bool { return counter(fb.srv.m.closed.WithLabelValues(closeDuplicate)) == 1 })
+	select {
+	case he := <-rejected:
+		if he.StatusCode != http.StatusConflict || he.Reason != ReasonDuplicateSession {
+			t.Fatalf("被关掉的 agent 重连：%v，期望 409 %s", he, ReasonDuplicateSession)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("被关掉的 agent 重连时没有收到 409")
+	}
+	if counter(fb.srv.m.rejected.WithLabelValues(rejectDuplicate)) == 0 {
+		t.Fatal("gw-b 的 rejected{duplicate} 没有记数")
+	}
+	if len(fb.srv.LocalSessions()) != 0 || !fb.srv.Connected(id) {
+		t.Fatalf("gw-b 应只经 peer 看到会话：local=%v connected=%t", fb.srv.LocalSessions(), fb.srv.Connected(id))
+	}
+	if n := counter(fa.srv.m.closed.WithLabelValues(closeDuplicate)); n != 0 {
+		t.Fatalf("gw-a 不应让位：closed{duplicate}=%d", n)
+	}
+	if len(fa.srv.LocalSessions()) != 1 || x.connects.Load() != xConnects || !x.Connected() {
+		t.Fatal("gw-a 上的会话被动了")
+	}
+	// 留下的会话经 gw-b 也拨得到（经 peer 链路）。
+	if c, err := fb.srv.Dial(context.Background(), id); err != nil {
+		t.Fatalf("经 gw-b 拨号：%v", err)
+	} else {
+		_ = c.Close()
+	}
+}
+
+// TestDuplicateDuringUpgrade：升级途中 peer 登记了同一集群（peerClaims 此时看不到还在升级的会话）时，由登记
+// 这一步（establish）按同一条规则判定：本副本让位时不登记、记 rejected{duplicate}；不让位时照常登记。
+func TestDuplicateDuringUpgrade(t *testing.T) {
+	for _, tc := range []struct {
+		self, peer string
+		kept       bool
+	}{
+		{self: "gw-b", peer: "gw-a", kept: false},
+		{self: "gw-a", peer: "gw-b", kept: true},
+	} {
+		t.Run(tc.self+"/"+tc.peer, func(t *testing.T) {
+			f := newFixture(t, func(o *Options) { o.ReplicaID = tc.self })
+			id := clusterID(1)
+			hook := func(got tunnel.ClusterID) {
+				ps := f.srv.peers
+				ps.mu.Lock()
+				ps.setLocked(&peerLink{id: tc.peer, clusters: map[tunnel.ClusterID]struct{}{}}, got, true)
+				ps.mu.Unlock()
+			}
+			f.srv.testAfterUpgrade.Store(&hook)
+			a := f.connector(t, id)
+			run(t, a, http.NotFoundHandler())
+			if tc.kept {
+				waitFor(t, "会话登记", func() bool { return len(f.srv.LocalSessions()) == 1 })
+				if n := counter(f.srv.m.rejected.WithLabelValues(rejectDuplicate)); n != 0 {
+					t.Fatalf("不让位时 rejected{duplicate}=%d", n)
+				}
+				return
+			}
+			waitFor(t, "rejected{duplicate}", func() bool { return counter(f.srv.m.rejected.WithLabelValues(rejectDuplicate)) >= 1 })
+			if len(f.srv.LocalSessions()) != 0 || counter(f.srv.m.accepted) != 0 {
+				t.Fatalf("让位时不应登记会话：%v accepted=%d", f.srv.LocalSessions(), counter(f.srv.m.accepted))
+			}
+		})
+	}
+}

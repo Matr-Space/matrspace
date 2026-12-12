@@ -37,6 +37,9 @@ const (
 	closeRequest  = "closed"       // CloseSession（吊销、删除、ClusterIDConflict）
 	closeProbe    = "probe_failed" // 连续的 /healthz 探测失败（inner.Prober）
 	closeShutdown = "shutdown"     // 本副本退出
+	// closeDuplicate：两个副本在会话登记经 peer 链路互通之前各自接受了同一个集群（疑似私钥被复制），按副本名
+	// 让位的一方关掉自己的会话（Server.peerClaims）。
+	closeDuplicate = "duplicate"
 )
 
 // 拨号结果（matr_tunnel_dials_total 的 result 标签）。
@@ -71,7 +74,7 @@ func newServerMetrics(reg prometheus.Registerer, sessions, peerLinks func() floa
 		}, []string{"reason"}),
 		closed: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "matr_tunnel_sessions_closed_total",
-			Help: "Agent tunnel sessions that ended on this gateway replica, by reason.",
+			Help: "Agent tunnel sessions that ended on this gateway replica, by reason. reason=\"duplicate\" means two replicas accepted the same cluster identity before their session registries synced (possibly a copied private key) and this replica closed its session.",
 		}, []string{"reason"}),
 		dials: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "matr_tunnel_dials_total",

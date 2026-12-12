@@ -215,7 +215,7 @@ func TestCloseSessionDuringUpgrade(t *testing.T) {
 	if !s.CloseSession(id) {
 		t.Fatal("CloseSession 应找到占位")
 	}
-	if s.establish(ls, nil, nil) {
+	if ok, _ := s.establish(ls, nil, nil); ok {
 		t.Fatal("被要求关闭的占位不应登记成会话")
 	}
 	s.mu.Lock()

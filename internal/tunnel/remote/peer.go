@@ -507,6 +507,32 @@ func (ps *peerSet) setLocked(l *peerLink, id tunnel.ClusterID, on bool) {
 	}
 }
 
+// yieldsTo 报告同一集群在本副本与 peer 上各有一个会话时，本副本是否让位（关掉自己的）。两边按同一条规则
+// 判定、结论相反：副本名大的一方让位。会话的建立时间是各副本自己的时钟，登记里也不带，不能用来比较。
+func (s *Server) yieldsTo(peer string) bool { return s.o.ReplicaID > peer }
+
+// peerClaims 在 peer 登记了集群 id 之后调用。本副本也有 id 的已建立会话时，说明两个副本在登记经链路互通之前
+// 各自接受了同一个集群（决定 B-2 要补测的时间窗；同一身份两条会话，疑似私钥被复制，RFC 0002 §9.3）：两边都
+// 记日志，按 yieldsTo 让位的一方关掉自己的会话（closed{reason="duplicate"}）。被关掉的 agent 退避重连时，另一个
+// 副本的会话还在，它在任何副本上都收到 409 DuplicateSession。
+func (s *Server) peerClaims(id tunnel.ClusterID, peer string) {
+	s.mu.Lock()
+	ls := s.local[id]
+	if ls == nil || ls.ws == nil {
+		// 没有会话，或还在升级：登记时（establish）再看 peer。
+		s.mu.Unlock()
+		return
+	}
+	since := ls.since
+	s.mu.Unlock()
+	yield := s.yieldsTo(peer)
+	s.o.Log.Info("Two gateway replicas hold a tunnel session for the same cluster; the agent private key may have been copied",
+		"cluster", id, "peer", peer, "closingLocalSession", yield)
+	if yield {
+		s.closeSession(id, &since, closeDuplicate)
+	}
+}
+
 // clear 清掉链路 l 的登记，并让经它拨出的连接此后报 ErrSessionLost。
 func (ps *peerSet) clear(l *peerLink, lc *linkConn) {
 	ps.mu.Lock()
@@ -614,10 +640,15 @@ func (ps *peerSet) connectOnce(ctx context.Context, l *peerLink) (time.Duration,
 			break
 		}
 		ps.mu.Lock()
-		if l.cur == lc {
+		current := l.cur == lc
+		if current {
 			ps.setLocked(l, ev.id, ev.op == '+')
 		}
 		ps.mu.Unlock()
+		if current && ev.op == '+' {
+			// 锁的顺序是 s.mu 先于 ps.mu，所以放开 ps.mu 之后再看本副本有没有同一集群的会话。
+			ps.s.peerClaims(ev.id, l.id)
+		}
 	}
 	if err == nil {
 		err = sc.Err()

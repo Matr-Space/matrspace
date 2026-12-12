@@ -95,7 +95,7 @@ func (c *writeTimeoutConn) SetWriteDeadline(t time.Time) error {
 
 func (c *writeTimeoutConn) SetDeadline(t time.Time) error {
 	if t.IsZero() && c.on.Load() {
-		if err := c.Conn.SetReadDeadline(t); err != nil {
+		if err := c.SetReadDeadline(t); err != nil {
 			return err
 		}
 		return c.SetWriteDeadline(t)
@@ -112,7 +112,7 @@ func (c *writeTimeoutConn) Write(b []byte) (int, error) {
 				(*f)()
 			}
 		}
-		_ = c.Conn.Close() // gorilla 把写错误当作致命错误；关掉连接让读协程也返回
+		_ = c.Close() // gorilla 把写错误当作致命错误；关掉连接让读协程也返回
 	}
 	return n, err
 }

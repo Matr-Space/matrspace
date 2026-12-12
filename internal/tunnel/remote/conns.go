@@ -103,7 +103,9 @@ func (c *trackedConn) wrap(err error) error {
 		return nil
 	}
 	if c.set.lost() || (c.viaPeer && strings.Contains(err.Error(), sessionLostText)) {
-		return fmt.Errorf("%w: %s: %v", tunnel.ErrSessionLost, c.id, err)
+		// 只带下层错误的文本、不放进错误链：会话断开时下层常报 io.EOF，按 errors.Is(err, io.EOF) 判断“正常
+		// 结束”的调用方不能把它当成流读完了。
+		return fmt.Errorf("%w: %s: %s", tunnel.ErrSessionLost, c.id, err.Error())
 	}
 	return err
 }

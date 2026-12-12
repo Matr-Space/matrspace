@@ -157,14 +157,14 @@ func TestStaleSessionReplaced(t *testing.T) {
 	cert := f.pki.agentCert(t, id)
 	d := websocket.Dialer{TLSClientConfig: &tls.Config{Certificates: []tls.Certificate{*cert}, RootCAs: f.pki.roots}}
 	// 一个只升级、不跑会话的连接：它从不回 pong、不发 ping，相当于半死的旧会话。
-	zombie, _, err := d.Dial(f.url, nil)
+	zombie, _, _, err := wsDial(&d, f.url, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = zombie.Close() }()
 	waitFor(t, "会话", func() bool { return f.srv.Connected(id) })
-	if _, resp, err := d.Dial(f.url, nil); err == nil || resp == nil || resp.StatusCode != http.StatusConflict {
-		t.Fatalf("心跳尚未超时时的新连接：err=%v resp=%v，期望 409", err, resp)
+	if _, status, _, err := wsDial(&d, f.url, nil); err == nil || status != http.StatusConflict {
+		t.Fatalf("心跳尚未超时时的新连接：err=%v status=%d，期望 409", err, status)
 	}
 
 	time.Sleep(stale + 100*time.Millisecond)
@@ -397,9 +397,9 @@ func TestBackoff(t *testing.T) {
 		d, attempt = backoff(attempt, time.Second, time.Minute)
 		got = append(got, d)
 	}
-	want := []time.Duration{1, 2, 4, 8, 16, 32, 60, 60, 60}
+	want := []int{1, 2, 4, 8, 16, 32, 60, 60, 60}
 	for i := range want {
-		if got[i] != want[i]*time.Second {
+		if got[i] != time.Duration(want[i])*time.Second {
 			t.Fatalf("第 %d 次退避 = %s，期望 %ds（全部 %v）", i, got[i], want[i], got)
 		}
 	}
@@ -414,19 +414,20 @@ func TestBackoff(t *testing.T) {
 }
 
 func TestHandshakeError(t *testing.T) {
-	resp := func(status int, body string) *http.Response {
-		return &http.Response{StatusCode: status, Body: io.NopCloser(bytes.NewBufferString(body))}
-	}
 	var he *HandshakeError
-	err := handshakeError(resp(403, `{"reason":"IdentityRemoved"}`), websocket.ErrBadHandshake)
-	if !errors.As(err, &he) || he.StatusCode != 403 || he.Reason != "IdentityRemoved" || !errors.Is(err, websocket.ErrBadHandshake) {
+	forbidden := &http.Response{StatusCode: http.StatusForbidden, Body: io.NopCloser(bytes.NewBufferString(`{"reason":"IdentityRemoved"}`))}
+	defer func() { _ = forbidden.Body.Close() }()
+	err := handshakeError(forbidden, websocket.ErrBadHandshake)
+	if !errors.As(err, &he) || he.StatusCode != http.StatusForbidden || he.Reason != "IdentityRemoved" || !errors.Is(err, websocket.ErrBadHandshake) {
 		t.Fatalf("%#v", err)
 	}
 	if !strings.Contains(err.Error(), "403 IdentityRemoved") {
 		t.Fatalf("Error() = %q", err.Error())
 	}
-	err = handshakeError(resp(401, "unauthorized\n"), websocket.ErrBadHandshake)
-	if !errors.As(err, &he) || he.StatusCode != 401 || he.Reason != "" || err.Error() != "tunnel handshake rejected: 401" {
+	unauthorized := &http.Response{StatusCode: http.StatusUnauthorized, Body: io.NopCloser(bytes.NewBufferString("unauthorized\n"))}
+	defer func() { _ = unauthorized.Body.Close() }()
+	err = handshakeError(unauthorized, websocket.ErrBadHandshake)
+	if !errors.As(err, &he) || he.StatusCode != http.StatusUnauthorized || he.Reason != "" || err.Error() != "tunnel handshake rejected: 401" {
 		t.Fatalf("%#v", err)
 	}
 	other := errors.New("dial tcp: connection refused")

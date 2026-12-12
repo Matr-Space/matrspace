@@ -474,13 +474,14 @@ func (s *Server) dialLocal(ctx context.Context, id tunnel.ClusterID, addr string
 func (s *Server) dialVia(ctx context.Context, sess *remotedialer.Session, set *connSet, id tunnel.ClusterID, proto, addr string, viaPeer bool) (net.Conn, error) {
 	raw, err := sess.Dial(ctx, proto, addr)
 	if err != nil {
+		// 下层错误只带文本、不放进错误链：分类只看哨兵错误（RFC 0002 §9.1 的三类）。
 		switch {
 		case set.lost():
-			return nil, fmt.Errorf("%w: %s: %v", tunnel.ErrSessionLost, id, err)
+			return nil, fmt.Errorf("%w: %s: %s", tunnel.ErrSessionLost, id, err.Error())
 		case ctx.Err() != nil:
 			return nil, ctx.Err()
 		default:
-			return nil, fmt.Errorf("%w: %s: %v", tunnel.ErrDialFailed, id, err)
+			return nil, fmt.Errorf("%w: %s: %s", tunnel.ErrDialFailed, id, err.Error())
 		}
 	}
 	tc := &trackedConn{Conn: raw, set: set, id: id, viaPeer: viaPeer}

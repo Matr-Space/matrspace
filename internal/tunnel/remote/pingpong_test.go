@@ -236,9 +236,9 @@ func TestPeerRegistryAndDuplicate(t *testing.T) {
 	defer tsb.Close()
 	cert := pp.a.pki.agentCert(t, id)
 	d := websocket.Dialer{TLSClientConfig: &tls.Config{Certificates: []tls.Certificate{*cert}, RootCAs: pp.a.pki.roots}}
-	_, resp, err := d.Dial("wss://"+tsb.Listener.Addr().String()+"/agent/v1/tunnel", nil)
-	if err == nil || resp == nil || resp.StatusCode != http.StatusConflict {
-		t.Fatalf("peer 上的重复会话：err=%v resp=%v，期望 409", err, resp)
+	_, status, _, err := wsDial(&d, "wss://"+tsb.Listener.Addr().String()+"/agent/v1/tunnel", nil)
+	if err == nil || status != http.StatusConflict {
+		t.Fatalf("peer 上的重复会话：err=%v status=%d，期望 409", err, status)
 	}
 	if got := counter(pp.b.m.rejected.WithLabelValues(rejectDuplicate)); got != 1 {
 		t.Fatalf("B 的 rejected{duplicate} = %d", got)

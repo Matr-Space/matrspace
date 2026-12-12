@@ -46,11 +46,10 @@ type agentTransport interface {
 
 var _ agentTransport = (*AgentTransport)(nil)
 
-func readEcho(t *testing.T, resp *http.Response) (cluster, proto string) {
+func readEcho(t *testing.T, resp response) (cluster, proto string) {
 	t.Helper()
-	defer func() { _ = resp.Body.Close() }()
 	var m map[string]string
-	if err := json.NewDecoder(resp.Body).Decode(&m); err != nil {
+	if err := json.Unmarshal(resp.Body, &m); err != nil {
 		t.Fatal(err)
 	}
 	return m["cluster"], m["proto"]
@@ -82,8 +81,10 @@ func TestPoolReusesHTTP2PerCluster(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, at.BaseURL(id).String()+"/echo", nil)
-				resp, err := at.RoundTripper(id).RoundTrip(req)
+				if at.BaseURL(id).String() != "https://"+AgentHost(id) {
+					t.Errorf("BaseURL = %s", at.BaseURL(id))
+				}
+				resp, err := get(t, at.RoundTripper(id), id, "/echo")
 				if err != nil {
 					t.Error(err)
 					return
@@ -119,7 +120,7 @@ func TestUpgradeTransportIsFreshHTTP1(t *testing.T) {
 			t.Fatal(err)
 		}
 		if rwc == nil {
-			t.Fatalf("升级失败：%s", resp.Status)
+			t.Fatalf("升级失败：%d", resp.StatusCode)
 		}
 		if resp.ProtoMajor != 1 || resp.Header.Get("X-Cluster") != "cl-a" {
 			t.Fatalf("响应 %s %v", resp.Proto, resp.Header)
@@ -177,7 +178,6 @@ func TestMisroutedDialRejected(t *testing.T) {
 	for name, rt := range map[string]http.RoundTripper{"复用": pool.Transport("cl-a"), "升级": pool.FreshTransport("cl-a")} {
 		resp, err := get(t, rt, "cl-a", HealthzPath)
 		if err == nil {
-			_ = resp.Body.Close()
 			t.Fatalf("%s：串到了 %s", name, resp.Header.Get("X-Cluster"))
 		}
 		if !errors.Is(err, tunnel.ErrDialFailed) || !strings.Contains(err.Error(), "identity is matr:agent:cl-b, want matr:agent:cl-a") {
@@ -192,7 +192,6 @@ func TestMisroutedDialRejected(t *testing.T) {
 	if err != nil || resp.Header.Get("X-Cluster") != "cl-b" {
 		t.Fatalf("正确路由失败：%v", err)
 	}
-	_ = resp.Body.Close()
 }
 
 // TestInnerTLSRejectsNonGatewayClients：agent 的内层 TLS 只接受 matr:gateway；agent 证书、主机证书、别的根签的
@@ -221,12 +220,10 @@ func TestInnerTLSRejectsNonGatewayClients(t *testing.T) {
 			before := a.hits.Load()
 			resp, err := get(t, rt, "cl-a", HealthzPath)
 			switch {
-			case control && err != nil:
-				t.Fatalf("%s（%s）：%v", name, kind, err)
+			case control && (err != nil || resp.StatusCode != http.StatusOK):
+				t.Fatalf("%s（%s）：%d %v", name, kind, resp.StatusCode, err)
 			case control:
-				_ = resp.Body.Close()
 			case err == nil:
-				_ = resp.Body.Close()
 				t.Fatalf("%s（%s）：内层 TLS 接受了非 matr:gateway 的客户端证书", name, kind)
 			case a.hits.Load() != before:
 				t.Fatalf("%s（%s）：请求到达了 agent 端点", name, kind)
@@ -255,9 +252,8 @@ func TestGatewayRejectsWrongAgentServerCerts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		resp, err := get(t, pool.Transport("cl-a"), "cl-a", HealthzPath)
+		_, err = get(t, pool.Transport("cl-a"), "cl-a", HealthzPath)
 		if err == nil {
-			_ = resp.Body.Close()
 			t.Fatalf("%s：网关接受了它", name)
 		}
 		if !errors.Is(err, tunnel.ErrDialFailed) {
@@ -278,8 +274,7 @@ func TestAgentUsesHubClock(t *testing.T) {
 	opts.Clock = func() time.Time { return time.Now().Add(pki.GatewayTunnelValidity + time.Hour) }
 	a := startAgent(t, tun, "cl-a", opts)
 	pool := p.newPool(t, tun, nil)
-	if resp, err := get(t, pool.Transport("cl-a"), "cl-a", HealthzPath); err == nil {
-		_ = resp.Body.Close()
+	if _, err := get(t, pool.Transport("cl-a"), "cl-a", HealthzPath); err == nil {
 		t.Fatal("hub 时钟已过网关证书有效期，agent 仍接受了它")
 	}
 	if a.hits.Load() != 0 {
@@ -306,7 +301,11 @@ func TestPoolErrors(t *testing.T) {
 	} {
 		for kind, rt := range map[string]http.RoundTripper{"复用": pool.Transport("cl-a"), "升级": pool.FreshTransport("cl-a")} {
 			req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, rawURL, nil)
-			if _, err := rt.RoundTrip(req); !errors.Is(err, ErrWrongAgentHost) {
+			resp, err := rt.RoundTrip(req)
+			if err == nil {
+				_ = resp.Body.Close()
+			}
+			if !errors.Is(err, ErrWrongAgentHost) {
 				t.Fatalf("%s（%s）：%v", name, kind, err)
 			}
 		}
@@ -363,11 +362,9 @@ func TestPoolForgetsOnDisconnect(t *testing.T) {
 	tun := tunneltest.New()
 	startAgent(t, tun, "cl-a", p.agentOptions(t, "cl-a"))
 	pool := p.newPool(t, tun, tun)
-	resp, err := get(t, pool.Transport("cl-a"), "cl-a", HealthzPath)
-	if err != nil {
+	if _, err := get(t, pool.Transport("cl-a"), "cl-a", HealthzPath); err != nil {
 		t.Fatal(err)
 	}
-	_ = resp.Body.Close()
 	pool.mu.Lock()
 	first := pool.ts["cl-a"]
 	pool.mu.Unlock()
@@ -391,11 +388,9 @@ func TestPoolForgetsOnDisconnect(t *testing.T) {
 	}
 
 	a2 := startAgent(t, tun, "cl-a", p.agentOptions(t, "cl-a"))
-	resp, err = get(t, pool.Transport("cl-a"), "cl-a", HealthzPath)
-	if err != nil {
-		t.Fatal(err)
+	if resp, err := get(t, pool.Transport("cl-a"), "cl-a", HealthzPath); err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("重连后：%d %v", resp.StatusCode, err)
 	}
-	_ = resp.Body.Close()
 	if a2.accepts.Load() != 1 {
 		t.Fatalf("重连后的新会话收到 %d 条连接，期望 1", a2.accepts.Load())
 	}

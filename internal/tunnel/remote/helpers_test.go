@@ -34,6 +34,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gorilla/websocket"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
@@ -389,6 +390,21 @@ func sinkListener(t testing.TB) net.Listener {
 		}
 	}()
 	return ln
+}
+
+// wsDial 拨 WebSocket，返回连接与握手响应的状态码、响应体（握手失败时连接为空）；响应体在这里读完关闭。
+func wsDial(d *websocket.Dialer, url string, h http.Header) (*websocket.Conn, int, []byte, error) {
+	ws, resp, err := d.Dial(url, h)
+	status := 0
+	var body []byte
+	if resp != nil {
+		status = resp.StatusCode
+		if resp.Body != nil {
+			body, _ = io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+		}
+	}
+	return ws, status, body, err
 }
 
 // localTo 让连接器放行伪地址之后接到 ln，而不是内层 TLS 服务。

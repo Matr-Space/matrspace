@@ -581,9 +581,9 @@ func (ps *peerSet) connectOnce(ctx context.Context, l *peerLink) (time.Duration,
 	rc, err := sess.Dial(ctx, registryProto, registryProto)
 	if err != nil {
 		_ = ws.Close()
-		<-serveDone
+		serr := <-serveDone
 		lc.conns.sever()
-		return 0, fmt.Errorf("subscribe to peer registry: %w", err)
+		return 0, errors.Join(fmt.Errorf("subscribe to peer registry: %w", err), serr)
 	}
 	t0 := time.Now()
 	ps.mu.Lock()

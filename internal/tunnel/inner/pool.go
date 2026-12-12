@@ -215,11 +215,11 @@ func (p *Pool) dialTLS(ctx context.Context, id tunnel.ClusterID, protos []string
 	// 先取本端证书与信任材料，取不到就不占用隧道流。
 	cert, err := certificate(p.o.Certificate)
 	if err != nil {
-		return nil, fmt.Errorf("%w: cluster %s: %v", tunnel.ErrDialFailed, id, err)
+		return nil, fmt.Errorf("%w: cluster %s: %w", tunnel.ErrDialFailed, id, err)
 	}
 	tr, err := trust(p.o.Trust)
 	if err != nil {
-		return nil, fmt.Errorf("%w: cluster %s: %v", tunnel.ErrDialFailed, id, err)
+		return nil, fmt.Errorf("%w: cluster %s: %w", tunnel.ErrDialFailed, id, err)
 	}
 	raw, err := p.o.Dialer.Dial(ctx, id)
 	if err != nil {
@@ -248,7 +248,9 @@ func (p *Pool) dialTLS(ctx context.Context, id tunnel.ClusterID, protos []string
 		case errors.Is(err, tunnel.ErrSessionLost):
 			return nil, fmt.Errorf("inner tls handshake with cluster %s: %w", id, err)
 		default:
-			return nil, fmt.Errorf("%w: inner tls handshake with cluster %s: %v", tunnel.ErrDialFailed, id, err)
+			// 只带下层错误的文本、不放进错误链：握手超时等下层错误不应让调用方按 context.DeadlineExceeded
+			// 之类分类，分类只看 ErrDialFailed。
+			return nil, fmt.Errorf("%w: inner tls handshake with cluster %s: %s", tunnel.ErrDialFailed, id, err.Error())
 		}
 	}
 	return tc, nil

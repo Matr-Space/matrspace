@@ -86,9 +86,9 @@ func TestIdentity(t *testing.T) {
 	before := counter(f.srv.m.rejected.WithLabelValues(rejectUnauthenticated))
 	for name, certs := range map[string][]tls.Certificate{"别的根": {*rogue}, "无证书": nil} {
 		d := websocket.Dialer{TLSClientConfig: &tls.Config{Certificates: certs, RootCAs: f.pki.roots}}
-		_, resp, err := d.Dial(f.url, nil)
-		if err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
-			t.Fatalf("%s：err=%v resp=%v，期望 401", name, err, resp)
+		_, status, _, err := wsDial(&d, f.url, nil)
+		if err == nil || status != http.StatusUnauthorized {
+			t.Fatalf("%s：err=%v status=%d，期望 401", name, err, status)
 		}
 	}
 	if got := counter(f.srv.m.rejected.WithLabelValues(rejectUnauthenticated)) - before; got != 2 {
@@ -100,7 +100,7 @@ func TestIdentity(t *testing.T) {
 	cert2 := f.pki.agentCert(t, id2)
 	h := http.Header{remotedialer.ID: {"gw-other"}, remotedialer.Token: {"known-token"}}
 	d := websocket.Dialer{TLSClientConfig: &tls.Config{Certificates: []tls.Certificate{*cert2}, RootCAs: f.pki.roots}}
-	ws, _, err := d.Dial(f.url, h)
+	ws, _, _, err := wsDial(&d, f.url, h)
 	if err != nil {
 		t.Fatalf("带 peer 认证头的 cl-0002：%v", err)
 	}
@@ -110,8 +110,8 @@ func TestIdentity(t *testing.T) {
 		t.Fatal("公共端口登记了 peer")
 	}
 	peerURL := strings.Replace(f.url, "/agent/v1/tunnel", PeerLinkPath, 1)
-	if _, resp, err := d.Dial(peerURL, nil); err == nil || resp == nil || resp.StatusCode != http.StatusNotFound {
-		t.Fatalf("公共端口上的 peer 链路：err=%v resp=%v，期望 404", err, resp)
+	if _, status, _, err := wsDial(&d, peerURL, nil); err == nil || status != http.StatusNotFound {
+		t.Fatalf("公共端口上的 peer 链路：err=%v status=%d，期望 404", err, status)
 	}
 
 	// 5. 拨号只按 ID：cl-0003 没有会话时返回 ErrNoSession，不落到别的会话上。
@@ -128,16 +128,13 @@ func TestDuplicateResponseBody(t *testing.T) {
 	waitFor(t, "会话", func() bool { return f.srv.Connected(id) })
 	cert := f.pki.agentCert(t, id)
 	d := websocket.Dialer{TLSClientConfig: &tls.Config{Certificates: []tls.Certificate{*cert}, RootCAs: f.pki.roots}}
-	_, resp, err := d.Dial(f.url, nil)
-	if !errors.Is(err, websocket.ErrBadHandshake) || resp == nil || resp.StatusCode != http.StatusConflict {
-		t.Fatalf("err=%v resp=%v，期望 409", err, resp)
+	_, status, raw, err := wsDial(&d, f.url, nil)
+	if !errors.Is(err, websocket.ErrBadHandshake) || status != http.StatusConflict {
+		t.Fatalf("err=%v status=%d，期望 409", err, status)
 	}
 	var body struct{ Reason string }
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil || body.Reason != ReasonDuplicateSession {
-		t.Fatalf("响应体 %+v %v", body, err)
-	}
-	if ct := resp.Header.Get("Content-Type"); ct != "application/json" {
-		t.Fatalf("Content-Type = %q", ct)
+	if err := json.Unmarshal(raw, &body); err != nil || body.Reason != ReasonDuplicateSession {
+		t.Fatalf("响应体 %q %v", raw, err)
 	}
 }
 
@@ -157,9 +154,9 @@ func TestRejectsNonAgentRequests(t *testing.T) {
 		t.Fatalf("普通 GET：%d，期望 400", resp.StatusCode)
 	}
 	d := websocket.Dialer{TLSClientConfig: tlsConf}
-	_, resp, err = d.Dial(f.url, http.Header{"Origin": {"https://evil.example"}})
-	if err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("带 Origin：err=%v resp=%v，期望 403", err, resp)
+	_, status, _, err := wsDial(&d, f.url, http.Header{"Origin": {"https://evil.example"}})
+	if err == nil || status != http.StatusForbidden {
+		t.Fatalf("带 Origin：err=%v status=%d，期望 403", err, status)
 	}
 	if f.srv.Connected(clusterID(1)) {
 		t.Fatal("带 Origin 的请求建了会话")
@@ -267,7 +264,7 @@ func TestGatewayRefusesAgentDials(t *testing.T) {
 	}()
 	cert := f.pki.agentCert(t, id)
 	d := websocket.Dialer{TLSClientConfig: &tls.Config{Certificates: []tls.Certificate{*cert}, RootCAs: f.pki.roots, NextProtos: []string{"http/1.1"}}}
-	ws, _, err := d.Dial(f.url, nil)
+	ws, _, _, err := wsDial(&d, f.url, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

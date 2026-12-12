@@ -168,13 +168,13 @@ func TestPeerLinkAuthentication(t *testing.T) {
 	url := "wss://" + lax.Listener.Addr().String()
 	for name, certs := range map[string][]tls.Certificate{"agent 证书": {*agentCert}, "无证书": nil} {
 		d := websocket.Dialer{TLSClientConfig: &tls.Config{Certificates: certs, InsecureSkipVerify: true}}
-		if _, resp, err := d.Dial(url+PeerLinkPath, nil); err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
-			t.Fatalf("%s：err=%v resp=%v，期望 403", name, err, resp)
+		if _, status, _, err := wsDial(&d, url+PeerLinkPath, nil); err == nil || status != http.StatusForbidden {
+			t.Fatalf("%s：err=%v status=%d，期望 403", name, err, status)
 		}
 	}
 	d := websocket.Dialer{TLSClientConfig: &tls.Config{Certificates: []tls.Certificate{*p.gateway}, InsecureSkipVerify: true}}
-	if _, resp, err := d.Dial(url+"/agent/v1/tunnel", nil); err == nil || resp == nil || resp.StatusCode != http.StatusNotFound {
-		t.Fatalf("peer 端口上的别的路径：err=%v resp=%v，期望 404", err, resp)
+	if _, status, _, err := wsDial(&d, url+"/agent/v1/tunnel", nil); err == nil || status != http.StatusNotFound {
+		t.Fatalf("peer 端口上的别的路径：err=%v status=%d，期望 404", err, status)
 	}
 
 	// 3. 主动方核对对方：对方的 peer 端口出示 agent 证书时，链路建不起来。

@@ -301,17 +301,33 @@ func (p *testPKI) newPool(t testing.TB, d tunnel.Dialer, sessions tunnel.Session
 	return pool
 }
 
-func get(t testing.TB, rt http.RoundTripper, id tunnel.ClusterID, path string) (*http.Response, error) {
+// response 是一次请求的结果，响应体已读完并关闭。
+type response struct {
+	StatusCode int
+	Proto      string
+	ProtoMajor int
+	Header     http.Header
+	Body       []byte
+}
+
+// get 经 rt 请求集群 id 的 agent 端点，读完响应体。
+func get(t testing.TB, rt http.RoundTripper, id tunnel.ClusterID, path string) (response, error) {
 	t.Helper()
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://"+AgentHost(id)+path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return rt.RoundTrip(req)
+	resp, err := rt.RoundTrip(req)
+	if err != nil {
+		return response{}, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	return response{resp.StatusCode, resp.Proto, resp.ProtoMajor, resp.Header, body}, err
 }
 
-// upgrade 经 rt 发一个升级请求，返回 101 之后的双向流。
-func upgrade(t testing.TB, rt http.RoundTripper, id tunnel.ClusterID) (*http.Response, io.ReadWriteCloser, error) {
+// upgrade 经 rt 发一个升级请求。101 时返回之后的双向流（调用方负责关闭），否则流为空。
+func upgrade(t testing.TB, rt http.RoundTripper, id tunnel.ClusterID) (response, io.ReadWriteCloser, error) {
 	t.Helper()
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://"+AgentHost(id)+"/upgrade", nil)
 	if err != nil {
@@ -321,17 +337,18 @@ func upgrade(t testing.TB, rt http.RoundTripper, id tunnel.ClusterID) (*http.Res
 	req.Header.Set("Upgrade", "test")
 	resp, err := rt.RoundTrip(req)
 	if err != nil {
-		return nil, nil, err
+		return response{}, nil, err
 	}
-	if resp.StatusCode != http.StatusSwitchingProtocols {
-		_ = resp.Body.Close()
-		return resp, nil, nil
-	}
+	r := response{StatusCode: resp.StatusCode, Proto: resp.Proto, ProtoMajor: resp.ProtoMajor, Header: resp.Header}
 	rwc, ok := resp.Body.(io.ReadWriteCloser)
-	if !ok {
-		t.Fatalf("101 的响应体不是 io.ReadWriteCloser：%T", resp.Body)
+	if resp.StatusCode != http.StatusSwitchingProtocols || !ok {
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusSwitchingProtocols {
+			t.Fatalf("101 的响应体不是 io.ReadWriteCloser：%T", resp.Body)
+		}
+		return r, nil, nil
 	}
-	return resp, rwc, nil
+	return r, rwc, nil
 }
 
 // echoLine 经双向流写一行并读回。

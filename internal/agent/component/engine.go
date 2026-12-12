@@ -82,7 +82,12 @@ const (
 	DeletionPolicyOrphan = "Orphan"
 )
 
-var digestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+var (
+	digestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	// repositoryRE 与 BundleDeployment 的 spec.source.oci.repository 的 CRD 校验相同（实现规格 X3 §4.2）：
+	// 相对路径，没有 ..、冒号与 @，取 chart 时不会跳出本集群仓库的前缀。
+	repositoryRE = regexp.MustCompile(`^[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*$`)
+)
 
 // Side 是 engine 运行在哪一侧。
 type Side int
@@ -285,24 +290,23 @@ func New(o Options) (*Engine, error) {
 }
 
 // identity 核对 Request 的 release 身份与引用（实现规格 X3 §7.3 第 1 步，决定 X3-D5），返回 Bundle 名。
-func (e *Engine) identity(req Request) (string, componentname.Side, error) {
+func (e *Engine) identity(req Request) (string, error) {
 	b, err := componentname.BundleFromBD(req.Name)
 	if err != nil {
-		return "", "", Fail(ReasonReleaseIdentityMismatch, err)
+		return "", Fail(ReasonReleaseIdentityMismatch, err)
 	}
-	side, err := componentname.CheckRelease(b, req.Release, req.Namespace, e.o.Side == SideHub)
-	if err != nil {
-		return "", "", Fail(ReasonReleaseIdentityMismatch, err)
+	if _, err := componentname.CheckRelease(b, req.Release, req.Namespace, e.o.Side == SideHub); err != nil {
+		return "", Fail(ReasonReleaseIdentityMismatch, err)
 	}
-	return b, side, nil
+	return b, nil
 }
 
 func validateRequest(b string, req Request) error {
 	if !digestRE.MatchString(req.ChartDigest) {
 		return Fail(ReasonChartInvalid, fmt.Errorf("chart digest %q is not sha256:<64 hex>", req.ChartDigest))
 	}
-	if req.Repository == "" {
-		return Fail(ReasonChartInvalid, errors.New("chart repository is empty"))
+	if len(req.Repository) > 255 || !repositoryRE.MatchString(req.Repository) {
+		return Fail(ReasonChartInvalid, fmt.Errorf("chart repository %q is not a relative repository path", req.Repository))
 	}
 	if err := componentname.CheckValuesSecret(b, req.ValuesDigest, req.ValuesSecret); err != nil {
 		return Fail(ReasonValuesInvalid, err)
@@ -345,7 +349,7 @@ func (e *Engine) Apply(ctx context.Context, req Request, prev *Record) (Result, 
 func (e *Engine) apply(ctx context.Context, req Request, prev *Record, st *status) (Result, error) {
 	rec := prev.clone()
 	// 1. 身份。
-	b, _, err := e.identity(req)
+	b, err := e.identity(req)
 	if err != nil {
 		return st.fail(err, rec), err
 	}
@@ -419,6 +423,11 @@ func (e *Engine) apply(ctx context.Context, req Request, prev *Record, st *statu
 	act, _, err := helmx.Plan(ctx, rel, hopts)
 	if err != nil {
 		err = e.explainPending(err, prev)
+		if ReasonFor(err) == ReasonHelmPending && prev != nil && prev.InProgress != nil {
+			// 标记留着，直到集群管理员处理完、下一次动作成功：之后每次重试的消息都能说明是谁被打断的。
+			p := *prev.InProgress
+			rec.InProgress = &p
+		}
 		return st.fail(err, rec), err
 	}
 	if e.o.Progress != nil {
@@ -538,7 +547,7 @@ func (e *Engine) explainPending(err error, prev *Record) error {
 // 两种情况下 release 身份都按决定 X3-D5 核对，hub 不能借删除卸载身份表以外的 release。返回 nil 后调用方
 // 删掉清单记录并移除终结器。
 func (e *Engine) Delete(ctx context.Context, req Request, rec *Record) error {
-	b, _, err := e.identity(req)
+	b, err := e.identity(req)
 	if err != nil {
 		return err
 	}

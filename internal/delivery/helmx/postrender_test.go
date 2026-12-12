@@ -308,7 +308,7 @@ func FuzzPostRenderer(f *testing.F) {
 				}
 			}
 			if meta.Labels[LabelExtensionName] != "e2e-probe" {
-				t.Fatalf("object %s %q not labelled: %v", meta.Kind, meta.Name, meta.Labels)
+				t.Fatalf("object %s %q not labeled: %v", meta.Kind, meta.Name, meta.Labels)
 			}
 		}
 	})

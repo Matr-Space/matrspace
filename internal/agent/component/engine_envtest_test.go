@@ -355,8 +355,11 @@ func TestEngineEnvtest(t *testing.T) {
 			t.Errorf("HelmPending message %q lacks %q", msg, s)
 		}
 	}
-	if cr, err := member.Check(ctx, &interrupted, true); err != nil || len(cr.Conditions) != 0 {
-		t.Fatalf("check with an in-progress marker = %+v, %v", cr.Conditions, err)
+	if res.Record.InProgress == nil || res.Record.InProgress.Action != "upgrade" {
+		t.Fatalf("the in-progress marker was dropped while the release is still pending: %+v", res.Record)
+	}
+	if cr, err := member.Check(ctx, &interrupted, true); err != nil || len(cr.Conditions) != 0 || cr.Record.InProgress == nil {
+		t.Fatalf("check with an in-progress marker = %+v, %v", cr, err)
 	}
 	if got := history(); len(got) != 5 || configMapData()["message"] != "changed" {
 		t.Fatalf("a pending release was touched: %v", got)
@@ -425,7 +428,7 @@ func TestEngineEnvtest(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, ok := nsObj.Labels[helmx.LabelExtensionState]; ok {
-		t.Fatalf("namespace still labelled after the reinstall: %v", nsObj.Labels)
+		t.Fatalf("namespace still labeled after the reinstall: %v", nsObj.Labels)
 	}
 
 	// --- 12. hub 侧：同一个组件在 hub 这个集群上的成员侧 release，不验签 ---
@@ -468,6 +471,94 @@ func TestEngineEnvtest(t *testing.T) {
 	res, err = member.Apply(ctx, oreq, nil)
 	if component.ReasonFor(err) != component.ReasonCRDConflict {
 		t.Fatalf("CRD of another component = %v (%+v)", err, res.Conditions)
+	}
+}
+
+// TestEngineCancelLeavesNoPendingRelease：agent 收到 SIGTERM 时取消进行中的动作（实现规格 X3 §7.4 末条）。
+// Helm 在 ctx 取消后把这一版记为 failed，不留在 pending-*，下次启动不会遇到 HelmPending（决定 X3-D12 说的
+// “正常重启”的情形）。envtest 里没有控制器，Deployment 永远不就绪，安装一直卡在等待上。
+func TestEngineCancelLeavesNoPendingRelease(t *testing.T) {
+	envtestutil.Assets(t)
+	env := &envtest.Environment{}
+	cfg, err := env.Start()
+	if err != nil {
+		t.Fatalf("start envtest: %v", err)
+	}
+	t.Cleanup(func() { _ = env.Stop() })
+	const bundle = "e2e-slow"
+	files := map[string]string{
+		"e2e-slow/Chart.yaml": "apiVersion: v2\nname: e2e-slow\nversion: 0.1.0\n",
+		"e2e-slow/templates/deploy.yaml": `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: slow
+spec:
+  selector:
+    matchLabels: {app: slow}
+  template:
+    metadata:
+      labels: {app: slow}
+    spec:
+      containers:
+      - name: pause
+        image: "{{ .Values.matrspace.imageRegistry }}/registry.k8s.io/pause@` + engPauseImage + `"
+`,
+	}
+	ep := engLayout(t)
+	dg := engPushChart(t, ep, "charts/"+bundle, engChartArchive(t, files))
+	var vals engValues
+	vd, vs := vals.put(t, bundle, engMemberFacts(), engEndpoint, "", nil)
+	fetcher := &engFetcher{ep: ep}
+	e, err := component.New(component.Options{
+		Side:      component.SideMember,
+		Installer: func(context.Context) (*rest.Config, error) { return rest.CopyConfig(cfg), nil },
+		Registry:  func(context.Context) (string, []byte, error) { return engEndpoint, nil, nil },
+		Fetch:     fetcher.fetch,
+		Verify:    func(context.Context, string, ocispec.Descriptor, string) error { return nil },
+		Values:    vals.get,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := engRequest(bundle, dg, vd, vs, false)
+	req.Repository = "charts/" + bundle
+	req.Options.RollbackOnFailure = false
+	req.Options.Timeout = 5 * time.Minute
+
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(3*time.Second, cancel)
+	start := time.Now()
+	res, err := e.Apply(ctx, req, nil)
+	if err == nil {
+		t.Fatalf("apply of a never-ready Deployment succeeded: %+v", res)
+	}
+	if time.Since(start) > time.Minute {
+		t.Fatalf("cancellation took %s", time.Since(start))
+	}
+	cs := kubernetes.NewForConfigOrDie(cfg)
+	st := storage.Init(driver.NewSecrets(cs.CoreV1().Secrets("matr-ext-" + bundle)))
+	// Helm 记录 failed 的那一步与取消并发，给它一点时间。
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		last, err := st.Last(bundle + "-cluster")
+		if err != nil {
+			t.Fatalf("release record: %v", err)
+		}
+		s := last.(*release.Release).Info.Status
+		if s == rcommon.StatusFailed {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("release status after cancellation = %s, want failed", s)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	// 下一次（重启后）不是 HelmPending：按升级重试。
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel2()
+	_, err = e.Apply(ctx2, req, res.Record)
+	if component.ReasonFor(err) == component.ReasonHelmPending {
+		t.Fatalf("restart after cancellation hit HelmPending: %v", err)
 	}
 }
 

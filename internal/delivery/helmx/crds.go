@@ -191,8 +191,9 @@ func waitEstablished(ctx context.Context, c client.Client, name string) error {
 		u := &unstructured.Unstructured{}
 		u.SetGroupVersionKind(CRDGVK)
 		if err := c.Get(ctx, types.NamespacedName{Name: name}, u); err != nil {
+			// 读失败（例如连接抖动）不中止等待：记下原因，到时限时写进 CRDNotEstablished 的消息。
 			last = err.Error()
-			return false, nil
+			return false, nil //nolint:nilerr // 轮询里的读错误按“还没就绪”处理，见上
 		}
 		conds, _, _ := unstructured.NestedSlice(u.Object, "status", "conditions")
 		for _, cond := range conds {

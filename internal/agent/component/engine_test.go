@@ -388,6 +388,11 @@ func TestApplyFailsBeforeTouchingTheCluster(t *testing.T) {
 		{"chart digest not sha256", func() component.Request {
 			return engRequest(engBundle, "sha256:abc", okDigest, okSecret, false)
 		}, nil, nil, deliveryv1alpha1.BundleDeploymentFailed, component.ConditionVerified, component.ReasonChartInvalid},
+		{"repository escapes the prefix", func() component.Request {
+			r := engRequest(engBundle, goodDigest, okDigest, okSecret, false)
+			r.Repository = "../other/charts"
+			return r
+		}, nil, nil, deliveryv1alpha1.BundleDeploymentFailed, component.ConditionVerified, component.ReasonChartInvalid},
 		{"values secret of another bundle", func() component.Request {
 			return engRequest(engBundle, goodDigest, otherBundleDigest, otherBundleSecret, false)
 		}, nil, nil, deliveryv1alpha1.BundleDeploymentFailed, deliveryv1alpha1.ConditionApplied, component.ReasonValuesInvalid},

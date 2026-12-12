@@ -82,8 +82,12 @@ func (e *Engine) Check(ctx context.Context, rec *Record, correct bool) (CheckRes
 		return CheckResult{}, errors.New("component: no applied record to check")
 	}
 	if rec.InProgress != nil {
-		// Helm 动作可能正在进行，或 agent 在动作中途被打断（下一次 Apply 会报 HelmPending）：不检查。
-		return CheckResult{Record: rec.clone()}, nil
+		// Helm 动作可能正在进行，或 agent 在动作中途被打断（下一次 Apply 会报 HelmPending）：不检查，记录
+		// 原样交回（标记保留）。
+		same := rec.clone()
+		p := *rec.InProgress
+		same.InProgress = &p
+		return CheckResult{Record: same}, nil
 	}
 	out := CheckResult{Record: rec.clone()}
 	out.Record.InProgress = nil

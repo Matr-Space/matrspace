@@ -29,6 +29,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 
 	clusterv1alpha1 "matrspace.com/matrspace/api/cluster/v1alpha1"
+	tenantv1alpha1 "matrspace.com/matrspace/api/tenant/v1alpha1"
 	"matrspace.com/matrspace/internal/rbac/builtin"
 	"matrspace.com/matrspace/internal/rbac/names"
 )
@@ -146,6 +147,14 @@ func namespace(t testing.TB, name string, labels map[string]string) *unstructure
 	return toU(t, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels}}, "v1 Namespace")
 }
 
+// envNamespace 是企业空间 ws 的项目 project 的一个环境命名空间，带 tenancy 规格 §6.5 的标签。
+func envNamespace(t testing.TB, name, ws, project string) *unstructured.Unstructured {
+	return namespace(t, name, map[string]string{
+		names.LabelNamespaceOwner: "claim-" + name, "pod-security.kubernetes.io/enforce": "baseline",
+		tenantv1alpha1.LabelWorkspace: ws, tenantv1alpha1.LabelProject: project,
+	})
+}
+
 // fixture 用内置目录拼一份合格的渲染结果：集群 prod，企业空间 shop 的项目 web 有一个环境命名空间。
 func fixture(t testing.TB, p Profile) (Input, *Output) {
 	t.Helper()
@@ -177,7 +186,7 @@ func fixture(t testing.TB, p Profile) (Input, *Output) {
 	out.Workspaces = []WorkspaceShard{{
 		Workspace: "shop", WorkspaceUID: "5f0e4b8a-9d6c-4f1e-8a3b-2c7d9e0f1a2b",
 		Objects: []*unstructured.Unstructured{
-			namespace(t, ns, map[string]string{names.LabelNamespaceOwner: "claim-uid", "pod-security.kubernetes.io/enforce": "baseline"}),
+			envNamespace(t, ns, "shop", "web"),
 			rb(t, ns, "matr:workspace:admin", "matr:role:workspace:admin", group(names.WorkspaceGroup("shop", "admin")), group(names.GlobalGroup("platform-admin"))),
 			rb(t, ns, "matr:project:developer", "matr:role:project:developer", group(names.ProjectGroup("shop", "web", "developer"))),
 		},
@@ -246,6 +255,19 @@ func TestValidateRejects(t *testing.T) {
 		{"admin binding without its role", ProfileFull, func(t testing.TB, o *Output) {
 			o.AdminObjects = append(o.AdminObjects, crb(t, "matr:global:ops", "matr:role:global:ops", group(names.GlobalGroup("ops"))))
 		}, "not in system.admin"},
+		{"read-only role in system.admin", ProfileFull, func(t testing.TB, o *Output) {
+			o.AdminObjects = append(o.AdminObjects, crole(t, "matr:role:global:reader", rules(rule("", "pods", "get"))))
+		}, "belongs to Tenant"},
+		{"role in tenant.roles and system.admin", ProfileFull, func(t testing.TB, o *Output) {
+			// 同名的角色带写进了 system.admin，只读的那份还留在 tenant.roles：两个应用器写同一个对象。
+			name := "matr:role:global:platform-viewer"
+			o.AdminObjects = append(o.AdminObjects, crole(t, name, rules(rule("", "configmaps", "get", "update"))))
+		}, "in both system.admin and tenant.roles"},
+		{"binding in tenant.cluster and system.admin", ProfileFull, func(t testing.TB, o *Output) {
+			o.AdminObjects = append(o.AdminObjects,
+				crb(t, "matr:global:platform-viewer", "matr:role:global:platform-viewer", group(names.GlobalGroup("platform-viewer"))),
+				crole(t, "matr:role:global:platform-viewer", rules(rule("", "configmaps", "get", "update"))))
+		}, `ClusterRoleBinding "matr:global:platform-viewer" is in both`},
 		{"admin object kind", ProfileFull, func(t testing.TB, o *Output) {
 			o.AdminObjects = append(o.AdminObjects, namespace(t, "x", nil))
 		}, "not allowed"},
@@ -267,13 +289,36 @@ func TestValidateRejects(t *testing.T) {
 		}, "no pod-security.kubernetes.io/enforce"},
 		{"namespace in two shards", ProfileFull, func(t testing.TB, o *Output) {
 			o.Workspaces = append(o.Workspaces, WorkspaceShard{Workspace: "other", WorkspaceUID: "u2",
-				Objects: []*unstructured.Unstructured{namespace(t, "shop-web-prod", map[string]string{names.LabelNamespaceOwner: "x", "pod-security.kubernetes.io/enforce": "baseline"})}})
+				Objects: []*unstructured.Unstructured{envNamespace(t, "shop-web-prod", "other", "web")}})
 		}, "in both"},
+		{"namespace of another workspace", ProfileFull, func(t testing.TB, o *Output) {
+			o.Workspaces[0].Objects = append(o.Workspaces[0].Objects, envNamespace(t, "other-web-prod", "other", "web"))
+		}, "want \"shop\""},
+		{"namespace without a project", ProfileFull, func(t testing.TB, o *Output) {
+			n := envNamespace(t, "shop-web-dev", "shop", "web")
+			labels := n.GetLabels()
+			delete(labels, tenantv1alpha1.LabelProject)
+			n.SetLabels(labels)
+			o.Workspaces[0].Objects = append(o.Workspaces[0].Objects, n)
+		}, tenantv1alpha1.LabelProject},
 		{"duplicate shard", ProfileFull, func(t testing.TB, o *Output) { o.Workspaces = append(o.Workspaces, o.Workspaces[0]) }, "twice"},
 		{"shard without uid", ProfileFull, func(t testing.TB, o *Output) { o.Workspaces[0].WorkspaceUID = "" }, "owner label"},
 		{"shard binding to another workspace's group", ProfileFull, func(t testing.TB, o *Output) {
 			o.Workspaces[0].Objects = append(o.Workspaces[0].Objects, rb(t, "shop-web-prod", "matr:workspace:viewer", "matr:role:workspace:viewer", group(names.WorkspaceGroup("other", "viewer"))))
-		}, "is not a group of workspace shop"},
+		}, "workspace shop"},
+		{"global group on a project binding", ProfileFull, func(t testing.TB, o *Output) {
+			o.Workspaces[0].Objects = append(o.Workspaces[0].Objects, rb(t, "shop-web-prod", "matr:project:viewer", "matr:role:project:viewer",
+				group(names.ProjectGroup("shop", "web", "viewer")), group(names.GlobalGroup("platform-admin"))))
+		}, "is not the group of role viewer"},
+		{"project binding for another project", ProfileFull, func(t testing.TB, o *Output) {
+			// 编译器把 api 项目的组放进了 web 项目的命名空间。
+			o.Workspaces[0].Objects = append(o.Workspaces[0].Objects, rb(t, "shop-web-prod", "matr:project:viewer", "matr:role:project:viewer",
+				group(names.ProjectGroup("shop", "api", "viewer"))))
+		}, "project web"},
+		{"workspace binding to another role's group", ProfileFull, func(t testing.TB, o *Output) {
+			o.Workspaces[0].Objects = append(o.Workspaces[0].Objects, rb(t, "shop-web-prod", "matr:workspace:viewer", "matr:role:workspace:viewer",
+				group(names.WorkspaceGroup("shop", "admin"))))
+		}, "is not the group of role viewer"},
 		{"shard binding to a missing role", ProfileFull, func(t testing.TB, o *Output) {
 			o.Workspaces[0].Objects = append(o.Workspaces[0].Objects, rb(t, "shop-web-prod", "matr:project:ghost", "matr:role:project:ghost", group(names.ProjectGroup("shop", "web", "ghost"))))
 		}, "not in tenant.roles"},
@@ -287,6 +332,9 @@ func TestValidateRejects(t *testing.T) {
 		{"hub environment in matr-platform", ProfileHub, func(t testing.TB, o *Output) {
 			o.HubEnvironmentNamespaces = append(o.HubEnvironmentNamespaces, "matr-platform")
 		}, "reserved"},
+		{"hub environment outside the shards", ProfileHub, func(t testing.TB, o *Output) {
+			o.HubEnvironmentNamespaces = append(o.HubEnvironmentNamespaces, "monitoring")
+		}, "not a namespace of any workspace shard"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			in, out := fixture(t, tc.profile)

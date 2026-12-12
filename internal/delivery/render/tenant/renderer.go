@@ -44,6 +44,7 @@ import (
 	clusterv1alpha1 "matrspace.com/matrspace/api/cluster/v1alpha1"
 	deliveryv1alpha1 "matrspace.com/matrspace/api/delivery/v1alpha1"
 	iamv1alpha1 "matrspace.com/matrspace/api/iam/v1alpha1"
+	tenantv1alpha1 "matrspace.com/matrspace/api/tenant/v1alpha1"
 	"matrspace.com/matrspace/internal/rbac/names"
 )
 
@@ -197,12 +198,17 @@ func IsReservedNamespace(ns string) bool {
 //   - Roles：ClusterRole matr:role:<级别>:<角色>，不带聚合规则与聚合标签，规则按 Place 的去向是 tenant；
 //   - ClusterBindings：ClusterRoleBinding matr:<global|cluster>:<角色>，引用 Roles 里同级同名的角色，主体
 //     只有该角色的组；
-//   - AdminObjects：见 ValidateAdminObjects；Hub 档必须为空；
+//   - AdminObjects：见 ValidateAdminObjects；Hub 档必须为空；同一个 ClusterRole 或 ClusterRoleBinding 不能既在
+//     Roles、ClusterBindings 里又在 AdminObjects 里：两个 BundleDeployment 由两个应用身份写同一个对象，系统
+//     应用器强制接管、租户应用器撞上 SSA 冲突，任一方的清单回收还会删掉另一方的对象；
 //   - Workspaces：分片名不重复；对象只有 Namespace、RoleBinding、ResourceQuota、LimitRange、NetworkPolicy；
-//     命名空间带归属标签与 Pod 安全的 enforce 标签、不是保留命名空间、不出现在两个分片里；命名空间级对象
-//     落在本分片的命名空间里；
-//     RoleBinding 引用 Roles 里同级同名的角色，主体是本企业空间的组或平台级的组（globalRoleSubjects）；
-//   - ImpersonationGroups、HubEnvironmentNamespaces：见对应的 Validate* 函数。
+//     命名空间带归属标签、Pod 安全的 enforce 标签与企业空间、项目标签（企业空间标签等于分片的企业空间），
+//     不是保留命名空间，不出现在两个分片里；命名空间级对象落在本分片的命名空间里；
+//     RoleBinding 引用 Roles 里同级同名的角色，主体是本企业空间的组：企业空间级绑定另可有平台级的组
+//     （WorkspaceRole 的 globalRoleSubjects，决定 K-47），项目级绑定的组属于命名空间的项目标签所指的项目；
+//   - ImpersonationGroups、HubEnvironmentNamespaces：见对应的 Validate* 函数；Hub 档的环境命名空间另须是
+//     某个分片里的命名空间（成员角色 impersonator 在其中有全部写，RFC 0002 §13.3 ③，只能落在平台拥有的
+//     命名空间里）。
 func (o *Output) Validate(in Input) error {
 	if in.Cluster == nil {
 		return errors.New("no cluster")
@@ -211,6 +217,7 @@ func (o *Output) Validate(in Input) error {
 		return fmt.Errorf("%w: %q", ErrUnsupportedProfile, in.Profile)
 	}
 	roles := map[string]names.Level{}
+	bindings := map[string]bool{} // tenant.cluster 里的 ClusterRoleBinding 名
 	for _, u := range o.Roles {
 		cr, err := asClusterRole(u)
 		if err != nil {
@@ -249,6 +256,10 @@ func (o *Output) Validate(in Input) error {
 		if err := checkSubjects(crb.Subjects, []string{roleGroup(level, in.Cluster.Name, role)}); err != nil {
 			return fmt.Errorf("tenant.cluster: ClusterRoleBinding %q: %w", crb.Name, err)
 		}
+		if bindings[crb.Name] {
+			return fmt.Errorf("tenant.cluster: ClusterRoleBinding %q appears twice", crb.Name)
+		}
+		bindings[crb.Name] = true
 	}
 	if in.Profile == ProfileHub && len(o.AdminObjects) > 0 {
 		return errors.New("system.admin is never delivered to a Hub cluster (RFC 0002 §13.3)")
@@ -256,7 +267,14 @@ func (o *Output) Validate(in Input) error {
 	if err := ValidateAdminObjects(in.Cluster.Name, o.AdminObjects); err != nil {
 		return err
 	}
-	if err := o.validateWorkspaces(roles); err != nil {
+	for _, u := range o.AdminObjects {
+		_, inRoles := roles[u.GetName()]
+		if (u.GetKind() == "ClusterRole" && inRoles) || (u.GetKind() == "ClusterRoleBinding" && bindings[u.GetName()]) {
+			return fmt.Errorf("%s %q is in both system.admin and tenant.roles or tenant.cluster", u.GetKind(), u.GetName())
+		}
+	}
+	owned, err := o.validateWorkspaces(roles)
+	if err != nil {
 		return err
 	}
 	if err := ValidateImpersonationGroups(o.ImpersonationGroups); err != nil {
@@ -265,7 +283,15 @@ func (o *Output) Validate(in Input) error {
 	if in.Profile != ProfileHub && len(o.HubEnvironmentNamespaces) > 0 {
 		return errors.New("environment bindings for the impersonator are only for Hub clusters")
 	}
-	return ValidateHubEnvironmentNamespaces(o.HubEnvironmentNamespaces)
+	if err := ValidateHubEnvironmentNamespaces(o.HubEnvironmentNamespaces); err != nil {
+		return err
+	}
+	for _, ns := range o.HubEnvironmentNamespaces {
+		if _, ok := owned[ns]; !ok {
+			return fmt.Errorf("hub environment namespace %q is not a namespace of any workspace shard", ns)
+		}
+	}
+	return nil
 }
 
 // shardKinds 是企业空间分片里允许的对象（RFC 0002 §6.5、§7.2 护栏 1）。扩展声明进租户内容的命名空间级对象
@@ -278,23 +304,25 @@ var shardKinds = map[string]bool{
 	"networking.k8s.io/v1, Kind=NetworkPolicy":       true,
 }
 
-func (o *Output) validateWorkspaces(roles map[string]names.Level) error {
+// validateWorkspaces 检查企业空间分片（见 Validate），返回各分片的命名空间：命名空间 → 分片名。
+func (o *Output) validateWorkspaces(roles map[string]names.Level) (map[string]string, error) {
 	shards := map[string]bool{}
-	owned := map[string]string{} // 命名空间 → 分片名
+	owned := map[string]string{}    // 命名空间 → 分片名
+	projects := map[string]string{} // 命名空间 → 项目名（命名空间的项目标签）
 	for i := range o.Workspaces {
 		s := &o.Workspaces[i]
 		if err := names.ValidateWorkspaceName(s.Workspace); err != nil {
-			return fmt.Errorf("workspace shard %d: %w", i, err)
+			return nil, fmt.Errorf("workspace shard %d: %w", i, err)
 		}
 		if s.Bucket < 0 {
-			return fmt.Errorf("workspace shard %s: negative bucket", s.Workspace)
+			return nil, fmt.Errorf("workspace shard %s: negative bucket", s.Workspace)
 		}
 		if errs := validation.IsValidLabelValue(s.Owner()); s.WorkspaceUID == "" || len(errs) > 0 {
-			return fmt.Errorf("workspace shard %s: workspace UID %q does not make a valid owner label: %v", s.Workspace, s.WorkspaceUID, errs)
+			return nil, fmt.Errorf("workspace shard %s: workspace UID %q does not make a valid owner label: %v", s.Workspace, s.WorkspaceUID, errs)
 		}
 		name := s.Name()
 		if shards[name] {
-			return fmt.Errorf("workspace shard %s appears twice", name)
+			return nil, fmt.Errorf("workspace shard %s appears twice", name)
 		}
 		shards[name] = true
 		for _, u := range s.Objects {
@@ -302,54 +330,66 @@ func (o *Output) validateWorkspaces(roles map[string]names.Level) error {
 				continue
 			}
 			ns := u.GetName()
+			labels := u.GetLabels()
 			if errs := validation.IsDNS1123Label(ns); len(errs) > 0 {
-				return fmt.Errorf("%s: namespace %q: %v", name, ns, errs)
+				return nil, fmt.Errorf("%s: namespace %q: %v", name, ns, errs)
 			}
 			if IsReservedNamespace(ns) {
-				return fmt.Errorf("%s: namespace %q is reserved", name, ns)
+				return nil, fmt.Errorf("%s: namespace %q is reserved", name, ns)
 			}
-			if u.GetLabels()[names.LabelNamespaceOwner] == "" {
-				return fmt.Errorf("%s: namespace %q has no %s label", name, ns, names.LabelNamespaceOwner)
+			if labels[names.LabelNamespaceOwner] == "" {
+				return nil, fmt.Errorf("%s: namespace %q has no %s label", name, ns, names.LabelNamespaceOwner)
 			}
 			// 级别由渲染器定（项目要求更宽的级别时可以写 privileged，成员集群管理员加了允许特权的注解才生效），
 			// 但不能不写：不写就落到集群的默认级别，成员集群上的护栏 1 也会拒绝。
-			if u.GetLabels()[labelPSAEnforce] == "" {
-				return fmt.Errorf("%s: namespace %q has no %s label", name, ns, labelPSAEnforce)
+			if labels[labelPSAEnforce] == "" {
+				return nil, fmt.Errorf("%s: namespace %q has no %s label", name, ns, labelPSAEnforce)
+			}
+			// 企业空间与项目标签（tenancy 规格 §6.5）：项目级 RoleBinding 的组按项目标签核对。
+			if labels[tenantv1alpha1.LabelWorkspace] != s.Workspace {
+				return nil, fmt.Errorf("%s: namespace %q has %s=%q, want %q", name, ns, tenantv1alpha1.LabelWorkspace, labels[tenantv1alpha1.LabelWorkspace], s.Workspace)
+			}
+			project := labels[tenantv1alpha1.LabelProject]
+			if err := names.ValidateProjectName(project); err != nil {
+				return nil, fmt.Errorf("%s: namespace %q: label %s: %w", name, ns, tenantv1alpha1.LabelProject, err)
 			}
 			if other, dup := owned[ns]; dup {
-				return fmt.Errorf("namespace %q is in both %s and %s", ns, other, name)
+				return nil, fmt.Errorf("namespace %q is in both %s and %s", ns, other, name)
 			}
 			owned[ns] = name
+			projects[ns] = project
 		}
 		for _, u := range s.Objects {
 			if u == nil {
-				return fmt.Errorf("%s: nil object", name)
+				return nil, fmt.Errorf("%s: nil object", name)
 			}
 			gvk := u.GroupVersionKind().String()
 			if !shardKinds[gvk] {
-				return fmt.Errorf("%s: %s %s is not allowed in a workspace shard", name, gvk, u.GetName())
+				return nil, fmt.Errorf("%s: %s %s is not allowed in a workspace shard", name, gvk, u.GetName())
 			}
 			if gvk == "/v1, Kind=Namespace" {
 				if u.GetNamespace() != "" {
-					return fmt.Errorf("%s: Namespace %s has a namespace", name, u.GetName())
+					return nil, fmt.Errorf("%s: Namespace %s has a namespace", name, u.GetName())
 				}
 				continue
 			}
 			if owned[u.GetNamespace()] != name {
-				return fmt.Errorf("%s: %s %s/%s is not in a namespace of this shard", name, u.GetKind(), u.GetNamespace(), u.GetName())
+				return nil, fmt.Errorf("%s: %s %s/%s is not in a namespace of this shard", name, u.GetKind(), u.GetNamespace(), u.GetName())
 			}
 			if u.GetKind() != "RoleBinding" {
 				continue
 			}
-			if err := validateShardBinding(u, s.Workspace, roles); err != nil {
-				return fmt.Errorf("%s: %w", name, err)
+			if err := validateShardBinding(u, s.Workspace, projects[u.GetNamespace()], roles); err != nil {
+				return nil, fmt.Errorf("%s: %w", name, err)
 			}
 		}
 	}
-	return nil
+	return owned, nil
 }
 
-func validateShardBinding(u *unstructured.Unstructured, workspace string, roles map[string]names.Level) error {
+// validateShardBinding 检查企业空间 workspace 的分片里、项目 project 的命名空间里的一个 RoleBinding。成员集群
+// 上兜不住这里：租户应用身份持有这些权限，RBAC 的防提权检查放行，护栏也只看名字前缀与组的形状。
+func validateShardBinding(u *unstructured.Unstructured, workspace, project string, roles map[string]names.Level) error {
 	var rb rbacv1.RoleBinding
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, &rb); err != nil {
 		return fmt.Errorf("RoleBinding %s/%s: %w", u.GetNamespace(), u.GetName(), err)
@@ -369,18 +409,27 @@ func validateShardBinding(u *unstructured.Unstructured, workspace string, roles 
 	}
 	for _, s := range rb.Subjects {
 		sc, ok := names.ParseGroup(s.Name)
-		valid := ok && s.Kind == rbacv1.GroupKind && s.APIGroup == rbacv1.GroupName && s.Namespace == "" &&
-			(sc.Level == names.LevelGlobal || // globalRoleSubjects（决定 K-47）
-				(sc.Level == level && sc.Workspace == workspace && sc.Role == role))
+		valid := ok && s.Kind == rbacv1.GroupKind && s.APIGroup == rbacv1.GroupName && s.Namespace == ""
+		switch {
+		case !valid:
+		case sc.Level == names.LevelGlobal:
+			// globalRoleSubjects 只在 WorkspaceRole 上（决定 K-47）：平台级的组只作企业空间级绑定的附加主体。
+			valid = level == names.LevelWorkspace
+		case level == names.LevelWorkspace:
+			valid = sc.Level == level && sc.Workspace == workspace && sc.Role == role
+		default:
+			valid = sc.Level == level && sc.Workspace == workspace && sc.Project == project && sc.Role == role
+		}
 		if !valid {
-			return fmt.Errorf("RoleBinding %s/%s: subject %s %q is not a group of workspace %s or a global group", rb.Namespace, rb.Name, s.Kind, s.Name, workspace)
+			return fmt.Errorf("RoleBinding %s/%s: subject %s %q is not the group of role %s in this namespace (workspace %s, project %s)",
+				rb.Namespace, rb.Name, s.Kind, s.Name, role, workspace, project)
 		}
 	}
 	return nil
 }
 
 // ValidateAdminObjects 检查要并进 system.admin 的对象（完整档）：只有 ClusterRole matr:role:<global|cluster>:<角色>
-// 与 ClusterRoleBinding。绑定 matr:<global|cluster>:<角色> 引用同名的 matr:role: 角色；绑定
+// （按 Place 的去向是 system.admin）与 ClusterRoleBinding。绑定 matr:<global|cluster>:<角色> 引用同名的 matr:role: 角色；绑定
 // matr:admin:<global|cluster>:<角色> 引用 cluster-admin（决定 K-26）；主体只有该角色的组
 // （matr:global:<角色> 或 matr:cluster:<集群名>:<角色>）。system.admin 由集群管理员身份应用、能授出整个集群，
 // 所以这里不许出现任何别的主体或角色。
@@ -408,6 +457,11 @@ func ValidateAdminObjects(cluster string, objs []*unstructured.Unstructured) err
 			}
 			if err := checkFlat(cr); err != nil {
 				return fmt.Errorf("system.admin: %w", err)
+			}
+			// 只读、不含敏感资源且在租户上限之内的角色属于 tenant.roles（tenancy C7）。按内置上限判断：带扩展的
+			// 集群上限更大，在内置上限之内的角色在那里同样属于 tenant.roles。
+			if d := Place(level, cr.Rules, ProfileFull); d.Destination != DestinationSystemAdmin {
+				return fmt.Errorf("system.admin: ClusterRole %q belongs to %s, not system.admin", cr.Name, d.Destination)
 			}
 		case "ClusterRoleBinding":
 			crb, err := asClusterRoleBinding(u)

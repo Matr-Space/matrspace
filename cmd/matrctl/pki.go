@@ -188,7 +188,8 @@ func newPKIInitCommand() *cobra.Command {
 v0.3.0-alpha.1 的根 CA（路径长度 0，签不了中间 CA）用同一把私钥重签为路径长度 1，SPKI 指纹不变，浏览器要重新导入 ca.crt。
 
 入口证书的主体备用名是 --ingress-* 与 --auth-*（认证源的主机名，与入口共用一张证书）的并集。
-给了 --archive-dir 时，根与中间 CA 有变化（或归档目录里还没有相同内容的归档）就写一份 pki-archive-<UTC>.tar。
+给了 --archive-dir 时，根与中间 CA 有变化（或归档目录里还没有相同内容的归档）就写一份 pki-archive-<UTC>.tar；
+没给而根或中间 CA 有变化时在标准错误上提醒。
 设计依据：RFC 0002 §4.3、§4.7；RFC 0001 §6.10；决定 K-48、K-70。`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -231,8 +232,8 @@ func newPKIPublishCommand() *cobra.Command {
 		Short: "把 PKI 目录写进 hub（内核命名空间建好之后跑）",
 		Long: `把 --dir 里的五个中间 CA 写成 Secret（matr-pki 的 matr-ca-agent、matr-ca-host、matr-ca-gateway，
 matr-pki-server 的 matr-ca-server，matr-pki-ext 的 matr-ca-ext；type kubernetes.io/tls，另带 ca.crt 为根），
-入口证书与仓库证书写成 matr-pki-server 的 matr-ingress-tls、matr-registry-tls，根证书写成 ConfigMap
-matr-pki/matr-root-ca。根 CA 的私钥不写进 hub。
+入口证书与仓库证书写成 matr-pki-server 的 matr-ingress-tls、matr-registry-tls，根证书与服务端中间 CA 的证书写成
+ConfigMap matr-pki/matr-root-ca（ca.crt、server-intermediates.pem）。根 CA 的私钥不写进 hub。
 
 先核对全部目标对象，有冲突就什么都不写：hub 里已有的中间 CA 与目录里的不同时拒绝覆盖（换发走 pki rotate），
 已有的根证书只允许换成同一公钥的重签版本；服务端证书按目录里的更新。命名空间由内核 chart 建，不存在时报错。
@@ -285,7 +286,8 @@ func newPKIImportCommand() *cobra.Command {
 --root-key 在 --dir 里签出缺少的五个中间 CA 与按参数要求的服务端证书。根私钥只在内存里用，不写进 --dir；
 --dir 里只放根证书。--dir 里已有别的根时报错；根证书的路径长度为 0（签不了中间 CA）时报错。
 
-给了 --kubeconfig 时随后执行 pki publish。给了 --archive-dir 时写一份 PKI 归档（含根私钥，按备份集的要求保管）。
+给了 --kubeconfig 时随后执行 pki publish。给了 --archive-dir 时写一份 PKI 归档（含根私钥，按备份集的要求保管）；
+根私钥只从内存写进归档，不在别处落盘。
 设计依据：RFC 0002 §4.3 末“用 Helm 装在已有集群上的 hub”；决定 K-48。`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {

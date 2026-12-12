@@ -17,6 +17,7 @@ limitations under the License.
 package main
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"crypto/ecdsa"
@@ -26,6 +27,9 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
+	"io"
+	"maps"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -54,6 +58,52 @@ func runOK(t *testing.T, args ...string) string {
 		t.Fatalf("%v 的退出码是 %d，stderr：%s", args, code, stderr.String())
 	}
 	return stdout.String()
+}
+
+// runOKStderr 同 runOK，另返回标准错误。
+func runOKStderr(t *testing.T, args ...string) (string, string) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	if code := run(args, &stdout, &stderr); code != exitOK {
+		t.Fatalf("%v 的退出码是 %d，stderr：%s", args, code, stderr.String())
+	}
+	return stdout.String(), stderr.String()
+}
+
+// readArchive 读出一个 PKI 归档的成员。
+func readArchive(t *testing.T, path string) map[string][]byte {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	out := map[string][]byte{}
+	tr := tar.NewReader(f)
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return out
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(tr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[hdr.Name] = data
+	}
+}
+
+// onlyArchive 返回 dir 里唯一的 PKI 归档。
+func onlyArchive(t *testing.T, dir string) string {
+	t.Helper()
+	archives, _ := filepath.Glob(filepath.Join(dir, "pki-archive-*.tar"))
+	if len(archives) != 1 {
+		t.Fatalf("%s 里应恰有一个归档：%v", dir, archives)
+	}
+	return archives[0]
 }
 
 // runFail 执行 matrctl，要求以 exitError 退出，返回标准错误。
@@ -210,7 +260,8 @@ func TestPKIIngressCertUpgradesAlphaDirectory(t *testing.T) {
 	if fp := strings.TrimSpace(runOK(t, "pki", "fingerprint", "--dir", dir)); fp != oldFP {
 		t.Fatalf("--dir 与 --cert 的指纹不同：%s、%s", fp, oldFP)
 	}
-	out := runOK(t, "pki", "ingress-cert", "--out", dir, "--dns=localhost", "--dns=hub.example.test")
+	archive := filepath.Join(t.TempDir(), "archive")
+	out := runOK(t, "pki", "ingress-cert", "--out", dir, "--dns=localhost", "--dns=hub.example.test", "--archive-dir", archive)
 	if !strings.Contains(out, "已用同一私钥重签") || !strings.Contains(out, "重新导入") {
 		t.Fatalf("应提示根已重签、要重新导入：%s", out)
 	}
@@ -218,6 +269,32 @@ func TestPKIIngressCertUpgradesAlphaDirectory(t *testing.T) {
 		t.Fatalf("重签之后指纹变了：%s → %s", oldFP, fp)
 	}
 	verifyServerCert(t, dir, pki.IngressCertFile, pki.IngressKeyFile, "localhost", "hub.example.test")
+
+	// 重签的根与新建的服务端中间 CA 都进归档（RFC 0002 §4.7）；服务端证书不进。
+	members := readArchive(t, onlyArchive(t, archive))
+	for _, f := range []string{pki.RootCertFile, pki.RootKeyFile, pki.IntermediateCertFile(pki.KindServer), pki.IntermediateKeyFile(pki.KindServer)} {
+		if !bytes.Equal(members[f], readFile(t, dir, f)) {
+			t.Errorf("归档里的 %s 与目录里的不同", f)
+		}
+	}
+	if len(members) != 4 {
+		t.Errorf("归档应只有根与服务端中间 CA，有 %d 个成员", len(members))
+	}
+	// 再续签一次：根与中间 CA 没变，不另写归档。
+	if out := runOK(t, "pki", "ingress-cert", "--out", dir, "--archive-dir", archive); !strings.Contains(out, "未另写") {
+		t.Errorf("内容没变不应另写归档：%s", out)
+	}
+	onlyArchive(t, archive)
+
+	// alpha.1 的 install.sh 不带 --archive-dir：照常升级，在标准错误上提醒没有归档。
+	plain := t.TempDir()
+	writeAlphaPKI(t, plain, "localhost")
+	if _, stderr := runOKStderr(t, "pki", "ingress-cert", "--out", plain, "--dns=localhost"); !strings.Contains(stderr, "--archive-dir") {
+		t.Errorf("改了根与中间 CA 却没写归档时应提醒：%s", stderr)
+	}
+	if _, stderr := runOKStderr(t, "pki", "ingress-cert", "--out", plain); stderr != "" {
+		t.Errorf("根与中间 CA 没变时不提醒：%s", stderr)
+	}
 }
 
 func TestPKIInitCommand(t *testing.T) {
@@ -274,6 +351,11 @@ func TestPKIRegistryCertCommand(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, pki.IngressCertFile)); err == nil {
 		t.Error("registry-cert 不签入口证书")
 	}
+	archive := t.TempDir()
+	runOK(t, "pki", "registry-cert", "--out", dir, "--archive-dir", archive)
+	if members := readArchive(t, onlyArchive(t, archive)); !bytes.Equal(members[pki.IntermediateKeyFile(pki.KindServer)], readFile(t, dir, pki.IntermediateKeyFile(pki.KindServer))) {
+		t.Error("registry-cert 的归档应含服务端中间 CA 的私钥")
+	}
 }
 
 func TestPKIImportCommand(t *testing.T) {
@@ -294,6 +376,12 @@ func TestPKIImportCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir, archive := filepath.Join(t.TempDir(), "matrspace-pki"), t.TempDir()
+	// 根私钥只从内存写进归档，不经 $TMPDIR 落盘（进程被杀时不会在那里留下明文根私钥）：临时目录不可写也照常归档。
+	tmp := t.TempDir()
+	if err := os.Chmod(tmp, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", tmp)
 	out := runOK(t, "pki", "import", "--root-cert", certFile, "--root-key", keyFile, "--dir", dir, "--archive-dir", archive,
 		"--ingress-dns", "hub.example.test", "--auth-dns", "auth.example.test")
 	if !strings.Contains(out, "离线保管") || !strings.Contains(out, "pki publish") {
@@ -311,8 +399,11 @@ func TestPKIImportCommand(t *testing.T) {
 	if len(archives) != 1 {
 		t.Fatalf("归档 %v", archives)
 	}
-	if data, _ := os.ReadFile(archives[0]); !bytes.Contains(data, keyPEM) {
+	if !bytes.Equal(readArchive(t, archives[0])[pki.RootKeyFile], keyPEM) {
 		t.Error("import 的归档应含根私钥")
+	}
+	if entries, _ := os.ReadDir(tmp); len(entries) != 0 {
+		t.Errorf("import 不应在临时目录里写文件：%v", entries)
 	}
 	if msg := runFail(t, "pki", "import", "--dir", dir); !strings.Contains(msg, "--root-cert") {
 		t.Errorf("缺参数应报错：%s", msg)
@@ -406,6 +497,41 @@ func TestPKIPublishCommandOnEnvtest(t *testing.T) {
 	runOK(t, "pki", "init", "--dir", other)
 	if msg := runFail(t, "pki", "publish", "--kubeconfig", kubeconfig, "--dir", other); !strings.Contains(msg, "conflicts") {
 		t.Errorf("另一套 PKI 应冲突：%s", msg)
+	}
+
+	// 续签时 --dir 指错：hub 里的入口证书与仓库证书都不能被换掉。
+	hubSecrets := func() map[string]string {
+		out := map[string]string{}
+		for _, name := range []string{pki.SecretIngressTLS, pki.SecretRegistryTLS} {
+			var s corev1.Secret
+			if err := c.Get(ctx, client.ObjectKey{Namespace: pki.NamespacePKIServer, Name: name}, &s); err != nil {
+				t.Fatal(err)
+			}
+			out[name] = s.ResourceVersion
+		}
+		return out
+	}
+	before := hubSecrets()
+	// 空目录（比如忘了 --dir，落到默认目录）：在生成新根之前就报错，目录里什么都不留。
+	fresh := filepath.Join(t.TempDir(), "fresh")
+	if msg := runFail(t, "pki", "ingress-cert", "--out", fresh, "--dns", "hub.example.test", "--kubeconfig", kubeconfig); !strings.Contains(msg, "pki publish 过的 PKI 目录") {
+		t.Errorf("空目录带 --kubeconfig 应报错：%s", msg)
+	}
+	if msg := runFail(t, "pki", "registry-cert", "--out", fresh, "--dns", "registry.example.test", "--kubeconfig", kubeconfig); !strings.Contains(msg, "pki publish 过的 PKI 目录") {
+		t.Errorf("空目录带 --kubeconfig 应报错：%s", msg)
+	}
+	if _, err := os.Stat(filepath.Join(fresh, pki.RootCertFile)); err == nil {
+		t.Error("拒绝之前不应在目录里生成根")
+	}
+	// 另一套已有的 PKI：hub 侧核对根不同，拒绝。
+	if msg := runFail(t, "pki", "ingress-cert", "--dir", other, "--dns", "hub.example.test", "--kubeconfig", kubeconfig); !strings.Contains(msg, "conflicts") || !strings.Contains(msg, "hub's root") {
+		t.Errorf("另一套 PKI 的入口证书应冲突：%s", msg)
+	}
+	if msg := runFail(t, "pki", "registry-cert", "--dir", other, "--dns", "registry.example.test", "--kubeconfig", kubeconfig); !strings.Contains(msg, "conflicts") {
+		t.Errorf("另一套 PKI 的仓库证书应冲突：%s", msg)
+	}
+	if after := hubSecrets(); !maps.Equal(before, after) {
+		t.Errorf("被拒绝的续签改了 hub 里的服务端证书：%v → %v", before, after)
 	}
 }
 

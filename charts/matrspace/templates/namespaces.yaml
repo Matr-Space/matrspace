@@ -18,7 +18,7 @@ limitations under the License.
 - matr-system：成员角色的身份（单集群模式下 hub 也有，RFC 0002 §13.2）；
 - matr-identity：授权服务器的状态，alpha.1 只有本地用户的口令哈希；
 - matr-keys：签名密钥（RFC 0001 §7.2）；
-- matr-pki：agent、主机、网关三个中间 CA 与根证书的 ConfigMap matr-root-ca（只有注册控制器能读其中的 Secret）；
+- matr-pki：agent、主机、网关三个中间 CA，与 ConfigMap matr-root-ca（根证书与服务端中间 CA 的证书；只有注册控制器能读其中的 Secret）；
 - matr-pki-server：服务端中间 CA、入口证书 matr-ingress-tls 与仓库证书 matr-registry-tls；
 - matr-pki-ext：只放扩展服务中间 CA；
 - matr-registration：join 令牌、恢复令牌与接管记录；

@@ -67,3 +67,19 @@ func clustersWithID(ctx context.Context, r client.Reader, id string) ([]string, 
 	slices.Sort(out)
 	return out, nil
 }
+
+// IDConflicts 返回与 c 声明同一集群 ID 的其他 Cluster 的名字（按名字排序）；没有 ID 时返回 nil。r 要有 IndexClusterID
+// 索引（mgr.GetFieldIndexer().IndexField(ctx, &Cluster{}, IndexClusterID, IndexClusterIDFunc)）。
+//
+// Cluster 上的 ClusterIDConflict 条件要等集群控制器下一次调谐才更新；注册控制器在签发、网关在认证机器证书时，
+// 应当用它直接查一遍，不只看条件（RFC 0002 §4.1：冲突期间这个 ID 的证书一律拒绝）。
+func IDConflicts(ctx context.Context, r client.Reader, c *clusterv1alpha1.Cluster) ([]string, error) {
+	if c.Spec.ClusterID == "" {
+		return nil, nil
+	}
+	peers, err := clustersWithID(ctx, r, c.Spec.ClusterID)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(peers, func(n string) bool { return n == c.Name }), nil
+}

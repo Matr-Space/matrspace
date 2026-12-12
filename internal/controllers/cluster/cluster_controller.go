@@ -152,11 +152,11 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	}
 
 	o := observation{now: r.now()}
-	peers, err := clustersWithID(ctx, r.Client, obj.Spec.ClusterID)
+	conflicts, err := IDConflicts(ctx, r.Client, &obj)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	o.conflictWith = slices.DeleteFunc(peers, func(n string) bool { return n == obj.Name })
+	o.conflictWith = conflicts
 	// 冲突时不再建或改脚手架（RFC 0002 §4.1）：两个 Cluster 都不能拿这个 ID 去签证书或连隧道，直到冲突消除。
 	if len(o.conflictWith) == 0 {
 		ns, residual, err := r.ensureNamespace(ctx, &obj)

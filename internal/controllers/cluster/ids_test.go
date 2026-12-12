@@ -77,4 +77,18 @@ func TestClustersWithID(t *testing.T) {
 		t.Fatalf("other kinds must not be indexed: %v", v)
 	}
 	var _ client.IndexerFunc = IndexClusterIDFunc
+
+	b := &clusterv1alpha1.Cluster{}
+	if err := c.Get(context.Background(), client.ObjectKey{Name: "b"}, b); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := IDConflicts(context.Background(), c, b); err != nil || !slices.Equal(got, []string{"a"}) {
+		t.Fatalf("IDConflicts(b) = %v, %v", got, err)
+	}
+	if got, _ := IDConflicts(context.Background(), c, mk("c", "y")); len(got) != 0 {
+		t.Fatalf("IDConflicts(c) = %v", got)
+	}
+	if got, _ := IDConflicts(context.Background(), c, mk("d", "")); got != nil {
+		t.Fatalf("IDConflicts without an ID = %v", got)
+	}
 }

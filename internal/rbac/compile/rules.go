@@ -19,9 +19,13 @@ package compile
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"unicode"
+	"unicode/utf8"
 
 	rbacv1 "k8s.io/api/rbac/v1"
 	rbacvalidation "k8s.io/component-helpers/auth/rbac/validation"
@@ -40,7 +44,7 @@ type atom struct {
 	nonResource bool
 	group       string
 	resource    string
-	// names 是 resourceNames 排序去重后用 \x00 连接的串，空串表示不限对象名。对象名集合整体作为键，不拆成
+	// names 是 resourceNames 排序去重后的集合键（setKey），空串表示不限对象名。对象名集合整体作为键，不拆成
 	// 单个名字：带对象名的规则与不带的规则授出的范围不同，不能合并。
 	names string
 	url   string
@@ -66,20 +70,42 @@ func atomize(rules []rbacv1.PolicyRule) []atom {
 	return out
 }
 
+// namesKey 返回对象名集合的键：不带对象名（不限）是空串，resourceNames: [""] 是 setKey([""])，两者不同——
+// [""] 只匹配不带对象名的请求（如 list），不能当成不限对象名。
 func namesKey(rn []string) string {
-	if len(rn) == 0 {
-		return ""
-	}
 	s := slices.Clone(rn)
 	slices.Sort(s)
-	return strings.Join(slices.Compact(s), "\x00")
+	return setKey(slices.Compact(s))
 }
 
-func splitNames(key string) []string {
-	if key == "" {
-		return nil
+// setKey 把排好序、去过重的字符串集合编成一个键，splitKey 是它的逆。每一项写成“十进制字节数:内容”，所以
+// 不同的集合一定得到不同的键，键也能原样还原：项里含 \x00、冒号或任何别的字节都不会与相邻的项混淆。
+// 规范化按键合并规则、再从键还原字段，键不单射就会把 ["get\x00escalate"] 这样一个动词还原成 get 与
+// escalate 两个，凭空授出模板没有写的权限；空集合是空串，与只含空串的集合（"0:"）不同。
+func setKey(sorted []string) string {
+	var b strings.Builder
+	for _, s := range sorted {
+		b.WriteString(strconv.Itoa(len(s)))
+		b.WriteByte(':')
+		b.WriteString(s)
 	}
-	return strings.Split(key, "\x00")
+	return b.String()
+}
+
+// splitKey 还原 setKey 编的集合；空串还原成 nil。键只由 setKey 产生，格式不对说明本包有错，直接 panic，
+// 不猜一个结果出来。
+func splitKey(key string) []string {
+	var out []string
+	for rest := key; rest != ""; {
+		n, item, ok := strings.Cut(rest, ":")
+		size, err := strconv.Atoi(n)
+		if !ok || err != nil || size < 0 || size > len(item) {
+			panic(fmt.Sprintf("malformed set key %q", key))
+		}
+		out = append(out, item[:size])
+		rest = item[size:]
+	}
+	return out
 }
 
 // canonical 把 atom 合并成规范形式的规则：
@@ -91,7 +117,8 @@ func splitNames(key string) []string {
 //  4. 每个字段排序，规则按 JSON 排序。
 //
 // 结果与输入授出完全相同的权限（测试与模糊测试用 Covers 双向核对），且只取决于授出的权限本身：模板怎样
-// 拆分、顺序怎样排、写没写重复的规则都不影响结果。
+// 拆分、顺序怎样排、写没写重复的规则都不影响结果。集合的键用 setKey，所以这对没有校验过的输入（空串、
+// 含 \x00 等任意字节的项）同样成立。
 func canonical(atoms []atom) []rbacv1.PolicyRule {
 	type target struct {
 		nonResource         bool
@@ -126,8 +153,7 @@ func canonical(atoms []atom) []rbacv1.PolicyRule {
 	groups := map[byResources][]string{}
 	for k, rs := range resources {
 		slices.Sort(rs)
-		rs = slices.Compact(rs)
-		rk := byResources{rn: k.rn, verbs: k.verbs, resources: strings.Join(rs, "\x00")}
+		rk := byResources{rn: k.rn, verbs: k.verbs, resources: setKey(slices.Compact(rs))}
 		groups[rk] = append(groups[rk], k.group)
 	}
 
@@ -136,33 +162,28 @@ func canonical(atoms []atom) []rbacv1.PolicyRule {
 		slices.Sort(gs)
 		out = append(out, rbacv1.PolicyRule{
 			APIGroups:     slices.Compact(gs),
-			Resources:     strings.Split(k.resources, "\x00"),
-			ResourceNames: splitNames(k.rn),
-			Verbs:         strings.Split(k.verbs, "\x00"),
+			Resources:     splitKey(k.resources),
+			ResourceNames: splitKey(k.rn),
+			Verbs:         splitKey(k.verbs),
 		})
 	}
 	for vk, us := range urls {
 		slices.Sort(us)
 		out = append(out, rbacv1.PolicyRule{
 			NonResourceURLs: slices.Compact(us),
-			Verbs:           strings.Split(vk, "\x00"),
+			Verbs:           splitKey(vk),
 		})
 	}
 	sortRules(out)
 	return out
 }
 
-// verbsKey 返回动词集合的键：排序后用 \x00 连接；含 * 时只有 *。
+// verbsKey 返回动词集合的键（setKey）；含 * 时集合只有 *。
 func verbsKey(vs map[string]bool) string {
 	if vs[rbacv1.VerbAll] {
-		return rbacv1.VerbAll
+		return setKey([]string{rbacv1.VerbAll})
 	}
-	s := make([]string, 0, len(vs))
-	for v := range vs {
-		s = append(s, v)
-	}
-	slices.Sort(s)
-	return strings.Join(s, "\x00")
+	return setKey(slices.Sorted(maps.Keys(vs)))
 }
 
 // sortRules 按 JSON 排序规则（各字段已排好序，JSON 是确定的）。
@@ -223,11 +244,12 @@ func splitScopeObject(level names.Level, atoms []atom) (rest, scope []atom) {
 // 的规则只在对象名集合含 object 时保留，并收窄成只含 object。结果为空表示对这个对象什么都不授予。
 func bindScopeObject(rules []rbacv1.PolicyRule, object string) []rbacv1.PolicyRule {
 	var atoms []atom
+	key := setKey([]string{object})
 	for _, a := range atomize(rules) {
-		if a.names != "" && !slices.Contains(splitNames(a.names), object) {
+		if a.names != "" && !slices.Contains(splitKey(a.names), object) {
 			continue
 		}
-		a.names = object
+		a.names = key
 		atoms = append(atoms, a)
 	}
 	if len(atoms) == 0 {
@@ -314,6 +336,11 @@ func templateProblems(t *iamv1alpha1.RoleTemplate) []string {
 }
 
 // ruleShapeProblems 是两部分规则共同的形状要求（同 API 的 PolicyRule 校验）。
+//
+// 另查每一项字符串：不得为空（apiGroups 的 "" 是核心组，除外），不得含控制字符或别的不可打印字符，必须是
+// 合法的 UTF-8。CRD 有 items 的 MinLength，但没有限制字符（跟进项：P0.5b 给 PolicyRule 的各字符串列表加
+// 排除控制字符的 Pattern）；带 \x00 的动词能过 CEL 的 v != 'escalate'，审阅扩展模板的人也看不见它。这里先
+// 判为不合法，模板整个不参与编译，不依赖规范化对这类输入恰好不出错。
 func ruleShapeProblems(r rbacv1.PolicyRule) []string {
 	var out []string
 	if len(r.NonResourceURLs) > 0 {
@@ -325,12 +352,38 @@ func ruleShapeProblems(r rbacv1.PolicyRule) []string {
 	if len(r.Verbs) == 0 {
 		out = append(out, "verbs must not be empty")
 	}
+	for _, f := range []struct {
+		name       string
+		items      []string
+		emptyValid bool
+	}{
+		{"verbs", r.Verbs, false},
+		{"apiGroups", r.APIGroups, true},
+		{"resources", r.Resources, false},
+		{"resourceNames", r.ResourceNames, false},
+		{"nonResourceURLs", r.NonResourceURLs, false},
+	} {
+		for _, s := range f.items {
+			switch {
+			case s == "" && !f.emptyValid:
+				out = append(out, fmt.Sprintf("%s must not contain empty strings", f.name))
+			case !printable(s):
+				out = append(out, fmt.Sprintf("%s entry %q contains control or non-printable characters", f.name, s))
+			}
+		}
+	}
 	for _, v := range r.Verbs {
 		if isImpersonateVerb(v) {
 			out = append(out, fmt.Sprintf("verb %q is not allowed", v))
 		}
 	}
 	return out
+}
+
+// printable 报告 s 是合法的 UTF-8，且每个字符都可打印（unicode.IsPrint：字母、标记、数字、标点、符号与
+// ASCII 空格）。控制字符、零宽字符等格式字符、ASCII 空格以外的空白都不算。
+func printable(s string) bool {
+	return utf8.ValidString(s) && !strings.ContainsFunc(s, func(r rune) bool { return !unicode.IsPrint(r) })
 }
 
 func isImpersonateVerb(v string) bool {

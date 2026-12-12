@@ -29,39 +29,43 @@ import (
 )
 
 // 模糊测试用的小字母表：取值少，随机规则之间才会大量重叠，合并与拆分的各条路径都走得到；含各种通配。
+// 另有没有校验过的输入才会有的项：空串（resourceNames: [""] 只匹配不带对象名的请求，不等于不限对象名），
+// 以及含 \x00 的项（与别的项拼起来像几个合法的项，如 "get\x00escalate"、"pods\x00*"、"a\x00b"）。
+// 规范化要对它们同样精确：键不单射时，这些项会被还原成模板没有写的动词、通配资源或对象名。
 var (
-	fuzzGroups    = []string{"", "apps", "tenant.matrspace.com", "cluster.matrspace.com", "*"}
-	fuzzResources = []string{"pods", "pods/log", "workspaces", "workspaces/status", "projects", "clusters", "*", "*/scale"}
-	fuzzVerbs     = []string{"get", "list", "watch", "create", "delete", "*"}
-	fuzzNames     = []string{"a", "b", "shop"}
-	fuzzURLs      = []string{"/api", "/version", "/apis/*"}
+	fuzzGroups    = []string{"", "apps", "tenant.matrspace.com", "cluster.matrspace.com", "*", "apps\x00*"}
+	fuzzResources = []string{"pods", "pods/log", "workspaces", "workspaces/status", "projects", "clusters", "*", "*/scale",
+		"", "pods\x00*", "workspaces\x00projects"}
+	fuzzVerbs = []string{"get", "list", "watch", "create", "delete", "*", "", "get\x00escalate"}
+	fuzzNames = []string{"a", "b", "shop", "", "a\x00b"}
+	fuzzURLs  = []string{"/api", "/version", "/apis/*", "", "/api\x00/version"}
 )
 
-// decodeRules 把任意字节确定地解成一组规则：每条规则 5 个字节，依次是组、资源、动词三个位图，对象名位图，
-// 以及“非资源规则”的标志与路径位图。
+// decodeRules 把任意字节确定地解成一组规则：每条规则 6 个字节，依次是组位图、资源位图（两个字节）、动词位图、
+// 对象名位图，以及“非资源规则”的标志（最高位）与路径位图。
 func decodeRules(data []byte) []rbacv1.PolicyRule {
-	pick := func(b byte, from []string) []string {
+	pick := func(bits uint16, from []string) []string {
 		var out []string
 		for i, s := range from {
-			if b&(1<<i) != 0 {
+			if bits&(1<<i) != 0 {
 				out = append(out, s)
 			}
 		}
 		return out
 	}
 	var rules []rbacv1.PolicyRule
-	for len(data) >= 5 && len(rules) < 16 {
-		b := data[:5]
-		data = data[5:]
-		if b[4]&0x80 != 0 {
-			rules = append(rules, rbacv1.PolicyRule{NonResourceURLs: pick(b[4], fuzzURLs), Verbs: pick(b[2], fuzzVerbs)})
+	for len(data) >= 6 && len(rules) < 16 {
+		b := data[:6]
+		data = data[6:]
+		if b[5]&0x80 != 0 {
+			rules = append(rules, rbacv1.PolicyRule{NonResourceURLs: pick(uint16(b[5]), fuzzURLs), Verbs: pick(uint16(b[3]), fuzzVerbs)})
 			continue
 		}
 		rules = append(rules, rbacv1.PolicyRule{
-			APIGroups:     pick(b[0], fuzzGroups),
-			Resources:     pick(b[1], fuzzResources),
-			Verbs:         pick(b[2], fuzzVerbs),
-			ResourceNames: pick(b[3], fuzzNames),
+			APIGroups:     pick(uint16(b[0]), fuzzGroups),
+			Resources:     pick(uint16(b[1])|uint16(b[2])<<8, fuzzResources),
+			Verbs:         pick(uint16(b[3]), fuzzVerbs),
+			ResourceNames: pick(uint16(b[4]), fuzzNames),
 		})
 	}
 	return rules
@@ -70,10 +74,14 @@ func decodeRules(data []byte) []rbacv1.PolicyRule {
 // FuzzCanonical 核对规范化的三条不变式：授出的权限不变（Covers 双向）；再规范化一次不变（幂等）；各字段与
 // 规则都已排序、无重复。另核对作用域对象拆分：两部分合起来是原来的权限，作用域部分只有作用域对象的资源。
 func FuzzCanonical(f *testing.F) {
-	f.Add([]byte{0x03, 0x01, 0x07, 0x00, 0x00})
-	f.Add([]byte{0x04, 0x0c, 0x01, 0x04, 0x00, 0x04, 0x04, 0x02, 0x00, 0x00})
-	f.Add([]byte{0x10, 0x40, 0x20, 0x00, 0x00, 0x01, 0x01, 0x01, 0x03, 0x00})
-	f.Add([]byte{0x01, 0x80, 0x01, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x83})
+	f.Add([]byte{0x03, 0x01, 0x00, 0x07, 0x00, 0x00})
+	f.Add([]byte{0x04, 0x0c, 0x00, 0x01, 0x04, 0x00, 0x04, 0x04, 0x00, 0x02, 0x00, 0x00})
+	f.Add([]byte{0x10, 0x40, 0x00, 0x20, 0x00, 0x00, 0x01, 0x01, 0x00, 0x01, 0x03, 0x00})
+	f.Add([]byte{0x01, 0x80, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x83})
+	// 拼起来像别的项：get 与 "get\x00escalate"，pods、* 与 "pods\x00*"，a、b 与 "a\x00b"；resourceNames: [""]。
+	f.Add([]byte{0x01, 0x41, 0x02, 0x81, 0x13, 0x00, 0x01, 0x01, 0x00, 0x01, 0x08, 0x00})
+	// 空串与含 \x00 的路径。
+	f.Add([]byte{0x00, 0x00, 0x00, 0x01, 0x00, 0x9b})
 	f.Fuzz(func(t *testing.T, data []byte) {
 		rules := decodeRules(data)
 		got := Canonical(rules)
@@ -82,6 +90,14 @@ func FuzzCanonical(f *testing.F) {
 		}
 		if ok, extra := rbacvalidation.Covers(rules, got); !ok {
 			t.Fatalf("canonical form added permissions %s\n in: %s\nout: %s", js(extra), js(rules), js(got))
+		}
+		// 通过模板校验的规则，规范形式也通过：规范化不会把合法的输入变成带禁用动词或通配的规则。
+		if valid := !slices.ContainsFunc(rules, func(r rbacv1.PolicyRule) bool { return len(memberRuleProblems(r)) > 0 }); valid {
+			for _, r := range got {
+				if p := memberRuleProblems(r); len(p) > 0 {
+					t.Fatalf("canonical form of valid member rules is invalid: %v\n in: %s\nout: %s", p, js(rules), js(got))
+				}
+			}
 		}
 		if again := Canonical(got); !reflect.DeepEqual(again, got) {
 			t.Fatalf("canonical form is not idempotent:\n once: %s\ntwice: %s", js(got), js(again))

@@ -18,6 +18,7 @@ package compile
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -25,6 +26,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	iamv1alpha1 "matrspace.com/matrspace/api/iam/v1alpha1"
+	"matrspace.com/matrspace/internal/rbac/names"
 )
 
 func tpl(name string, levels []iamv1alpha1.RoleLevel, hub, member []rbacv1.PolicyRule, aggregateTo ...iamv1alpha1.RoleTemplateTarget) iamv1alpha1.RoleTemplate {
@@ -104,6 +106,63 @@ func TestFlatten(t *testing.T) {
 	reason, msg := summarize(problems)
 	if reason != iamv1alpha1.RoleReasonInvalidRules || !strings.Contains(msg, "missing") {
 		t.Errorf("summarize = %q, %q", reason, msg)
+	}
+}
+
+// TestSmuggledRulesAreInvalid：CRD 放得过、但项里带 \x00 的模板（复核时在 envtest 上写进去过）整个不参与编译。
+// 它经 aggregateTo 指向内置的 platform-viewer 与成员集群角色 viewer：键不单射时，["get\x00escalate\x00bind"]
+// 会被还原成 get、escalate、bind 三个动词，"pods\x00*" 变成通配资源，角色随之进 system.admin，由完整档的
+// cluster-admin 应用器下发。现在模板报 Invalid，角色报 InvalidRules，编出的规则里没有它的任何一项，角色仍是
+// 只读、进 tenant.cluster。
+func TestSmuggledRulesAreInvalid(t *testing.T) {
+	levels := []iamv1alpha1.RoleLevel{iamv1alpha1.RoleLevelGlobal, iamv1alpha1.RoleLevelCluster}
+	smuggled := tpl("ext.smuggle", levels,
+		[]rbacv1.PolicyRule{pr(ss("tenant.matrspace.com"), ss("projects\x00workspaces"), ss("get"))},
+		[]rbacv1.PolicyRule{
+			pr(ss("rbac.authorization.k8s.io"), ss("clusterroles"), ss("get\x00escalate\x00bind")),
+			pr(ss(""), ss("users"), ss("get\x00impersonate")),
+			pr(ss(""), ss("pods\x00*"), ss("*\x00get")),
+		},
+		iamv1alpha1.RoleTemplateTarget{Kind: iamv1alpha1.RoleKindGlobal, Name: iamv1alpha1.GlobalRolePlatformViewer},
+		iamv1alpha1.RoleTemplateTarget{Kind: iamv1alpha1.RoleKindMemberCluster, Name: "viewer"})
+
+	f := baseFixture(t)
+	f.grb("auditors", iamv1alpha1.GlobalRolePlatformViewer, "auditor")
+	without := compileFixture(t, deepCopySnapshot(f.s))
+	f.s.Templates = append(f.s.Templates, smuggled)
+	c := compileFixture(t, f.s)
+
+	for _, r := range c.Templates() {
+		if r.Name == smuggled.Name && (r.Reason != iamv1alpha1.RoleTemplateReasonInvalid || !strings.Contains(r.Message, "contains control")) {
+			t.Errorf("template report = %+v, want Invalid", r)
+		}
+	}
+	for _, k := range []RoleKey{{iamv1alpha1.RoleKindGlobal, iamv1alpha1.GlobalRolePlatformViewer}, {iamv1alpha1.RoleKindMemberCluster, "viewer"}} {
+		var report RoleReport
+		for _, r := range c.Roles() {
+			if r.Key == k {
+				report = r
+			}
+		}
+		if report.Reason != iamv1alpha1.RoleReasonInvalidRules || !strings.Contains(report.Message, smuggled.Name) {
+			t.Errorf("%s: report = %+v, want InvalidRules naming %s", k, report, smuggled.Name)
+		}
+		flat, _ := c.Flat(k)
+		want, _ := without.Flat(k)
+		if slices.Contains(flat.EffectiveTemplates, smuggled.Name) || !reflect.DeepEqual(
+			[][]rbacv1.PolicyRule{flat.Hub, flat.ScopeObject, flat.Member}, [][]rbacv1.PolicyRule{want.Hub, want.ScopeObject, want.Member}) {
+			t.Errorf("%s: the smuggled template changed the compiled rules:\n got %s\nwant %s", k, js(flat), js(want))
+		}
+		if cls := Classify(flat, ProfileFull); cls.Member != PlacementTenantCluster {
+			t.Errorf("%s: placed %s on a Full cluster, want tenant.cluster (read-only)", k, cls.Member)
+		}
+	}
+	p := mustCluster(t, c, "prod")
+	for _, r := range p.AdminRoles {
+		if r.Name == names.MemberRole(names.LevelGlobal, iamv1alpha1.GlobalRolePlatformViewer) ||
+			r.Name == names.MemberRole(names.LevelCluster, "viewer") {
+			t.Errorf("%s delivered through system.admin", r.Name)
+		}
 	}
 }
 

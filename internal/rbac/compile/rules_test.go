@@ -77,6 +77,24 @@ func TestCanonical(t *testing.T) {
 			in:   []rbacv1.PolicyRule{pr(nil, ss("pods"), read), pr(ss(""), nil, read), pr(ss(""), ss("pods"), nil)},
 			want: []rbacv1.PolicyRule{},
 		},
+		// 没有校验过的输入也要精确：resourceNames: [""] 只匹配不带对象名的请求，不能变成不限对象名。
+		{
+			name: "resourceNames with the empty name stay restricted",
+			in:   []rbacv1.PolicyRule{pr(ss(""), ss("configmaps"), ss("list"), ""), pr(ss(""), ss("configmaps"), ss("get"))},
+			want: []rbacv1.PolicyRule{pr(ss(""), ss("configmaps"), ss("get")), pr(ss(""), ss("configmaps"), ss("list"), "")},
+		},
+		// 含 \x00 的项原样保留，不会与相邻的项拼成别的动词、资源或对象名。
+		{
+			name: "items containing NUL are not split",
+			in: []rbacv1.PolicyRule{
+				pr(ss(""), ss("pods\x00*"), ss("get\x00escalate\x00bind")), pr(ss(""), ss("pods\x00*"), ss("create")),
+				pr(ss(""), ss("secrets"), ss("get"), "a\x00b"),
+			},
+			want: []rbacv1.PolicyRule{
+				pr(ss(""), ss("pods\x00*"), ss("create", "get\x00escalate\x00bind")),
+				pr(ss(""), ss("secrets"), ss("get"), "a\x00b"),
+			},
+		},
 		{
 			name: "non-resource URLs are kept and merged by verbs",
 			in: []rbacv1.PolicyRule{
@@ -93,6 +111,35 @@ func TestCanonical(t *testing.T) {
 			}
 			assertEquivalent(t, tc.in, got)
 		})
+	}
+}
+
+// TestSetKey：集合的键单射、可还原；空集合与只含空串的集合不同。
+func TestSetKey(t *testing.T) {
+	sets := [][]string{
+		nil, ss(""), ss("", "a"), ss("a"), ss("a", "b"), ss("a\x00b"), ss("a:b"), ss("1:a"), ss("a", "b:c"), ss("a:b", "c"),
+		ss("get", "get\x00escalate"), ss("get\x00escalate", "bind"), ss("\xff", "\xfe"), ss("é"),
+	}
+	seen := map[string][]string{}
+	for _, set := range sets {
+		key := setKey(set)
+		if prev, ok := seen[key]; ok {
+			t.Errorf("setKey(%q) = setKey(%q) = %q", set, prev, key)
+		}
+		seen[key] = set
+		if got := splitKey(key); !reflect.DeepEqual(got, set) {
+			t.Errorf("splitKey(setKey(%q)) = %q", set, got)
+		}
+	}
+	for _, bad := range []string{"x", "3:ab", "-1:", "1"} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("splitKey(%q) did not panic on a malformed key", bad)
+				}
+			}()
+			splitKey(bad)
+		}()
 	}
 }
 
@@ -266,6 +313,23 @@ func TestTemplateProblems(t *testing.T) {
 		{name: "hub wildcard group", hub: []rbacv1.PolicyRule{pr(ss("*"), ss("*"), ss("get"))}, want: `API group "*" is not a platform group`},
 		{name: "hub impersonate", hub: []rbacv1.PolicyRule{pr(ss("iam.matrspace.com"), ss("users"), ss("impersonate:user-info"))}, want: "is not allowed"},
 		{name: "hub missing resources", hub: []rbacv1.PolicyRule{pr(ss("iam.matrspace.com"), nil, ss("get"))}, want: "apiGroups and resources must not be empty"},
+		// 空串与控制字符（CRD 的 CEL 只比整串，带 \x00 的动词过得了 v != 'escalate'）。
+		{name: "core group is valid", member: []rbacv1.PolicyRule{pr(ss(""), ss("pods"), ss("get"))}},
+		{name: "member empty verb", member: []rbacv1.PolicyRule{pr(ss(""), ss("pods"), ss("get", ""))}, want: "verbs must not contain empty strings"},
+		{name: "member empty resource", member: []rbacv1.PolicyRule{pr(ss(""), ss(""), ss("get"))}, want: "resources must not contain empty strings"},
+		{name: "member empty resource name", member: []rbacv1.PolicyRule{pr(ss(""), ss("configmaps"), ss("get"), "")}, want: "resourceNames must not contain empty strings"},
+		{name: "hub empty resource name", hub: []rbacv1.PolicyRule{pr(ss("tenant.matrspace.com"), ss("workspaces"), ss("get"), "")}, want: "resourceNames must not contain empty strings"},
+		{name: "member NUL in verbs", member: []rbacv1.PolicyRule{pr(ss("rbac.authorization.k8s.io"), ss("clusterroles"), ss("get\x00escalate\x00bind"))},
+			want: `verbs entry "get\x00escalate\x00bind" contains control or non-printable characters`},
+		{name: "member NUL in resources", member: []rbacv1.PolicyRule{pr(ss(""), ss("pods\x00*"), ss("get"))},
+			want: `resources entry "pods\x00*" contains control`},
+		{name: "member NUL in apiGroups", member: []rbacv1.PolicyRule{pr(ss("apps\x00*"), ss("pods"), ss("get"))}, want: `apiGroups entry "apps\x00*" contains control`},
+		{name: "member NUL in resourceNames", member: []rbacv1.PolicyRule{pr(ss(""), ss("secrets"), ss("get"), "a\x00b")}, want: `resourceNames entry "a\x00b" contains control`},
+		{name: "member newline", member: []rbacv1.PolicyRule{pr(ss(""), ss("pods"), ss("get\nlist"))}, want: "contains control"},
+		{name: "member zero-width space", member: []rbacv1.PolicyRule{pr(ss(""), ss("pods"), ss("get\u200b"))}, want: "non-printable"},
+		{name: "member invalid UTF-8", member: []rbacv1.PolicyRule{pr(ss(""), ss("pods\xff"), ss("get"))}, want: "non-printable"},
+		{name: "hub NUL in verbs", hub: []rbacv1.PolicyRule{pr(ss("iam.matrspace.com"), ss("users"), ss("get\x00impersonate"))}, want: "contains control"},
+		{name: "hub NUL in resources", hub: []rbacv1.PolicyRule{pr(ss("tenant.matrspace.com"), ss("projects\x00workspaces"), ss("get"))}, want: "contains control"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			l := levels

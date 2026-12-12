@@ -17,6 +17,7 @@ limitations under the License.
 package compile
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -206,6 +207,9 @@ func serviceAccount(ns, name string) rbacv1.Subject {
 	return rbacv1.Subject{Kind: rbacv1.ServiceAccountKind, Namespace: ns, Name: name}
 }
 
+// compareSubjects 按（种类, 命名空间, 名字, API 组）逐个字段比较：拼成一个串再比会让含分隔符的不同主体
+// 比较相等，排序就不再确定。
 func compareSubjects(a, b rbacv1.Subject) int {
-	return strings.Compare(a.Kind+"\x00"+a.Namespace+"\x00"+a.Name, b.Kind+"\x00"+b.Namespace+"\x00"+b.Name)
+	return cmp.Or(strings.Compare(a.Kind, b.Kind), strings.Compare(a.Namespace, b.Namespace),
+		strings.Compare(a.Name, b.Name), strings.Compare(a.APIGroup, b.APIGroup))
 }

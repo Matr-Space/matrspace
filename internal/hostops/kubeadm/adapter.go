@@ -171,7 +171,8 @@ type Plan struct {
 	KubernetesVersion string
 	// NodeName 是补全后的节点名。
 	NodeName string
-	// Verbosity 是 runcmd 里 kubeadm 的冗长级别；没有时为 -1。
+	// Verbosity 是 runcmd 里 kubeadm 的冗长级别，没有时为 -1。只作记录：Run 总用 --v=2（executionVerbosity），
+	// 引导数据定不了 kubeadm 的日志级别。
 	Verbosity int
 }
 

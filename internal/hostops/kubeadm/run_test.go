@@ -281,7 +281,8 @@ func TestRunJoinControlPlane(t *testing.T) {
 	if got, _ := readHostFile(t, f.env.Root, kubevip.ManifestPath); !bytes.Equal(got, admin) {
 		t.Fatal("join 之后应写 admin 版本的 kube-vip 清单")
 	}
-	if !strings.HasSuffix(f.host.calls[1], " --v=5") || !strings.Contains(f.host.calls[1], " join --config "+JoinConfigPath+" ") {
+	// 引导数据要求 --v 5 也照样用 --v=2：日志级别不由 hub 定。
+	if !strings.HasSuffix(f.host.calls[1], " --v=2") || !strings.Contains(f.host.calls[1], " join --config "+JoinConfigPath+" ") {
 		t.Fatalf("kubeadm 参数 %s", f.host.calls[1])
 	}
 	for _, c := range f.host.calls {
@@ -421,13 +422,21 @@ func TestRedact(t *testing.T) {
 		"  --discovery-token-ca-cert-hash sha256:" + strings.Repeat("a", 64) + " \\\n" +
 		"  --control-plane --certificate-key=" + strings.Repeat("b", 64) + "\n" +
 		"[bootstrap-token] Using token: zyx987.0123456789zyxwvu\n"
+	// 级别到 8 以上时 client-go 打印的请求体（Run 固定 --v=2，不会出现；这里是另一道防线）与 upload-certs 打印的
+	// 证书密钥。
+	in += `I1212 10:00:00.000000    1234 round_trippers.go:470] Request Body: {"kind":"Secret","apiVersion":"v1","metadata":{"name":"bootstrap-token-q1w2e3","namespace":"kube-system"},"data":{"token-id":"cTF3MmUz","token-secret":"cjR0NXk2dTdpOG85cDBhMQ==","usage-bootstrap-authentication":"dHJ1ZQ=="},"type":"bootstrap.kubernetes.io/token"}` + "\n" +
+		"data:\n  token-id: cTF3MmUz\n  token-secret: cjR0NXk2dTdpOG85cDBhMQ==\n" +
+		"[upload-certs] Using certificate key:\n" + strings.Repeat("c", 64) + "\n"
 	out := redact([]byte(in))
-	for _, secret := range []string{"abcdef.0123456789abcdef", strings.Repeat("a", 64), strings.Repeat("b", 64), "zyx987.0123456789zyxwvu"} {
+	for _, secret := range []string{"abcdef.0123456789abcdef", strings.Repeat("a", 64), strings.Repeat("b", 64), "zyx987.0123456789zyxwvu",
+		"cjR0NXk2dTdpOG85cDBhMQ==", "cTF3MmUz", strings.Repeat("c", 64)} {
 		if strings.Contains(out, secret) {
 			t.Fatalf("没有抹去 %s：\n%s", secret, out)
 		}
 	}
-	if !strings.Contains(out, "--token <redacted>") || !strings.Contains(out, "--certificate-key=<redacted>") || !strings.Contains(out, "--control-plane") {
+	if !strings.Contains(out, "--token <redacted>") || !strings.Contains(out, "--certificate-key=<redacted>") || !strings.Contains(out, "--control-plane") ||
+		!strings.Contains(out, `"token-secret":"<redacted>"`) || !strings.Contains(out, "token-secret: <redacted>") ||
+		!strings.Contains(out, `"usage-bootstrap-authentication":"dHJ1ZQ=="`) {
 		t.Fatalf("抹得太多或写法不对：\n%s", out)
 	}
 	if got := tail(strings.Repeat("line\n", 100), 20); !strings.HasPrefix(got, "…line") || len(got) > 24 {

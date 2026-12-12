@@ -21,6 +21,7 @@ import (
 	"compress/gzip"
 	"encoding/base64"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -163,6 +164,10 @@ func TestRejections(t *testing.T) {
 		{"CoreDNS 仓库", "init-cp", edit("      dns: {}\n", "      dns:\n        imageRepository: registry.k8s.io\n"), RuleConstraint, "dns.imageRepository"},
 		{"CoreDNS tag", "init-cp", edit("      dns: {}\n", "      dns:\n        imageTag: v1.12.0\n"), RuleConstraint, "dns.imageTag"},
 		{"证书目录", "init-cp", edit("      clusterName: x1\n", "      clusterName: x1\n      certificatesDir: /opt/pki\n"), RuleConstraint, "certificatesDir"},
+		{"特性门控 RootlessControlPlane", "init-cp", edit("      clusterName: x1\n", "      clusterName: x1\n      featureGates:\n        RootlessControlPlane: true\n"), RuleConstraint, "RootlessControlPlane"},
+		{"关掉一个特性门控", "init-cp", edit("      clusterName: x1\n", "      clusterName: x1\n      featureGates:\n        NodeLocalCRISocket: false\n"), RuleConstraint, "NodeLocalCRISocket"},
+		{"特性门控的值不是布尔", "init-cp", edit("      clusterName: x1\n", "      clusterName: x1\n      featureGates:\n        RootlessControlPlane: \"true\"\n"), RuleKubeadmConfig, "must be a boolean"},
+		{"特性门控是列表", "init-cp", edit("      clusterName: x1\n", "      clusterName: x1\n      featureGates:\n      - RootlessControlPlane\n"), RuleKubeadmConfig, "featureGates"},
 		{"版本不是 Machine 的", "init-cp", edit("kubernetesVersion: v1.36.8", "kubernetesVersion: v1.37.2"), RuleConstraint, "Machine version"},
 		{"没有端点", "init-cp", edit("      controlPlaneEndpoint: 192.0.2.10:6443\n", ""), RuleKubeadmConfig, "controlPlaneEndpoint"},
 		{"端点不是 host:port", "init-cp", edit("controlPlaneEndpoint: 192.0.2.10:6443", "controlPlaneEndpoint: 192.0.2.10"), RuleConstraint, "host:port"},
@@ -244,17 +249,22 @@ func TestCompletionKeepsMatchingValues(t *testing.T) {
 	}
 }
 
-// TestVerbosity：CABPK 写的 “--v N” 与 “--v=N” 都接受，并记在 Plan 里。
+// TestVerbosity：CABPK 写的 “--v N” 与 “--v=N” 都接受，并记在 Plan 里；调用 kubeadm 时照样用 --v=2
+// （lc §9.6 “Execution”），级别 9 也一样。
 func TestVerbosity(t *testing.T) {
-	for _, form := range []string{"--v 5", "--v=5"} {
+	for _, form := range []string{"--v 5", "--v=5", "--v 9"} {
 		data, o := provisionalCase(t, "init-cp")
 		data = replaceOnce(t, data, "kubeadm.yaml  &&", "kubeadm.yaml "+form+" &&")
 		plan, err := ParseCloudConfig(data, FormatCloudConfig, o)
 		if err != nil {
 			t.Fatalf("%s：%v", form, err)
 		}
-		if plan.Verbosity != 5 {
+		if want := int(form[len(form)-1] - '0'); plan.Verbosity != want {
 			t.Fatalf("%s：冗长级别 %d", form, plan.Verbosity)
+		}
+		args := KubeadmArgs(plan)
+		if args[len(args)-1] != "--v=2" || slices.ContainsFunc(args[:len(args)-1], func(a string) bool { return strings.HasPrefix(a, "--v") }) {
+			t.Fatalf("%s：kubeadm 参数 %v，期望固定 --v=2", form, args)
 		}
 	}
 }

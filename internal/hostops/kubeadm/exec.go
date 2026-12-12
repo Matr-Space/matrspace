@@ -96,12 +96,23 @@ var (
 	secretFlag = regexp.MustCompile(`(--token|--discovery-token-ca-cert-hash|--certificate-key)(\s+|=)\S+`)
 	// bootstrapToken 是 kubeadm 引导令牌的写法 [a-z0-9]{6}.[a-z0-9]{16}。
 	bootstrapToken = regexp.MustCompile(`\b[a-z0-9]{6}\.[a-z0-9]{16}\b`)
+	// tokenSecretField 是引导令牌 Secret 里的 token-id 与 token-secret 两个字段（JSON 或 YAML 写法，值是 base64
+	// 或明文）。
+	tokenSecretField = regexp.MustCompile(`("?token-(?:id|secret)"?\s*[:=]\s*"?)[^"\s,}]+`)
+	// certificateKeyLine 是 kubeadm 上传证书时打印的 “Using certificate key:” 及下一行的密钥。
+	certificateKeyLine = regexp.MustCompile(`(Using certificate key:\s*)[0-9a-fA-F]+`)
 )
 
 // redact 抹去命令输出里的引导令牌、CA 指纹与证书密钥：kubeadm init 在结尾打印带它们的加入命令，
 // 输出要进本地审计与 HostTask 的状态消息。
+//
+// Run 固定 --v=2（executionVerbosity），这个级别下 client-go 不打印请求体，引导令牌 Secret 不会出现在输出里。
+// 对 token-id/token-secret 字段与证书密钥行的抹除是另一道防线，不是支持更高级别的理由：更高级别的输出里还
+// 有别的请求体，这里不保证都抹得掉。
 func redact(out []byte) string {
 	s := secretFlag.ReplaceAllString(string(out), "$1$2<redacted>")
+	s = tokenSecretField.ReplaceAllString(s, "$1<redacted>")
+	s = certificateKeyLine.ReplaceAllString(s, "$1<redacted>")
 	return bootstrapToken.ReplaceAllString(s, "<redacted>")
 }
 

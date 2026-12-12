@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"regexp"
 	"slices"
@@ -55,6 +56,12 @@ var (
 	allowedInitSkipPhases = []string{KubeProxyPhase}
 	// allowedJoinSkipPhases 是 JoinConfiguration.skipPhases 允许的阶段：没有。
 	allowedJoinSkipPhases []string
+	// allowedFeatureGates 是 ClusterConfiguration.featureGates 允许的门控名。kubeadm 的特性门控能改它对主机
+	// 做的事：1.36 仍有的 alpha 门控 RootlessControlPlane 会让 kubeadm 改 /etc/passwd 与 /etc/group 建系统用户、
+	// 改 PKI 与 etcd 文件的属主，这些既不在安装清单里，也不在 RFC 0004 §11.2 的清理白名单里。Cluster API 按
+	// 版本写过 ControlPlaneKubeletLocalMode，1.36 起不再写（门控在 1.36 移除，RFC 0004 附录 A 第 5 条；验证 1
+	// 报告 §11.5 看到的差异），所以 v0.3.0 为空。
+	allowedFeatureGates []string
 )
 
 // completionKubeletArgs 是确定性补全写进 kubeletExtraArgs 的参数，按写入顺序。
@@ -178,6 +185,9 @@ func checkClusterConfiguration(cc obj, o AdapterOptions) (string, error) {
 	}
 	// 证书目录必须是 RFC 路径表所在的目录，否则 kubeadm 会在别处另签一套 CA，清理白名单也管不到。
 	if err := oneOf(cc, f, "certificatesDir", "", PKIDir); err != nil {
+		return "", err
+	}
+	if err := checkFeatureGates(cc, f+".featureGates"); err != nil {
 		return "", err
 	}
 
@@ -504,6 +514,24 @@ func checkExtraArgs(m obj, field string, allowed []string) error {
 	for _, a := range args {
 		if !slices.Contains(allowed, a.name) {
 			return reject(RuleConstraint, field+".extraArgs", "argument %q is not in the allowlist", a.name)
+		}
+	}
+	return nil
+}
+
+// checkFeatureGates 检查 ClusterConfiguration.featureGates：门控名到布尔值的映射，名字都在允许清单里。
+// 打开与关闭一样要在清单里：关掉一个默认开着的门控同样改变 kubeadm 的行为。
+func checkFeatureGates(cc obj, field string) error {
+	gates, _, err := objAt(cc, field, "featureGates")
+	if err != nil {
+		return err
+	}
+	for _, name := range slices.Sorted(maps.Keys(gates)) {
+		if _, isBool := gates[name].(bool); !isBool {
+			return reject(RuleKubeadmConfig, field+"."+name, "must be a boolean")
+		}
+		if !slices.Contains(allowedFeatureGates, name) {
+			return reject(RuleConstraint, field, "feature gate %q is not in the allowlist", name)
 		}
 	}
 	return nil

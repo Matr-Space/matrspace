@@ -69,8 +69,12 @@ const (
 	DefaultKubeadmTimeout = 20 * time.Minute
 	DefaultVIPWaitTimeout = 120 * time.Second
 	DefaultPollInterval   = 2 * time.Second
-	// defaultVerbosity 是引导数据没给冗长级别时 kubeadm 的 --v。
-	defaultVerbosity = 2
+	// executionVerbosity 是调用 kubeadm 时固定的 --v（lc §9.6 “Execution”）。不取引导数据里的级别：那是
+	// KubeadmConfigSpec 的 verbosity，hub 的准入策略不管它，能写 KCP 或 KubeadmConfig 的人（或失守的 hub）
+	// 都能改。级别到 8 以上时 client-go 打印请求体，kubeadm init 的 bootstrap-token 阶段创建的引导令牌
+	// Secret（token-secret 的 base64）就会进输出，而输出要进本地审计与 HostTask 的状态消息；级别高了，
+	// 保留的输出末尾也几乎都是请求日志。
+	executionVerbosity = 2
 )
 
 // nodeIdentityFiles 存在即说明这台主机已经是某个集群的节点：在它们旁边再写一套集群 CA 会换掉活着的集群的
@@ -145,7 +149,7 @@ type Result struct {
 //  1. 前置检查：kube-vip 参数与端点一致；主机上还没有节点身份；已落盘的 kubeadm 是 Machine 的版本；
 //  2. 写文件（权限按引导数据，属主 root），逐个登记；
 //  3. 首台控制面且用 kube-vip：先写引用 super-admin.conf 的清单（RFC 0004 §9.3 第 1 步）；
-//  4. kubeadm init|join --config <补全后的配置> --ignore-preflight-errors=<L-25> --v=<N>，时限 20 分钟；
+//  4. kubeadm init|join --config <补全后的配置> --ignore-preflight-errors=<L-25> --v=2，时限 20 分钟；
 //  5. 首台控制面：清单换成 admin.conf，等 kube-vip 重启、端点的 /readyz 恢复，至多 120 秒（第 2 步）；
 //     其余控制面：join 成功后才写 admin.conf 的清单（lc L-9：join 之前 admin.conf 还不存在，kubeadm 的 join
 //     预检也要求 manifests 目录为空）；
@@ -290,20 +294,16 @@ func (r *runner) precheck(ctx context.Context) error {
 	return nil
 }
 
-// KubeadmArgs 返回调用 kubeadm 的参数（不含程序名）。
+// KubeadmArgs 返回调用 kubeadm 的参数（不含程序名）。冗长级别总是 executionVerbosity，与 plan.Verbosity 无关。
 func KubeadmArgs(plan *Plan) []string {
 	action := "join"
 	if plan.Mode == ModeInit {
 		action = "init"
 	}
-	v := plan.Verbosity
-	if v < 0 {
-		v = defaultVerbosity
-	}
 	return []string{
 		action, "--config", plan.ConfigPath,
 		"--ignore-preflight-errors=" + strings.Join(IgnorePreflightErrors, ","),
-		"--v=" + strconv.Itoa(v),
+		"--v=" + strconv.Itoa(executionVerbosity),
 	}
 }
 

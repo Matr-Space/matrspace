@@ -273,7 +273,8 @@ func decodeContent(content, encoding, field string) ([]byte, error) {
 //
 // CABPK v1.15.0 的冗长级别写成 “--v N”（kubeadmconfig_controller.go），没有设时模板里留下两个空格；这里按
 // 空格切分后逐词比对，两种写法（--v N 与 --v=N）都接受，别的任何差异都拒绝。命令从不执行（第 5 条），
-// 检查它是为了确认没有夹带用户命令，并判定是 init 还是 join。
+// 检查它是为了确认没有夹带用户命令，并判定是 init 还是 join。读出的级别只记进 Plan，不用于调用 kubeadm
+// （Run 固定 --v=2）。
 func parseRunCmd(raw json.RawMessage) (Mode, int, error) {
 	var cmds []json.RawMessage
 	if err := json.Unmarshal(raw, &cmds); err != nil {

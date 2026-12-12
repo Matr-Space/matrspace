@@ -56,13 +56,15 @@ type FileChange struct {
 // ErrNoSuchAccount 是 System.LookupUser、LookupGroup 在账号不存在时返回的错误（可用 errors.Is 判断）。
 var ErrNoSuchAccount = errors.New("no such user or group")
 
-// System 是 Install 对主机的依赖：运行命令（groupadd、useradd、systemctl）、查账号、改属主。生产用 OSSystem，
-// 测试换成假的。
+// System 是 Install 对主机的依赖：运行命令（groupadd、useradd、systemctl）、查账号、读与改属主。生产用
+// OSSystem，测试换成假的。
 type System interface {
 	Run(ctx context.Context, name string, args ...string) ([]byte, error)
 	LookupUser(name string) (uid int, err error)
 	LookupGroup(name string) (gid int, err error)
 	Chown(path string, uid, gid int) error
+	// Owner 返回 path 本身（不跟随符号链接）的属主与组。
+	Owner(path string) (uid, gid int, err error)
 }
 
 // OSSystem 在本机上执行。
@@ -137,7 +139,10 @@ type InstallOptions struct {
 	// Address 是客户端访问仓库用的 <主机>:<端口>（install.sh 的 --registry-address）。证书必须覆盖这个主机。
 	Address string
 
-	// Zot 是仓库配置；ConfigDir、DataDir 也决定文件放在哪里。
+	// Zot 是仓库配置；ConfigDir、DataDir 也决定文件放在哪里。这两个目录由 Install 设定权限与属主，所以：
+	// 互不包含、也不与 BinaryPath、UnitPath 所在的目录互相包含；已有的上级目录都只有 root 能改；目录本身不能
+	// 是符号链接；已经存在且不空的目录，只在属主已经是预期的（配置目录 root:matr-registry，存储目录
+	// matr-registry:matr-registry）时沿用，否则拒绝接管。
 	Zot ZotConfig
 	// BinaryPath 是 zot 的安装位置，默认 /usr/local/bin/zot。
 	BinaryPath string
@@ -153,23 +158,23 @@ type InstallOptions struct {
 
 // InstallResult 是 Install 做了什么。
 type InstallResult struct {
-	// Changes 是每个写过的文件的变化。
+	// Changes 是每个写过的文件的变化。服务每次都重启，与这里有没有变化无关。
 	Changes []FileChange
-	// Restarted 为真表示有文件变了、服务被重启；否则只确保它在运行。
-	Restarted bool
 	// ImportPasswordFile、ReaderPasswordFile 是两个用户的口令文件（主机上的绝对路径）。
 	ImportPasswordFile, ReaderPasswordFile string
 }
 
 // Install 在 hub 主机上装好内置仓库（实现规格 supplychain §12.1–§12.3；install.sh 的“内置仓库”一步与
 // matrctl hub registry setup）：
-//  1. 先核对输入（证书链对得上根证书、覆盖 Address 的主机、私钥配对、在有效期内；zot 的摘要），不对就什么都
-//     不改；
+//  1. 先核对输入（证书链对得上根证书、覆盖 Address 的主机、私钥配对、在有效期内；zot 的摘要；各路径互不
+//     包含）与要接管的目录（见 InstallOptions.Zot），不对就什么都不改；
 //  2. 建系统组与用户 matr-registry；
 //  3. 建目录：配置目录 root:matr-registry 0750，口令目录 root 0700，存储目录 matr-registry 0750；
 //  4. 写 zot、两个用户的口令（已有的沿用，没有的随机生成）、htpasswd（bcrypt）、TLS 文件、config.json、unit，
-//     全部原子写入、内容不变的不动；
-//  5. systemctl daemon-reload、enable；有文件变了就 restart，否则 start（已在运行则无事）；
+//     全部原子写入、内容不变的不动；要写的位置上已有符号链接或别的非普通文件时报错，不跟随也不替换；
+//  5. systemctl daemon-reload、enable、restart：每次都重启（实现规格 supplychain §13 的重新安装“重新渲染
+//     配置并重启”，§20 风险 4）。不按这一次写了哪些文件决定要不要重启：上一次写完文件却没能重启（中途失败
+//     或被打断）时，再跑一次文件全都不变，按变化决定就会让 zot 继续用旧的证书、htpasswd 与配置；
 //  6. 等到仓库就绪：不带凭据 401、带 matr-reader 的凭据 200。
 //
 // 重复运行是幂等的（重新安装时 install.sh 再跑一遍）。口令文件里的口令换了时 htpasswd 随之重写。
@@ -225,6 +230,9 @@ func newInstaller(o InstallOptions) (*installer, error) {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
 	}
+	if err := checkLayout(o.BinaryPath, o.UnitPath, cfg); err != nil {
+		return nil, err
+	}
 	if o.ZotSHA256 != "" && !sha256HexRE.MatchString(o.ZotSHA256) {
 		return nil, fmt.Errorf("zot SHA-256 %q is not 64 lowercase hex digits", o.ZotSHA256)
 	}
@@ -261,6 +269,30 @@ func newInstaller(o InstallOptions) (*installer, error) {
 		return nil, fmt.Errorf("zot binary %s has SHA-256 %s, want %s", o.ZotBinary, in.zotSum, o.ZotSHA256)
 	}
 	return in, nil
+}
+
+// checkLayout 核对各路径的相互关系（配置目录与存储目录互不包含已由 ZotConfig.validate 核对）：zot 与 unit
+// 所在的是系统目录，Install 只在缺的时候建、从不改它们的权限；配置目录与存储目录却要被设定权限与属主。两类
+// 目录若互相包含，设定配置或存储目录的权限就会改到系统目录（如配置目录给成 /usr/local），或者 zot 的账号
+// 能改写 root 执行的程序与 unit（如 zot 装进存储目录）。
+func checkLayout(binaryPath, unitPath string, cfg ZotConfig) error {
+	if binaryPath == unitPath {
+		return fmt.Errorf("binary path and unit path are both %s", binaryPath)
+	}
+	for _, sys := range []struct{ name, dir string }{
+		{"directory of the binary", path.Dir(binaryPath)},
+		{"directory of the unit", path.Dir(unitPath)},
+	} {
+		for _, own := range []struct{ name, dir string }{
+			{"config directory", cfg.ConfigDir},
+			{"data directory", cfg.DataDir},
+		} {
+			if pathsOverlap(sys.dir, own.dir) {
+				return fmt.Errorf("%s %s and the %s %s must not be the same or nested in each other", own.name, own.dir, sys.name, sys.dir)
+			}
+		}
+	}
+	return nil
 }
 
 // checkServingCert 核对仓库的服务端证书：私钥与叶子配对；叶子加随附的中间 CA 能验到 CA 文件里的根；可用于
@@ -301,28 +333,28 @@ func checkServingCert(certPEM, keyPEM, caPEM []byte, host string, now time.Time)
 }
 
 func (in *installer) run(ctx context.Context) (*InstallResult, error) {
-	uid, gid, err := in.ensureAccount(ctx)
+	// 先只读地核对要接管的目录，不对就在建账号、动任何文件之前停下。账号还不存在时它的 ID 记为 -1，已有的
+	// 非空目录不可能属于它。
+	uid, gid, err := in.lookupAccount()
 	if err != nil {
 		return nil, err
+	}
+	for _, d := range in.managedDirs(uid, gid) {
+		if _, err := in.inspectDir(d); err != nil {
+			return nil, err
+		}
+	}
+	if uid, gid, err = in.ensureAccount(ctx); err != nil {
+		return nil, err
+	}
+	for _, d := range in.managedDirs(uid, gid) {
+		if err := in.ensureDir(d); err != nil {
+			return nil, err
+		}
 	}
 	rootOwned := &owner{0, 0}
 	groupReadable := &owner{0, gid}
 	cfgDir := in.cfg.ConfigDir
-	usersDir := path.Join(cfgDir, UsersDir)
-
-	for _, d := range []struct {
-		path string
-		mode os.FileMode
-		own  *owner
-	}{
-		{cfgDir, 0o750, groupReadable},
-		{usersDir, 0o700, rootOwned},
-		{in.cfg.DataDir, 0o750, &owner{uid, gid}},
-	} {
-		if err := in.ensureDir(d.path, d.mode, d.own); err != nil {
-			return nil, err
-		}
-	}
 	// /usr/local/bin 与 /etc/systemd/system 是系统目录：没有才建，已有的不改权限。
 	for _, d := range []string{path.Dir(in.o.BinaryPath), path.Dir(in.o.UnitPath)} {
 		if err := in.fs.mkdirAll(d, 0o755); err != nil {
@@ -346,9 +378,9 @@ func (in *installer) run(ctx context.Context) (*InstallResult, error) {
 	in.res.ReaderPasswordFile = PasswordFile(cfgDir, ReaderUser)
 
 	htpasswdPath := path.Join(cfgDir, HtpasswdFile)
-	existing, err := os.ReadFile(in.fs.real(htpasswdPath))
+	existing, err := in.fs.readFile(htpasswdPath)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("read %s: %w", htpasswdPath, err)
+		return nil, err
 	}
 	htpasswd, err := renderHtpasswd(creds, existing)
 	if err != nil {
@@ -398,27 +430,20 @@ func (in *installer) run(ctx context.Context) (*InstallResult, error) {
 	return &in.res, nil
 }
 
-// ensureAccount 确保系统组与用户 matr-registry 存在，返回它们的 ID。
-func (in *installer) ensureAccount(ctx context.Context) (uid, gid int, err error) {
+// lookupAccount 只读地查系统账号 matr-registry 的用户与组 ID，不存在的记为 -1。
+func (in *installer) lookupAccount() (uid, gid int, err error) {
 	gid, err = in.sys.LookupGroup(SystemGroup)
-	if errors.Is(err, ErrNoSuchAccount) {
-		if _, err := in.sys.Run(ctx, "groupadd", "--system", SystemGroup); err != nil {
-			return 0, 0, err
-		}
-		gid, err = in.sys.LookupGroup(SystemGroup)
-	}
-	if err != nil {
+	switch {
+	case errors.Is(err, ErrNoSuchAccount):
+		gid = -1
+	case err != nil:
 		return 0, 0, fmt.Errorf("look up group %s: %w", SystemGroup, err)
 	}
 	uid, err = in.sys.LookupUser(SystemUser)
-	if errors.Is(err, ErrNoSuchAccount) {
-		if _, err := in.sys.Run(ctx, "useradd", "--system", "--gid", SystemGroup, "--no-create-home",
-			"--home-dir", "/nonexistent", "--shell", "/usr/sbin/nologin", "--comment", "MatrSpace built-in registry", SystemUser); err != nil {
-			return 0, 0, err
-		}
-		uid, err = in.sys.LookupUser(SystemUser)
-	}
-	if err != nil {
+	switch {
+	case errors.Is(err, ErrNoSuchAccount):
+		uid = -1
+	case err != nil:
 		return 0, 0, fmt.Errorf("look up user %s: %w", SystemUser, err)
 	}
 	if uid == 0 || gid == 0 {
@@ -427,15 +452,194 @@ func (in *installer) ensureAccount(ctx context.Context) (uid, gid int, err error
 	return uid, gid, nil
 }
 
-func (in *installer) ensureDir(p string, mode os.FileMode, own *owner) error {
-	if err := in.fs.mkdirAll(p, 0o755); err != nil {
+// ensureAccount 确保系统组与用户 matr-registry 存在，返回它们的 ID。
+func (in *installer) ensureAccount(ctx context.Context) (uid, gid int, err error) {
+	if uid, gid, err = in.lookupAccount(); err != nil {
+		return 0, 0, err
+	}
+	if uid >= 0 && gid >= 0 {
+		return uid, gid, nil
+	}
+	if gid < 0 {
+		if _, err := in.sys.Run(ctx, "groupadd", "--system", SystemGroup); err != nil {
+			return 0, 0, err
+		}
+	}
+	if uid < 0 {
+		if _, err := in.sys.Run(ctx, "useradd", "--system", "--gid", SystemGroup, "--no-create-home",
+			"--home-dir", "/nonexistent", "--shell", "/usr/sbin/nologin", "--comment", "MatrSpace built-in registry", SystemUser); err != nil {
+			return 0, 0, err
+		}
+	}
+	if uid, gid, err = in.lookupAccount(); err != nil {
+		return 0, 0, err
+	}
+	if uid < 0 || gid < 0 {
+		return 0, 0, fmt.Errorf("account %s still does not resolve after creating it (uid %d gid %d)", SystemUser, uid, gid)
+	}
+	return uid, gid, nil
+}
+
+// managedDir 是 Install 设定权限与属主的目录。
+type managedDir struct {
+	path string
+	mode os.FileMode
+	own  owner
+	// ownName 是 own 的写法（root:matr-registry 等），用在错误信息里：账号还没建时 own 里是 -1。
+	ownName string
+	// inConfigDir 为真表示它就在配置目录之下：上级目录由配置目录的核对覆盖（配置目录接管后只有 root 能改），
+	// 不再单独核对。
+	inConfigDir bool
+}
+
+func (in *installer) managedDirs(uid, gid int) []managedDir {
+	return []managedDir{
+		{path: in.cfg.ConfigDir, mode: 0o750, own: owner{0, gid}, ownName: "root:" + SystemGroup},
+		{path: path.Join(in.cfg.ConfigDir, UsersDir), mode: 0o700, own: owner{0, 0}, ownName: "root:root", inConfigDir: true},
+		{path: in.cfg.DataDir, mode: 0o750, own: owner{uid, gid}, ownName: SystemUser + ":" + SystemGroup},
+	}
+}
+
+// inspectDir 只读地核对一个要接管的目录，返回它是否已经存在：上级目录只有 root 能改；目录本身不是符号链接，
+// 也不是别的文件；已经存在、不空、属主又不是预期的，就拒绝接管。
+//
+// 最后一条挡住的是把系统目录或别人的目录当成配置、存储目录（比如存储目录写成 /var/lib）：接管它要改它的
+// 权限与属主，还会往里写文件。空目录可以接管，运维常预先建好挂载点；属主已是预期的，是上一次安装留下的。
+func (in *installer) inspectDir(d managedDir) (exists bool, err error) {
+	if !d.inConfigDir {
+		if err := in.checkAncestors(d.path); err != nil {
+			return false, err
+		}
+	}
+	full := in.fs.real(d.path)
+	st, err := os.Lstat(full)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("inspect %s: %w", d.path, err)
+	case st.Mode()&os.ModeSymlink != 0:
+		return false, fmt.Errorf("%s is a symbolic link; refusing to follow it (give the real directory)", d.path)
+	case !st.IsDir():
+		return false, fmt.Errorf("%s exists and is not a directory", d.path)
+	}
+	uid, gid, err := in.sys.Owner(full)
+	if err != nil {
+		return false, fmt.Errorf("inspect %s: %w", d.path, err)
+	}
+	if uid == d.own.uid && gid == d.own.gid {
+		return true, nil
+	}
+	empty, err := dirEmpty(full)
+	if err != nil {
+		return false, fmt.Errorf("inspect %s: %w", d.path, err)
+	}
+	if !empty {
+		return false, fmt.Errorf("%s already exists, is not empty and is owned by %d:%d instead of %s; refusing to take over an existing directory (give a new or empty directory)",
+			d.path, uid, gid, d.ownName)
+	}
+	return true, nil
+}
+
+// ensureDir 核对后建立或接管目录，设好属主与权限。新建的目录先只给属主权限，设好属主后再放宽到 d.mode。
+func (in *installer) ensureDir(d managedDir) error {
+	exists, err := in.inspectDir(d)
+	if err != nil {
 		return err
 	}
-	full := in.fs.real(p)
-	if err := os.Chmod(full, mode); err != nil {
-		return fmt.Errorf("chmod %s: %w", p, err)
+	full := in.fs.real(d.path)
+	if !exists {
+		if err := in.fs.mkdirAll(path.Dir(d.path), 0o755); err != nil {
+			return err
+		}
+		if err := os.Mkdir(full, 0o700); err != nil {
+			return fmt.Errorf("create directory %s: %w", d.path, err)
+		}
 	}
-	return in.fs.setOwner(full, p, own)
+	if err := in.fs.setOwner(full, d.path, &d.own); err != nil {
+		return err
+	}
+	if err := os.Chmod(full, d.mode); err != nil {
+		return fmt.Errorf("chmod %s: %w", d.path, err)
+	}
+	return nil
+}
+
+// dirEmpty 判断目录是否为空。
+func dirEmpty(p string) (bool, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = f.Close() }()
+	if _, err := f.Readdirnames(1); err != nil {
+		if errors.Is(err, io.EOF) {
+			return true, nil
+		}
+		return false, err
+	}
+	return false, nil
+}
+
+// maxSymlinkHops 是核对上级目录时最多跟随的符号链接数（与 Linux 解析路径的上限相同）。
+const maxSymlinkHops = 40
+
+// checkAncestors 核对 p 的每一级已有的上级目录都只有 root 能改：属主是 root，组与其他人都不可写。
+//
+// Install 以 root 往配置目录写私钥与口令，改配置与存储目录的属主与权限。若某一级上级目录归别的账号（运行 zot
+// 的 matr-registry，或某个普通用户）所有或可写，那个账号就能把下面的目录换成指向别处的符号链接，让下一次
+// 安装替它改写任意目录的属主与内容。
+//
+// 路径上的符号链接跟随下去，指向的路径从根开始同样核对：链接所在的目录已经核对过，只有 root 能放这个链接
+// （/srv 链到数据盘这类布局照常可用）。第一个不存在的路径段及其之后的部分由 Install 以 root 新建，不再核对。
+func (in *installer) checkAncestors(p string) error {
+	return in.checkTrustedPath(path.Dir(p), p, 0)
+}
+
+func (in *installer) checkTrustedPath(dir, target string, hops int) error {
+	parts := strings.Split(dir, "/")
+	cur := "/"
+	for i, name := range parts {
+		if i > 0 && name == "" {
+			continue
+		}
+		next := path.Join(cur, name)
+		full := in.fs.real(next)
+		st, err := os.Lstat(full)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("inspect %s (a parent of %s): %w", next, target, err)
+		}
+		if st.Mode()&os.ModeSymlink != 0 {
+			if hops >= maxSymlinkHops {
+				return fmt.Errorf("too many symbolic links in the parents of %s", target)
+			}
+			link, err := os.Readlink(full)
+			if err != nil {
+				return fmt.Errorf("inspect %s (a parent of %s): %w", next, target, err)
+			}
+			link = filepath.ToSlash(link)
+			if !path.IsAbs(link) {
+				link = path.Join(cur, link)
+			}
+			return in.checkTrustedPath(path.Join(append([]string{link}, parts[i+1:]...)...), target, hops+1)
+		}
+		if !st.IsDir() {
+			return fmt.Errorf("%s (a parent of %s) is not a directory", next, target)
+		}
+		uid, _, err := in.sys.Owner(full)
+		if err != nil {
+			return fmt.Errorf("inspect %s (a parent of %s): %w", next, target, err)
+		}
+		if uid != 0 || st.Mode().Perm()&0o022 != 0 {
+			return fmt.Errorf("%s (a parent of %s) is owned by uid %d with mode %v; every existing parent directory must be owned by root and not writable by group or others",
+				next, target, uid, st.Mode().Perm())
+		}
+		cur = next
+	}
+	return nil
 }
 
 func (in *installer) write(p string, data []byte, mode os.FileMode, own *owner) error {
@@ -451,7 +655,7 @@ func (in *installer) write(p string, data []byte, mode os.FileMode, own *owner) 
 // 别处（install.env、拉取凭据 Secret）可能已经在用它。
 func (in *installer) password(u string) (string, error) {
 	p := PasswordFile(in.cfg.ConfigDir, u)
-	data, err := os.ReadFile(in.fs.real(p))
+	data, err := in.fs.readFile(p)
 	var pw string
 	switch {
 	case err == nil:
@@ -464,7 +668,7 @@ func (in *installer) password(u string) (string, error) {
 			return "", fmt.Errorf("generate password for %s: %w", u, err)
 		}
 	default:
-		return "", fmt.Errorf("read %s: %w", p, err)
+		return "", err
 	}
 	if err := in.write(p, []byte(pw+"\n"), 0o600, &owner{0, 0}); err != nil {
 		return "", err
@@ -472,25 +676,33 @@ func (in *installer) password(u string) (string, error) {
 	return pw, nil
 }
 
-// installBinary 流式复制 zot（完整版的二进制上百 MB，不整个读进内存），内容与已装的相同就不动。
+// installBinary 流式复制 zot（完整版的二进制上百 MB，不整个读进内存），内容与已装的相同就不动。安装位置上
+// 已有符号链接或别的非普通文件时报错，免得改到链接指向的文件的权限与属主。
 func (in *installer) installBinary() error {
 	p := in.o.BinaryPath
 	full := in.fs.real(p)
 	srcSum := in.zotSum
 	rootOwned := &owner{0, 0}
-	if cur, err := fileSHA256(full); err == nil && cur == srcSum {
-		if err := os.Chmod(full, 0o755); err != nil {
-			return fmt.Errorf("chmod %s: %w", p, err)
-		}
-		if err := in.fs.setOwner(full, p, rootOwned); err != nil {
-			return err
-		}
-		in.res.Changes = append(in.res.Changes, FileChange{Path: p, Change: Unchanged})
-		return nil
-	}
 	change := Created
-	if _, err := os.Lstat(full); err == nil {
+	switch st, err := os.Lstat(full); {
+	case err == nil && !st.Mode().IsRegular():
+		return notRegularError(p, st)
+	case err == nil:
 		change = Updated
+	case !errors.Is(err, os.ErrNotExist):
+		return fmt.Errorf("inspect %s: %w", p, err)
+	}
+	if change == Updated {
+		if cur, err := fileSHA256(full); err == nil && cur == srcSum {
+			if err := os.Chmod(full, 0o755); err != nil {
+				return fmt.Errorf("chmod %s: %w", p, err)
+			}
+			if err := in.fs.setOwner(full, p, rootOwned); err != nil {
+				return err
+			}
+			in.res.Changes = append(in.res.Changes, FileChange{Path: p, Change: Unchanged})
+			return nil
+		}
 	}
 
 	src, err := os.Open(in.o.ZotBinary)
@@ -548,35 +760,14 @@ func fileSHA256(p string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// service 让 systemd 读到新的 unit、开机启动，并按需重启：有文件变了就 restart（不依赖 zot 的热加载，
-// 实现规格 supplychain §20 风险 4），否则 start（已在运行时什么也不做，停着时拉起来）。
+// service 让 systemd 读到 unit、开机启动，并重启服务：每次都 daemon-reload 与 restart，不看这一次有没有写
+// 文件（理由见 Install 的第 5 步）。restart 对停着的服务就是启动。
 func (in *installer) service(ctx context.Context) error {
-	changed := false
-	unitChanged := false
-	for _, c := range in.res.Changes {
-		if c.Change != Unchanged {
-			changed = true
-			if c.Path == in.o.UnitPath {
-				unitChanged = true
-			}
-		}
-	}
-	if unitChanged {
-		if _, err := in.sys.Run(ctx, "systemctl", "daemon-reload"); err != nil {
+	for _, args := range [][]string{{"daemon-reload"}, {"enable", UnitName}, {"restart", UnitName}} {
+		if _, err := in.sys.Run(ctx, "systemctl", args...); err != nil {
 			return err
 		}
 	}
-	if _, err := in.sys.Run(ctx, "systemctl", "enable", UnitName); err != nil {
-		return err
-	}
-	action := "start"
-	if changed {
-		action = "restart"
-	}
-	if _, err := in.sys.Run(ctx, "systemctl", action, UnitName); err != nil {
-		return err
-	}
-	in.res.Restarted = changed
 	return nil
 }
 

@@ -151,10 +151,19 @@ func (c ZotConfig) validate() error {
 	if c.Port < 1 || c.Port > 65535 {
 		errs = append(errs, fmt.Errorf("port %d out of range", c.Port))
 	}
+	dirsOK := true
 	for name, dir := range map[string]string{"config directory": c.ConfigDir, "data directory": c.DataDir} {
 		if err := checkAbsDir(dir); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", name, err))
+			dirsOK = false
 		}
+	}
+	// 存储目录归 matr-registry 所有。配置目录若在它之下，zot 的账号就能把配置目录换成指向别处的符号链接，下一次
+	// 以 root 运行的安装会替它改写那里的属主并写进私钥与口令；反过来，存储目录在配置目录之下时，root 才能改的
+	// 配置目录里就有了 zot 能写的子树。两者必须互不包含。
+	if dirsOK && pathsOverlap(c.ConfigDir, c.DataDir) {
+		errs = append(errs, fmt.Errorf("config directory %s and data directory %s must not be the same or nested in each other",
+			c.ConfigDir, c.DataDir))
 	}
 	for comp := range strings.SplitSeq(c.Prefix, "/") {
 		if !prefixComponentRE.MatchString(comp) {
@@ -181,6 +190,14 @@ func checkAbsDir(dir string) error {
 		return fmt.Errorf("%q must be a clean absolute path other than /", dir)
 	}
 	return nil
+}
+
+// pathsOverlap 判断两个已规整的绝对路径是否相同，或一个在另一个之下。
+func pathsOverlap(a, b string) bool { return pathWithin(a, b) || pathWithin(b, a) }
+
+// pathWithin 判断已规整的绝对路径 p 是否就是 dir 或在 dir 之下（按路径段比较，/srv/reg2 不在 /srv/reg 之下）。
+func pathWithin(p, dir string) bool {
+	return dir == "/" || p == dir || strings.HasPrefix(p, dir+"/")
 }
 
 // zot 配置的 JSON 形状：只有用到的字段，按实现规格 supplychain §12.2 的顺序。

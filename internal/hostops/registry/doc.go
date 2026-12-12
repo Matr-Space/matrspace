@@ -28,5 +28,7 @@ limitations under the License.
 //     不删未打标签的清单（多架构索引的子清单、referrer 都是未打标签的）；
 //   - htpasswd 只认 bcrypt、SHA-256/512 crypt，这里一律用 bcrypt（cost 10）。
 //
-// 服务的配置每次变了都重启，不依赖 zot 的热加载（实现规格 supplychain §20 风险 4）。
+// 每次安装都重启服务，不依赖 zot 的热加载（实现规格 supplychain §13、§20 风险 4）。安装以 root 运行，只接管
+// 只有 root 能改的路径：配置与存储目录互不包含，上级目录归 root 且不可被别人写，目录与文件都不跟随符号链接，
+// 已有的非空目录属主不对就拒绝接管（Install 的文档）。
 package registry

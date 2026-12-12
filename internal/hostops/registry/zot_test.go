@@ -278,6 +278,9 @@ func TestRenderZotConfigInvalid(t *testing.T) {
 		{"relative data dir", ZotConfig{DataDir: "var/lib/x"}, "data directory"},
 		{"unclean config dir", ZotConfig{ConfigDir: "/etc/../etc/x"}, "config directory"},
 		{"root data dir", ZotConfig{DataDir: "/"}, "data directory"},
+		{"config dir inside the data dir", ZotConfig{ConfigDir: "/srv/reg/etc", DataDir: "/srv/reg"}, "must not be the same or nested"},
+		{"data dir inside the config dir", ZotConfig{ConfigDir: "/srv/reg", DataDir: "/srv/reg/data"}, "must not be the same or nested"},
+		{"same config and data dir", ZotConfig{ConfigDir: "/srv/reg", DataDir: "/srv/reg"}, "must not be the same or nested"},
 		{"uppercase prefix", ZotConfig{Prefix: "MatrSpace"}, "prefix"},
 		{"empty prefix component", ZotConfig{Prefix: "a//b"}, "prefix"},
 		{"glob in prefix", ZotConfig{Prefix: "a/*"}, "prefix"},
@@ -291,6 +294,31 @@ func TestRenderZotConfigInvalid(t *testing.T) {
 				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// TestPathsOverlap：按路径段比较，同名前缀不算包含；根目录包含一切。
+func TestPathsOverlap(t *testing.T) {
+	for _, tc := range []struct {
+		a, b string
+		want bool
+	}{
+		{"/srv/reg", "/srv/reg", true},
+		{"/srv/reg/etc", "/srv/reg", true},
+		{"/srv/reg", "/srv/reg/etc", true},
+		{"/srv/reg2", "/srv/reg", false},
+		{"/srv/reg", "/srv/reg2", false},
+		{"/srv/a", "/srv/b", false},
+		{"/", "/etc", true},
+		{"/etc/matrspace/registry", "/var/lib/matrspace/registry", false},
+	} {
+		if got := pathsOverlap(tc.a, tc.b); got != tc.want {
+			t.Errorf("pathsOverlap(%q, %q) = %v, want %v", tc.a, tc.b, got, tc.want)
+		}
+	}
+	// 不重叠的自定义目录照常渲染。
+	if _, err := RenderZotConfig(ZotConfig{ConfigDir: "/srv/reg", DataDir: "/srv/reg2"}); err != nil {
+		t.Errorf("sibling directories rejected: %v", err)
 	}
 }
 

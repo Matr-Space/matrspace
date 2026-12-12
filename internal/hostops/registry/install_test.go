@@ -26,6 +26,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -91,21 +92,51 @@ func (f *fakeSystem) LookupGroup(name string) (int, error) {
 	return 0, fmt.Errorf("group %s: %w", name, ErrNoSuchAccount)
 }
 
-func (f *fakeSystem) Chown(p string, uid, gid int) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
+// hostPath 把 root 下的真实路径换回主机路径；临时文件换成它改名就位之后的名字。
+func (f *fakeSystem) hostPath(p string) (string, error) {
 	rel, err := filepath.Rel(f.root, p)
 	if err != nil {
-		return err
+		return "", err
 	}
-	rel = "/" + filepath.ToSlash(rel)
-	// 临时文件改名就位之前设属主：记在最终的名字上。
+	rel = path.Clean("/" + filepath.ToSlash(rel))
 	if i := strings.Index(rel, "/."); i >= 0 && strings.Contains(rel[i:], ".tmp-") {
 		base := rel[i+2:]
 		rel = rel[:i+1] + base[:strings.Index(base, ".tmp-")]
 	}
+	return rel, nil
+}
+
+func (f *fakeSystem) Chown(p string, uid, gid int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	rel, err := f.hostPath(p)
+	if err != nil {
+		return err
+	}
 	f.owners[rel] = [2]int{uid, gid}
 	return nil
+}
+
+// Owner 返回记下的属主；没有记过的（测试预先建的文件）当作 root:root，与真实主机上系统目录的属主一致。
+func (f *fakeSystem) Owner(p string) (int, int, error) {
+	if _, err := os.Lstat(p); err != nil {
+		return 0, 0, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	rel, err := f.hostPath(p)
+	if err != nil {
+		return 0, 0, err
+	}
+	o := f.owners[rel]
+	return o[0], o[1], nil
+}
+
+func (f *fakeSystem) ownerOf(p string) ([2]int, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	o, ok := f.owners[p]
+	return o, ok
 }
 
 func (f *fakeSystem) takeCmds() []string {
@@ -242,8 +273,15 @@ func changeOf(res *InstallResult, p string) Change {
 	return ""
 }
 
-// TestInstall：首装建账号、目录与文件（权限与属主按 supplychain §12.1），重启服务并等到就绪；再装一次什么都
-// 不变、只 start；换了口令文件后 htpasswd 重写、重启。
+// restartCmds 是每次安装都跑的 systemctl 命令。
+var restartCmds = []string{
+	"systemctl daemon-reload",
+	"systemctl enable matr-registry.service",
+	"systemctl restart matr-registry.service",
+}
+
+// TestInstall：首装建账号、目录与文件（权限与属主按 supplychain §12.1），重启服务并等到就绪；再装一次文件
+// 都不变、照样重启；换了口令文件后 htpasswd 重写、重启。
 func TestInstall(t *testing.T) {
 	f := newInstallFixture(t)
 	ctx := context.Background()
@@ -252,17 +290,14 @@ func TestInstall(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Install: %v", err)
 	}
-	wantCmds := []string{
+	wantCmds := append([]string{
 		"groupadd --system matr-registry",
 		"useradd --system --gid matr-registry --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin --comment MatrSpace built-in registry matr-registry",
-		"systemctl daemon-reload",
-		"systemctl enable matr-registry.service",
-		"systemctl restart matr-registry.service",
-	}
+	}, restartCmds...)
 	if got := f.sys.takeCmds(); !slices.Equal(got, wantCmds) {
 		t.Errorf("commands = %q, want %q", got, wantCmds)
 	}
-	if !res.Restarted || res.ImportPasswordFile != "/etc/matrspace/registry/users/matr-import.password" ||
+	if res.ImportPasswordFile != "/etc/matrspace/registry/users/matr-import.password" ||
 		res.ReaderPasswordFile != "/etc/matrspace/registry/users/matr-reader.password" {
 		t.Errorf("result = %+v", res)
 	}
@@ -294,7 +329,7 @@ func TestInstall(t *testing.T) {
 		if m := f.mode(t, p); m != want.mode {
 			t.Errorf("%s mode = %v, want %v", p, m, want.mode)
 		}
-		if o, ok := f.sys.owners[p]; !ok || o != want.owner {
+		if o, ok := f.sys.ownerOf(p); !ok || o != want.owner {
 			t.Errorf("%s owner = %v (set %v), want %v", p, o, ok, want.owner)
 		}
 	}
@@ -319,12 +354,13 @@ func TestInstall(t *testing.T) {
 		t.Error("htpasswd does not match the generated password files")
 	}
 
-	// 再装一次：内容都不变，不 daemon-reload、不重启，口令沿用。
+	// 再装一次：内容都不变，口令沿用，照样 daemon-reload 并重启（重新安装“重新渲染配置并重启”）。已有的目录
+	// 属主是预期的，沿用。
 	res2, err := Install(ctx, f.opts)
 	if err != nil {
 		t.Fatalf("second Install: %v", err)
 	}
-	if got := f.sys.takeCmds(); !slices.Equal(got, []string{"systemctl enable matr-registry.service", "systemctl start matr-registry.service"}) {
+	if got := f.sys.takeCmds(); !slices.Equal(got, restartCmds) {
 		t.Errorf("second install commands = %q", got)
 	}
 	for _, c := range res2.Changes {
@@ -332,8 +368,8 @@ func TestInstall(t *testing.T) {
 			t.Errorf("second install: %s %s, want unchanged", c.Path, c.Change)
 		}
 	}
-	if res2.Restarted || string(f.read(t, "/etc/matrspace/registry/htpasswd")) != string(htpasswd) {
-		t.Error("second install restarted or rewrote htpasswd")
+	if string(f.read(t, "/etc/matrspace/registry/htpasswd")) != string(htpasswd) {
+		t.Error("second install rewrote htpasswd")
 	}
 
 	// 运维换了 matr-reader 的口令：htpasswd 跟着变，重启，就绪检查用新口令通过。
@@ -345,11 +381,11 @@ func TestInstall(t *testing.T) {
 	if err != nil {
 		t.Fatalf("third Install: %v", err)
 	}
-	if !res3.Restarted || changeOf(res3, "/etc/matrspace/registry/htpasswd") != Updated ||
+	if changeOf(res3, "/etc/matrspace/registry/htpasswd") != Updated ||
 		changeOf(res3, "/etc/matrspace/registry/config.json") != Unchanged {
 		t.Errorf("third install = %+v", res3)
 	}
-	if got := f.sys.takeCmds(); !slices.Equal(got, []string{"systemctl enable matr-registry.service", "systemctl restart matr-registry.service"}) {
+	if got := f.sys.takeCmds(); !slices.Equal(got, restartCmds) {
 		t.Errorf("third install commands = %q", got)
 	}
 	if !VerifyHtpasswd(f.read(t, "/etc/matrspace/registry/htpasswd"), ReaderUser, rotated) {
@@ -425,6 +461,31 @@ func TestInstallRejectsBeforeTouchingTheHost(t *testing.T) {
 		{"bad config", func(_ *testing.T, f *installFixture) {
 			f.opts.Zot.Prefix = "Bad"
 		}, "prefix"},
+		// 存储目录归 zot 的账号所有：配置目录在它之下时，那个账号能把配置目录换成符号链接（复核发现的布局）。
+		{"config dir inside the data dir", func(_ *testing.T, f *installFixture) {
+			f.opts.Zot.ConfigDir, f.opts.Zot.DataDir = "/srv/reg/etc", "/srv/reg"
+		}, "must not be the same or nested"},
+		{"data dir inside the config dir", func(_ *testing.T, f *installFixture) {
+			f.opts.Zot.ConfigDir, f.opts.Zot.DataDir = "/srv/reg", "/srv/reg/users"
+		}, "must not be the same or nested"},
+		{"same config and data dir", func(_ *testing.T, f *installFixture) {
+			f.opts.Zot.ConfigDir, f.opts.Zot.DataDir = "/srv/reg", "/srv/reg"
+		}, "must not be the same or nested"},
+		{"config dir is the binary directory", func(_ *testing.T, f *installFixture) {
+			f.opts.Zot.ConfigDir = "/usr/local/bin"
+		}, "directory of the binary"},
+		{"config dir contains the unit directory", func(_ *testing.T, f *installFixture) {
+			f.opts.Zot.ConfigDir = "/etc"
+		}, "directory of the unit"},
+		{"data dir inside the unit directory", func(_ *testing.T, f *installFixture) {
+			f.opts.Zot.DataDir = "/etc/systemd/system/matr-registry.d"
+		}, "directory of the unit"},
+		{"binary inside the data dir", func(_ *testing.T, f *installFixture) {
+			f.opts.BinaryPath = "/var/lib/matrspace/registry/zot"
+		}, "directory of the binary"},
+		{"binary path is the unit path", func(_ *testing.T, f *installFixture) {
+			f.opts.BinaryPath, f.opts.UnitPath = "/opt/zot", "/opt/zot"
+		}, "both /opt/zot"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -452,6 +513,259 @@ func writeFile(t *testing.T, p string, data []byte) {
 	}
 }
 
+// TestInstallRefusesUnsafeDirectories：要接管的目录不安全时，在建账号、动任何文件之前报错，原有的目录与
+// 文件不变。
+func TestInstallRefusesUnsafeDirectories(t *testing.T) {
+	cases := []struct {
+		name string
+		// setup 在 root 下预先布置，改 f.opts；返回不许被改动的目录（主机路径）。
+		setup func(t *testing.T, f *installFixture) string
+		want  string
+	}{
+		{"data dir is /var/lib", func(t *testing.T, f *installFixture) string {
+			f.mkfile(t, "/var/lib/dpkg/status", "Package: base-files\n")
+			f.opts.Zot.DataDir = "/var/lib"
+			return "/var/lib"
+		}, "refusing to take over"},
+		{"config dir is a system directory", func(t *testing.T, f *installFixture) string {
+			f.mkfile(t, "/etc/ssh/ssh_config", "Host *\n")
+			f.opts.Zot.ConfigDir = "/etc/ssh"
+			return "/etc/ssh"
+		}, "refusing to take over"},
+		{"data dir of another user", func(t *testing.T, f *installFixture) string {
+			f.mkfile(t, "/srv/data/notes.txt", "mine\n")
+			f.sys.owners["/srv/data"] = [2]int{1000, 1000}
+			f.opts.Zot.DataDir = "/srv/data"
+			return "/srv/data"
+		}, "owned by 1000:1000"},
+		{"config dir is a file", func(t *testing.T, f *installFixture) string {
+			f.mkfile(t, "/srv/reg-etc", "x\n")
+			f.opts.Zot.ConfigDir = "/srv/reg-etc"
+			return "/srv"
+		}, "not a directory"},
+		// 先前一次安装把 /srv/reg 用作存储目录、归 matr-registry 所有；它不能再当配置目录的上级。
+		{"parent owned by the service account", func(t *testing.T, f *installFixture) string {
+			f.mkfile(t, "/srv/reg/blobs/x", "blob\n")
+			f.sys.owners["/srv/reg"] = [2]int{registryUID, registryUID}
+			f.opts.Zot.ConfigDir, f.opts.Zot.DataDir = "/srv/reg/etc", "/srv/data"
+			return "/srv/reg"
+		}, "every existing parent directory must be owned by root"},
+		{"group-writable parent", func(t *testing.T, f *installFixture) string {
+			f.mkdir(t, "/srv/shared", 0o775)
+			f.opts.Zot.DataDir = "/srv/shared/registry"
+			return "/srv/shared"
+		}, "not writable by group or others"},
+		{"parent linked to a world-writable directory", func(t *testing.T, f *installFixture) string {
+			f.mkdir(t, "/tmp", 0o777)
+			f.symlink(t, "/srv", "tmp")
+			f.opts.Zot.ConfigDir = "/srv/registry/etc"
+			return "/tmp"
+		}, "/tmp (a parent of /srv/registry/etc)"},
+		{"parent is a file", func(t *testing.T, f *installFixture) string {
+			f.mkfile(t, "/srv", "x\n")
+			f.opts.Zot.DataDir = "/srv/registry/data"
+			return "/"
+		}, "not a directory"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newInstallFixture(t)
+			keep := tc.setup(t, f)
+			before := f.snapshot(t, keep)
+			_, err := Install(context.Background(), f.opts)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
+			}
+			if cmds := f.sys.takeCmds(); len(cmds) != 0 {
+				t.Errorf("commands ran: %q", cmds)
+			}
+			if after := f.snapshot(t, keep); after != before {
+				t.Errorf("%s changed:\nbefore %s\nafter  %s", keep, before, after)
+			}
+			if _, err := os.Lstat(filepath.Join(f.root, "usr")); err == nil {
+				t.Error("files were installed")
+			}
+		})
+	}
+}
+
+// TestInstallAdoptsDirectories：空的已有目录（预先建好的挂载点）可以接管；上级目录经符号链接（/srv 链到数据盘）
+// 时按链接指向的目录核对，照常安装。
+func TestInstallAdoptsDirectories(t *testing.T) {
+	t.Run("empty mount point", func(t *testing.T) {
+		f := newInstallFixture(t)
+		f.mkdir(t, "/srv/registry-data", 0o755)
+		f.opts.Zot.DataDir = "/srv/registry-data"
+		if _, err := Install(context.Background(), f.opts); err != nil {
+			t.Fatalf("Install: %v", err)
+		}
+		if o, _ := f.sys.ownerOf("/srv/registry-data"); o != [2]int{registryUID, registryUID} || f.mode(t, "/srv/registry-data") != 0o750 {
+			t.Errorf("data dir owner %v mode %v", o, f.mode(t, "/srv/registry-data"))
+		}
+	})
+	t.Run("symlinked parent", func(t *testing.T) {
+		f := newInstallFixture(t)
+		f.mkdir(t, "/data/srv", 0o755)
+		f.symlink(t, "/srv", "data/srv")
+		f.opts.Zot.ConfigDir, f.opts.Zot.DataDir = "/srv/registry/etc", "/srv/registry/data"
+		f.reg.htpasswd = filepath.Join(f.root, "data/srv/registry/etc/htpasswd")
+		if _, err := Install(context.Background(), f.opts); err != nil {
+			t.Fatalf("Install: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(f.root, "data/srv/registry/etc/config.json")); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+// TestInstallRefusesPlantedSymlinks：上一次安装之后，某个目录或文件被换成了指向别处的符号链接；再装一次时报错，
+// 不跟随链接去改链接指向的目录或文件（权限、属主、内容都不变），也不把那里的内容读成口令。
+func TestInstallRefusesPlantedSymlinks(t *testing.T) {
+	cases := []struct {
+		path string
+		dir  bool
+		want string
+	}{
+		{"/etc/matrspace/registry", true, "symbolic link"},
+		{"/etc/matrspace/registry/users", true, "symbolic link"},
+		{"/var/lib/matrspace/registry", true, "symbolic link"},
+		{"/etc/matrspace/registry/users/matr-import.password", false, "not a regular file"},
+		{"/etc/matrspace/registry/htpasswd", false, "not a regular file"},
+		{"/etc/matrspace/registry/tls.key", false, "not a regular file"},
+		{"/usr/local/bin/zot", false, "not a regular file"},
+		{"/etc/systemd/system/matr-registry.service", false, "not a regular file"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.path, func(t *testing.T) {
+			f := newInstallFixture(t)
+			if _, err := Install(context.Background(), f.opts); err != nil {
+				t.Fatalf("first Install: %v", err)
+			}
+			f.sys.takeCmds()
+			// 链接指向的“系统”目录或文件：内容足够当口令，属主没有记过（即 root:root）。
+			target := "/victim"
+			if tc.dir {
+				f.mkfile(t, target+"/keep", "victim-content-0123456789abcdef\n")
+			} else {
+				f.mkfile(t, target, "victim-content-0123456789abcdef\n")
+			}
+			before := f.snapshot(t, target)
+			real := filepath.Join(f.root, tc.path)
+			if err := os.Rename(real, real+".old"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(f.root, target), real); err != nil {
+				t.Fatal(err)
+			}
+
+			_, err := Install(context.Background(), f.opts)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
+			}
+			if cmds := f.sys.takeCmds(); len(cmds) != 0 {
+				t.Errorf("commands ran: %q", cmds)
+			}
+			if after := f.snapshot(t, target); after != before {
+				t.Errorf("the link target changed:\nbefore %s\nafter  %s", before, after)
+			}
+		})
+	}
+}
+
+// TestInstallRestartsAfterAnInterruptedRun：上一次写完文件、却在重启之前失败（或被打断），再跑一次时文件全都
+// 不变，仍然 daemon-reload 并重启，zot 不会继续用旧的证书与配置。
+func TestInstallRestartsAfterAnInterruptedRun(t *testing.T) {
+	for _, failing := range restartCmds {
+		t.Run(failing, func(t *testing.T) {
+			f := newInstallFixture(t)
+			f.sys.failCmd = failing
+			if _, err := Install(context.Background(), f.opts); err == nil || !strings.Contains(err.Error(), "boom") {
+				t.Fatalf("first Install: err = %v", err)
+			}
+			f.sys.takeCmds()
+			f.sys.failCmd = ""
+			res, err := Install(context.Background(), f.opts)
+			if err != nil {
+				t.Fatalf("rerun: %v", err)
+			}
+			for _, c := range res.Changes {
+				if c.Change != Unchanged {
+					t.Errorf("rerun: %s %s, want unchanged", c.Path, c.Change)
+				}
+			}
+			if got := f.sys.takeCmds(); !slices.Equal(got, restartCmds) {
+				t.Errorf("rerun commands = %q, want %q", got, restartCmds)
+			}
+		})
+	}
+}
+
+// mkfile 在 root 下建一个文件（上级目录 0755）。
+func (f *installFixture) mkfile(t *testing.T, p, content string) {
+	t.Helper()
+	full := filepath.Join(f.root, p)
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// mkdir 在 root 下建一个目录并设好权限（不受 umask 影响）。
+func (f *installFixture) mkdir(t *testing.T, p string, mode os.FileMode) {
+	t.Helper()
+	full := filepath.Join(f.root, p)
+	if err := os.MkdirAll(full, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(full, mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// symlink 在 root 下建一个符号链接，target 按原样写入（相对路径相对链接所在的目录）。
+func (f *installFixture) symlink(t *testing.T, p, target string) {
+	t.Helper()
+	full := filepath.Join(f.root, p)
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, full); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// snapshot 记下 root 下 p 及其下全部条目的类型、权限、记下的属主与文件内容，用来确认它们没被改动。
+func (f *installFixture) snapshot(t *testing.T, p string) string {
+	t.Helper()
+	var b strings.Builder
+	err := filepath.Walk(filepath.Join(f.root, p), func(full string, st os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		host, err := f.sys.hostPath(full)
+		if err != nil {
+			return err
+		}
+		o, ok := f.sys.ownerOf(host)
+		fmt.Fprintf(&b, "%s %v owner=%v/%v", host, st.Mode(), o, ok)
+		if st.Mode().IsRegular() {
+			data, err := os.ReadFile(full)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(&b, " %q", data)
+		}
+		b.WriteString("; ")
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
 // TestInstallFailures：账号建不出来、已有口令文件格式不对、仓库不要求认证时都报错。
 func TestInstallFailures(t *testing.T) {
 	t.Run("useradd fails", func(t *testing.T) {
@@ -471,10 +785,10 @@ func TestInstallFailures(t *testing.T) {
 	})
 	t.Run("invalid existing password", func(t *testing.T) {
 		f := newInstallFixture(t)
-		p := filepath.Join(f.root, "etc/matrspace/registry/users/matr-import.password")
-		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-			t.Fatal(err)
+		if _, err := Install(context.Background(), f.opts); err != nil {
+			t.Fatalf("first Install: %v", err)
 		}
+		p := filepath.Join(f.root, "etc/matrspace/registry/users/matr-import.password")
 		writeFile(t, p, []byte("short\n"))
 		if _, err := Install(context.Background(), f.opts); err == nil || !strings.Contains(err.Error(), "existing password file") {
 			t.Fatalf("err = %v", err)

@@ -179,11 +179,42 @@ func (h hostFS) mkdirAll(p string, mode os.FileMode) error {
 // owner 是文件的属主与组。
 type owner struct{ uid, gid int }
 
+// readFile 读一个已有的普通文件；不存在时返回的错误满足 errors.Is(err, os.ErrNotExist)。符号链接与别的非
+// 普通文件报错而不跟随：以 root 读到链接指向的文件（比如把口令文件换成指向别处的链接）会把那里的内容当成
+// 自己的。
+func (h hostFS) readFile(p string) ([]byte, error) {
+	full := h.real(p)
+	st, err := os.Lstat(full)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", p, err)
+	}
+	if !st.Mode().IsRegular() {
+		return nil, notRegularError(p, st)
+	}
+	data, err := os.ReadFile(full)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", p, err)
+	}
+	return data, nil
+}
+
+// notRegularError 说明某个位置上不是普通文件、不会去跟随或替换它。
+func notRegularError(p string, st os.FileInfo) error {
+	kind := "special file"
+	switch {
+	case st.Mode()&os.ModeSymlink != 0:
+		kind = "symbolic link"
+	case st.IsDir():
+		kind = "directory"
+	}
+	return fmt.Errorf("%s is a %s, not a regular file; refusing to follow or replace it", p, kind)
+}
+
 // writeFile 原子地写一个文件：同目录的临时文件写好、设好权限与属主、落盘后改名覆盖。内容没变时只校正权限与
-// 属主。返回做了什么。
+// 属主。已有的是符号链接或别的非普通文件时报错：校正权限与属主会跟随链接改到别处。返回做了什么。
 func (h hostFS) writeFile(p string, data []byte, mode os.FileMode, own *owner) (Change, error) {
 	full := h.real(p)
-	old, err := os.ReadFile(full)
+	old, err := h.readFile(p)
 	switch {
 	case err == nil && string(old) == string(data):
 		if err := os.Chmod(full, mode); err != nil {
@@ -194,7 +225,7 @@ func (h hostFS) writeFile(p string, data []byte, mode os.FileMode, own *owner) (
 		}
 		return Unchanged, nil
 	case err != nil && !errors.Is(err, os.ErrNotExist):
-		return "", fmt.Errorf("read %s: %w", p, err)
+		return "", err
 	}
 	change := Updated
 	if err != nil {

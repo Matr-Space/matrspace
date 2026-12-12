@@ -163,4 +163,26 @@ func TestWriteContainerdHost(t *testing.T) {
 	if _, err := WriteContainerdHost(root, "relative/certs.d", "10.0.0.10:5000", ca.rootPEM()); err == nil {
 		t.Error("relative certs directory accepted")
 	}
+
+	// ca.crt 被换成指向别处的符号链接：报错，链接指向的文件不变（不跟随它去改权限或内容）。
+	victim := filepath.Join(root, "victim")
+	if err := os.WriteFile(victim, []byte("victim\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	caFile := filepath.Join(dir, "ca.crt")
+	if err := os.Remove(caFile); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim, caFile); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := WriteContainerdHost(root, "", "10.0.0.10:5000", ca.rootPEM()); err == nil || !strings.Contains(err.Error(), "symbolic link") {
+		t.Errorf("planted symlink: err = %v", err)
+	}
+	if st, err := os.Stat(victim); err != nil || st.Mode().Perm() != 0o600 {
+		t.Errorf("victim: %v %v", st.Mode(), err)
+	}
+	if data, _ := os.ReadFile(victim); string(data) != "victim\n" {
+		t.Errorf("victim content = %q", data)
+	}
 }

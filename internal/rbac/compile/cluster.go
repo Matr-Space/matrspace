@@ -168,8 +168,7 @@ func (c *Compiled) Cluster(name string) (*ClusterProducts, error) {
 
 	// 平台级与集群级：ClusterRoleBinding。
 	scoped := func(k RoleKey, group string) {
-		f := c.roles[k].flat
-		cls := Classify(f, pl.profile)
+		cls := c.roles[k].classes[pl.profile]
 		binding := names.MemberBinding(k.Level(), k.Name)
 		role := names.MemberRole(k.Level(), k.Name)
 		switch cls.Member {
@@ -204,7 +203,7 @@ func (c *Compiled) Cluster(name string) (*ClusterProducts, error) {
 
 	// 企业空间级与项目级：环境命名空间里的 RoleBinding。
 	nsRole := func(k RoleKey) bool {
-		cls := Classify(c.roles[k].flat, pl.profile)
+		cls := c.roles[k].classes[pl.profile]
 		switch cls.Member {
 		case PlacementTenantRoles:
 			tenantRoles[k] = true

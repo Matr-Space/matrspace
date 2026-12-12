@@ -74,11 +74,11 @@ func catalogSnapshot(t testing.TB) *Snapshot {
 
 // fixture 往 Snapshot 里加租户对象。UID 由名字确定地算出，便于黄金文件稳定。
 type fixture struct {
-	t *testing.T
+	t testing.TB
 	s *Snapshot
 }
 
-func newFixture(t *testing.T) *fixture { return &fixture{t: t, s: catalogSnapshot(t)} }
+func newFixture(t testing.TB) *fixture { return &fixture{t: t, s: catalogSnapshot(t)} }
 
 func clusterUID(name string) types.UID { return types.UID("uid-cluster-" + name) }
 

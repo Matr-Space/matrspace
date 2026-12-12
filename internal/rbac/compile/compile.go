@@ -60,6 +60,8 @@ type Compiled struct {
 type compiledRole struct {
 	flat     Flat
 	problems []Problem
+	// classes 是在两个能编译的档位上的分类，编译时算好：Covers 不便宜，每个环境命名空间都要查一遍角色的去向。
+	classes map[Profile]Classification
 }
 
 type project struct {
@@ -106,7 +108,10 @@ func (c *Compiled) addRole(meta *metav1.ObjectMeta, r Role) {
 		return
 	}
 	f, problems := c.templates.flatten(r)
-	c.roles[r.Key] = &compiledRole{flat: f, problems: problems}
+	c.roles[r.Key] = &compiledRole{flat: f, problems: problems, classes: map[Profile]Classification{
+		ProfileFull: Classify(f, ProfileFull),
+		ProfileHub:  Classify(f, ProfileHub),
+	}}
 }
 
 func (c *Compiled) addRoles(s *Snapshot) {

@@ -545,10 +545,10 @@ func (x *exchange) audit() {
 	if x.query != "" {
 		kv = append(kv, "query", x.query)
 	}
-	switch {
-	case x.kind == catalog.KindRange:
+	switch x.kind {
+	case catalog.KindRange:
 		kv = append(kv, "start", x.win.start.Unix(), "end", x.win.end.Unix(), "step", int64(x.win.step/time.Second))
-	case x.kind == catalog.KindInstant:
+	case catalog.KindInstant:
 		kv = append(kv, "time", x.win.at.Unix())
 	}
 	x.h.log.Info("observability.query", kv...)

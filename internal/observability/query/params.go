@@ -221,7 +221,8 @@ func rangeWindow(q catalog.FixedQuery, p map[string]string, now time.Time, reten
 // autoStep 是跨度的 1/240 向上取整到 30 秒。
 func autoStep(span time.Duration) time.Duration {
 	per := (span + targetPoints - 1) / targetPoints
-	return (per + stepGranularity - 1) / stepGranularity * stepGranularity
+	n := int64((per + stepGranularity - 1) / stepGranularity) // 向上取整的 30 秒个数
+	return time.Duration(n) * stepGranularity
 }
 
 // instantWindow 校验即时查询的 time：缺省为当前时间，不得晚于当前时间 60 秒以上，不得早于保留期。

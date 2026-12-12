@@ -74,7 +74,13 @@ func appendN(t *testing.T, j *journal.Journal, n int) []journal.Checkpoint {
 
 func verify(t *testing.T, dir string, cp *journal.Checkpoint) *journal.Report {
 	t.Helper()
-	rep, err := journal.Verify(dir, cp)
+	return verifyWith(t, dir, cp, journal.Options{})
+}
+
+// verifyWith 按写入时的大小上限校验。
+func verifyWith(t *testing.T, dir string, cp *journal.Checkpoint, o journal.Options) *journal.Report {
+	t.Helper()
+	rep, err := journal.Verify(dir, cp, journal.VerifyOptions{MaxFileBytes: o.MaxFileBytes, MaxTotalBytes: o.MaxTotalBytes})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,21 +386,33 @@ func TestTamper(t *testing.T) {
 	})
 }
 
+// fill 追加 n 条约 6 KB 的记录，返回每次追加之后的链头（含大小上限写下的 truncated 记录），按序号索引。
+func fill(t *testing.T, j *journal.Journal, n int, heads map[int64]journal.Checkpoint) []journal.Checkpoint {
+	t.Helper()
+	big := journal.Admin{Command: "fill", Detail: map[string]string{"pad": strings.Repeat("p", 6000)}}
+	var cps []journal.Checkpoint
+	for range n {
+		cp, err := j.Append(journal.EventAdmin, big)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cps = append(cps, cp)
+		heads[cp.Seq] = cp
+		if h, err := j.Head(); err == nil {
+			heads[h.Seq] = h
+		}
+	}
+	return cps
+}
+
 // TestRotationAndSizeCap：到单文件上限换文件；总量超过上限时先写 truncated、再删最旧的文件；
 // Verify 用截断说明解释链头的缺失。
 func TestRotationAndSizeCap(t *testing.T) {
 	dir := t.TempDir()
 	o := journal.Options{MaxFileBytes: 2 * journal.MaxRecordBytes, MaxTotalBytes: 4 * journal.MaxRecordBytes}
 	j := open(t, dir, o)
-	big := journal.Admin{Command: "fill", Detail: map[string]string{"pad": strings.Repeat("p", 6000)}}
-	var cps []journal.Checkpoint
-	for range 40 {
-		cp, err := j.Append(journal.EventAdmin, big)
-		if err != nil {
-			t.Fatal(err)
-		}
-		cps = append(cps, cp)
-	}
+	all := map[int64]journal.Checkpoint{}
+	cps := fill(t, j, 40, all)
 	files, _ := readLines(t, dir)
 	var total int64
 	for _, f := range files {
@@ -413,7 +431,7 @@ func TestRotationAndSizeCap(t *testing.T) {
 	if filepath.Base(files[0]) == "000001.log" {
 		t.Fatal("最旧的文件应已被删掉")
 	}
-	rep := verify(t, dir, &cps[0])
+	rep := verifyWith(t, dir, &cps[0], o)
 	mustOK(t, rep)
 	if rep.Checkpoint != journal.CheckpointTruncated {
 		t.Fatalf("早于现存链头的检查点应判为 Truncated：%+v", rep.Checkpoint)
@@ -425,14 +443,238 @@ func TestRotationAndSizeCap(t *testing.T) {
 	if rep.Last != head {
 		t.Fatalf("Verify 的最后一条 %+v，链头 %+v", rep.Last, head)
 	}
-	mustOK(t, verify(t, dir, &head))
+	mustOK(t, verifyWith(t, dir, &head, o))
+
+	// 检查点正好是被截掉的最后一条：与现存第一条记录的 prev 比对，不只是 Truncated。
+	last, ok := all[rep.First.Seq-1]
+	if !ok {
+		t.Fatalf("没有记下序号 %d 的检查点", rep.First.Seq-1)
+	}
+	if r := verifyWith(t, dir, &last, o); !r.OK() || r.Checkpoint != journal.CheckpointMatched {
+		t.Fatalf("截掉的最后一条应判为 Matched：%+v", r)
+	}
+	bad := journal.Checkpoint{Seq: last.Seq, Hash: head.Hash}
+	if r := verifyWith(t, dir, &bad, o); r.OK() || r.Checkpoint != journal.CheckpointMismatch {
+		t.Fatalf("截掉的最后一条哈希不同应判为 Mismatch：%+v", r)
+	}
 
 	// 再删掉现存最旧的文件：这一段没有截断说明。
 	if err := os.Remove(files[0]); err != nil {
 		t.Fatal(err)
 	}
-	if rep := verify(t, dir, nil); rep.OK() {
+	if rep := verifyWith(t, dir, nil, o); rep.OK() {
 		t.Fatal("没有截断说明的缺失应被发现")
+	}
+}
+
+// forgeSizeCapNote 模拟本机 root：在最后一个文件末尾补一条照样接得上链、写法规范的 size-cap 说明，
+// 声称丢到 through（序号与哈希）为止。返回它的检查点。
+func forgeSizeCapNote(t *testing.T, dir string, through journal.Checkpoint, dropped []string) journal.Checkpoint {
+	t.Helper()
+	files, lines := readLines(t, dir)
+	tail := lines[len(lines)-1]
+	lastLine := tail[len(tail)-1]
+	var head struct {
+		Seq  int64     `json:"seq"`
+		Time time.Time `json:"time"`
+	}
+	if err := json.Unmarshal(lastLine, &head); err != nil {
+		t.Fatal(err)
+	}
+	_, headHash := refHash(t, lastLine)
+	data, err := json.Marshal(journal.Truncation{Reason: journal.TruncSizeCap, Files: dropped,
+		DroppedThroughSeq: through.Seq, DroppedThroughHash: through.Hash})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := json.Marshal(journal.Record{Seq: head.Seq + 1, Time: head.Time.Add(time.Second), Prev: headHash,
+		Event: journal.EventTruncated, Data: data})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeLines(t, files[len(files)-1], append(tail, ln))
+	_, h := refHash(t, ln)
+	return journal.Checkpoint{Seq: head.Seq + 1, Hash: h}
+}
+
+// firstRecordPrev 返回 path 第一行记录的序号与 prev：伪造者照着它写“丢到的最后一条”。
+func firstRecordPrev(t *testing.T, path string) journal.Checkpoint {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r struct {
+		Seq  int64  `json:"seq"`
+		Prev string `json:"prev"`
+	}
+	if err := json.Unmarshal(bytes.SplitN(b, []byte("\n"), 2)[0], &r); err != nil {
+		t.Fatal(err)
+	}
+	return journal.Checkpoint{Seq: r.Seq - 1, Hash: r.Prev}
+}
+
+// TestForgedSizeCapNote：本机 root 删掉最旧的文件，再在末尾补一条照样接得上链的 size-cap 说明。
+// 留下的记录远少于大小上限会留下的量，说明不可信：链头的缺失按删改报告，早于链头的检查点是
+// Missing 而不是 Truncated，最新的检查点虽然对得上，报告也不是 OK。
+func TestForgedSizeCapNote(t *testing.T) {
+	o := journal.Options{MaxFileBytes: 2 * journal.MaxRecordBytes, MaxTotalBytes: 8 * journal.MaxRecordBytes}
+	// 700 条记录写满三个文件，总量不到上限（没有真的截断）。只写一次，每个子测试拿一份副本。
+	template := t.TempDir()
+	cps := appendN(t, open(t, template, o), 700)
+	if files, _ := readLines(t, template); len(files) < 3 {
+		t.Fatalf("应写满至少三个文件，只有 %d 个", len(files))
+	}
+	mustOK(t, verifyWith(t, template, &cps[len(cps)-1], o))
+	setup := func(t *testing.T) (string, []journal.Checkpoint) {
+		dir := t.TempDir()
+		names, err := filepath.Glob(filepath.Join(template, "*.log"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range names {
+			b, err := os.ReadFile(n)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, filepath.Base(n)), b, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dir, cps
+	}
+	// expectCaught 核对伪造被发现、原因里有 reason。damaged 为假时另核对伪造的记录本身规范、接得上链
+	// （否则测的不是可信与否这条规则）。
+	expectCaught := func(t *testing.T, dir string, cps []journal.Checkpoint, forged journal.Checkpoint, reason string, damaged bool) {
+		t.Helper()
+		for _, cp := range []journal.Checkpoint{cps[10], cps[len(cps)-1], forged} {
+			rep := verifyWith(t, dir, &cp, o)
+			if rep.OK() {
+				t.Fatalf("检查点 %d：伪造的截断说明不应让日志判为可信：%+v", cp.Seq, rep)
+			}
+			if !slices.ContainsFunc(rep.Problems, func(p journal.Problem) bool { return strings.Contains(p.Reason, reason) }) {
+				t.Fatalf("检查点 %d：问题里应有 %q：%+v", cp.Seq, reason, rep.Problems)
+			}
+			for _, p := range rep.Problems {
+				if !damaged && (strings.Contains(p.Reason, "unreadable") || strings.Contains(p.Reason, "chain break")) {
+					t.Fatalf("伪造的记录本身应是规范、接得上链的：%+v", p)
+				}
+			}
+			if cp.Seq == cps[10].Seq && rep.Checkpoint != journal.CheckpointMissing {
+				t.Fatalf("早于链头的检查点应判为 Missing：%v", rep.Checkpoint)
+			}
+		}
+	}
+
+	t.Run("删掉最旧的文件、末尾补一条说明", func(t *testing.T) {
+		dir, cps := setup(t)
+		first := filepath.Join(dir, "000001.log")
+		through := firstRecordPrev(t, filepath.Join(dir, "000002.log"))
+		if err := os.Remove(first); err != nil {
+			t.Fatal(err)
+		}
+		forged := forgeSizeCapNote(t, dir, through, []string{"000001.log"})
+		expectCaught(t, dir, cps, forged, "retained bytes", false)
+	})
+
+	t.Run("说明里的哈希对不上", func(t *testing.T) {
+		dir, cps := setup(t)
+		through := firstRecordPrev(t, filepath.Join(dir, "000002.log"))
+		through.Hash = cps[0].Hash
+		if err := os.Remove(filepath.Join(dir, "000001.log")); err != nil {
+			t.Fatal(err)
+		}
+		forged := forgeSizeCapNote(t, dir, through, []string{"000001.log"})
+		expectCaught(t, dir, cps, forged, "names hash", false)
+	})
+
+	t.Run("链头不在文件开头", func(t *testing.T) {
+		// 删掉最旧的文件，再把下一个文件的第一行改坏：现存的链从那个文件的第二行开始，不是大小上限
+		// 删得出的样子（它只删整个文件）。
+		dir, cps := setup(t)
+		files, lines := readLines(t, dir)
+		if err := os.Remove(files[0]); err != nil {
+			t.Fatal(err)
+		}
+		lines[1][0] = []byte("garbage")
+		writeLines(t, files[1], lines[1])
+		var second struct {
+			Seq  int64  `json:"seq"`
+			Prev string `json:"prev"`
+		}
+		if err := json.Unmarshal(lines[1][1], &second); err != nil {
+			t.Fatal(err)
+		}
+		forged := forgeSizeCapNote(t, dir, journal.Checkpoint{Seq: second.Seq - 1, Hash: second.Prev}, []string{"000001.log"})
+		expectCaught(t, dir, cps, forged, "only drops whole files", true)
+	})
+
+	t.Run("从文件中间删起并重写文件", func(t *testing.T) {
+		// 改写成链头正好在文件开头也不行：留下的字节数仍远少于大小上限会留下的。
+		dir, cps := setup(t)
+		files, lines := readLines(t, dir)
+		if err := os.Remove(files[0]); err != nil {
+			t.Fatal(err)
+		}
+		writeLines(t, files[1], lines[1][3:])
+		forged := forgeSizeCapNote(t, dir, firstRecordPrev(t, files[1]), []string{"000001.log"})
+		expectCaught(t, dir, cps, forged, "retained bytes", false)
+	})
+}
+
+// TestSizeCapPartialDeletion：大小上限写下说明之后、删文件删到一半崩溃。说明丢到的序号大于实际
+// 缺失的，那一段还在、哈希对得上，仍是可信的截断。
+func TestSizeCapPartialDeletion(t *testing.T) {
+	dir := t.TempDir()
+	wide := journal.Options{MaxFileBytes: 2 * journal.MaxRecordBytes, MaxTotalBytes: 16 * journal.MaxRecordBytes}
+	all := map[int64]journal.Checkpoint{}
+	fill(t, open(t, dir, wide), 60, all)
+	files, _ := readLines(t, dir)
+	if len(files) < 6 {
+		t.Fatalf("应写满至少六个文件，只有 %d 个", len(files))
+	}
+	saved := map[string][]byte{}
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved[f] = b
+	}
+
+	// 换成更小的总量上限再写一条：一次删掉好几个文件。
+	narrow := journal.Options{MaxFileBytes: wide.MaxFileBytes, MaxTotalBytes: 6 * journal.MaxRecordBytes}
+	cps := fill(t, open(t, dir, narrow), 1, all)
+	rep := verifyWith(t, dir, &cps[0], narrow)
+	mustOK(t, rep)
+	var dropped []string
+	for _, f := range files {
+		if _, err := os.Stat(f); errors.Is(err, os.ErrNotExist) {
+			dropped = append(dropped, f)
+		}
+	}
+	if len(dropped) < 2 || len(rep.Truncations) != 1 || len(rep.Truncations[0].Files) != len(dropped) {
+		t.Fatalf("应一次删掉至少两个文件并写一条说明：删了 %v，说明 %+v", dropped, rep.Truncations)
+	}
+
+	// 崩溃在删最后一个文件之前：把它放回去。
+	lastDropped := dropped[len(dropped)-1]
+	if err := os.WriteFile(lastDropped, saved[lastDropped], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rep = verifyWith(t, dir, &cps[0], narrow)
+	mustOK(t, rep)
+	if note := rep.Truncations[0]; rep.First.Seq-1 >= note.DroppedThroughSeq {
+		t.Fatalf("说明丢到 %d，现存第一条 %d：应是删到一半", note.DroppedThroughSeq, rep.First.Seq)
+	}
+	// 放回去的那一段里的检查点照常比对，早于它的是 Truncated。
+	inside := all[rep.First.Seq]
+	if r := verifyWith(t, dir, &inside, narrow); !r.OK() || r.Checkpoint != journal.CheckpointMatched {
+		t.Fatalf("还在的记录应判为 Matched：%+v", r)
+	}
+	before := all[rep.First.Seq-2]
+	if r := verifyWith(t, dir, &before, narrow); !r.OK() || r.Checkpoint != journal.CheckpointTruncated {
+		t.Fatalf("已删的记录应判为 Truncated：%+v", r)
 	}
 }
 
@@ -584,6 +826,9 @@ func TestOpenChecks(t *testing.T) {
 	if _, err := journal.Open(t.TempDir(), journal.Options{MaxFileBytes: 1024}); err == nil {
 		t.Fatal("单文件上限容不下两条最大的记录应被拒绝")
 	}
+	if _, err := journal.Verify(t.TempDir(), nil, journal.VerifyOptions{MaxFileBytes: 1 << 20, MaxTotalBytes: 1 << 20}); err == nil {
+		t.Fatal("Verify 与 Open 用同一套上限规则")
+	}
 }
 
 // fuzzSeeds 给两个模糊测试相同的种子：一份正常的日志、半行、尾随垃圾、空行、单条记录。
@@ -617,7 +862,7 @@ func FuzzVerify(f *testing.F) {
 		if err := os.WriteFile(filepath.Join(dir, "000001.log"), data, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		rep, err := journal.Verify(dir, &journal.Checkpoint{Seq: 2, Hash: journal.GenesisHash})
+		rep, err := journal.Verify(dir, &journal.Checkpoint{Seq: 2, Hash: journal.GenesisHash}, journal.VerifyOptions{})
 		if err != nil {
 			t.Fatalf("Verify 只在 I/O 出错时返回 error：%v", err)
 		}
@@ -644,7 +889,7 @@ func FuzzRecover(f *testing.F) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		rep, err := journal.Verify(dir, &cp)
+		rep, err := journal.Verify(dir, &cp, journal.VerifyOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}

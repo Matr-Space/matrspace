@@ -156,6 +156,7 @@ type line struct {
 	data     []byte // 不含换行；tooLong 时为空
 	tooLong  bool   // 超过 MaxRecordBytes
 	complete bool   // 以换行结束
+	size     int64  // 这一行在文件里占的字节数（含换行）
 }
 
 // eachLine 逐行读 path，行长有界：超长的行只报告、不读进内存。fn 拿到的 data 在下一次调用前有效。
@@ -171,15 +172,17 @@ func eachLine(path string, fn func(line) error) error {
 		b, err := r.ReadSlice('\n')
 		if errors.Is(err, bufio.ErrBufferFull) {
 			no++
-			// 丢掉这一行余下的部分。
+			// 丢掉这一行余下的部分，只记长度。
+			size := int64(len(b))
 			for errors.Is(err, bufio.ErrBufferFull) {
-				_, err = r.ReadSlice('\n')
+				b, err = r.ReadSlice('\n')
+				size += int64(len(b))
 			}
 			complete := err == nil
 			if err != nil && !errors.Is(err, io.EOF) {
 				return err
 			}
-			if ferr := fn(line{no: no, tooLong: true, complete: complete}); ferr != nil {
+			if ferr := fn(line{no: no, tooLong: true, complete: complete, size: size}); ferr != nil {
 				return ferr
 			}
 			if !complete {
@@ -190,7 +193,7 @@ func eachLine(path string, fn func(line) error) error {
 		if len(b) > 0 {
 			no++
 			complete := b[len(b)-1] == '\n'
-			if ferr := fn(line{no: no, data: bytes.TrimSuffix(b, []byte{'\n'}), complete: complete}); ferr != nil {
+			if ferr := fn(line{no: no, data: bytes.TrimSuffix(b, []byte{'\n'}), complete: complete, size: int64(len(b))}); ferr != nil {
 				return ferr
 			}
 		}

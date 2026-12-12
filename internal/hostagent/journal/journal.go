@@ -75,11 +75,28 @@ type Options struct {
 	// MaxFileBytes 是单个文件的上限，到了就换下一个文件。默认 16 MiB。
 	MaxFileBytes int64
 	// MaxTotalBytes 是全部文件的上限，超过时丢掉最旧的文件。默认 256 MiB，至少是 MaxFileBytes 的两倍。
+	// 两个上限要与校验时（VerifyOptions）相同；生产上都取默认。
 	MaxTotalBytes int64
 	// Now 给记录的时间；默认 time.Now。
 	Now func() time.Time
 	// Mirror 收到每条落盘后的记录（journald），可为 nil。
 	Mirror Mirror
+}
+
+// limits 给大小上限取默认值并核对：单个文件至少容得下两条最大的记录，总量至少是两个文件。写入
+// （Open）与校验（Verify）用同一套规则，Verify 判断截断说明是否可信时依赖这两个值。
+func limits(maxFile, maxTotal int64) (int64, int64, error) {
+	if maxFile == 0 {
+		maxFile = DefaultMaxFileBytes
+	}
+	if maxTotal == 0 {
+		maxTotal = DefaultMaxTotalBytes
+	}
+	if maxFile < 2*MaxRecordBytes || maxTotal < 2*maxFile {
+		return 0, 0, fmt.Errorf("journal: need MaxFileBytes >= %d and MaxTotalBytes >= 2*MaxFileBytes, got %d and %d",
+			2*MaxRecordBytes, maxFile, maxTotal)
+	}
+	return maxFile, maxTotal, nil
 }
 
 // Mirror 收到每条已落盘的记录。它的失败不影响本地审计。
@@ -122,18 +139,12 @@ type mirrored struct {
 
 // Open 打开（必要时创建，0700）审计目录 dir，修复崩溃留下的半行，取得链头。
 func Open(dir string, o Options) (*Journal, error) {
-	if o.MaxFileBytes == 0 {
-		o.MaxFileBytes = DefaultMaxFileBytes
-	}
-	if o.MaxTotalBytes == 0 {
-		o.MaxTotalBytes = DefaultMaxTotalBytes
+	var err error
+	if o.MaxFileBytes, o.MaxTotalBytes, err = limits(o.MaxFileBytes, o.MaxTotalBytes); err != nil {
+		return nil, err
 	}
 	if o.Now == nil {
 		o.Now = time.Now
-	}
-	if o.MaxFileBytes < 2*MaxRecordBytes || o.MaxTotalBytes < 2*o.MaxFileBytes {
-		return nil, fmt.Errorf("journal: need MaxFileBytes >= %d and MaxTotalBytes >= 2*MaxFileBytes, got %d and %d",
-			2*MaxRecordBytes, o.MaxFileBytes, o.MaxTotalBytes)
 	}
 	if err := atomicfile.EnsurePrivateDir(dir, dirMode); err != nil {
 		return nil, fmt.Errorf("journal: %w", err)
@@ -141,7 +152,7 @@ func Open(dir string, o Options) (*Journal, error) {
 	j := &Journal{dir: dir, opts: o}
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	err := j.locked(func() error { return j.syncLocked() })
+	err = j.locked(func() error { return j.syncLocked() })
 	j.flushMirror()
 	if err != nil {
 		return nil, err
@@ -446,7 +457,13 @@ func (j *Journal) writeLocked(ev Event, payload json.RawMessage) (Checkpoint, er
 
 // enforceCapLocked 在总量超过上限时，先写一条 truncated 说明要丢到哪条记录，再从最旧的文件删起，
 // 直到总量（连同一条记录的余量）在上限之内。当前文件不删。先写说明后删除：删到一半崩溃时，
-// 说明已在，Verify 仍能解释链头的缺失（说明里丢到的序号不小于实际缺失的）。
+// 说明已在，Verify 仍能解释链头的缺失（说明里丢到的序号不小于实际缺失的，丢到的那条之后的记录
+// 还在、哈希对得上）。
+//
+// Verify 靠这里的删法判断一条说明是不是大小上限写得出的（sizeCapFloor）：每个文件不超过
+// MaxFileBytes，最后删掉的那个文件删之前总量大于 MaxTotalBytes − MaxRecordBytes，所以说明写下时
+// 留下的字节数大于 MaxTotalBytes − MaxFileBytes − MaxRecordBytes；删到只剩当前文件仍超过时更多。
+// 改这里的删法要同时改 sizeCapFloor。
 func (j *Journal) enforceCapLocked() error {
 	segs, err := listSegments(j.dir)
 	if err != nil {

@@ -109,7 +109,7 @@ tag 只作说明（组件 chart 契约第 3 条；post-renderer 按同一形式�
 
 {{/* Pod 的 imagePullSecrets：取平台注入的 matrspace.imagePullSecrets（组件 chart 契约第 5 条）；没有时不输出。 */}}
 {{- define "observability.imagePullSecrets" -}}
-{{- $ms := .Values.matrspace | default dict -}}
+{{- $ms := get .Values "matrspace" | default dict -}}
 {{- $secrets := get $ms "imagePullSecrets" -}}
 {{- if $secrets -}}
 {{- if not (kindIs "slice" $secrets) -}}

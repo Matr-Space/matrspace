@@ -208,8 +208,8 @@ type HostEnrollmentFacts struct {
 
 // EnrollmentSpec 是请求本身，由网关创建（RecoveryWindow 由平台管理员创建）。除 decision 外创建后都
 // 不可变；规则放在 spec 这一层，不放在各字段上：可选字段上的转换规则不作用于设置或删除这个字段的更新
-// （RFC 0002 附录 A 第 19 条）。decision 一旦离开 Pending 就不再改。Host 的 Initial 请求必带 reported.host：批准后 provider
-// 按它写 Host 的身份指纹（生命周期规格 §6.7）；Agent 的请求不带它。
+// （RFC 0002 附录 A 第 19 条）。decision 一旦离开 Pending 就不再改。Host 的 Initial 请求必带
+// reported.host：批准后 provider 按它写 Host 的身份指纹（生命周期规格 §6.7）；Agent 的请求不带它。
 //
 // +kubebuilder:validation:XValidation:rule="self.type == oldSelf.type && self.subject == oldSelf.subject",message="type and subject are immutable"
 // +kubebuilder:validation:XValidation:rule="has(self.requestID) == has(oldSelf.requestID) && (!has(self.requestID) || self.requestID == oldSelf.requestID) && has(self.tokenID) == has(oldSelf.tokenID) && (!has(self.tokenID) || self.tokenID == oldSelf.tokenID) && has(self.tokenSecretHash) == has(oldSelf.tokenSecretHash) && (!has(self.tokenSecretHash) || self.tokenSecretHash == oldSelf.tokenSecretHash)",message="requestID, tokenID and tokenSecretHash are immutable"

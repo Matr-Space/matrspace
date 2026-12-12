@@ -49,7 +49,8 @@ import (
 //     curl --cacert ca.crt（install.sh 的 verify_install 与 hack/smoke-hub.sh 的 --cacert）照样验得过；目录里另多出
 //     server-ca.crt、server-ca.key。
 //   - 在 alpha.1 装过的主机上重跑时，ca.crt（路径长度 0）用同一把私钥重签为路径长度 1：SPKI 指纹不变，
-//     但浏览器要重新导入 ca.crt（决定 K-70，写进 v0.3.0 的发行说明）。
+//     但浏览器要重新导入 ca.crt（决定 K-70，写进 v0.3.0 的发行说明）。这一步改了根、新建了服务端中间 CA，
+//     alpha.1 的 install.sh 不带 --archive-dir，所以只在标准错误上提醒、不写 PKI 归档，P4.1 补上（见下第 1 条）。
 //
 // P4.1 要改的（按顺序，均在 hack/release/bundle/install.sh 与 uninstall.sh 里）：
 //
@@ -58,13 +59,16 @@ import (
 //     改写为 --ingress-dns=/--ingress-ip=；认证源主机名（MCP 规格 W4 的 --auth-url）按是域名还是 IP 传
 //     --auth-dns= 或 --auth-ip=；内置仓库（供应链规格 §12.3）传 --registry-dns=/--registry-ip=（或另跑
 //     `pki registry-cert --out "${PKI_DIR}" …`，它写 registry.crt、registry.key）。已有集群模式同样，
-//     PKI_DIR 为 ./matrspace-pki。
+//     PKI_DIR 为 ./matrspace-pki。凡是调 pki init、ingress-cert、registry-cert 的地方都带同一个
+//     --archive-dir：ingress-cert 与 registry-cert 在 alpha.1 目录上会重签根、新建服务端中间 CA（RFC 0002 §4.7
+//     要求 pki 的每一步之后立即写归档；内容没变时不重复写）。
 //  2. 删掉 `kubectl -n matr-platform create secret tls matr-apiserver-tls …`。内核 chart 装好（它建
 //     matr-pki、matr-pki-server、matr-pki-ext、matr-registration、matr-gateway-certs 五个命名空间）之后跑
 //     `"${MATRCTL}" pki publish --kubeconfig /etc/kubernetes/admin.conf --dir "${PKI_DIR}"`。publish 要求这些
 //     命名空间已存在，所以 helm 不能带 --wait 一次装完：先 `helm upgrade --install … `（不带 --wait），再
-//     publish，再 `kubectl rollout status` 等网关与控制器；或者先建好这些命名空间、chart 设
-//     namespaces.create=false。
+//     publish，再 `kubectl rollout status` 等网关与控制器。不要为此改设 namespaces.create=false：这个开关管着
+//     chart 建的全部八个命名空间（namespaces.agent 即 matr-system、matr-identity、matr-keys 与上面五个），
+//     关掉后要把八个都预先建好，否则网关缺 matr-keys、matr-identity 起不来。
 //  3. chart 取值：网关读 matr-pki-server/matr-ingress-tls 的参数随 P2.1（多集群规格 MC-06 的
 //     --tls-secret、chart apiserver.tls.ingressSecret）落地后，把 --set apiserver.tls.secretName=matr-apiserver-tls
 //     换成 --set apiserver.tls.ingressSecret=matr-pki-server/matr-ingress-tls；在此之前仍用 matr-apiserver-tls。
@@ -208,7 +212,7 @@ v0.3.0-alpha.1 的根 CA（路径长度 0，签不了中间 CA）用同一把私
 				return err
 			}
 			printResult(cmd.OutOrStdout(), d, res)
-			return writeArchive(cmd.OutOrStdout(), d, archiveDir, now)
+			return writeArchive(cmd, d, archiveDir, nil, res, now)
 		},
 	}
 	dir = bindDir(cmd, defaultPKIDir, false)
@@ -316,10 +320,8 @@ func newPKIImportCommand() *cobra.Command {
 				return err
 			}
 			printResult(cmd.OutOrStdout(), d, res)
-			if archiveDir != "" {
-				if err := writeImportArchive(cmd.OutOrStdout(), d, archiveDir, keyPEM, now); err != nil {
-					return err
-				}
+			if err := writeArchive(cmd, d, archiveDir, keyPEM, res, now); err != nil {
+				return err
 			}
 			if kubeconfig == "" {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "写进 hub：matrctl pki publish --kubeconfig <文件> --dir %s\n", d)
@@ -426,7 +428,7 @@ func newPKIFingerprintCommand() *cobra.Command {
 // newIngressCertCommand 签发（续签）hub 入口证书。v0.3.0-alpha.1 的 install.sh 以
 // `pki ingress-cert --out DIR --dns=… --ip=…` 调用它，这几个参数与产物的文件名保持不变。
 func newIngressCertCommand() *cobra.Command {
-	var kubeconfig string
+	var kubeconfig, archiveDir string
 	var dir *dirFlag
 	var ingress, auth *sanFlags
 	cmd := &cobra.Command{
@@ -436,8 +438,11 @@ func newIngressCertCommand() *cobra.Command {
 与 tls.key。已有的根与中间 CA 保留，入口证书总是换新。没给 --dns、--ip、--auth-* 时沿用现有入口证书的主体备用名。
 浏览器信任 ca.crt 后访问控制台不再告警。v0.3.0-alpha.1 的根 CA（路径长度 0）用同一把私钥重签，浏览器要重新导入 ca.crt。
 
-给了 --kubeconfig 时另把新证书写进 hub 的 Secret matr-pki-server/matr-ingress-tls。
-设计依据：RFC 0002 §4.3（入口证书由服务端中间 CA 签发，1 年）；RFC 0001 §6.10（认证源的主机名进入口证书）；决定 K-48、K-70。`,
+给了 --kubeconfig 时另把新证书写进 hub 的 Secret matr-pki-server/matr-ingress-tls。这时目录必须是 pki publish 写进
+这个 hub 的那一套（已有根与服务端中间 CA，且与 hub 里的相同），否则什么都不写进 hub。
+给了 --archive-dir 时同 pki init 写 PKI 归档（重签根、新建服务端中间 CA 都要归档）。
+设计依据：RFC 0002 §4.3（入口证书由服务端中间 CA 签发，1 年）、§4.7（PKI 归档）；RFC 0001 §6.10（认证源的主机名进入口证书）；
+决定 K-48、K-70。`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			d, err := dir.value()
@@ -452,11 +457,20 @@ func newIngressCertCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			res, err := pki.IssueIngress(d, in, au, time.Now())
+			if kubeconfig != "" {
+				if err := requirePublishedDir(d); err != nil {
+					return err
+				}
+			}
+			now := time.Now()
+			res, err := pki.IssueIngress(d, in, au, now)
 			if err != nil {
 				return err
 			}
 			printResult(cmd.OutOrStdout(), d, res)
+			if err := writeArchive(cmd, d, archiveDir, nil, res, now); err != nil {
+				return err
+			}
 			if kubeconfig == "" {
 				return nil
 			}
@@ -467,12 +481,13 @@ func newIngressCertCommand() *cobra.Command {
 	ingress = bindSANs(cmd, "", "入口证书")
 	auth = bindSANs(cmd, "auth-", "认证源（进入口证书）")
 	cmd.Flags().StringVar(&kubeconfig, "kubeconfig", "", "给出时另把证书写进这个 hub 的 matr-pki-server/matr-ingress-tls")
+	cmd.Flags().StringVar(&archiveDir, "archive-dir", "", "PKI 归档目录（为空时不写归档）")
 	return cmd
 }
 
 // newRegistryCertCommand 签发（续签）内置仓库的服务端证书（供应链规格 SC-W10、§12.3）。
 func newRegistryCertCommand() *cobra.Command {
-	var kubeconfig string
+	var kubeconfig, archiveDir string
 	var dir *dirFlag
 	var names *sanFlags
 	cmd := &cobra.Command{
@@ -481,8 +496,10 @@ func newRegistryCertCommand() *cobra.Command {
 		Long: `在 --dir（或 --out）里读取或生成根 CA 与服务端中间 CA，然后重签内置仓库的服务端证书，写出 registry.crt
 （叶子 + 服务端中间 CA）与 registry.key。没给 --dns、--ip 时沿用现有仓库证书的主体备用名。仓库与 containerd 信任 ca.crt。
 
-给了 --kubeconfig 时另把新证书写进 hub 的 Secret matr-pki-server/matr-registry-tls。
-设计依据：RFC 0002 §4.3（内置仓库证书由服务端中间 CA 签发，1 年）；决定 K-48、K-49。`,
+给了 --kubeconfig 时另把新证书写进 hub 的 Secret matr-pki-server/matr-registry-tls。这时目录必须是 pki publish 写进
+这个 hub 的那一套（已有根与服务端中间 CA，且与 hub 里的相同），否则什么都不写进 hub。
+给了 --archive-dir 时同 pki init 写 PKI 归档。
+设计依据：RFC 0002 §4.3（内置仓库证书由服务端中间 CA 签发，1 年）、§4.7（PKI 归档）；决定 K-48、K-49。`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			d, err := dir.value()
@@ -493,11 +510,20 @@ func newRegistryCertCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			res, err := pki.IssueRegistry(d, n, time.Now())
+			if kubeconfig != "" {
+				if err := requirePublishedDir(d); err != nil {
+					return err
+				}
+			}
+			now := time.Now()
+			res, err := pki.IssueRegistry(d, n, now)
 			if err != nil {
 				return err
 			}
 			printResult(cmd.OutOrStdout(), d, res)
+			if err := writeArchive(cmd, d, archiveDir, nil, res, now); err != nil {
+				return err
+			}
 			if kubeconfig == "" {
 				return nil
 			}
@@ -507,7 +533,22 @@ func newRegistryCertCommand() *cobra.Command {
 	dir = bindDir(cmd, defaultPKIDir, true)
 	names = bindSANs(cmd, "", "仓库证书")
 	cmd.Flags().StringVar(&kubeconfig, "kubeconfig", "", "给出时另把证书写进这个 hub 的 matr-pki-server/matr-registry-tls")
+	cmd.Flags().StringVar(&archiveDir, "archive-dir", "", "PKI 归档目录（为空时不写归档）")
 	return cmd
+}
+
+// requirePublishedDir：续签命令带 --kubeconfig 时，目录里必须已有根与服务端中间 CA。否则续签会在这里新生成一套
+// （--dir 指错时很容易：ingress-cert 默认 /etc/matrspace/pki，而 Helm 装的 hub 用 pki import 的 ./matrspace-pki），
+// 它不可能是写进 hub 的那一套，先停下，免得再留下一个无用的根。与 hub 是不是同一套由 hubpki 在写入之前另行核对。
+func requirePublishedDir(dir string) error {
+	for _, f := range []string{pki.RootCertFile, pki.IntermediateCertFile(pki.KindServer)} {
+		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+			return fmt.Errorf("给了 --kubeconfig 时 %s 必须是已经 pki publish 过的 PKI 目录，但读不到 %s（%w）；"+
+				"用 --dir 指向写进这个 hub 的那个目录（matrctl 引导的 hub 默认 %s，用 Helm 装的 hub 是执行 pki import 时的 --dir）",
+				dir, f, err, defaultPKIDir)
+		}
+	}
+	return nil
 }
 
 func publishLeafTo(cmd *cobra.Command, kubeconfig string, leaf *pki.Leaf, root *x509.Certificate,
@@ -555,47 +596,36 @@ func printResult(w io.Writer, dir string, res *pki.Result) {
 	}
 }
 
-func writeArchive(w io.Writer, dir, archiveDir string, now time.Time) error {
+// writeArchive 写 PKI 归档（RFC 0002 §4.7：pki 的每一步执行后立即写入归档；内容与已有归档相同时不重复写）。
+// rootKeyPEM 不为 nil 时根私钥取自它（pki import：根离线保管，不在目录里），只从内存写进归档，不另落临时文件。
+// 没给 --archive-dir 而这次改了根或中间 CA 时，在标准错误上提醒。
+func writeArchive(cmd *cobra.Command, dir, archiveDir string, rootKeyPEM []byte, res *pki.Result, now time.Time) error {
 	if archiveDir == "" {
+		if res.Changed() {
+			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "注意：这次改了根 CA 或中间 CA，但没给 --archive-dir，没有写 PKI 归档（RFC 0002 §4.7）；"+
+				"带上 --archive-dir 重跑即可补写。")
+		}
 		return nil
 	}
-	p, err := pki.WriteArchive(dir, archiveDir, now)
+	var (
+		p   string
+		err error
+	)
+	if rootKeyPEM != nil {
+		p, err = pki.WriteArchiveWithRootKey(dir, archiveDir, rootKeyPEM, now)
+	} else {
+		p, err = pki.WriteArchive(dir, archiveDir, now)
+	}
 	if err != nil {
 		return fmt.Errorf("写 PKI 归档：%w", err)
 	}
+	w := cmd.OutOrStdout()
 	if p == "" {
 		_, _ = fmt.Fprintf(w, "PKI 归档：%s 里已有内容相同的归档，未另写\n", archiveDir)
 		return nil
 	}
 	_, _ = fmt.Fprintf(w, "PKI 归档：%s（含根与中间 CA 的私钥，按备份集的要求保管）\n", p)
 	return nil
-}
-
-// writeImportArchive 给 import 写归档：根私钥不在目录里，临时放进一个只有属主可读的副本目录再归档，
-// 这样归档里有完整的根与中间 CA（RFC 0002 §4.7）。
-func writeImportArchive(w io.Writer, dir, archiveDir string, rootKeyPEM []byte, now time.Time) error {
-	tmp, err := os.MkdirTemp("", "matrctl-pki-archive-")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = os.RemoveAll(tmp) }()
-	files := []string{pki.RootCertFile}
-	for _, k := range pki.Kinds {
-		files = append(files, pki.IntermediateCertFile(k), pki.IntermediateKeyFile(k))
-	}
-	for _, f := range files {
-		data, err := os.ReadFile(filepath.Join(dir, f))
-		if err != nil {
-			return err
-		}
-		if err := os.WriteFile(filepath.Join(tmp, f), data, 0o600); err != nil {
-			return err
-		}
-	}
-	if err := os.WriteFile(filepath.Join(tmp, pki.RootKeyFile), rootKeyPEM, 0o600); err != nil {
-		return err
-	}
-	return writeArchive(w, tmp, archiveDir, now)
 }
 
 func changeText(c pki.Change) string {

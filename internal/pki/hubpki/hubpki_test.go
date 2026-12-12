@@ -19,10 +19,12 @@ package hubpki
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
 	"errors"
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -208,6 +210,23 @@ func TestPublishOnEnvtest(t *testing.T) {
 	if err != nil || !root.Equal(m.Root.Cert) {
 		t.Fatalf("RootCA: %v", err)
 	}
+	// 注册控制器读不了 matr-ca-server（带私钥），信任包的 serverIntermediates 从根的 ConfigMap 取。
+	var rootCM corev1.ConfigMap
+	if err := c.Get(ctx, client.ObjectKey{Namespace: pki.NamespacePKI, Name: pki.ConfigMapRootCA}, &rootCM); err != nil {
+		t.Fatal(err)
+	}
+	serverInts, err := pki.ParseCertsPEM([]byte(rootCM.Data[pki.KeyServerIntermediates]))
+	if err != nil || len(serverInts) != 1 || !serverInts[0].Equal(m.Intermediates[pki.KindServer].Cert) {
+		t.Fatalf("ConfigMap %s must carry the server intermediate CA: %v", pki.KeyServerIntermediates, err)
+	}
+	if keys := slices.Sorted(maps.Keys(rootCM.Data)); !slices.Equal(keys, []string{pki.KeyCACert, pki.KeyServerIntermediates}) {
+		t.Errorf("ConfigMap keys %v", keys)
+	}
+	bundle := pki.NewTrustBundle([]*x509.Certificate{root}, serverInts, []*x509.Certificate{m.Intermediates[pki.KindGateway].Cert}, nil)
+	bundle.Version = pki.NextTrustBundleVersion(0, now)
+	if err := bundle.Validate(); err != nil {
+		t.Fatalf("the trust bundle built from the ConfigMap is invalid: %v", err)
+	}
 
 	// 再发一次：全部不变。
 	results, err = Publish(ctx, c, m)
@@ -217,6 +236,20 @@ func TestPublishOnEnvtest(t *testing.T) {
 	for _, r := range results {
 		if r.Action != Unchanged {
 			t.Errorf("second publish: %s", r)
+		}
+	}
+	// 只有 ca.crt 的 ConfigMap（本项早先的写法）：publish 补上 server-intermediates.pem，别的不动。
+	delete(rootCM.Data, pki.KeyServerIntermediates)
+	if err := c.Update(ctx, &rootCM); err != nil {
+		t.Fatal(err)
+	}
+	results, err = Publish(ctx, c, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range results {
+		if want := map[bool]Action{true: Updated, false: Unchanged}[r.Name == pki.ConfigMapRootCA]; r.Action != want {
+			t.Errorf("publish over a ConfigMap without %s: %s", pki.KeyServerIntermediates, r)
 		}
 	}
 
@@ -257,6 +290,30 @@ func TestPublishOnEnvtest(t *testing.T) {
 	if _, err := PublishIngress(ctx, c, other.Ingress, m.Root.Cert); err == nil {
 		t.Fatal("an ingress certificate from another PKI must be refused")
 	}
+	// 续签命令的 --dir 指错、在那里新生成了一套：叶子链得到它自己的根，但不是 hub 的根，拒绝且不写。
+	if _, err := PublishIngress(ctx, c, other.Ingress, other.Root.Cert); !errors.Is(err, ErrConflict) ||
+		!strings.Contains(err.Error(), "hub's root") {
+		t.Fatalf("an ingress certificate chaining to another root must conflict, got %v", err)
+	}
+	if _, err := PublishRegistry(ctx, c, other.Registry, other.Root.Cert); !errors.Is(err, ErrConflict) {
+		t.Fatalf("a registry certificate chaining to another root must conflict, got %v", err)
+	}
+	// 同一个根、另一个服务端中间 CA（hub 里没有的）签的叶子：也拒绝。
+	strayServer, err := pki.IssueIntermediate(m.Root, pki.KindServer, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	strayLeaf, err := pki.IssueLeaf(strayServer, pki.IngressTemplate(pki.NamesOf(m.Ingress.Cert), pki.Names{}), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PublishIngress(ctx, c, strayLeaf, m.Root.Cert); !errors.Is(err, ErrConflict) ||
+		!strings.Contains(err.Error(), "server intermediate") {
+		t.Fatalf("an ingress certificate from a server intermediate the hub does not hold must conflict, got %v", err)
+	}
+	if after := resourceVersions(t, c); !maps.Equal(before, after) {
+		t.Fatalf("a refused renewal changed objects: %v → %v", before, after)
+	}
 
 	// 根用同一把私钥重签（决定 K-70）：根的 ConfigMap 与各 Secret 的 ca.crt 更新，中间 CA 不动。
 	resigned, err := pki.ResignRoot(m.Root.Cert, m.Root.Key)
@@ -284,12 +341,32 @@ func TestPublishOnEnvtest(t *testing.T) {
 	}
 }
 
-// 已有对象的类型不对（Secret 的 type 不可变）时报冲突，不删不改。
+// 已有对象的类型不对（Secret 的 type 不可变）时报冲突，不删不改；还没 publish 时不能单独续签。
 func TestPublishRefusesForeignObjects(t *testing.T) {
 	c := startEnv(t)
 	ctx := context.Background()
 	createNamespaces(t, c, pkiNamespaces...)
 	_, m := initDir(t, time.Now())
+
+	// hub 里还没有根与服务端中间 CA：单独续签无从核对，报“先 publish”，什么都不写。
+	if _, err := PublishIngress(ctx, c, m.Ingress, m.Root.Cert); !errors.Is(err, ErrNotPublished) {
+		t.Fatalf("renewing before pki publish must be refused, got %v", err)
+	}
+	rootOnly := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: pki.NamespacePKI, Name: pki.ConfigMapRootCA},
+		Data: map[string]string{pki.KeyCACert: string(pki.EncodeCertsPEM(m.Root.Cert))}}
+	if err := c.Create(ctx, rootOnly); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PublishRegistry(ctx, c, m.Registry, m.Root.Cert); !errors.Is(err, ErrNotPublished) ||
+		!strings.Contains(err.Error(), "matr-ca-server") {
+		t.Fatalf("renewing without matr-ca-server in the hub must be refused, got %v", err)
+	}
+	if rv := resourceVersions(t, c); len(rv) != 1 {
+		t.Fatalf("a refused renewal must not write: %v", rv)
+	}
+	if err := c.Delete(ctx, rootOnly); err != nil {
+		t.Fatal(err)
+	}
 	ns, name := pki.CASecret(pki.KindAgent)
 	opaque := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name}, Type: corev1.SecretTypeOpaque,
 		Data: map[string][]byte{"x": []byte("y")}}

@@ -559,3 +559,56 @@ func TestWriteArchive(t *testing.T) {
 		t.Fatal("an empty directory has nothing to archive")
 	}
 }
+
+// pki import 的归档：根私钥只从内存写进归档，目录里仍然没有它；私钥必须与目录里的根成对。
+func TestWriteArchiveWithRootKey(t *testing.T) {
+	userRoot, err := NewRoot(testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPEM, err := EncodeKeyPEM(userRoot.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, archive := t.TempDir(), filepath.Join(t.TempDir(), "archive")
+	if _, err := Import(dir, EncodeCertsPEM(userRoot.Cert), keyPEM, InitOptions{}, testNow); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshot(t, dir)
+
+	other, _ := NewRoot(testNow)
+	otherKey, _ := EncodeKeyPEM(other.Key)
+	if _, err := WriteArchiveWithRootKey(dir, archive, otherKey, testNow); err == nil || !strings.Contains(err.Error(), "does not match") {
+		t.Fatalf("a key that is not the root's must be refused, got %v", err)
+	}
+	if _, err := WriteArchiveWithRootKey(dir, archive, []byte("not a key"), testNow); err == nil {
+		t.Fatal("an unparsable key must be refused")
+	}
+	if entries, _ := os.ReadDir(archive); len(entries) != 0 {
+		t.Fatalf("a refused archive must not leave files: %v", entries)
+	}
+
+	p, err := WriteArchiveWithRootKey(dir, archive, keyPEM, testNow)
+	if err != nil || p == "" {
+		t.Fatalf("archive: %q %v", p, err)
+	}
+	got, err := readArchive(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := maps.Clone(before)
+	want[RootKeyFile] = keyPEM
+	if !maps.EqualFunc(got, want, bytes.Equal) {
+		t.Fatalf("archive members %v, want the directory plus %s", slices.Sorted(maps.Keys(got)), RootKeyFile)
+	}
+	if !maps.EqualFunc(before, snapshot(t, dir), bytes.Equal) {
+		t.Fatal("archiving must not write the root key (or anything else) into the directory")
+	}
+	if p2, err := WriteArchiveWithRootKey(dir, archive, keyPEM, testNow.Add(time.Hour)); err != nil || p2 != "" {
+		t.Fatalf("identical content must not be archived again: %q %v", p2, err)
+	}
+	// 不带根私钥的归档内容不同，另写一份。
+	if p3, err := WriteArchive(dir, archive, testNow); err != nil || p3 == "" {
+		t.Fatalf("an archive without the root key is different content: %q %v", p3, err)
+	}
+}

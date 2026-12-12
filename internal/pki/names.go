@@ -41,7 +41,11 @@ const (
 	SecretIngressTLS       = "matr-ingress-tls"
 	SecretRegistryTLS      = "matr-registry-tls"
 	SecretGatewayTunnelTLS = "matr-gateway-tunnel-tls"
-	// ConfigMapRootCA 是 matr-pki 里的根证书（pki publish 写），注册控制器由它与三个中间 CA 派生 matr-pki-public。
+	// ConfigMapRootCA 是 matr-pki 里的公开 PKI 材料（pki publish 写）：ca.crt 为根，server-intermediates.pem 为
+	// 服务端中间 CA 的证书。注册控制器由它与 agent、主机、网关三个中间 CA 派生 matr-pki-public，信任包取
+	// NewTrustBundle(ca.crt, server-intermediates.pem, 网关中间 CA, nil)。服务端中间 CA 的证书放在这里，是因为
+	// 注册控制器读不了 matr-pki-server/matr-ca-server（那里有它的私钥，只有 matrctl 读，多集群规格 MC-02），
+	// 而 agent 外层 TLS 要求入口叶子由 serverIntermediates 之一签发（MC-10）。
 	ConfigMapRootCA = "matr-root-ca"
 	// ConfigMapPKIPublic 在内核命名空间（matr-platform）里，由注册控制器发布：信任包与中间 CA 的公开部分。
 	ConfigMapPKIPublic = "matr-pki-public"
@@ -52,6 +56,10 @@ const (
 	KeyTLSCert = "tls.crt"
 	KeyTLSKey  = "tls.key"
 	KeyCACert  = "ca.crt"
+
+	// KeyServerIntermediates 是 matr-pki/matr-root-ca 里服务端中间 CA 的证书（PEM，可多张：v0.6 的 pki rotate
+	// 换发时新旧并列，RFC 0002 §4.7 第 4 步）。
+	KeyServerIntermediates = "server-intermediates.pem"
 
 	// matr-pki-public 的键（多集群规格 MC-02）。
 	KeyTrustBundle        = "trust-bundle.json"

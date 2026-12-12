@@ -42,6 +42,37 @@ const maxArchiveMember = 1 << 20
 //
 // v0.3.0 只落盘：归档的加密与外送归备份规格（总体设计 4.6）。服务端证书不进归档，它们随时可以重签。
 func WriteArchive(dir, archiveDir string, now time.Time) (string, error) {
+	members, err := archiveMembers(dir)
+	if err != nil {
+		return "", err
+	}
+	return writeArchiveMembers(members, archiveDir, now)
+}
+
+// WriteArchiveWithRootKey 同 WriteArchive，根私钥取自 rootKeyPEM 而不是 dir（pki import：根私钥离线保管，
+// 不在目录里）。私钥只从内存写进归档，不在任何地方另落一份明文；它必须与 dir 里的 ca.crt 成对。
+func WriteArchiveWithRootKey(dir, archiveDir string, rootKeyPEM []byte, now time.Time) (string, error) {
+	members, err := archiveMembers(dir)
+	if err != nil {
+		return "", err
+	}
+	key, err := ParseKeyPEM(rootKeyPEM)
+	if err != nil {
+		return "", fmt.Errorf("root private key: %w", err)
+	}
+	root, err := parseOneCert(filepath.Join(dir, RootCertFile), members[RootCertFile])
+	if err != nil {
+		return "", err
+	}
+	if !keyMatches(key, root) {
+		return "", fmt.Errorf("the root private key does not match %s", filepath.Join(dir, RootCertFile))
+	}
+	members[RootKeyFile] = rootKeyPEM
+	return writeArchiveMembers(members, archiveDir, now)
+}
+
+// archiveMembers 读出 dir 里要进归档的文件：根与五个中间 CA 的证书与私钥，缺的跳过，但必须有根证书。
+func archiveMembers(dir string) (map[string][]byte, error) {
 	members := map[string][]byte{}
 	names := []string{RootCertFile, RootKeyFile}
 	for _, k := range Kinds {
@@ -53,13 +84,18 @@ func WriteArchive(dir, archiveDir string, now time.Time) (string, error) {
 			continue
 		}
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		members[n] = data
 	}
 	if _, ok := members[RootCertFile]; !ok {
-		return "", fmt.Errorf("%s has no %s to archive", dir, RootCertFile)
+		return nil, fmt.Errorf("%s has no %s to archive", dir, RootCertFile)
 	}
+	return members, nil
+}
+
+// writeArchiveMembers 把 members 写成 archiveDir 里的一个新归档；已有内容完全相同的归档时不写，返回空串。
+func writeArchiveMembers(members map[string][]byte, archiveDir string, now time.Time) (string, error) {
 	if err := os.MkdirAll(archiveDir, dirMode); err != nil {
 		return "", err
 	}

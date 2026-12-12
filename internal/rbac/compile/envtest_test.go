@@ -18,7 +18,9 @@ package compile
 
 import (
 	"context"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,12 +29,15 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
 	clusterv1alpha1 "matrspace.com/matrspace/api/cluster/v1alpha1"
+	iamv1alpha1 "matrspace.com/matrspace/api/iam/v1alpha1"
 	"matrspace.com/matrspace/internal/envtestutil"
 	"matrspace.com/matrspace/internal/rbac/ceiling"
 	"matrspace.com/matrspace/internal/rbac/names"
@@ -392,5 +397,82 @@ func TestMemberProductsInAPIServer(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestSmuggledTemplateThroughCRD 复现复核发现的写法：项里带 \x00 的 RoleTemplate 能过 iam 组 CRD 的校验（CEL 只比
+// 整串，items 没有限制字符），从 apiserver 读回的对象原样带着这些字节。编译器对读回的对象报 Invalid，指向的
+// 角色报 InvalidRules，编出的成员规则里没有 escalate、bind、impersonate 与通配。CRD 的字符限制是 P0.5b 的跟进项；
+// 这个测试在那之前证明编译器一侧的纵深防御，CRD 加上限制之后创建会被拒，测试随之跳过后半段。
+func TestSmuggledTemplateThroughCRD(t *testing.T) {
+	if testing.Short() {
+		t.Skip("-short：跳过 envtest")
+	}
+	env := &envtest.Environment{
+		CRDDirectoryPaths:     []string{envtestutil.KernelCRDDir(t)},
+		ErrorIfCRDPathMissing: true,
+		BinaryAssetsDirectory: envtestutil.Assets(t),
+	}
+	cfg, err := env.Start()
+	if err != nil {
+		t.Fatalf("启动 envtest 失败：%v", err)
+	}
+	t.Cleanup(func() {
+		if err := env.Stop(); err != nil {
+			t.Logf("停止 envtest 失败：%v", err)
+		}
+	})
+	scheme := runtime.NewScheme()
+	if err := iamv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	c, err := client.New(cfg, client.Options{Scheme: scheme})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	in := tpl("ext.smuggle", []iamv1alpha1.RoleLevel{iamv1alpha1.RoleLevelGlobal, iamv1alpha1.RoleLevelCluster}, nil,
+		[]rbacv1.PolicyRule{
+			pr(ss("rbac.authorization.k8s.io"), ss("clusterroles"), ss("get\x00escalate\x00bind")),
+			pr(ss(""), ss("users"), ss("get\x00impersonate")),
+			pr(ss(""), ss("pods\x00*"), ss("get")),
+		},
+		iamv1alpha1.RoleTemplateTarget{Kind: iamv1alpha1.RoleKindGlobal, Name: iamv1alpha1.GlobalRolePlatformViewer})
+	if err := c.Create(t.Context(), &in); err != nil {
+		if apierrors.IsInvalid(err) {
+			t.Skipf("the CRD now rejects control characters (the P0.5b follow-up landed): %v", err)
+		}
+		t.Fatal(err)
+	}
+	var stored iamv1alpha1.RoleTemplate
+	if err := c.Get(t.Context(), client.ObjectKey{Name: in.Name}, &stored); err != nil {
+		t.Fatal(err)
+	}
+	if got := stored.Spec.MemberRules[0].Verbs; !reflect.DeepEqual(got, ss("get\x00escalate\x00bind")) {
+		t.Fatalf("stored verbs = %q, want the NUL bytes kept", got)
+	}
+
+	f := newFixture(t)
+	f.s.Templates = append(f.s.Templates, stored)
+	f.grb("auditors", iamv1alpha1.GlobalRolePlatformViewer, "auditor")
+	compiled := compileFixture(t, f.s)
+	for _, r := range compiled.Templates() {
+		if r.Name == stored.Name && r.Reason != iamv1alpha1.RoleTemplateReasonInvalid {
+			t.Errorf("template %s: %s, want Invalid", r.Name, r.Reason)
+		}
+	}
+	k := RoleKey{iamv1alpha1.RoleKindGlobal, iamv1alpha1.GlobalRolePlatformViewer}
+	for _, r := range compiled.Roles() {
+		if r.Key == k && r.Reason != iamv1alpha1.RoleReasonInvalidRules {
+			t.Errorf("%s: %s, want InvalidRules", k, r.Reason)
+		}
+	}
+	flat, _ := compiled.Flat(k)
+	for _, r := range flat.Member {
+		for _, item := range slices.Concat(r.Verbs, r.Resources) {
+			if slices.Contains(ss("escalate", "bind", "impersonate", "*"), item) || strings.ContainsRune(item, 0) {
+				t.Errorf("%s: compiled member rule carries %q: %s", k, item, js(r))
+			}
+		}
 	}
 }

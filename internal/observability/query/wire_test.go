@@ -99,6 +99,7 @@ func TestRangeResponse(t *testing.T) {
 				{TimestampMillis: t0.Add(90 * time.Second).UnixMilli(), Value: "NaN"},
 				{TimestampMillis: t0.Add(120 * time.Second).UnixMilli(), Value: "+Inf"},
 				{TimestampMillis: t0.Add(150 * time.Second).UnixMilli(), Value: "-Inf"},
+				{TimestampMillis: t0.Add(180 * time.Second).UnixMilli(), Value: "1e400"},
 			},
 		},
 		{Metric: map[string]string{"cluster_id": prod1ID}, Points: []Point{}},
@@ -109,8 +110,8 @@ func TestRangeResponse(t *testing.T) {
 	}
 	checkSecureHeaders(t, rec)
 	body := rec.Body.String()
-	wantSeries := fmt.Sprintf(`"series":[{"labels":{"node":"n1"},"points":[[%d,"0.531"],[%d,"0.498"],[%d.25,"1000"],[%d,"NaN"],[%d,"+Inf"],[%d,"-Inf"]]},{"labels":{},"points":[]}]`,
-		t0.Unix(), t0.Unix()+30, t0.Unix()+60, t0.Unix()+90, t0.Unix()+120, t0.Unix()+150)
+	wantSeries := fmt.Sprintf(`"series":[{"labels":{"node":"n1"},"points":[[%d,"0.531"],[%d,"0.498"],[%d.25,"1000"],[%d,"NaN"],[%d,"+Inf"],[%d,"-Inf"],[%d,"+Inf"]]},{"labels":{},"points":[]}]`,
+		t0.Unix(), t0.Unix()+30, t0.Unix()+60, t0.Unix()+90, t0.Unix()+120, t0.Unix()+150, t0.Unix()+180)
 	if !strings.Contains(body, wantSeries) {
 		t.Fatalf("series 不对：\n得到 %s\n期望含 %s", body, wantSeries)
 	}

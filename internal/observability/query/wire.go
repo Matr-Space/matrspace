@@ -169,8 +169,9 @@ func convert(q catalog.FixedQuery, w window, res *Result) (series []QuerySeries,
 			}
 		}
 		for _, p := range pts {
+			// 超出 float64 范围的数（ErrRange）取 ParseFloat 给出的 ±Inf 或 0，与后端自己的解析一致。
 			v, perr := strconv.ParseFloat(p.Value, 64)
-			if perr != nil {
+			if perr != nil && !errors.Is(perr, strconv.ErrRange) {
 				return nil, "", false, nil, fmt.Errorf("%w: sample value %q", errBadResponse, clip(p.Value, 32))
 			}
 			out.Points = append(out.Points, QueryPoint{TimestampMillis: p.TimestampMillis, Value: strconv.FormatFloat(v, 'g', -1, 64)})

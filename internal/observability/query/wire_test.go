@@ -250,8 +250,8 @@ func TestConvertRejects(t *testing.T) {
 		{"数值为空", rq, &Result{Type: ResultMatrix, Series: []Series{{Points: []Point{{Value: ""}}}}}},
 	}
 	for _, tc := range cases {
-		if _, _, _, _, err := convert(tc.q, w, tc.res); !errors.Is(err, errBadResponse) {
-			t.Errorf("%s：应以 errBadResponse 拒绝，得到 %v", tc.name, err)
+		if _, _, _, _, err := convert(tc.q, w, tc.res); !errors.Is(err, ErrBadResponse) {
+			t.Errorf("%s：应以 ErrBadResponse 拒绝，得到 %v", tc.name, err)
 		}
 	}
 }

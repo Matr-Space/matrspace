@@ -121,10 +121,6 @@ func newCatalog() QueryCatalog {
 	return QueryCatalog{APIVersion: APIVersion, Kind: KindQueryCatalog, Items: items}
 }
 
-// errBadResponse 表示后端的结果不合预期（类型不对、数值解析不了）；处理器回 502（RFC 0001 §5.5 第 3 点
-// “解析失败返回 502”）。
-var errBadResponse = errors.New("unexpected metrics backend response")
-
 // convert 把后端结果重新组装成 QueryResult 的 series、truncated 与 warnings。
 //
 //   - 区间查询要 matrix；即时查询要 vector（scalar 当作一条没有标签的序列），每条序列恰好一个点；
@@ -133,7 +129,7 @@ var errBadResponse = errors.New("unexpected metrics backend response")
 //   - 数值经 strconv.ParseFloat 解析后用 FormatFloat(v, 'g', -1, 64) 重新格式化。
 func convert(q catalog.FixedQuery, w window, res *Result) (series []QuerySeries, resultType string, truncated bool, warnings []string, err error) {
 	if res == nil {
-		return nil, "", false, nil, fmt.Errorf("%w: empty result", errBadResponse)
+		return nil, "", false, nil, fmt.Errorf("%w: empty result", ErrBadResponse)
 	}
 	maxPoints := 1
 	switch {
@@ -143,7 +139,7 @@ func convert(q catalog.FixedQuery, w window, res *Result) (series []QuerySeries,
 	case q.Kind == catalog.KindInstant && (res.Type == ResultVector || res.Type == ResultScalar):
 		resultType = ResultVector
 	default:
-		return nil, "", false, nil, fmt.Errorf("%w: result type %q for a %s query", errBadResponse, clip(res.Type, 32), q.Kind)
+		return nil, "", false, nil, fmt.Errorf("%w: result type %q for a %s query", ErrBadResponse, clip(res.Type, 32), q.Kind)
 	}
 
 	in := res.Series
@@ -153,7 +149,7 @@ func convert(q catalog.FixedQuery, w window, res *Result) (series []QuerySeries,
 	series = make([]QuerySeries, 0, len(in))
 	for _, s := range in {
 		if resultType == ResultVector && len(s.Points) != 1 {
-			return nil, "", false, nil, fmt.Errorf("%w: a vector sample has %d points", errBadResponse, len(s.Points))
+			return nil, "", false, nil, fmt.Errorf("%w: a vector sample has %d points", ErrBadResponse, len(s.Points))
 		}
 		pts := s.Points
 		if len(pts) > maxPoints {
@@ -172,7 +168,7 @@ func convert(q catalog.FixedQuery, w window, res *Result) (series []QuerySeries,
 			// 超出 float64 范围的数（ErrRange）取 ParseFloat 给出的 ±Inf 或 0，与后端自己的解析一致。
 			v, perr := strconv.ParseFloat(p.Value, 64)
 			if perr != nil && !errors.Is(perr, strconv.ErrRange) {
-				return nil, "", false, nil, fmt.Errorf("%w: sample value %q", errBadResponse, clip(p.Value, 32))
+				return nil, "", false, nil, fmt.Errorf("%w: sample value %q", ErrBadResponse, clip(p.Value, 32))
 			}
 			out.Points = append(out.Points, QueryPoint{TimestampMillis: p.TimestampMillis, Value: strconv.FormatFloat(v, 'g', -1, 64)})
 		}

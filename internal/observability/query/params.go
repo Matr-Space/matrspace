@@ -26,6 +26,7 @@ import (
 	"unicode/utf8"
 
 	"matrspace.com/matrspace/internal/observability/catalog"
+	"matrspace.com/matrspace/internal/rbac/names"
 )
 
 // 参数名。
@@ -49,9 +50,6 @@ var (
 const (
 	// maxRawQuery 是查询串的上限。合法的请求不到 100 字节；再长的只可能是探测或误用。
 	maxRawQuery = 1024
-	// maxClusterName 是集群名的上限（Cluster 的 CEL 规则：集群名是不超过 50 个字符的 DNS 标签，
-	// 因为它要拼进 matr-cluster-<名>）。
-	maxClusterName = 50
 
 	// maxFutureSkew 是 end、time 允许超过当前时间的量，容忍客户端与网关的时钟差。
 	maxFutureSkew = 60 * time.Second
@@ -115,16 +113,16 @@ func onlyParams(p map[string]string, allowed []string, kind catalog.Kind) error 
 	return nil
 }
 
-var clusterNamePattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
-
-// clusterName 取出并校验必填的集群名。
+// clusterName 取出并校验必填的集群名。规则取 internal/rbac/names（计划 §3.5：这些名字只有一处定义），
+// 与 X2.5 的访问检查所在的命名空间 names.ClusterNamespace 同出一源。names 的错误文本原样引用客户端
+// 的输入，这里不转交，换成固定的说明。
 func clusterName(p map[string]string) (string, error) {
 	name, ok := p[paramCluster]
 	if !ok {
 		return "", badParam("parameter %q is required", paramCluster)
 	}
-	if len(name) > maxClusterName || !clusterNamePattern.MatchString(name) {
-		return "", badParam("parameter %q must be a cluster name (a DNS label of at most %d characters)", paramCluster, maxClusterName)
+	if names.ValidateClusterName(name) != nil {
+		return "", badParam("parameter %q must be a cluster name (a DNS label of at most %d characters)", paramCluster, names.MaxClusterNameLength)
 	}
 	return name, nil
 }

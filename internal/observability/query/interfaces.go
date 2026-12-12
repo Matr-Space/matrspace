@@ -75,10 +75,22 @@ type CredentialScope interface {
 //
 // 结果用本包的 Result 表示；组装代码把后端客户端的结果类型逐字段转换过来（结构相同），本包因此
 // 不依赖后端客户端的包。
+//
+// 错误的约定（处理器只按 errors.Is 区分三类，错误原文只进日志）：
+//   - 超时：包着 context.DeadlineExceeded，回 504；
+//   - 后端的响应解析不了或不合预期（JSON 不合法、status 不是 success、结果类型不支持、响应超长）：
+//     包着 ErrBadResponse，回 502，不带 Retry-After——同样的查询重试多半还是同样的响应。适配器把
+//     后端客户端的 backend.ErrBadResponse 与 backend.ErrResponseTooLarge 包成它；
+//   - 其他（连不上、凭据不可用、后端回了错误状态）：按后端暂时不可用处理，回 503 带 Retry-After。
 type Backend interface {
 	QueryRange(ctx context.Context, expr string, start, end time.Time, step time.Duration, clusterID string) (*Result, error)
 	Query(ctx context.Context, expr string, at time.Time, clusterID string) (*Result, error)
 }
+
+// ErrBadResponse 表示后端的响应解析不了或不合预期，处理器回 502（RFC 0001 §5.5 第 3 点“解析失败返回
+// 502”）。Backend 的实现用它（或包着它的错误）报告；处理器自己核对 Result 时发现的问题（类型与查询
+// 类别不符、数值解析不了）也包着它。
+var ErrBadResponse = errors.New("unexpected metrics backend response")
 
 // 后端结果的类型（Prometheus 查询 API 的 resultType）。
 const (

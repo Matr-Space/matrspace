@@ -141,6 +141,7 @@ type fakeBackend struct {
 	entered  chan struct{} // 非空时每次调用进入后发一个信号
 	block    chan struct{} // 非空时等它关闭或上下文结束
 	ignoreDL bool          // 为真时不理会截止时间
+	panics   any           // 非空时每次调用以它 panic
 }
 
 func (f *fakeBackend) record(c backendCall) {
@@ -152,6 +153,9 @@ func (f *fakeBackend) record(c backendCall) {
 func (f *fakeBackend) wait(ctx context.Context) error {
 	if f.entered != nil {
 		f.entered <- struct{}{}
+	}
+	if f.panics != nil {
+		panic(f.panics)
 	}
 	if f.block == nil {
 		return nil

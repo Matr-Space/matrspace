@@ -36,9 +36,10 @@ limitations under the License.
 //     （与删除重建赛跑）。
 //  6. 查目录，没有这条查询 404；按查询类别校验时间参数，算出步长。
 //  7. 全局并发上限（等待至多 2 秒）；用已授权的集群 ID 渲染表达式，交给后端。后端不可用 503，超时
-//     504。返回之后再解析一次集群，ID 变了 409：结果只在“名字仍指向这个 ID”时交出去。
+//     504，响应解析不了或不合预期 502（Backend 的错误约定）。返回之后再解析一次集群，ID 变了 409：
+//     结果只在“名字仍指向这个 ID”时交出去。
 //  8. 按自己的格式重新序列化：只留目录列出的标签（cluster_id 从不出现），标签值截到 253 字节，数值
-//     经 strconv 解析后重新格式化。后端的字节从不原样写回（硬约束 5）。
+//     经 strconv 解析后重新格式化，解析不了的 502。后端的字节从不原样写回（硬约束 5）。
 //
 // 每个响应（含错误）都带 Content-Type: application/json、X-Content-Type-Options: nosniff、
 // Content-Security-Policy: sandbox; default-src 'none' 与 Cache-Control: no-store；错误是 Kubernetes

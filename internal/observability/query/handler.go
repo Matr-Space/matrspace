@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
@@ -59,7 +60,9 @@ type Options struct {
 	Concurrency int
 	// QueueWait 是等并发位置的最长时间，等不到回 429。
 	QueueWait time.Duration
-	// UserQPS、UserBurst 是每个用户的令牌桶（access 与 query/{id} 共用）。
+	// UserQPS、UserBurst 是每个用户的令牌桶（access 与 query/{id} 共用）。UserQPS 必须是有限的数：
+	// NaN 与 +Inf 都会让 rate.Limiter 放行一切（rate.Inf 就是“不限”），而按用户的限流挡在 hub 的
+	// 访问检查前面，不能由一个写错的参数关掉；要放宽就给一个大的有限值。
 	UserQPS   float64
 	UserBurst int
 	// Retention 是后端的数据保留期：早于它的时间参数直接拒绝。
@@ -71,6 +74,10 @@ type Options struct {
 func (o Options) withDefaults() (Options, error) {
 	if o.Timeout < 0 || o.Concurrency < 0 || o.QueueWait < 0 || o.UserQPS < 0 || o.UserBurst < 0 || o.Retention < 0 {
 		return o, errors.New("observability query: options must not be negative")
+	}
+	if math.IsNaN(o.UserQPS) || math.IsInf(o.UserQPS, 0) {
+		// NaN < 0 为假，上面的检查拦不住它。
+		return o, fmt.Errorf("observability query: user QPS %v is not a finite number", o.UserQPS)
 	}
 	if o.Timeout == 0 {
 		o.Timeout = DefaultTimeout
@@ -328,8 +335,12 @@ func (h *Handler) serveQuery(x *exchange) {
 		x.fail(http.StatusTooManyRequests, metav1.StatusReasonTooManyRequests, "concurrency", "too many concurrent metrics queries")
 		return
 	}
-	res, err := h.run(ctx, q, win, expr, v.cluster.ID)
-	h.sem.release()
+	// 位置用 defer 还：后端实现 panic 时 net/http 与网关的崩溃恢复会接住它，进程照常运行，位置要是
+	// 不还，每 panic 一次就永久少一个，Concurrency 次之后所有查询都回 429。
+	res, err := func() (*Result, error) {
+		defer h.sem.release()
+		return h.run(ctx, q, win, expr, v.cluster.ID)
+	}()
 	if err != nil {
 		x.backendFailed(err)
 		return
@@ -345,8 +356,8 @@ func (h *Handler) serveQuery(x *exchange) {
 
 	series, resultType, truncated, warnings, err := convert(q, win, res)
 	if err != nil {
-		h.log.Error(err, "observability query: unusable backend result", "query", q.ID, "cluster", name)
-		x.fail(http.StatusBadGateway, "BadGateway", "bad-response", "the metrics backend returned an unusable result")
+		// convert 的错误都包着 ErrBadResponse，与后端客户端报告的解析失败同样回 502。
+		x.backendFailed(err)
 		return
 	}
 	if len(res.Warnings) > 0 {
@@ -503,11 +514,20 @@ func (x *exchange) failWith(f *failure) {
 	x.fail(f.code, f.reason, f.decision, f.message)
 }
 
-// backendFailed 把后端的错误映射成 503 或 504（决定 OB-13）。错误原文只进日志，不进响应。
+// reasonBadGateway 是 502 的 Status reason（metav1 没有对应的常量）。
+const reasonBadGateway metav1.StatusReason = "BadGateway"
+
+// backendFailed 按 Backend 的错误约定把后端的错误映射成 504、502 或 503（决定 OB-13；RFC 0001 §5.5
+// 第 3 点）。错误原文只进日志，不进响应。超时先判：时限已过时后端给的任何错误都按超时报告。
 func (x *exchange) backendFailed(err error) {
 	x.h.log.Error(err, "observability query: backend query failed", "query", x.query, "cluster", x.cluster)
-	if errors.Is(err, context.DeadlineExceeded) {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
 		x.fail(http.StatusGatewayTimeout, metav1.StatusReasonTimeout, "backend-timeout", "the metrics backend did not answer in time")
+		return
+	case errors.Is(err, ErrBadResponse):
+		// 不带 Retry-After：同样的查询多半得到同样的响应，不该叫客户端重试。
+		x.fail(http.StatusBadGateway, reasonBadGateway, "bad-response", "the metrics backend returned an unusable result")
 		return
 	}
 	x.w.Header().Set("Retry-After", "10")

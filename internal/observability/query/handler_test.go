@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -29,6 +30,7 @@ import (
 	"github.com/go-logr/logr"
 
 	"matrspace.com/matrspace/internal/assertion"
+	"matrspace.com/matrspace/internal/rbac/names"
 )
 
 // 路由与方法：路径之外的一切都是 404，路径对而方法不是 GET 是 405；两种情况后端都收不到请求
@@ -147,7 +149,7 @@ func TestParams(t *testing.T) {
 		{queryPath("cluster.cpu.usage", ""), "cluster=prod_1"},
 		{queryPath("cluster.cpu.usage", ""), "cluster=-prod"},
 		{queryPath("cluster.cpu.usage", ""), "cluster=prod-1%20"},
-		{queryPath("cluster.cpu.usage", ""), "cluster=" + strings.Repeat("a", maxClusterName+1)},
+		{queryPath("cluster.cpu.usage", ""), "cluster=" + strings.Repeat("a", names.MaxClusterNameLength+1)},
 		{queryPath("cluster.cpu.usage", ""), "cluster=prod-1;start=1"},
 		{queryPath("cluster.cpu.usage", ""), "cluster=%zz"},
 		{queryPath("cluster.cpu.usage", ""), long},
@@ -176,6 +178,11 @@ func TestParams(t *testing.T) {
 	}
 	if n := len(e.backend.Calls()); n != 0 {
 		t.Fatalf("参数不合要求时后端不应收到请求，收到 %d 个", n)
+	}
+	// 恰好到上限的集群名是合法的形状（这里不存在，管理员得到 404 而不是 400）。
+	maxName := strings.Repeat("a", names.MaxClusterNameLength)
+	if rec := e.do(admin, queryPath("cluster.cpu.usage", "cluster="+maxName)); rec.Code != http.StatusNotFound {
+		t.Fatalf("%d 个字符的集群名应通过参数核对，得到 %d：%s", names.MaxClusterNameLength, rec.Code, rec.Body.String())
 	}
 }
 
@@ -397,7 +404,8 @@ func TestUnusableClusterID(t *testing.T) {
 	}
 }
 
-// 后端失败：一般错误 503 带 Retry-After，超时 504；错误原文不进响应（决定 OB-13）。
+// 后端失败：一般错误 503 带 Retry-After，超时 504，响应解析不了 502 且不带 Retry-After；错误原文不进
+// 响应（决定 OB-13；RFC 0001 §5.5 第 3 点）。
 func TestBackendFailures(t *testing.T) {
 	t.Run("不可用", func(t *testing.T) {
 		e := newEnv(t)
@@ -435,6 +443,40 @@ func TestBackendFailures(t *testing.T) {
 			t.Fatalf("时限已过的结果不应交出，得到 %d", rec.Code)
 		}
 	})
+	t.Run("后端客户端报告响应解析不了", func(t *testing.T) {
+		// 后端客户端（X2.1）自己的哨兵错误由适配器包成 ErrBadResponse；超长的响应在客户端那边本身又包着
+		// 它的 ErrBadResponse，这里用两层包装模拟。
+		clientBad := errors.New("observability backend returned a malformed response")
+		for name, err := range map[string]error{
+			"JSON 不合法": fmt.Errorf("%w: %w: invalid character '<' looking for beginning of value", ErrBadResponse, clientBad),
+			"响应超长":     fmt.Errorf("%w: %w", ErrBadResponse, fmt.Errorf("%w: response exceeds 33554432 bytes", clientBad)),
+			"状态不是成功":   fmt.Errorf("adapter: %w", fmt.Errorf("%w: status \"error\" (bad_data: <script>)", ErrBadResponse)),
+		} {
+			e := newEnv(t)
+			e.backend.err = err
+			rec := e.do(admin, queryPath("cluster.cpu.usage", "cluster=prod-1"))
+			if rec.Code != http.StatusBadGateway {
+				t.Fatalf("%s：得到 %d，期望 502", name, rec.Code)
+			}
+			if ra := rec.Header().Get("Retry-After"); ra != "" {
+				t.Fatalf("%s：502 不应带 Retry-After，得到 %q", name, ra)
+			}
+			if st := status(t, rec); st.Reason != reasonBadGateway {
+				t.Fatalf("%s：reason 为 %q，期望 %q", name, st.Reason, reasonBadGateway)
+			}
+			if strings.Contains(rec.Body.String(), "<script>") || strings.Contains(rec.Body.String(), "invalid character") {
+				t.Fatalf("%s：响应带出了错误原文：%s", name, rec.Body.String())
+			}
+			checkSecureHeaders(t, rec)
+		}
+	})
+	t.Run("超时优先于解析失败", func(t *testing.T) {
+		e := newEnv(t)
+		e.backend.err = fmt.Errorf("%w: %w", ErrBadResponse, context.DeadlineExceeded)
+		if rec := e.do(admin, queryPath("cluster.cpu.usage", "cluster=prod-1")); rec.Code != http.StatusGatewayTimeout {
+			t.Fatalf("得到 %d，期望 504", rec.Code)
+		}
+	})
 	t.Run("结果不合预期", func(t *testing.T) {
 		for name, res := range map[string]*Result{
 			"类型为空":   {},
@@ -445,8 +487,8 @@ func TestBackendFailures(t *testing.T) {
 			e := newEnv(t)
 			e.backend.result = res
 			rec := e.do(admin, queryPath("cluster.cpu.usage", "cluster=prod-1"))
-			if rec.Code != http.StatusBadGateway {
-				t.Fatalf("%s：得到 %d，期望 502", name, rec.Code)
+			if rec.Code != http.StatusBadGateway || rec.Header().Get("Retry-After") != "" {
+				t.Fatalf("%s：得到 %d、Retry-After=%q，期望 502、不带 Retry-After", name, rec.Code, rec.Header().Get("Retry-After"))
 			}
 			if strings.Contains(rec.Body.String(), "<b>") {
 				t.Fatalf("%s：响应带出了后端的内容", name)
@@ -521,6 +563,28 @@ func TestConcurrencyLimit(t *testing.T) {
 	}
 }
 
+// 后端实现 panic 时并发位置照样还回：net/http 与网关的崩溃恢复接住 panic 后进程照常运行，位置要是
+// 漏掉，几次 panic 之后所有查询都会 429。
+func TestBackendPanicReleasesSlot(t *testing.T) {
+	e := newEnv(t, func(o *Options) { o.Concurrency = 1; o.QueueWait = 20 * time.Millisecond })
+	q := queryPath("cluster.cpu.usage", "cluster=prod-1")
+	e.backend.panics = "backend bug"
+	for i := range 3 {
+		func() {
+			defer func() {
+				if r := recover(); r != "backend bug" {
+					t.Fatalf("第 %d 次：期望后端的 panic 原样传出，得到 %v", i+1, r)
+				}
+			}()
+			e.do(admin, q)
+		}()
+	}
+	e.backend.panics = nil
+	if rec := e.do(admin, q); rec.Code != http.StatusOK {
+		t.Fatalf("后端 panic 之后位置应已还回，得到 %d：%s", rec.Code, rec.Body.String())
+	}
+}
+
 // 每个 access 与 query 请求写一行 observability.query；拒绝的请求没有集群 ID。
 func TestAuditLog(t *testing.T) {
 	e := newEnv(t)
@@ -566,7 +630,11 @@ func TestNewHandlerValidation(t *testing.T) {
 	if _, err := NewHandler(Options{}, a, r, s, nil, logr.Discard()); err == nil {
 		t.Error("缺后端时应出错")
 	}
-	for _, o := range []Options{{Timeout: -1}, {Concurrency: -1}, {UserQPS: -1}, {UserBurst: -1}, {QueueWait: -1}, {Retention: -1}, {Retention: time.Minute}} {
+	for _, o := range []Options{
+		{Timeout: -1}, {Concurrency: -1}, {UserQPS: -1}, {UserBurst: -1}, {QueueWait: -1}, {Retention: -1}, {Retention: time.Minute},
+		// NaN 与 ±Inf 会让令牌桶放行一切（rate.Inf 即不限），按用户的限流不能这样被关掉。
+		{UserQPS: math.NaN()}, {UserQPS: math.Inf(1)}, {UserQPS: math.Inf(-1)},
+	} {
 		if _, err := NewHandler(o, a, r, s, b, logr.Discard()); err == nil {
 			t.Errorf("选项 %+v 应出错", o)
 		}

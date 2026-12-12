@@ -69,15 +69,15 @@ if ! command -v "${HELM}" >/dev/null 2>&1; then
   exit 1
 fi
 
-OUT_DIR="${MATR_CHART_OUT_DIR:-}"
-if [ -z "${OUT_DIR}" ]; then
+OUT_BASE="${MATR_CHART_OUT_DIR:-}"
+if [ -z "${OUT_BASE}" ]; then
   tmp_base="${TMPDIR:-/tmp}"
-  OUT_DIR="$(mktemp -d "${tmp_base%/}/matr-obs-charts.XXXXXX")"
-  trap 'rm -rf "${OUT_DIR}"' EXIT
+  OUT_BASE="$(mktemp -d "${tmp_base%/}/matr-obs-charts.XXXXXX")"
+  trap 'rm -rf "${OUT_BASE}"' EXIT
 else
-  mkdir -p "${OUT_DIR}"
+  mkdir -p "${OUT_BASE}"
 fi
-OUT_DIR="${OUT_DIR}/observability"
+OUT_DIR="${OUT_BASE}/observability"
 rm -rf "${OUT_DIR}"
 mkdir -p "${OUT_DIR}"
 
@@ -130,7 +130,8 @@ for chart in "${HUB_CHART}" "${CLUSTER_CHART}"; do
   else
     pass "${chart}：values.yaml 里没有平台注入的键"
   fi
-  if grep -nE '\{\{[^}]*[^A-Za-z0-9_]lookup[^A-Za-z0-9_]' "${dir}"/templates/* >"${OUT_DIR}/lookup.txt"; then
+  # lookup 的调用形式是 lookup "<apiVersion>" …（参数也可以是变量或括号）；注释里提到这个词不算。
+  if grep -nE '(^|[^A-Za-z0-9_.$])lookup[[:space:]]+["$(]' "${dir}"/templates/* >"${OUT_DIR}/lookup.txt"; then
     report_failure "${chart}：模板不得调用 lookup（XK-6；组件 chart 契约第 9 条）" "${OUT_DIR}/lookup.txt"
   else
     pass "${chart}：模板不调用 lookup"
@@ -636,12 +637,12 @@ fi
 # ---------------------------------------------------------------------------------------------------------------
 # render <输出名> <chart> <命名空间> [helm 参数 ...]：渲染到 ${OUT_DIR}/<输出名>.yaml，失败时记失败并返回 1。
 render() {
-  local out="${OUT_DIR}/$1.yaml" chart="$2" ns="$3"
+  local name="$1" out="${OUT_DIR}/$1.yaml" chart="$2" ns="$3"
   shift 3
   if "${HELM}" template "${RELEASE_NAME:-${chart}}" "$(chart_dir "${chart}")" --namespace "${ns}" "$@" >"${out}" 2>"${out}.err"; then
     return 0
   fi
-  report_failure "渲染 $1 失败" "${out}.err"
+  report_failure "渲染 ${name} 失败" "${out}.err"
   return 1
 }
 

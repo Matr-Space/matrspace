@@ -122,7 +122,7 @@
 | `Stream` | `RequestInfo.Verb == "watch"`（含 `?watch=1`、旧式 `/watch/` 路径）；或 `pods/log` 且 `follow` 为真 | `--stream-max-connection-age`（默认 60m） | 无 | 到期正常结束响应体 |
 | `Normal` | 其余 | 不带 | — | 不登记 |
 
-`tty`、`follow` 用 `strconv.ParseBool` 取第一个值，解析失败按假。
+`tty`、`follow` 按 kube-apiserver 解码查询参数的规则取第一个值（`k8s.io/apimachinery` 的 `runtime.Convert_Slice_string_To_bool`）：缺省、`0` 或不区分大小写的 `false` 为假，其余一律为真，包括空值、`yes`、`f`。原写的 `strconv.ParseBool`（解析失败按假）会把 `follow=yes` 判成 `Normal`，而 apiserver 把它当跟随的流，长连接就绕过了 `cmax`；理由见 `internal/requestinfo/doc.go`。各处一律调 `requestinfo.Classify`，不要在调用处自己解析布尔值。
 
 ### 3.4 网关到 agent 的传输层抽象（交给 B 线的接口）
 
@@ -203,7 +203,7 @@ func IsPlatformGroup(info *request.RequestInfo) bool
 
 `.golangci.yml` 的 depguard 两条 deny 的说明文字改为“只共用 internal/assertion、internal/tunnel、internal/requestinfo、internal/proxyhdr”。
 
-测试（表驱动）：exec/attach/portforward × GET/POST × websocket/SPDY 大小写；`tty=true|1|false|t|缺失`；`Connection: keep-alive, Upgrade`；只有 `Upgrade` 没有 `Connection` 令牌 → `Normal`；`Upgrade: h2c` → 错误；`services/x/proxy` 升级 → 错误；`?watch=true`、`?watch=1`、`/api/v1/watch/namespaces/a/pods` → `Stream`；`pods/x/log?follow=true` → `Stream`，`follow=false` → `Normal`；编码变体 `%2F`、`..`。
+测试（表驱动）：exec/attach/portforward × GET/POST × websocket/SPDY 大小写；`tty=true|1|t|yes|f|空值` → 真、`tty=false|FALSE|0|缺失` → 假、`tty=false&tty=true` 取第一个值（§3.3 的布尔规则）；`Connection: keep-alive, Upgrade`；只有 `Upgrade` 没有 `Connection` 令牌 → `Normal`；`Upgrade: h2c` → 错误；`services/x/proxy` 升级 → 错误；`?watch=true`、`?watch=1`、`/api/v1/watch/namespaces/a/pods` → `Stream`；`pods/x/log?follow=true`、`follow=yes` → `Stream`，`follow=false`、`follow=0` → `Normal`；编码变体 `%2F`、`..`。
 
 ### W2（S）出站请求头白名单：`internal/proxyhdr`（新包）
 

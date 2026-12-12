@@ -653,6 +653,12 @@ func TestStart(t *testing.T) {
 		if err := s.Start(t.Context()); err == nil || !strings.Contains(err.Error(), "audience") {
 			t.Fatalf("期望受众的错误，得到 %v", err)
 		}
+		o = DefaultMemberOptions()
+		o.BindAddress = "127.0.0.1:http"
+		s = NewServer(o, onlyGoodToken, &recordingForwarder{}, logr.Discard(), WithRegisterer(prometheus.NewRegistry()))
+		if err := s.Start(t.Context()); err == nil || !strings.Contains(err.Error(), "invalid port") {
+			t.Fatalf("期望端口的错误，得到 %v", err)
+		}
 	})
 	t.Run("端口被占", func(t *testing.T) {
 		ln, err := net.Listen("tcp", "127.0.0.1:0")

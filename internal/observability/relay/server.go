@@ -124,6 +124,9 @@ func (s *Server) Start(ctx context.Context) error {
 		<-ctx.Done()
 		return nil
 	}
+	if err := s.opts.Validate(); err != nil {
+		return err
+	}
 	if err := s.check(); err != nil {
 		return err
 	}
@@ -175,7 +178,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	return serveErr
 }
 
-// check 检查配置与依赖（不含监听地址，Serve 不用它）。
+// check 检查监听地址以外的配置与依赖（Serve 用别人给的监听；地址由 Start 另查）。
 func (s *Server) check() error {
 	var errs []error
 	if err := s.opts.validateAccess(); err != nil {

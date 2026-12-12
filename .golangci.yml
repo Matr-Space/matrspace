@@ -151,7 +151,9 @@ linters:
             - pkg: matrspace.com/matrspace/providers
               desc: 已有主机 provider 属于集群生命周期系统扩展，内核不依赖它；要读它的对象用 unstructured（决定 XK25）
         # 主机 agent 是主机侧的制品，不属于扩展（RFC 0004 §17.7），又是 HostTask 唯一的客户端（RFC 0004
-        # §5.5），所以只例外引用主机 provider 的 API 类型，providers 下别的包仍不引用（决定 XK25）。
+        # §5.5），所以只例外引用主机 provider 的 API 类型，providers 下别的包仍不引用（决定 XK25）。上面的
+        # kernel 规则不管 internal/hostagent，这里另外把 hub 侧的网关、授权服务器与控制器挡在主机侧的
+        # 二进制之外（计划 §12 批次 1 的合并规则）。
         hostagent:
           list-mode: lax
           files:
@@ -161,6 +163,12 @@ linters:
           deny:
             - pkg: matrspace.com/matrspace/providers
               desc: 主机 agent 只引用主机 provider 的 API 类型（providers/host/api/...，决定 XK25）
+            - pkg: matrspace.com/matrspace/internal/gateway
+              desc: 主机 agent 是主机侧的制品，不引用 hub 侧的网关（决定 XK25；计划 §12）
+            - pkg: matrspace.com/matrspace/internal/authserver
+              desc: 主机 agent 是主机侧的制品，不引用 hub 侧的授权服务器（决定 XK25；计划 §12）
+            - pkg: matrspace.com/matrspace/internal/controllers
+              desc: 主机 agent 是主机侧的制品，不引用 hub 侧的控制器（决定 XK25；计划 §12）
         # 测试用的内存隧道不进产品代码。
         no-test-doubles-in-product:
           list-mode: lax

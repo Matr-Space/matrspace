@@ -56,7 +56,6 @@ type HostPoolSpec struct {
 	ReclaimPolicy ReclaimPolicy `json:"reclaimPolicy,omitempty"`
 
 	// Bootstrap 是主机一侧对引导数据的放行。
-	// +kubebuilder:default={}
 	// +optional
 	Bootstrap PoolBootstrap `json:"bootstrap,omitzero"`
 

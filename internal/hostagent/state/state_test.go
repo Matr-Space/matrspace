@@ -75,7 +75,7 @@ func fullState(t testing.TB) *state.State {
 				{Name: "host-binaries-amd64", Kind: state.ArtifactHostBinaries, Digest: digestA},
 				{Name: "host-images-amd64", Kind: state.ArtifactHostImages, Digest: digestC},
 			},
-		}}},
+		}}, Current: digestB},
 		Baseline: bl,
 	}
 }
@@ -151,6 +151,7 @@ func TestValidate(t *testing.T) {
 			s.Staged.Releases = append(s.Staged.Releases, r2, r3)
 		}},
 		{"落盘版本重复", func(s *state.State) { s.Staged.Releases = append(s.Staged.Releases, s.Staged.Releases[0]) }},
+		{"当前版本不在落盘记录里", func(s *state.State) { s.Staged.Current = digestA }},
 		{"制品类型", func(s *state.State) { s.Staged.Releases[0].Artifacts[0].Kind = "installer" }},
 		{"制品 digest 大写", func(s *state.State) { s.Staged.Releases[0].Artifacts[0].Digest = "sha256:" + strings.Repeat("A", 64) }},
 		{"制品名重复", func(s *state.State) {
@@ -259,7 +260,7 @@ func TestUpdateCrashPoints(t *testing.T) {
 				}
 				return nil
 			})
-			_, err := s.Update(func(st *state.State) error { return st.Complete(8) })
+			_, err := s.Update(func(st *state.State) error { return st.Complete(st.TaskUID, *st.Epoch, 8) })
 			restore()
 			if err == nil {
 				t.Fatal("注入的崩溃没有生效")
@@ -320,7 +321,7 @@ func TestConcurrentStores(t *testing.T) {
 		wg.Go(func() {
 			s := state.NewStore(path)
 			for range each {
-				if _, err := s.Update(func(st *state.State) error { return st.Complete(st.Completed + 1) }); err != nil {
+				if _, err := s.Update(func(st *state.State) error { return st.Complete(st.TaskUID, *st.Epoch, st.Completed+1) }); err != nil {
 					t.Error(err)
 					return
 				}

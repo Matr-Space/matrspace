@@ -77,7 +77,7 @@ func TestEpochAndRelease(t *testing.T) {
 	if err := s.Release(epoch1, uid1); err != nil {
 		t.Fatalf("同一基线重复放行应当幂等：%v", err)
 	}
-	if err := s.Complete(5); err != nil {
+	if err := s.Complete(uid1, epoch1, 5); err != nil {
 		t.Fatal(err)
 	}
 
@@ -179,10 +179,20 @@ func TestBeginComplete(t *testing.T) {
 	if err := s.Release(epoch2, uid2); !errors.Is(err, state.ErrBusy) {
 		t.Fatalf("进行中时 Release 应报 Busy：%v", err)
 	}
-	if err := s.Complete(2); !errors.Is(err, state.ErrNoOperation) {
+	if err := s.Complete(uid1, epoch1, 2); !errors.Is(err, state.ErrNoOperation) {
 		t.Fatalf("完成的序号与进行中的不符应被拒绝：%v", err)
 	}
-	if err := s.Complete(1); err != nil {
+	// 序号相同而任务对象 UID 或纪元不同，也不是进行中的那一个。
+	if err := s.Complete(uid2, epoch1, 1); !errors.Is(err, state.ErrNoOperation) {
+		t.Fatalf("UID 与进行中的不符应被拒绝：%v", err)
+	}
+	if err := s.Complete(uid1, epoch2, 1); !errors.Is(err, state.ErrNoOperation) {
+		t.Fatalf("纪元与进行中的不符应被拒绝：%v", err)
+	}
+	if s.InProgress == nil || s.Completed != 0 {
+		t.Fatalf("被拒绝的 Complete 改了状态：%+v", s)
+	}
+	if err := s.Complete(uid1, epoch1, 1); err != nil {
 		t.Fatal(err)
 	}
 	if s.InProgress != nil || s.Completed != 1 {
@@ -193,10 +203,10 @@ func TestBeginComplete(t *testing.T) {
 		t.Fatalf("重放同一序号应被拒绝：%v", err)
 	}
 	// 被拒绝的操作不开始也能消耗序号。
-	if err := s.Complete(3); err != nil {
+	if err := s.Complete(uid1, epoch1, 3); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Complete(3); !errors.Is(err, state.ErrSequenceRegressed) {
+	if err := s.Complete(uid1, epoch1, 3); !errors.Is(err, state.ErrSequenceRegressed) {
 		t.Fatalf("重复消耗同一序号应被拒绝：%v", err)
 	}
 	// 无效的记录不写入。
@@ -213,6 +223,69 @@ func TestBeginComplete(t *testing.T) {
 	}
 	if err := s.Release(epoch2, uid2); !errors.Is(err, state.ErrRetired) {
 		t.Fatalf("退役后不再放行：%v", err)
+	}
+}
+
+// TestCompleteOutsideBaseline：没有进行中的操作时，Complete 只消耗当前基线下的序号。因任务对象
+// UID、纪元不符或未放行而被拒绝的操作不属于基线：消耗它的序号会把 Completed 推高，之后真正基线下
+// 的操作都被当作 SequenceRegressed 拒绝（RFC 0004 §5.5 只在同一 UID 与纪元下消耗或上报序号）。
+func TestCompleteOutsideBaseline(t *testing.T) {
+	s := enrolled()
+	if err := s.Complete(uid1, epoch1, 1); !errors.Is(err, state.ErrNotReleased) {
+		t.Fatalf("没有基线时不能消耗序号：%v", err)
+	}
+	if err := s.Release(epoch1, uid1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Complete(uid1, epoch1, 5); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		uid  types.UID
+		e    state.EpochRef
+		want error
+	}{
+		{"重建的任务对象（另一个 UID）", uid2, epoch1, state.ErrTaskUIDChanged},
+		{"另一个纪元", uid1, epoch2, state.ErrEpochChanged},
+	} {
+		if err := s.Complete(tc.uid, tc.e, 1000); !errors.Is(err, tc.want) {
+			t.Fatalf("%s：应报 %v，得到 %v", tc.name, tc.want, err)
+		}
+		if s.Completed != 5 {
+			t.Fatalf("%s：被拒绝的 Complete 把已完成序号改成了 %d", tc.name, s.Completed)
+		}
+	}
+	mustValid(t, s)
+	// 真正基线下的下一个操作照常执行。
+	if err := s.CheckBaseline(uid1, epoch1, 6); err != nil {
+		t.Fatalf("基线下的序号 6 应能执行：%v", err)
+	}
+
+	// 见到新纪元而未放行：新纪元的操作也不能消耗序号，旧纪元的同样不能。
+	if _, err := s.ObserveEpoch(epoch2); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Complete(uid1, epoch2, 1000); !errors.Is(err, state.ErrNotReleased) {
+		t.Fatalf("未放行时应报 NotReleased：%v", err)
+	}
+	if err := s.Complete(uid1, epoch1, 1000); !errors.Is(err, state.ErrEpochChanged) {
+		t.Fatalf("旧纪元的操作应报 EpochChanged：%v", err)
+	}
+	if s.Completed != 5 {
+		t.Fatalf("被拒绝的 Complete 把已完成序号改成了 %d", s.Completed)
+	}
+	// 放行之后从 0 起算，新基线下的序号 1 照常消耗。
+	if err := s.Release(epoch2, uid2); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Complete(uid2, epoch2, 1); err != nil {
+		t.Fatal(err)
+	}
+	mustValid(t, s)
+	s.MarkRetired()
+	if err := s.Complete(uid2, epoch2, 2); !errors.Is(err, state.ErrRetired) {
+		t.Fatalf("退役之后不再消耗序号：%v", err)
 	}
 }
 
@@ -280,11 +353,25 @@ func TestBindingStateMachine(t *testing.T) {
 	}
 }
 
+// rel 返回按清单 d 落盘的一份记录。
+func rel(d, v string) state.StagedRelease {
+	return state.StagedRelease{ManifestDigest: d, Version: v, StagedAt: t0,
+		Artifacts: []state.StagedArtifact{{Name: "host-binaries-amd64", Kind: state.ArtifactHostBinaries, Digest: d}}}
+}
+
+// stagedDigests 按记录顺序返回已落盘版本的清单 digest。
+func stagedDigests(s *state.State) []string {
+	var out []string
+	for _, r := range s.Staged.Releases {
+		out = append(out, r.ManifestDigest)
+	}
+	return out
+}
+
 func TestRecordStaged(t *testing.T) {
 	s := enrolled()
-	rel := func(d, v string) state.StagedRelease {
-		return state.StagedRelease{ManifestDigest: d, Version: v, StagedAt: t0,
-			Artifacts: []state.StagedArtifact{{Name: "host-binaries-amd64", Kind: state.ArtifactHostBinaries, Digest: d}}}
+	if err := s.ActivateStaged(digestA); !errors.Is(err, state.ErrNotStaged) {
+		t.Fatalf("没有落盘的版本不能启用：%v", err)
 	}
 	if ev, err := s.RecordStaged(rel(digestA, "v0.3.0-beta.1")); err != nil || len(ev) != 0 {
 		t.Fatalf("RecordStaged = %v, %v", ev, err)
@@ -296,13 +383,12 @@ func TestRecordStaged(t *testing.T) {
 	if ev, err := s.RecordStaged(rel(digestA, "v0.3.0-beta.1")); err != nil || len(ev) != 0 {
 		t.Fatalf("RecordStaged = %v, %v", ev, err)
 	}
-	// 第三个版本：去掉最旧的（B）。
+	// 还没有启用过任何一份：第三个版本去掉最旧的（B）。
 	ev, err := s.RecordStaged(rel(digestC, "v0.3.0"))
 	if err != nil || len(ev) != 1 || ev[0].ManifestDigest != digestB {
 		t.Fatalf("应去掉最旧的 B：%v, %v", ev, err)
 	}
-	got := []string{s.Staged.Releases[0].ManifestDigest, s.Staged.Releases[1].ManifestDigest}
-	if !slices.Equal(got, []string{digestA, digestC}) {
+	if got := stagedDigests(s); !slices.Equal(got, []string{digestA, digestC}) {
 		t.Fatalf("保留的版本 %v", got)
 	}
 	mustValid(t, s)
@@ -312,6 +398,53 @@ func TestRecordStaged(t *testing.T) {
 	}
 	if len(s.Staged.Releases) != len(before.Staged.Releases) || s.Staged.Releases[1].ManifestDigest != digestC {
 		t.Fatal("失败的 RecordStaged 改了记录")
+	}
+}
+
+// TestRecordStagedKeepsCurrent：连续落盘两个目标版本（第一个被放弃），主机正在用的版本始终保留
+// （RFC 0004 §7.3 第 4 步“保留当前版本与目标版本”）。
+func TestRecordStagedKeepsCurrent(t *testing.T) {
+	s := enrolled()
+	// 当前版本 A：落盘并启用。
+	if _, err := s.RecordStaged(rel(digestA, "v0.3.0")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ActivateStaged(digestA); err != nil {
+		t.Fatal(err)
+	}
+	// 目标 B 落盘之后被放弃，再落盘目标 C：去掉的是 B，不是正在用的 A。
+	if ev, err := s.RecordStaged(rel(digestB, "v0.3.1")); err != nil || len(ev) != 0 {
+		t.Fatalf("RecordStaged = %v, %v", ev, err)
+	}
+	ev, err := s.RecordStaged(rel(digestC, "v0.3.2"))
+	if err != nil || len(ev) != 1 || ev[0].ManifestDigest != digestB {
+		t.Fatalf("应去掉放弃的目标 B：%v, %v", ev, err)
+	}
+	if got := stagedDigests(s); !slices.Equal(got, []string{digestA, digestC}) || s.Staged.Current != digestA {
+		t.Fatalf("保留的版本 %v，当前 %s", got, s.Staged.Current)
+	}
+	mustValid(t, s)
+	// 再落盘一次当前版本（重跑）：替换记录，仍是当前版本，不去掉 C。
+	if ev, err := s.RecordStaged(rel(digestA, "v0.3.0")); err != nil || len(ev) != 0 {
+		t.Fatalf("RecordStaged = %v, %v", ev, err)
+	}
+	if got := stagedDigests(s); !slices.Equal(got, []string{digestC, digestA}) || s.Staged.Current != digestA {
+		t.Fatalf("保留的版本 %v，当前 %s", got, s.Staged.Current)
+	}
+	// 升级成功：C 成为当前版本；下一次落盘时去掉的是不再使用的 A。
+	if err := s.ActivateStaged(digestC); err != nil {
+		t.Fatal(err)
+	}
+	ev, err = s.RecordStaged(rel(digestB, "v0.3.3"))
+	if err != nil || len(ev) != 1 || ev[0].ManifestDigest != digestA {
+		t.Fatalf("应去掉升级之前的版本 A：%v, %v", ev, err)
+	}
+	if got := stagedDigests(s); !slices.Equal(got, []string{digestC, digestB}) || s.Staged.Current != digestC {
+		t.Fatalf("保留的版本 %v，当前 %s", got, s.Staged.Current)
+	}
+	mustValid(t, s)
+	if err := s.ActivateStaged(digestA); !errors.Is(err, state.ErrNotStaged) {
+		t.Fatalf("已去掉的版本不能启用：%v", err)
 	}
 }
 

@@ -120,9 +120,12 @@ type KubeVIPConfig struct {
 	Image string `json:"image"`
 }
 
-// StagedArtifacts 是已落盘的制品，最多两个版本（当前与目标），旧的在前。
+// StagedArtifacts 是已落盘的制品，最多两个版本（当前与目标），按落盘先后排列，旧的在前。
 type StagedArtifacts struct {
 	Releases []StagedRelease `json:"releases"`
+	// Current 是主机正在用的那一份的清单 digest（宿主二进制装自它，Bootstrap 从它取），必须是
+	// Releases 里的一份；还没有启用过任何一份时为空。RecordStaged 从不去掉它。
+	Current string `json:"current,omitempty"`
 }
 
 // MaxStagedReleases 是保留的已落盘版本数（RFC 0004 §7.3 第 4 步）。
@@ -387,6 +390,9 @@ func (sa *StagedArtifacts) validate() error {
 			}
 		}
 	}
+	if sa.Current != "" && !seen[sa.Current] {
+		return fmt.Errorf("current %q is not one of the releases", sa.Current)
+	}
 	return nil
 }
 
@@ -415,7 +421,7 @@ func (s *State) Clone() *State {
 	c.PendingBinding = clonePtr(s.PendingBinding)
 	c.KubeVIP = clonePtr(s.KubeVIP)
 	if s.Staged != nil {
-		st := StagedArtifacts{Releases: make([]StagedRelease, len(s.Staged.Releases))}
+		st := StagedArtifacts{Releases: make([]StagedRelease, len(s.Staged.Releases)), Current: s.Staged.Current}
 		for i, r := range s.Staged.Releases {
 			r.Artifacts = slices.Clone(r.Artifacts)
 			st.Releases[i] = r

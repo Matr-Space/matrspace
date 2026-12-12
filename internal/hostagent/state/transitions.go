@@ -19,6 +19,7 @@ package state
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"k8s.io/apimachinery/pkg/types"
@@ -54,6 +55,10 @@ var (
 	ErrIdentityChanged = errors.New("host identity already recorded")
 	// ErrRetired 表示身份已退役。
 	ErrRetired = errors.New("host identity retired")
+	// ErrNotStaged 表示要启用的版本没有落盘记录。
+	ErrNotStaged = errors.New("release is not staged")
+	// ErrStagingFull 表示落盘记录已满，而除当前版本与这一次的目标外没有可去掉的。
+	ErrStagingFull = errors.New("no staged release can be evicted")
 )
 
 // SetIdentity 记录入网签发的主机 ID 与 Host 对象名。已记录时只接受相同的值：同一份状态文件不会
@@ -177,17 +182,29 @@ func (s *State) Begin(ip InProgress, now time.Time) error {
 	return nil
 }
 
-// Complete 把 sequence 记为已完成（成功、失败、中断都算：只执行一次）。有进行中的操作时 sequence
-// 必须是它，并清掉它；没有时用于消耗一个被拒绝的序号，sequence 仍须大于已完成的序号。
-func (s *State) Complete(sequence int64) error {
-	if s.InProgress != nil && s.InProgress.Sequence != sequence {
-		return fmt.Errorf("%w: in progress is #%d, completing #%d", ErrNoOperation, s.InProgress.Sequence, sequence)
-	}
-	if !s.Released {
-		return ErrNotReleased
-	}
-	if sequence <= s.Completed {
-		return fmt.Errorf("%w: %d <= %d", ErrSequenceRegressed, sequence, s.Completed)
+// Complete 把操作（taskUID, e, sequence）记为已完成（成功、失败、中断都算：只执行一次）。
+//
+//   - 有进行中的操作时，三者必须都与它相同（ErrNoOperation），完成后清掉它。
+//   - 没有时用于消耗一个在本地被拒绝的序号（例如前置条件不符），先按 CheckBaseline 核对：操作必须
+//     属于当前基线（同一任务对象 UID、同一纪元、已放行），序号大于已完成的序号。RFC 0004 §5.5 只在
+//     同一 UID 与纪元下消耗或上报序号。因 TaskUIDChanged、EpochChanged、NotReleased 被拒绝的操作
+//     不属于基线，不能消耗：否则一个本该忽略的对象（例如被删后重建、序号为 1000 的任务对象）会把
+//     Completed 推到 1000，真正基线下序号不大于 1000 的操作此后都被当作 SequenceRegressed 拒绝。
+func (s *State) Complete(taskUID types.UID, e EpochRef, sequence int64) error {
+	if ip := s.InProgress; ip != nil {
+		if ip.TaskUID != taskUID || ip.Epoch != e || ip.Sequence != sequence {
+			return fmt.Errorf("%w: in progress is %s %d/%s #%d, completing %s %d/%s #%d", ErrNoOperation,
+				ip.TaskUID, ip.Epoch.Sequence, ip.Epoch.ID, ip.Sequence, taskUID, e.Sequence, e.ID, sequence)
+		}
+		// Validate 保证进行中的操作属于已放行的基线、序号大于已完成的；这里再核对一次，不靠调用方。
+		if !s.Released {
+			return ErrNotReleased
+		}
+		if sequence <= s.Completed {
+			return fmt.Errorf("%w: %d <= %d", ErrSequenceRegressed, sequence, s.Completed)
+		}
+	} else if err := s.CheckBaseline(taskUID, e, sequence); err != nil {
+		return err
 	}
 	s.Completed = sequence
 	s.InProgress = nil
@@ -257,13 +274,19 @@ func (s *State) SetKubeVIP(k *KubeVIPConfig) error {
 	return nil
 }
 
-// RecordStaged 记下按一份清单落盘的制品。同一份清单再落盘时替换原记录并移到最新；超过
-// MaxStagedReleases 时从最旧的开始去掉，返回被去掉的记录，调用方删除它们的落盘目录
-// （RFC 0004 §7.3 第 4 步：保留当前与目标版本）。
+// RecordStaged 记下按一份清单落盘的制品（RFC 0004 §7.3 第 4 步、实现规格 lifecycle §9.7.3 第 7 步：
+// 保留当前版本与目标版本）。同一份清单再落盘时替换原记录并移到最新。超过 MaxStagedReleases 时，
+// 去掉最旧的、既不是当前版本（StagedArtifacts.Current）也不是这一次落盘的记录，返回被去掉的记录，
+// 调用方删除它们的落盘目录。
+//
+// 当前版本从不在这里去掉：节点运行的、Bootstrap 按 Kubernetes 版本取宿主二进制的（决定 H-6）都是
+// 它。例如记录为 [当前 C, 放弃的目标 T1] 时落盘 T2，去掉的是 T1 而不是 C。没有可去掉的记录时
+// （上限小于 2 才会出现）返回 ErrStagingFull，不去掉任何东西。
 func (s *State) RecordStaged(r StagedRelease) (evicted []StagedRelease, err error) {
 	r.Artifacts = append([]StagedArtifact(nil), r.Artifacts...)
 	next := &StagedArtifacts{}
 	if s.Staged != nil {
+		next.Current = s.Staged.Current
 		for _, old := range s.Staged.Releases {
 			if old.ManifestDigest != r.ManifestDigest {
 				next.Releases = append(next.Releases, old)
@@ -272,14 +295,34 @@ func (s *State) RecordStaged(r StagedRelease) (evicted []StagedRelease, err erro
 	}
 	next.Releases = append(next.Releases, r)
 	for len(next.Releases) > MaxStagedReleases {
-		evicted = append(evicted, next.Releases[0])
-		next.Releases = next.Releases[1:]
+		i := slices.IndexFunc(next.Releases, func(x StagedRelease) bool {
+			return x.ManifestDigest != next.Current && x.ManifestDigest != r.ManifestDigest
+		})
+		if i < 0 {
+			return nil, fmt.Errorf("%w: current %s, target %s", ErrStagingFull, next.Current, r.ManifestDigest)
+		}
+		evicted = append(evicted, next.Releases[i])
+		next.Releases = slices.Delete(next.Releases, i, i+1)
 	}
 	if err := next.validate(); err != nil {
 		return nil, fmt.Errorf("%w: staged: %w", ErrInvalid, err)
 	}
 	s.Staged = next
 	return evicted, nil
+}
+
+// ActivateStaged 记下主机正在用的已落盘版本（StagedArtifacts.Current）：runtime.Install 把这一份的
+// 宿主二进制装到主机上、或 Bootstrap 改用它之后调用。manifestDigest 必须是已记录的一份
+// （ErrNotStaged）。之前的当前版本不在这里删：它要等下一次 RecordStaged 按“保留当前与目标”去掉，
+// 即 RFC 0004 §7.3 第 4 步的“升级成功后删除”。
+func (s *State) ActivateStaged(manifestDigest string) error {
+	if s.Staged == nil || !slices.ContainsFunc(s.Staged.Releases, func(x StagedRelease) bool { return x.ManifestDigest == manifestDigest }) {
+		return fmt.Errorf("%w: %s", ErrNotStaged, manifestDigest)
+	}
+	next := *s.Staged
+	next.Current = manifestDigest
+	s.Staged = &next
+	return nil
 }
 
 // MarkRetired 记下身份已退役。之后 CheckBaseline 一律拒绝。

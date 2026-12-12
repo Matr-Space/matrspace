@@ -20,8 +20,10 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/base64"
+	"errors"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 const (
@@ -328,5 +330,18 @@ func TestLabelRules(t *testing.T) {
 		if got := isKubeletLabel(key); got != want {
 			t.Errorf("isKubeletLabel(%q) = %v，期望 %v", key, got, want)
 		}
+	}
+}
+
+// TestYAMLErrorDropsContent：解析错误压成一行，带引号的原文片段（可能是令牌或私钥）被去掉，长度有上限。
+func TestYAMLErrorDropsContent(t *testing.T) {
+	err := errors.New("error converting YAML to JSON: yaml: unmarshal errors:\n  line 3: cannot unmarshal !!str `abcdef.0123456789abcdef` into int\n  line 9: key \"runcmd\" already set in map")
+	got := yamlError(err)
+	if strings.Contains(got, "abcdef") || strings.Contains(got, "\n") || !strings.Contains(got, "line 9: key <…> already set in map") {
+		t.Fatalf("yamlError = %q", got)
+	}
+	long := yamlError(errors.New(strings.Repeat("错", 100)))
+	if !utf8.ValidString(long) || len(long) > 210 {
+		t.Fatalf("截断后不是合法的 UTF-8 或太长：%q", long)
 	}
 }

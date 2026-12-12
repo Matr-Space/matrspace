@@ -479,7 +479,7 @@ func yamlError(err error) string {
 	msg := strings.Join(strings.Fields(err.Error()), " ")
 	msg = quotedFragment.ReplaceAllString(msg, "<…>")
 	if len(msg) > 200 {
-		msg = msg[:200] + "…"
+		msg = strings.ToValidUTF8(msg[:200], "") + "…"
 	}
 	return msg
 }

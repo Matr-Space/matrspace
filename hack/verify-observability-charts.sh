@@ -771,6 +771,8 @@ expect_reject "凭据 Secret 名为空（跳过 schema）" "auth.existingSecret 
   --set "${REG}" --set storage.localPV.node=n1 --set auth.existingSecret=
 expect_reject "保留期写法不对（跳过 schema）" "retentionPeriod 必须是数字加" "${H}" "${HUB_NS}" ${SKIP} \
   --set "${REG}" --set storage.localPV.node=n1 --set retentionPeriod=15days
+expect_reject "保留期短于 24h" "retentionPeriod 必须不短于 24h" "${H}" "${HUB_NS}" \
+  --set "${REG}" --set storage.localPV.node=n1 --set retentionPeriod=12h
 expect_reject "拉取凭据的形式不对（跳过 schema）" "matrspace.imagePullSecrets 的每一项必须形如" "${H}" "${HUB_NS}" ${SKIP} \
   --set "${REG}" --set storage.localPV.node=n1 --set-json 'matrspace.imagePullSecrets=[{"nam":"x"}]'
 expect_reject "未知的键（schema）" "bogus" "${H}" "${HUB_NS}" --set "${REG}" --set storage.localPV.node=n1 --set bogus=1

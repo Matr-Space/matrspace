@@ -181,8 +181,12 @@ imagePullSecrets:
 {{- fail (printf "gateway.podLabels.%s 的值必须是标签值（字符串）：%v" $k $v) -}}
 {{- end -}}
 {{- end -}}
-{{- if not (regexMatch "^[1-9][0-9]*[hdwy]?$" (toString .Values.retentionPeriod)) -}}
-{{- fail (printf "retentionPeriod 必须是数字加 h、d、w、y（只写数字表示月），例如 15d：%q" (toString .Values.retentionPeriod)) -}}
+{{- $retention := toString .Values.retentionPeriod -}}
+{{- if not (regexMatch "^[1-9][0-9]*[hdwy]?$" $retention) -}}
+{{- fail (printf "retentionPeriod 必须是数字加 h、d、w、y（只写数字表示月），例如 15d：%q" $retention) -}}
+{{- end -}}
+{{- if and (hasSuffix "h" $retention) (lt (atoi (trimSuffix "h" $retention)) 24) -}}
+{{- fail (printf "retentionPeriod 必须不短于 24h（VictoriaMetrics 的下限）：%q" $retention) -}}
 {{- end -}}
 {{- if not (regexMatch "^[1-9][0-9]*(ms|s|m|h)$" (toString .Values.search.maxQueryDuration)) -}}
 {{- fail (printf "search.maxQueryDuration 必须是时长，例如 30s：%q" (toString .Values.search.maxQueryDuration)) -}}

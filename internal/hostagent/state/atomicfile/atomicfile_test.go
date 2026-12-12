@@ -242,3 +242,42 @@ func TestLockShared(t *testing.T) {
 		t.Fatalf("锁文件权限 %v，应为 0600", st.Mode().Perm())
 	}
 }
+
+func TestEnsurePrivateDir(t *testing.T) {
+	base := t.TempDir()
+	dir := filepath.Join(base, "a", "b")
+	if err := atomicfile.EnsurePrivateDir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(dir)
+	if err != nil || !st.IsDir() || st.Mode().Perm() != 0o700 {
+		t.Fatalf("目录 %v, %v", st, err)
+	}
+	if err := atomicfile.EnsurePrivateDir(dir, 0o700); err != nil {
+		t.Fatalf("已存在时应通过：%v", err)
+	}
+	loose := filepath.Join(base, "loose")
+	if err := os.Mkdir(loose, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(loose, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := atomicfile.EnsurePrivateDir(loose, 0o700); !errors.Is(err, atomicfile.ErrUnsafeFile) {
+		t.Fatalf("其他用户可写的目录应被拒绝：%v", err)
+	}
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := atomicfile.EnsurePrivateDir(link, 0o700); !errors.Is(err, atomicfile.ErrUnsafeFile) {
+		t.Fatalf("指向目录的符号链接应被拒绝：%v", err)
+	}
+	file := filepath.Join(base, "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := atomicfile.EnsurePrivateDir(file, 0o700); err == nil {
+		t.Fatal("普通文件不是目录")
+	}
+}

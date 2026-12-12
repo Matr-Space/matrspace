@@ -149,6 +149,34 @@ func checkSafe(path string, st fs.FileInfo) error {
 	return nil
 }
 
+// OpenFile 与 os.OpenFile 相同，另带 O_NOFOLLOW：agent 的文件都在 root 独占的目录里，路径的最后
+// 一段是符号链接本身就不正常，不跟随。
+func OpenFile(path string, flag int, perm fs.FileMode) (*os.File, error) {
+	return os.OpenFile(path, flag|oNoFollow, perm)
+}
+
+// EnsurePrivateDir 创建目录 dir（不存在时，权限 perm，父目录按需创建），再核对它是本进程有效用户
+// 所有、不是符号链接、组与其他用户不可写的目录。agent 的数据目录（0700）都经它创建或检查。
+func EnsurePrivateDir(dir string, perm fs.FileMode) error {
+	if err := os.MkdirAll(dir, perm); err != nil {
+		return err
+	}
+	st, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !st.IsDir() {
+		return fmt.Errorf("%s: %w: not a directory (%s)", dir, ErrUnsafeFile, st.Mode().Type())
+	}
+	if st.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("%s: %w: writable by group or others (%v)", dir, ErrUnsafeFile, st.Mode().Perm())
+	}
+	if err := checkOwner(st); err != nil {
+		return fmt.Errorf("%s: %w: %w", dir, ErrUnsafeFile, err)
+	}
+	return nil
+}
+
 // Write 原子地把 path 替换为 data（权限 perm），不取锁。调用方自己保证没有并发的写入者；
 // 一般用 Update。
 func Write(path string, data []byte, perm fs.FileMode) error {

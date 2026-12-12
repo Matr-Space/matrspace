@@ -32,12 +32,17 @@ limitations under the License.
   default ServiceAccount 也放行，否则集群命名空间删不掉。
 - matr-hub-agent-finalizer、matr-hub-agent-lease：照抄 RFC 0002 附录 B.5。
 - matr-registration-secrets：matr-registration 里的令牌 Secret 只由网关建、只由控制器改与删（§4.2 第 2 步）；网关建的
-  只能是 jt-<令牌标识> 形状的 join/恢复令牌，不能带控制器的注解（多集群规格 MC-05）。
+  只能是 jt-<令牌标识> 形状的 join/恢复令牌（多集群规格 MC-05）与 ht-<令牌标识> 形状的脚本方式主机令牌（生命周期
+  规格 L-7、§10.2），都不能带控制器的注解。
 - matr-cluster-scaffold-bindings：三个脚手架 ClusterRole（matr:agent、matr:gateway-token:agent、
-  matr:controller-manager:cluster-ns）只能经集群命名空间里的 RoleBinding 授予，不能经 ClusterRoleBinding 或别处的
-  RoleBinding 授予。matr-controller-manager 有这三个角色的 bind 权限，这条把它限在集群命名空间里。
+  matr:controller-manager:cluster-ns）只由 matr-controller-manager 经集群命名空间里的 RoleBinding 授予，不能经
+  ClusterRoleBinding 或别处的 RoleBinding 授予。matr-controller-manager 有这三个角色的 bind 权限，这条把它限在
+  集群命名空间里：命名空间的名字是 matr-cluster-<名>，并且带集群 ID 标签。只看标签不够，见下一条。
 - matr-cluster-namespace-labels：命名空间上 cluster.matrspace.com/ 前缀的标签只由控制器写，集群命名空间只由控制器
-  删（§6.6）；上面几条都按这个标签选命名空间，改掉它就绕开了它们。
+  删（§6.6）；上面几条都按这个标签选命名空间，改掉它就绕开了它们。集群 ID 标签只能加在名字是 matr-cluster-<名>
+  的命名空间上，控制器也不例外：否则 matr-controller-manager（它有全集群命名空间的 update 与 rolebindings 的
+  create）给 kube-system、matr-keys 或 matr-capi-* 打上这个标签，就能在那里把 matr:controller-manager:cluster-ns
+  绑给自己，读写那里的 Secret（多集群规格 MC-03 要挡在它够不着的地方）。
 
 凡带 system:masters 的请求放行（matchConditions），供本地 matrctl、管理员 kubeconfig 与卸载使用。
 admission.requireReauth 为真时，吊销、改档位与改 Enrollment 的决定另要求附加信息 matrspace.com/reauth=true（RFC 0001
@@ -431,9 +436,14 @@ spec:
         object.spec.holderIdentity == namespaceObject.metadata.labels['cluster.matrspace.com/id']
       message: "the agent lease must be held by this cluster's ID"
 ---
-# 令牌 Secret（RFC 0002 §4.2 第 2 步；多集群规格 MC-05）：网关只建 jt-<令牌标识>、type matrspace.com/join-token、不带
-# registration.matrspace.com/ 注解（consumed-by、failures 只由控制器写）；改与删只由控制器做。
-# 生命周期的主机令牌（matr-host-ssh-bootstrap 建的 ht-*）由生命周期规格的 X3 另行放行时，要改这里（XK38 的退路）。
+# 令牌 Secret（RFC 0002 §4.2 第 2 步；多集群规格 MC-05）：网关建两种，都不带 registration.matrspace.com/ 注解
+# （consumed-by、failures 只由控制器写）；改与删只由控制器（含生命周期的 hostregistration）做。
+# - join 与恢复令牌：jt-<令牌标识>，type matrspace.com/join-token；
+# - 脚本方式的主机令牌（生命周期规格 L-7、§7.3 的主机池令牌端点、§10.2 网关在主机面的权限）：ht-<令牌标识>，type
+#   matrspace.com/host-enrollment-token，标签 registration.matrspace.com/kind: host 与 hosts.matrspace.com/mode: script。
+#   SSH 方式的主机令牌不由网关建。
+# 准入策略按与（AND）合并，别的策略放行不了这里拒绝的请求。matr-host-ssh-bootstrap 建的 SSH 方式主机令牌（ht-*，
+# 生命周期规格 §10.4 的 X3）还不在这里放行：X1-12 落地 X3 时要在这里加上它（XK38 的退路）。
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -459,12 +469,24 @@ spec:
       expression: {{ printf "'%s'" $cm | quote }}
     - name: gw
       expression: {{ printf "'%s'" $gw | quote }}
+    - name: noControllerAnnotations
+      expression: >-
+        !has(object.metadata.annotations) ||
+        object.metadata.annotations.all(k, !k.startsWith('registration.matrspace.com/'))
     - name: gatewayToken
       expression: >-
         request.operation == 'CREATE' && request.userInfo.username == variables.gw &&
         has(object.type) && object.type == 'matrspace.com/join-token' && object.metadata.name.startsWith('jt-') &&
-        (!has(object.metadata.annotations) ||
-          object.metadata.annotations.all(k, !k.startsWith('registration.matrspace.com/')))
+        variables.noControllerAnnotations
+    - name: gatewayHostToken
+      expression: >-
+        request.operation == 'CREATE' && request.userInfo.username == variables.gw &&
+        has(object.type) && object.type == 'matrspace.com/host-enrollment-token' && object.metadata.name.startsWith('ht-') &&
+        has(object.metadata.labels) &&
+        'registration.matrspace.com/kind' in object.metadata.labels &&
+        object.metadata.labels['registration.matrspace.com/kind'] == 'host' &&
+        'hosts.matrspace.com/mode' in object.metadata.labels && object.metadata.labels['hosts.matrspace.com/mode'] == 'script' &&
+        variables.noControllerAnnotations
     - name: kcmCleanup
       expression: >-
         request.userInfo.username in ['system:kube-controller-manager',
@@ -472,11 +494,14 @@ spec:
           'system:serviceaccount:kube-system:generic-garbage-collector']
   validations:
     - expression: >-
-        request.userInfo.username == variables.cm || variables.gatewayToken ||
+        request.userInfo.username == variables.cm || variables.gatewayToken || variables.gatewayHostToken ||
         (request.operation == 'DELETE' && variables.kcmCleanup)
-      message: "secrets in matr-registration are join and recovery tokens: created by the gateway (jt-<id>, type matrspace.com/join-token), changed and deleted by the registration controller only"
+      message: "secrets in matr-registration are enrollment tokens: created by the gateway (jt-<id> of type matrspace.com/join-token, or script-mode ht-<id> of type matrspace.com/host-enrollment-token), changed and deleted by the registration controllers only"
 ---
-# 脚手架角色只经集群命名空间里的 RoleBinding 授予（多集群规格 MC-03 的防提权限制的准入一侧）。
+# 脚手架角色只由集群控制器经集群命名空间里的 RoleBinding 授予（多集群规格 MC-03 的防提权限制的准入一侧）。集群命名
+# 空间同时看名字与标签：集群 ID 标签只能加在 matr-cluster-<名> 上（matr-cluster-namespace-labels），这里再核对一遍
+# 名字，两道核对各自都挡得住 matr-controller-manager 在别的命名空间里把这些角色绑给自己。授予者只有控制器：RBAC
+# 编译器写的 hub RoleBinding 不引用这三个角色。
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -498,14 +523,23 @@ spec:
       expression: >-
         object.roleRef.kind == 'ClusterRole' &&
         object.roleRef.name in ['matr:agent', 'matr:gateway-token:agent', 'matr:controller-manager:cluster-ns']
+  variables:
+    - name: cm
+      expression: {{ printf "'%s'" $cm | quote }}
   validations:
+    - expression: "request.userInfo.username == variables.cm"
+      message: "matr:agent, matr:gateway-token:agent and matr:controller-manager:cluster-ns are granted by the cluster controller only"
     - expression: >-
-        request.resource.resource == 'rolebindings' && has(namespaceObject.metadata.labels) &&
-        'cluster.matrspace.com/id' in namespaceObject.metadata.labels
-      message: "matr:agent, matr:gateway-token:agent and matr:controller-manager:cluster-ns are granted by RoleBindings in cluster namespaces only"
+        request.resource.resource == 'rolebindings' && namespaceObject.metadata.name.startsWith('matr-cluster-') &&
+        has(namespaceObject.metadata.labels) && 'cluster.matrspace.com/id' in namespaceObject.metadata.labels
+      message: "matr:agent, matr:gateway-token:agent and matr:controller-manager:cluster-ns are granted by RoleBindings in cluster namespaces (matr-cluster-<name>) only"
 ---
 # 命名空间上的集群标签（RFC 0002 §6.6）：cluster.matrspace.com/ 前缀只由控制器写；带集群 ID 标签的命名空间只由控制器
 # 删。前面几条策略按这个标签选命名空间，所以它本身也要护住。
+# 集群 ID 标签只能加在名字是 matr-cluster-<名> 的命名空间上，这一条对控制器也成立（第二条校验不对控制器放行）：命名
+# 空间名不可变，所以带这个标签的命名空间不会是 kube-system、matr-keys、matr-capi-* 这类放着控制器够不着的 Secret
+# 的地方。已经带着同一个值的（只可能由 system:masters 加上）照常放行别的改动，免得一次误标把那个命名空间上无关
+# 的更新都挡住；去掉它仍按第一条只由控制器做。
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -537,6 +571,12 @@ spec:
           (k in variables.oldLabels && variables.oldLabels[k] == variables.newLabels[k])) &&
         variables.oldLabels.all(k, !k.startsWith('cluster.matrspace.com/') || k in variables.newLabels))
       message: "namespace labels with the prefix cluster.matrspace.com/ are written by the cluster controller only"
+    - expression: >-
+        request.operation == 'DELETE' || object.metadata.name.startsWith('matr-cluster-') ||
+        !('cluster.matrspace.com/id' in variables.newLabels) ||
+        ('cluster.matrspace.com/id' in variables.oldLabels &&
+          variables.oldLabels['cluster.matrspace.com/id'] == variables.newLabels['cluster.matrspace.com/id'])
+      message: "the label cluster.matrspace.com/id marks cluster namespaces and is only set on namespaces named matr-cluster-<name>"
     - expression: >-
         request.userInfo.username == variables.cm || request.operation != 'DELETE' ||
         !('cluster.matrspace.com/id' in variables.oldLabels)

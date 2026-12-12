@@ -20,6 +20,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -92,6 +94,17 @@ func joinToken(name string) *corev1.Secret {
 		Type: "matrspace.com/join-token", Data: map[string][]byte{"secretHash": []byte("sha256:00")}}
 }
 
+// hostToken 是生命周期规格 L-7 的主机令牌哈希 Secret；mode 是 script（网关建）或 ssh（matr-host-ssh-bootstrap 建）。
+func hostToken(name, mode string) *corev1.Secret {
+	labels := map[string]string{"registration.matrspace.com/kind": "host", "hosts.matrspace.com/mode": mode,
+		"hosts.matrspace.com/pool": "general"}
+	if mode == "ssh" {
+		labels["hosts.matrspace.com/host"] = "rack3-node07"
+	}
+	return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: names.RegistrationNamespace, Name: name, Labels: labels},
+		Type: "matrspace.com/host-enrollment-token", Data: map[string][]byte{"secretHash": []byte("sha256:00")}}
+}
+
 const (
 	vapID   = "6f1c2c1a-2b7e-4d1e-9f3a-0d6a1c2b3e4f"
 	vapID2  = "6f1c2c1a-2b7e-4d1e-9f3a-0d6a1c2b3e50"
@@ -99,13 +112,17 @@ const (
 	vapNS2  = "matr-cluster-vap2"
 	plainNS = "plain"
 	hostsNS = "matr-hosts"
+	// mislabelledNS 不是集群命名空间，却带着集群 ID 标签（只有 system:masters 加得上）：脚手架角色仍不能在这里授予。
+	mislabelledNS = "mislabelled"
 )
 
 type admissionCase struct {
-	name   string
-	as     identity
-	op     func(ctx context.Context, c client.Client) error
-	denied string // 期望拒绝的策略；空表示放行
+	name string
+	as   identity
+	op   func(ctx context.Context, c client.Client) error
+	// denied 是期望拒绝的策略，空表示放行。几条策略都拒绝同一个请求时用 | 分隔：kube-apiserver 只报其中一条，
+	// 报哪条不固定。
+	denied string
 }
 
 // TestAdmissionPolicies 是多集群准入策略的放行与拒绝表（多集群规格 MC-03 的测试；决定 K-35 的两行拒绝；XK38）。
@@ -118,6 +135,7 @@ func TestAdmissionPolicies(t *testing.T) {
 		{ObjectMeta: metav1.ObjectMeta{Name: vapNS2, Labels: map[string]string{clusterv1alpha1.LabelClusterID: vapID2}}},
 		{ObjectMeta: metav1.ObjectMeta{Name: plainNS}},
 		{ObjectMeta: metav1.ObjectMeta{Name: hostsNS}},
+		{ObjectMeta: metav1.ObjectMeta{Name: mislabelledNS, Labels: map[string]string{clusterv1alpha1.LabelClusterID: "mislabelled"}}},
 	} {
 		h.create(ns)
 	}
@@ -132,6 +150,7 @@ func TestAdmissionPolicies(t *testing.T) {
 	for _, o := range []client.Object{
 		vap, managed("noid", ""), hub, built, revoke, managed("bare", "9a0b1c2d-0000-4000-8000-00000000000d"),
 		roleBinding(vapNS, names.RoleAgent, names.RoleAgent, nil),
+		roleBinding(vapNS, "viewers", "view", nil),
 		roleBinding(vapNS, "matr:hub:cluster:viewer", "matr:hub:role:cluster:viewer", map[string]string{names.LabelCompiled: names.CompiledHub}),
 		bundleDeployment(vapNS, "system.registration", deliveryv1alpha1.AgentCleanupFinalizer),
 		bundleDeployment(vapNS, "tenant.roles", deliveryv1alpha1.AgentCleanupFinalizer, "example.com/keep"),
@@ -339,9 +358,15 @@ func TestAdmissionPolicies(t *testing.T) {
 			o := rb("matr:hub:cluster:viewer")
 			return update(o, func() { delete(o.Labels, names.LabelCompiled) })(ctx, c)
 		}, "matr-cluster-namespace-guard"},
-		// K-35 的两行拒绝：给不带标签的脚手架 RoleBinding 加标签；删不带标签的脚手架 RoleBinding。
+		// K-35 的两行拒绝：给不带标签的脚手架 RoleBinding 加标签；删不带标签的脚手架 RoleBinding。脚手架 RoleBinding
+		// 的更新另由 matr-cluster-scaffold-bindings 只许控制器做，所以护栏自己的按操作核对另用一个不带标签的普通
+		// RoleBinding 验证。
 		{"compiler labels the matr:agent binding", compilerW, func(ctx context.Context, c client.Client) error {
 			o := rb(names.RoleAgent)
+			return update(o, func() { o.Labels = map[string]string{names.LabelCompiled: names.CompiledHub} })(ctx, c)
+		}, "matr-cluster-namespace-guard|matr-cluster-scaffold-bindings"},
+		{"compiler labels an unlabelled binding", compilerW, func(ctx context.Context, c client.Client) error {
+			o := rb("viewers")
 			return update(o, func() { o.Labels = map[string]string{names.LabelCompiled: names.CompiledHub} })(ctx, c)
 		}, "matr-cluster-namespace-guard"},
 		{"compiler deletes the matr:agent binding", compilerW, del(rb(names.RoleAgent)), "matr-cluster-namespace-guard"},
@@ -412,6 +437,21 @@ func TestAdmissionPolicies(t *testing.T) {
 		}), ""},
 		{"controller deletes a token", cmW, del(token), ""},
 		{"console creates a token", adminW, create(joinToken("jt-tokenbbbbb")), "matr-registration-secrets"},
+		// 脚本方式的主机令牌（生命周期规格 L-7、§10.2）：网关只建 mode script 的。
+		{"gateway creates a script host token", gwW, create(hostToken("ht-tokenccccc", "script")), ""},
+		{"gateway creates an SSH host token", gwW, create(hostToken("ht-tokenccccc", "ssh")), "matr-registration-secrets"},
+		{"gateway creates a host token without the kind label", gwW, func(ctx context.Context, c client.Client) error {
+			s := hostToken("ht-tokenccccc", "script")
+			delete(s.Labels, "registration.matrspace.com/kind")
+			return c.Create(ctx, s, dry)
+		}, "matr-registration-secrets"},
+		{"gateway creates a host token named like a join token", gwW, create(hostToken("jt-tokenccccc", "script")), "matr-registration-secrets"},
+		{"gateway pre-consumes a host token", gwW, func(ctx context.Context, c client.Client) error {
+			s := hostToken("ht-tokenccccc", "script")
+			s.Annotations = map[string]string{"registration.matrspace.com/consumed-by": "x"}
+			return c.Create(ctx, s, dry)
+		}, "matr-registration-secrets"},
+		{"console creates a host token", adminW, create(hostToken("ht-tokenccccc", "script")), "matr-registration-secrets"},
 
 		// matr-cluster-scaffold-bindings
 		{"scaffold role bound outside a cluster namespace", cmW, create(roleBinding(plainNS, "x", names.RoleAgent, nil)), "matr-cluster-scaffold-bindings"},
@@ -421,6 +461,12 @@ func TestAdmissionPolicies(t *testing.T) {
 			"matr-cluster-scaffold-bindings"},
 		{"scaffold role bound in a cluster namespace", cmW, create(roleBinding(vapNS, "x", names.RoleGatewayTokenAgent, nil)), ""},
 		{"other role bound outside a cluster namespace", cmW, create(roleBinding(plainNS, "x", "view", nil)), ""},
+		// 集群 ID 标签不足以当作集群命名空间：名字也要是 matr-cluster-<名>。
+		{"controller binds cluster-ns in a mislabelled namespace", cmW,
+			create(roleBinding(mislabelledNS, "x", names.RoleControllerManagerClusterNS, nil)), "matr-cluster-scaffold-bindings"},
+		// 授予者只有集群控制器：编译器的 hub RoleBinding 能过命名空间护栏（K-35），过不了这一条。
+		{"compiler binds a scaffold role in a cluster namespace", compilerW,
+			create(roleBinding(vapNS, "x", names.RoleAgent, map[string]string{names.LabelCompiled: names.CompiledHub})), "matr-cluster-scaffold-bindings"},
 
 		// matr-cluster-namespace-labels（§6.6）
 		{"console labels a namespace as a cluster", adminW, func(ctx context.Context, c client.Client) error {
@@ -438,6 +484,29 @@ func TestAdmissionPolicies(t *testing.T) {
 		{"console creates a cluster-labeled namespace", adminW, create(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
 			Name: "matr-cluster-x", Labels: map[string]string{clusterv1alpha1.LabelClusterID: "x"}}}), "matr-cluster-namespace-labels"},
 		{"console deletes a cluster namespace", adminW, del(ns(vapNS)), "matr-cluster-namespace-labels"},
+		// 集群 ID 标签只加在 matr-cluster-<名> 上，控制器也一样：否则它给别的命名空间打上标签，就能在那里绑
+		// matr:controller-manager:cluster-ns。
+		{"controller labels a namespace as a cluster", cmW, func(ctx context.Context, c client.Client) error {
+			o := ns(plainNS)
+			return update(o, func() { o.Labels[clusterv1alpha1.LabelClusterID] = vapID2 })(ctx, c)
+		}, "matr-cluster-namespace-labels"},
+		{"controller creates a cluster-labeled namespace with another name", cmW, create(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+			Name: "cluster-x", Labels: map[string]string{clusterv1alpha1.LabelClusterID: "x"}}}), "matr-cluster-namespace-labels"},
+		{"controller creates a cluster namespace", cmW, create(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+			Name: "matr-cluster-x", Labels: map[string]string{clusterv1alpha1.LabelClusterID: "x"}}}), ""},
+		{"controller changes the ID on a mislabelled namespace", cmW, func(ctx context.Context, c client.Client) error {
+			o := ns(mislabelledNS)
+			return update(o, func() { o.Labels[clusterv1alpha1.LabelClusterID] = vapID2 })(ctx, c)
+		}, "matr-cluster-namespace-labels"},
+		{"controller removes the ID from a mislabelled namespace", cmW, func(ctx context.Context, c client.Client) error {
+			o := ns(mislabelledNS)
+			return update(o, func() { delete(o.Labels, clusterv1alpha1.LabelClusterID) })(ctx, c)
+		}, ""},
+		// 已经误标的命名空间上无关的改动照常放行。
+		{"console adds an unrelated label to a mislabelled namespace", adminW, func(ctx context.Context, c client.Client) error {
+			o := ns(mislabelledNS)
+			return update(o, func() { o.Labels["team"] = "x" })(ctx, c)
+		}, ""},
 		{"controller deletes a cluster namespace", cmW, del(ns(vapNS)), ""},
 		{"console deletes another namespace", adminW, del(ns(plainNS)), ""},
 	}
@@ -471,7 +540,7 @@ func runAdmissionCases(t *testing.T, h *harness, cases []admissionCase) {
 			switch {
 			case tc.denied == "" && err != nil:
 				t.Fatalf("want allowed, got %v", err)
-			case tc.denied != "" && !deniedBy(err, tc.denied):
+			case tc.denied != "" && !slices.ContainsFunc(strings.Split(tc.denied, "|"), func(p string) bool { return deniedBy(err, p) }):
 				t.Fatalf("want denied by %s, got %v", tc.denied, err)
 			}
 		})

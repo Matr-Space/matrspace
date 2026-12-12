@@ -55,6 +55,8 @@ var (
 	ErrBeingDeleted = errors.New("the bundle deployment is being deleted")
 	// ErrPartTerminating 表示同名的片 ConfigMap 正在删除，等它消失后重试。
 	ErrPartTerminating = errors.New("a content ConfigMap with the same name is being deleted")
+	// ErrNoReader 表示 Writer.Reader 为空（调用方的缺陷，见 Writer.Reader）。
+	ErrNoReader = errors.New("content.Writer needs an uncached Reader (mgr.GetAPIReader())")
 )
 
 // Writer 把生成内容写进 hub 上集群命名空间里的 BundleDeployment 与不可变 ConfigMap（MC-09；K-21）。
@@ -74,12 +76,17 @@ var (
 // 权限（hub 的 controller-manager）：集群命名空间里 configmaps 的 get、list、create、patch、delete（按集群
 // 命名空间的 RoleBinding，K-36）；bundledeployments 的 get、create、update；hubepochs 的 get。Client 带缓存时
 // 另要 bundledeployments 与 hubepochs 的 list、watch（内容控制器本来就 watch 它们）。
+//
+// 每次 Sync 读 ConfigMap 的量：按名 GET 本 BundleDeployment 的各片（要核对内容，至多 5 片），再按标签 LIST
+// 本命名空间里的片，LIST 只取元数据（PartialObjectMetadata），不随集群里分片的数目把全部片的字节读一遍。
 type Writer struct {
 	// Client 用于写，以及读 BundleDeployment 与 HubEpoch（可以是带缓存的 client：读到旧值时写入会因
 	// resourceVersion 冲突失败，调用方重试）。
 	Client client.Client
-	// Reader 用于读 ConfigMap，应当不带缓存（mgr.GetAPIReader()，K-36）：controller-manager 没有集群范围
-	// 的 ConfigMap 权限，也不该为生成内容在内存里缓存全部 ConfigMap。为空时用 Client。
+	// Reader 用于读 ConfigMap，必填，且必须不带缓存：用 mgr.GetAPIReader()（K-36）。controller-manager 没有
+	// 集群范围的 ConfigMap 权限，也不该为生成内容在内存里缓存全部 ConfigMap；把 manager 带缓存的 client 放在
+	// 这里，第一次读就会起一个集群范围的 ConfigMap（或其元数据）informer。为空时 Sync 返回 ErrNoReader，而不
+	// 退回 Client。
 	Reader client.Reader
 	// FieldManager 是写入时的字段管理者，为空时用 FieldManager 常量。
 	FieldManager string
@@ -127,6 +134,9 @@ func (w *Writer) Sync(ctx context.Context, ns, name string, class deliveryv1alph
 // 正在删除的 BundleDeployment 返回 ErrBeingDeleted；类别与已有对象不同返回错误（类别不可变）。
 func (w *Writer) SyncEncoded(ctx context.Context, ns, name string, class deliveryv1alpha1.BundleClass, priority int32,
 	enc *Encoded, opts ...Option) (digest string, changed bool, err error) {
+	if w.Reader == nil {
+		return "", false, ErrNoReader
+	}
 	if class != deliveryv1alpha1.BundleClassSystem && class != deliveryv1alpha1.BundleClassTenant {
 		return "", false, fmt.Errorf("class %s does not carry generated content", class)
 	}
@@ -224,13 +234,6 @@ func (w *Writer) fieldOwner() client.FieldOwner {
 	return client.FieldOwner(FieldManager)
 }
 
-func (w *Writer) reader() client.Reader {
-	if w.Reader != nil {
-		return w.Reader
-	}
-	return w.Client
-}
-
 // epoch 读 HubEpoch/current。
 func (w *Writer) epoch(ctx context.Context) (opsv1alpha1.EpochRef, error) {
 	var e opsv1alpha1.HubEpoch
@@ -257,7 +260,7 @@ func (w *Writer) resolveParts(ctx context.Context, ns string, enc *Encoded) ([]r
 	for _, p := range enc.Parts {
 		rp := resolvedPart{Part: p}
 		var cm corev1.ConfigMap
-		err := w.reader().Get(ctx, types.NamespacedName{Namespace: ns, Name: p.Name}, &cm)
+		err := w.Reader.Get(ctx, types.NamespacedName{Namespace: ns, Name: p.Name}, &cm)
 		switch {
 		case apierrors.IsNotFound(err):
 		case err != nil:
@@ -330,7 +333,8 @@ func (w *Writer) materialize(ctx context.Context, bd *deliveryv1alpha1.BundleDep
 	return nil
 }
 
-// collect 回收 bd 不再需要的片：去掉 bd 的 ownerReference，没有别的属主时删除。
+// collect 回收 bd 不再需要的片：去掉 bd 的 ownerReference，没有别的属主时删除。只列元数据：回收只看名字、UID、
+// resourceVersion、属主与删除时间戳，不需要片的内容（每片至多 900 KiB）。
 func (w *Writer) collect(ctx context.Context, bd *deliveryv1alpha1.BundleDeployment) error {
 	keep := map[string]bool{}
 	if g := bd.Spec.Source.Generated; g != nil {
@@ -343,32 +347,36 @@ func (w *Writer) collect(ctx context.Context, bd *deliveryv1alpha1.BundleDeploym
 			keep[n] = true
 		}
 	}
-	var list corev1.ConfigMapList
-	if err := w.reader().List(ctx, &list, client.InNamespace(bd.Namespace), client.HasLabels{deliveryv1alpha1.LabelBundleDeployment}); err != nil {
+	var list metav1.PartialObjectMetadataList
+	list.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("ConfigMapList"))
+	if err := w.Reader.List(ctx, &list, client.InNamespace(bd.Namespace), client.HasLabels{deliveryv1alpha1.LabelBundleDeployment}); err != nil {
 		return fmt.Errorf("list content ConfigMaps in %s: %w", bd.Namespace, err)
 	}
 	for i := range list.Items {
-		cm := &list.Items[i]
-		if keep[cm.Name] || !hasOwner(cm, bd.UID) || cm.DeletionTimestamp != nil {
+		m := &list.Items[i]
+		if keep[m.Name] || !hasOwner(m, bd.UID) || m.DeletionTimestamp != nil {
 			continue
 		}
 		var others []metav1.OwnerReference
-		for _, r := range cm.OwnerReferences {
+		for _, r := range m.OwnerReferences {
 			if r.UID != bd.UID {
 				others = append(others, r)
 			}
 		}
+		// 写操作用只带元数据的 ConfigMap：删除只要名字与前提条件；两个只差 ownerReferences 的对象算出的合并
+		// 补丁只含 ownerReferences 与（乐观锁的）resourceVersion。
+		cm := &corev1.ConfigMap{ObjectMeta: *m.ObjectMeta.DeepCopy()}
 		if len(others) == 0 {
-			err := w.Client.Delete(ctx, cm, client.Preconditions{UID: &cm.UID, ResourceVersion: &cm.ResourceVersion})
+			err := w.Client.Delete(ctx, cm, client.Preconditions{UID: &m.UID, ResourceVersion: &m.ResourceVersion})
 			if err != nil && !apierrors.IsNotFound(err) && !apierrors.IsConflict(err) {
-				return fmt.Errorf("delete ConfigMap %s/%s: %w", cm.Namespace, cm.Name, err)
+				return fmt.Errorf("delete ConfigMap %s/%s: %w", m.Namespace, m.Name, err)
 			}
 			continue
 		}
 		patched := cm.DeepCopy()
 		patched.OwnerReferences = others
 		if err := w.Client.Patch(ctx, patched, client.MergeFromWithOptions(cm, client.MergeFromWithOptimisticLock{}), w.fieldOwner()); err != nil && !apierrors.IsNotFound(err) {
-			return fmt.Errorf("remove owner from ConfigMap %s/%s: %w", cm.Namespace, cm.Name, err)
+			return fmt.Errorf("remove owner from ConfigMap %s/%s: %w", m.Namespace, m.Name, err)
 		}
 	}
 	return nil
@@ -485,6 +493,6 @@ func ownerRef(bd *deliveryv1alpha1.BundleDeployment) metav1.OwnerReference {
 	}
 }
 
-func hasOwner(cm *corev1.ConfigMap, uid types.UID) bool {
-	return slices.ContainsFunc(cm.OwnerReferences, func(r metav1.OwnerReference) bool { return r.UID == uid })
+func hasOwner(o metav1.Object, uid types.UID) bool {
+	return slices.ContainsFunc(o.GetOwnerReferences(), func(r metav1.OwnerReference) bool { return r.UID == uid })
 }

@@ -144,6 +144,17 @@ func fetchFrom(ctx context.Context, c client.Client, ns string) func(string) ([]
 	}
 }
 
+// metadataLists 是只许按元数据列 ConfigMap 的 Reader：回收的 LIST 若取了完整的 ConfigMap（每片至多 900 KiB），
+// 每次 Sync 都要把命名空间里全部分片的内容读一遍。
+type metadataLists struct{ client.Reader }
+
+func (r metadataLists) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	if _, ok := list.(*metav1.PartialObjectMetadataList); !ok {
+		return fmt.Errorf("the writer listed %T; only metadata lists are expected", list)
+	}
+	return r.Reader.List(ctx, list, opts...)
+}
+
 func TestWriterEnvtest(t *testing.T) {
 	c := startEnv(t)
 	ctx := t.Context()
@@ -151,12 +162,19 @@ func TestWriterEnvtest(t *testing.T) {
 	if err := c.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}); err != nil {
 		t.Fatal(err)
 	}
-	w := &Writer{Client: c, Reader: c}
+	w := &Writer{Client: c, Reader: metadataLists{c}}
 	const name = "tenant.ws.shop.0"
 	v := func(i int) []*unstructured.Unstructured {
 		return []*unstructured.Unstructured{cm("a", "shop-web", map[string]any{"v": fmt.Sprint(i)})}
 	}
 
+	t.Run("no reader", func(t *testing.T) {
+		// 不退回带缓存的 Client：那会在 controller-manager 里起集群范围的 ConfigMap informer（K-36）。
+		noReader := &Writer{Client: c}
+		if _, _, err := noReader.Sync(ctx, ns, name, deliveryv1alpha1.BundleClassTenant, 0, v(1)); !errors.Is(err, ErrNoReader) {
+			t.Fatalf("err = %v, want ErrNoReader", err)
+		}
+	})
 	t.Run("no hub epoch", func(t *testing.T) {
 		if _, _, err := w.Sync(ctx, ns, name, deliveryv1alpha1.BundleClassTenant, 0, v(1)); !errors.Is(err, ErrNoHubEpoch) {
 			t.Fatalf("err = %v, want ErrNoHubEpoch", err)

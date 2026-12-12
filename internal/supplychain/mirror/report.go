@@ -230,7 +230,8 @@ func Reason(err error) string {
 	case errors.Is(err, stage.ErrContentMismatch), errors.Is(err, content.ErrMismatchedDigest),
 		errors.Is(err, content.ErrTrailingData), errors.Is(err, content.ErrInvalidDescriptorSize):
 		return ReasonDigestMismatch
-	case errors.Is(err, stage.ErrMissing), errors.Is(err, manifest.ErrNotFound), errors.Is(err, errdef.ErrNotFound), status(err) == http.StatusNotFound:
+	case errors.Is(err, stage.ErrMissing), errors.Is(err, manifest.ErrNotFound), errors.Is(err, errdef.ErrNotFound),
+		errors.Is(err, ErrNoManifest), errors.Is(err, ErrIncomplete), status(err) == http.StatusNotFound:
 		return ReasonMissing
 	case errors.Is(err, stage.ErrMalformed), errors.Is(err, manifest.ErrMalformed), errors.Is(err, manifest.ErrInvalid),
 		errors.Is(err, manifest.ErrVersionMismatch), errors.Is(err, stage.ErrSizeLimit), errors.Is(err, stage.ErrUnsafeEntry):

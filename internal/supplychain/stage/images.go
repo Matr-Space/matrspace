@@ -68,6 +68,9 @@ type ImageSet struct {
 // 与大小相同），每个子项的 io.containerd.image.name 注解等于该镜像的规范名。复制之后把本机 layout 里的
 // 整张图再深度核对一遍：dir 里早先就有的 blob 复制时被跳过，也要确认它们没被改过。dir 可以已经是一个
 // layout（重复运行只补缺的内容）。
+//
+// layout 直接建在 dir 里，按内容寻址的目录名由调用方给出（lc §9.7.3 第 5 步的调用方式）；实现规格
+// supplychain §10 原写的 dir/<digest>/oci 由调用方传 artifacts/<digest> 得到同样的效果。
 func StageImages(ctx context.Context, ep oci.Endpoint, m *manifest.Manifest, hostImagesName, dir string) (*ImageSet, error) {
 	a, ok := m.FindArtifact(hostImagesName)
 	if !ok {

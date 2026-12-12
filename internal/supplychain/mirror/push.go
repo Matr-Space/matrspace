@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"sort"
 	"strings"
@@ -264,6 +265,10 @@ func copyOne(ctx context.Context, src, dst oci.Endpoint, name, pkg, repo string,
 	pa.FallbackTagWritten = cr.TargetReferrersAPI != nil && !*cr.TargetReferrersAPI && pa.ReferrersCopied > 0
 	if err != nil {
 		pa.Reason, pa.Error = Reason(err), err.Error()
+		// 从离线包目录读到的内容比描述符短：文件被截断或改过，重试不会好，不算环境问题。
+		if src.IsLayout() && errors.Is(err, io.ErrUnexpectedEOF) {
+			pa.Reason = ReasonDigestMismatch
+		}
 	}
 	return pa
 }

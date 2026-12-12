@@ -58,6 +58,15 @@ type RevocationChecker interface {
 
 var _ RevocationChecker = (*revocation.Index)(nil)
 
+// Revoker 写撤销条目，*revocation.Writer 满足它。用带用户 UID 的写法（不是 authserver.RevocationWriter
+// 的 Revoke）：条目打上用户标签，接近上限时能升级为该用户的 User 条目、能被合并，长连接也能按用户找到
+// 要断开的连接（revocation.Entry.UserHash）。
+type Revoker interface {
+	RevokeRequest(ctx context.Context, req revocation.Request) error
+}
+
+var _ Revoker = (*revocation.Writer)(nil)
+
 // Config 是认证源的配置。
 type Config struct {
 	// Origin 是认证源（--auth-url），https://<主机>[:端口]。表单提交的 Origin 必须等于它。
@@ -68,8 +77,8 @@ type Config struct {
 	SessionKeys authserver.SymmetricRing
 	// Revocations 查撤销列表：每次用会话都核对，落后时 503。
 	Revocations RevocationChecker
-	// Revoker 写撤销条目：登出写 Session 条目。
-	Revoker authserver.RevocationWriter
+	// Revoker 写撤销条目：登出写 Session 条目（带用户 UID）。
+	Revoker Revoker
 	// Authorize 处理 GET/POST /oauth/authorize（同意页，v0.3.0 计划 P2.9）；为空时 501。
 	Authorize http.Handler
 	// Reauth 处理 GET/POST /oauth/reauth（RFC 0001 §6.10，v0.3.0 计划 P3.4）；为空时 501。
@@ -380,8 +389,8 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, then, http.StatusSeeOther)
 }
 
-// serveLogout 是 POST /logout（MCP 规格第 8 节）：核对 Origin 与双重提交，写 Session 撤销条目，清认证源的
-// cookie。撤销写不进时返回 503 且不清 cookie：清了 cookie 用户就无从重试，而服务端仍认这个会话。
+// serveLogout 是 POST /logout（MCP 规格第 8 节）：核对 Origin 与双重提交，写 Session 撤销条目（带会话的
+// 用户 UID），清认证源的 cookie。撤销写不进时返回 503 且不清 cookie：清了 cookie 用户就无从重试，而服务端仍认这个会话。
 func (s *Server) serveLogout(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", "POST")
@@ -399,8 +408,10 @@ func (s *Server) serveLogout(w http.ResponseWriter, r *http.Request) {
 	}
 	if c, err := r.Cookie(CookieName); err == nil {
 		if sess, err := s.codec.decode(c.Value, s.now()); err == nil {
-			err := s.cfg.Revoker.Revoke(r.Context(), authserver.RevokeSession, sess.ID, time.Time{},
-				time.Unix(sess.Expiry, 0), iamv1alpha1.RevocationReasonLogout)
+			err := s.cfg.Revoker.RevokeRequest(r.Context(), revocation.Request{
+				Type: iamv1alpha1.RevocationSession, Subject: sess.ID, UserUID: sess.UserUID,
+				ExpiresAt: time.Unix(sess.Expiry, 0), Reason: iamv1alpha1.RevocationReasonLogout,
+			})
 			if err != nil {
 				s.cfg.Log.Error(err, "auth origin sign-out: write session revocation", "user", sess.UserName, "session", sess.ID)
 				w.Header().Set("Retry-After", fmt.Sprint(int(cachefresh.RetryAfter/time.Second)))

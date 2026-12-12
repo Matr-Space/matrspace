@@ -32,8 +32,8 @@ limitations under the License.
 //     认证加密，附加数据是 cookie 名（cookie.go），所以主入口的会话 cookie __Host-matr-session 拿到这里
 //     解不开，反之亦然；内容与主入口的会话相同（会话 ID、用户、认证时间、空闲 2 小时、绝对 12 小时）。
 //     __Host-matr-authn-csrf 是同意表单与登出的双重提交。登录成功只种认证源的 cookie；then 只接受认证源上
-//     的 /oauth/authorize?…（SafeAuthThen，then.go）。登出写 Session 撤销条目。会话每次使用都按撤销列表
-//     核对，撤销列表落后时 503（internal/authserver/revocation）。
+//     的 /oauth/authorize?…（SafeAuthThen，then.go）。登出写 Session 撤销条目，带用户 UID（接近上限时能
+//     升级、能合并）。会话每次使用都按撤销列表核对，撤销列表落后时 503（internal/authserver/revocation）。
 //
 // 控制台的登录在 v0.3.0 仍在主入口（决定 K-45），两处 cookie 相互独立。授权端点（同意页）与重新认证页由
 // 各自的计划项挂到 Server.Authorize、Server.Reauth（v0.3.0 计划 P2.9、P3.4），它们经 Server.Session、

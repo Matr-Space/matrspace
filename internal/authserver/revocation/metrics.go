@@ -56,7 +56,7 @@ func writerMetricsFor(reg prometheus.Registerer) *writerMetrics {
 	m := &writerMetrics{
 		full: register(reg, prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: metricListFull,
-			Help: "1 when the revocation list could not take a revocation even after escalating it to a User revocation; new tokens are not issued while it is 1.",
+			Help: "1 when the revocation list could not take a revocation even after escalating it to a User revocation; new tokens are not issued while it is 1. It returns to 0 after a later write succeeds or once the list has shrunk.",
 		})),
 		escalations: register(reg, prometheus.NewCounter(prometheus.CounterOpts{
 			Name: metricEscalations,
@@ -64,7 +64,7 @@ func writerMetricsFor(reg prometheus.Registerer) *writerMetrics {
 		})),
 		compacted: register(reg, prometheus.NewCounter(prometheus.CounterOpts{
 			Name: metricCompacted,
-			Help: "Total number of single revocations deleted after a User revocation for the same user superseded them.",
+			Help: "Total number of revocations (single ones and older User revocations) deleted because a newer User revocation for the same user covers them.",
 		})),
 	}
 	writerMetricsCache[reg] = m

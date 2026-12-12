@@ -60,35 +60,30 @@ type clock struct {
 func (c *clock) Now() time.Time          { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
 func (c *clock) Advance(d time.Duration) { c.mu.Lock(); defer c.mu.Unlock(); c.t = c.t.Add(d) }
 
-// revokeCall 是一次写撤销。
-type revokeCall struct {
-	kind      authserver.RevocationKind
-	subject   string
-	expiresAt time.Time
-	reason    string
-}
-
-// fakeRevoker 记下写撤销的调用，并把条目喂给索引（相当于 informer 收到了这条撤销）。
+// fakeRevoker 记下写撤销的请求，并把条目喂给索引（相当于 informer 收到了这条撤销）。
 type fakeRevoker struct {
 	mu    sync.Mutex
-	calls []revokeCall
+	calls []revocation.Request
 	err   error
 	feed  func(*iamv1alpha1.Revocation)
 }
 
-func (f *fakeRevoker) Revoke(_ context.Context, kind authserver.RevocationKind, subject string, _, expiresAt time.Time, reason string) error {
+func (f *fakeRevoker) RevokeRequest(_ context.Context, req revocation.Request) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.err != nil {
 		return f.err
 	}
-	f.calls = append(f.calls, revokeCall{kind, subject, expiresAt, reason})
+	f.calls = append(f.calls, req)
 	if f.feed != nil {
-		typ := iamv1alpha1.RevocationType(kind)
-		f.feed(&iamv1alpha1.Revocation{
-			ObjectMeta: metav1.ObjectMeta{Name: iamv1alpha1.RevocationName(typ, subject), Namespace: iamv1alpha1.IdentityNamespace},
-			Spec:       iamv1alpha1.RevocationSpec{Type: typ, Subject: subject, ExpiresAt: metav1.NewTime(expiresAt), Reason: reason},
-		})
+		obj := &iamv1alpha1.Revocation{
+			ObjectMeta: metav1.ObjectMeta{Name: iamv1alpha1.RevocationName(req.Type, req.Subject), Namespace: iamv1alpha1.IdentityNamespace},
+			Spec:       iamv1alpha1.RevocationSpec{Type: req.Type, Subject: req.Subject, ExpiresAt: metav1.NewTime(req.ExpiresAt), Reason: req.Reason},
+		}
+		if req.UserUID != "" {
+			obj.Labels = map[string]string{iamv1alpha1.LabelOAuthUser: iamv1alpha1.OAuthLabelValue(req.UserUID)}
+		}
+		f.feed(obj)
 	}
 	return nil
 }
@@ -401,8 +396,8 @@ func TestSessionRenewal(t *testing.T) {
 	}
 }
 
-// 登出（MCP 规格第 8 节）：要 Origin 等于认证源与双重提交；写 Session 撤销条目（到期取会话的绝对到期）后
-// 清 cookie；之后同一个 cookie 不再算登录。撤销写不进时 503 且不清 cookie。
+// 登出（MCP 规格第 8 节）：要 Origin 等于认证源与双重提交；写 Session 撤销条目（到期取会话的绝对到期，
+// 带用户 UID）后清 cookie；之后同一个 cookie 不再算登录。撤销写不进时 503 且不清 cookie。
 func TestLogout(t *testing.T) {
 	h := newHarness(t)
 	_, cookies := h.login(t, "")
@@ -440,8 +435,9 @@ func TestLogout(t *testing.T) {
 	}
 	call := h.revoker.calls[0]
 	sess, _ := h.srv.codec.decode(cookieNamed(cookies, CookieName).Value, h.clock.Now())
-	if call.kind != authserver.RevokeSession || call.subject != sess.ID || !call.expiresAt.Equal(time.Unix(sess.Expiry, 0)) ||
-		call.reason != iamv1alpha1.RevocationReasonLogout {
+	// 带上会话的用户 UID：条目打用户标签，接近上限时能升级、能合并，长连接按用户断开。
+	if call.Type != iamv1alpha1.RevocationSession || call.Subject != sess.ID || call.UserUID != aliceUID || sess.UserUID != aliceUID ||
+		!call.ExpiresAt.Equal(time.Unix(sess.Expiry, 0)) || !call.NotBefore.IsZero() || call.Reason != iamv1alpha1.RevocationReasonLogout {
 		t.Fatalf("撤销条目 = %+v", call)
 	}
 	if rec := h.do(t, http.MethodGet, "/oauth/authorize", nil, cookies, nil); rec.Code != http.StatusSeeOther {
@@ -452,6 +448,37 @@ func TestLogout(t *testing.T) {
 	rec = h.do(t, http.MethodPost, LogoutPath, url.Values{CSRFField: {csrf}}, []*http.Cookie{cookieNamed(cookies, CSRFCookieName)}, sameOrigin)
 	if rec.Code != http.StatusSeeOther || len(h.revoker.calls) != 1 {
 		t.Fatalf("没有会话时登出 = %d，撤销 %d 条", rec.Code, len(h.revoker.calls))
+	}
+}
+
+// 接上真的写入方（revocation.Writer）：登出写的 Session 条目打上该用户的标签，接近上限时能升级为 User
+// 条目、能被合并；索引收到它时 OnRevoke 拿到 UserHash，长连接能按用户找到要断开的连接。
+func TestLogoutWritesUserLabelledRevocation(t *testing.T) {
+	h := newHarness(t)
+	_, cookies := h.login(t, "")
+	h.srv.cfg.Revoker = &revocation.Writer{Client: h.client, Now: h.clock.Now, Registerer: prometheus.NewRegistry()}
+	var hooked []revocation.Entry
+	h.index.OnRevoke(func(e revocation.Entry) { hooked = append(hooked, e) })
+
+	rec := h.do(t, http.MethodPost, LogoutPath, url.Values{CSRFField: {cookieNamed(cookies, CSRFCookieName).Value}}, cookies, sameOrigin)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("登出 = %d：%s", rec.Code, rec.Body.String())
+	}
+	sess, err := h.srv.codec.decode(cookieNamed(cookies, CookieName).Value, h.clock.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got iamv1alpha1.Revocation
+	key := client.ObjectKey{Namespace: iamv1alpha1.IdentityNamespace, Name: iamv1alpha1.RevocationName(iamv1alpha1.RevocationSession, sess.ID)}
+	if err := h.client.Get(t.Context(), key, &got); err != nil {
+		t.Fatalf("应写出 Session 条目：%v", err)
+	}
+	if got.Labels[iamv1alpha1.LabelOAuthUser] != iamv1alpha1.OAuthLabelValue(aliceUID) {
+		t.Fatalf("Session 条目应打用户标签，得到 %v", got.Labels)
+	}
+	h.feed.AddFunc(&got, false)
+	if len(hooked) != 1 || hooked[0].UserHash != iamv1alpha1.OAuthLabelValue(aliceUID) {
+		t.Fatalf("OnRevoke 应拿到 UserHash，得到 %+v", hooked)
 	}
 }
 

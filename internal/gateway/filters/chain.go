@@ -29,6 +29,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -36,14 +37,16 @@ import (
 
 	"matrspace.com/matrspace/internal/gateway/identity"
 	"matrspace.com/matrspace/internal/requestid"
+	"matrspace.com/matrspace/internal/requestinfo"
 )
 
 // v0.3.0-alpha.1 的过滤器链（RFC 0001 §4.2 的子集，决定 R-2）：
 //
 //	第 1 步 崩溃恢复与请求 ID     WithRequestID、WithRecovery
 //	第 2 步 硬约束 1 的身份头检查  RejectIdentityHeaders
-//	第 7 步 认证（按端点挂载）    identity.WithAuthentication，cookie 鉴权另加 WithCSRF
-//	第 8 步 审计                  WithAudit
+//	第 7 步 认证（按端点挂载）    identity.WithAuthentication，cookie 鉴权另加 WithCSRF（含升级请求的
+//	                              Origin 校验，RFC 0001 §5.5 第 5 点）
+//	第 8 步 审计                  WithAudit（升级请求记 101；长连接经 Annotate 补 longConn 等字段）
 //
 // TODO(RFC 0001 §4.2)：路径归一化、请求信息解析、超时、限流、凭据类别规则，复用 k8s.io/apiserver 的过滤
 // 器（RFC 0001 §4.3），随网关的完整实现补上。
@@ -108,16 +111,31 @@ const (
 	sessionCookieName = "__Host-matr-session"
 )
 
-// WithCSRF 对 cookie 鉴权的非安全方法做双重提交核对与 Origin 校验（RFC 0001 §6.2）。不带会话 cookie
-// 的请求（令牌鉴权）不受影响。allowedOrigin 为空时只接受与 Host 相同的源。
+// WithCSRF 对 cookie 鉴权的请求做两项检查，不带会话 cookie 的请求（令牌鉴权）都不受影响：
+//
+//   - 升级请求（requestinfo.IsUpgrade：exec、attach、端口转发的 WebSocket GET 与 SPDY POST）必须带 Origin，
+//     且是允许的源（allowedOrigin）或与请求同源，否则 403（RFC 0001 §5.5 第 5 点；总体设计 4.8）。
+//     WebSocket 不受 CORS 约束，浏览器对跨站页面发起的 WebSocket 照样带上 cookie，CSRF 令牌又没有办法
+//     放进 WebSocket 握手，所以 Origin 是这里唯一的防线：缺了就拒，而不是像普通请求那样缺了就放过。
+//     同源的判定比普通请求多核对 scheme（TLS 上只认 https 的源）：否则能在同主机的明文页面里注入脚本的
+//     网络攻击者就能打开终端。SPDY 的 POST 另外照常做下面的 CSRF 核对。
+//   - 非安全方法做双重提交核对与 Origin 校验（RFC 0001 §6.2）。
+//
+// allowedOrigin 为空时只接受与 Host 相同的源。
 func WithCSRF(next http.Handler, allowedOrigin func(string) bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, cerr := r.Cookie(sessionCookieName)
+		hasSession := cerr == nil
+		if hasSession && requestinfo.IsUpgrade(r.Header) && !upgradeOriginOK(r, allowedOrigin) {
+			WriteStatus(w, http.StatusForbidden, "Forbidden", "cross-origin upgrade rejected")
+			return
+		}
 		switch r.Method {
 		case http.MethodGet, http.MethodHead, http.MethodOptions:
 			next.ServeHTTP(w, r)
 			return
 		}
-		if _, err := r.Cookie(sessionCookieName); err != nil {
+		if !hasSession {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -137,6 +155,28 @@ func WithCSRF(next http.Handler, allowedOrigin func(string) bool) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// upgradeOriginOK 判断 cookie 鉴权的升级请求的 Origin：必须有；在允许列表里，或与请求同源（主机相同，
+// scheme 与连接一致：TLS 上是 https，明文上是 http）。Origin: null（沙箱 iframe、file:// 等不透明源）
+// 解析不出主机，一律不同源。
+func upgradeOriginOK(r *http.Request, allowedOrigin func(string) bool) bool {
+	o := r.Header.Get("Origin")
+	if o == "" {
+		return false
+	}
+	if allowedOrigin != nil && allowedOrigin(o) {
+		return true
+	}
+	u, err := url.Parse(o)
+	if err != nil || u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" {
+		return false
+	}
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	return strings.EqualFold(u.Scheme, scheme) && strings.EqualFold(u.Host, r.Host)
 }
 
 // OriginMatcher 返回判断 Origin 是否在允许列表里的函数。
@@ -166,23 +206,76 @@ func WithAudit(next http.Handler, log logr.Logger) http.Handler {
 			"latencyMs", time.Since(start).Milliseconds(),
 			"remote", remoteHost(r.RemoteAddr),
 		}
-		if id := slot.id; id != nil {
-			kv = append(kv, "user", id.Name(), "channel", string(id.Channel()), "credential", string(id.Credential()))
-		}
+		kv = slot.appendTo(kv)
 		log.Info("audit", kv...)
 	})
 }
 
 type auditSlotKey struct{}
 
-type auditSlot struct{ id *identity.Identity }
+// auditSlot 是入口审计行在请求处理期间收集的字段：认证得到的主体，与 Annotate 追加的键值对。
+// 长连接的结束（Annotate 的 closeReason）可能在别的协程里发生，所以加锁。
+type auditSlot struct {
+	mu    sync.Mutex
+	id    *identity.Identity
+	extra []any // 键值对，键唯一
+}
+
+func (s *auditSlot) appendTo(kv []any) []any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if id := s.id; id != nil {
+		kv = append(kv, "user", id.Name(), "channel", string(id.Channel()), "credential", string(id.Credential()))
+	}
+	return append(kv, s.extra...)
+}
+
+// auditReservedKeys 是 WithAudit 自己写的键，Annotate 不能改写。
+var auditReservedKeys = map[string]bool{
+	"requestID": true, "method": true, "path": true, "status": true, "latencyMs": true, "remote": true,
+	"user": true, "channel": true, "credential": true,
+}
+
+// Annotate 往本请求的入口审计行（WithAudit）追加字段，kv 是交替的键（string）与值。同一个键再写时
+// 替换旧值；WithAudit 自己的键（requestID、method、path、status、latencyMs、remote、user、channel、
+// credential）与非字符串的键被忽略，多出的一个键没有值时也被忽略。ctx 不在 WithAudit 之内时什么也不做。
+//
+// 用处：长连接（internal/gateway/longconn）补 longConn、cluster、jti 与 closeReason，入口审计行因此
+// 能与 longconn start / end 日志、成员集群的审计（auditID = jti）对上。
+func Annotate(ctx context.Context, kv ...any) {
+	slot, ok := ctx.Value(auditSlotKey{}).(*auditSlot)
+	if !ok || slot == nil {
+		return
+	}
+	slot.mu.Lock()
+	defer slot.mu.Unlock()
+	for i := 0; i+1 < len(kv); i += 2 {
+		k, ok := kv[i].(string)
+		if !ok || k == "" || auditReservedKeys[k] {
+			continue
+		}
+		replaced := false
+		for j := 0; j+1 < len(slot.extra); j += 2 {
+			if slot.extra[j] == k {
+				slot.extra[j+1] = kv[i+1]
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			slot.extra = append(slot.extra, k, kv[i+1])
+		}
+	}
+}
 
 // TrackIdentity 挂在认证过滤器之后：把认证得到的主体交给外层的审计过滤器记录。
 func TrackIdentity(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if slot, ok := r.Context().Value(auditSlotKey{}).(*auditSlot); ok {
 			if id, ok := identity.From(r.Context()); ok {
+				slot.mu.Lock()
 				slot.id = id
+				slot.mu.Unlock()
 			}
 		}
 		next.ServeHTTP(w, r)
@@ -214,11 +307,15 @@ func (s *statusWriter) Flush() {
 	}
 }
 
+// Hijack 劫持下层连接。成功时记状态码 101：劫持只用于协议升级（ReverseProxy 收到后端的 101 之后才劫持，
+// 响应头它自己写到劫持的连接上，不经 WriteHeader），不记的话入口审计行是默认的 200（长连接规格 W7）。
 func (s *statusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	if h, ok := s.ResponseWriter.(http.Hijacker); ok {
-		return h.Hijack()
+	c, brw, err := http.NewResponseController(s.ResponseWriter).Hijack()
+	if err == nil && !s.wroteHeader {
+		s.code = http.StatusSwitchingProtocols
+		s.wroteHeader = true
 	}
-	return nil, nil, errors.New("hijack not supported")
+	return c, brw, err
 }
 
 func (s *statusWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }

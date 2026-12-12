@@ -20,7 +20,7 @@ limitations under the License.
 // N-01…N-07、N-09、N-11、I-01、T-01、T-03、D-01…D-05、R-01，编号稳定，按判定表的顺序排列；出口标准
 // 第 1 条的“被预检拦下并给出原因”按编号验收（§22.2）。要看别的主机才能判定的项（I-01…I-05 的全平台唯一、
 // N-05 的重名、N-08、N-10、T-02）在 hub 侧由 provider 判定（lifecycle §8.4.4），不在这里。GPU 节点的
-// G-01…G-06 由 hostops/gpucheck 实现本包的 Check 接口，调用方用 RunChecks 把它们与 Catalogue 拼在一起
+// G-01…G-06 由 hostops/gpucheck 实现本包的 Check 接口，调用方用 RunChecks 把它们与 Catalog 拼在一起
 // （计划 XK26；gpucheck 引用本包，本包不能反过来引用它）。
 //
 // 契约用 RFC 0004 §6.1 的词：

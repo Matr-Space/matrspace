@@ -53,8 +53,8 @@ func (c check) ID() string                             { return c.id }
 func (c check) Profiles() []Profile                    { return slices.Clone(c.profiles) }
 func (c check) Run(ctx context.Context, e *Env) Result { return c.run(ctx, e) }
 
-// Catalogue 返回主机本地的全部检查，按 RFC 0004 §6.2 判定表的顺序，编号稳定。每次调用返回新的切片。
-func Catalogue() []Check {
+// Catalog 返回主机本地的全部检查，按 RFC 0004 §6.2 判定表的顺序，编号稳定。每次调用返回新的切片。
+func Catalog() []Check {
 	return []Check{
 		check{"K-01", baseProfiles, checkCgroup},
 		check{"K-02", baseProfiles, checkKernelVersion},
@@ -101,7 +101,7 @@ func Catalogue() []Check {
 
 // Lookup 按编号返回目录里的一项检查（修复之后复查用）。
 func Lookup(id string) (Check, bool) {
-	for _, c := range Catalogue() {
+	for _, c := range Catalog() {
 		if c.ID() == id {
 			return c, true
 		}
@@ -109,13 +109,13 @@ func Lookup(id string) (Check, bool) {
 	return nil, false
 }
 
-// Run 以基本档位 p（另加档位 extra）运行 Catalogue 里属于这些档位的检查。
+// Run 以基本档位 p（另加档位 extra）运行 Catalog 里属于这些档位的检查。
 func Run(ctx context.Context, e *Env, p Profile, extra ...Profile) ([]Result, error) {
-	return RunChecks(ctx, e, Catalogue(), p, extra...)
+	return RunChecks(ctx, e, Catalog(), p, extra...)
 }
 
 // RunChecks 以基本档位 p（另加档位 extra）运行 checks 里属于这些档位的检查，按 checks 的顺序。主机 agent 在
-// GPU 档位下把 gpucheck 的检查接在 Catalogue 后面传进来（计划 XK26）。
+// GPU 档位下把 gpucheck 的检查接在 Catalog 后面传进来（计划 XK26）。
 //
 // 每项检查都有结果：ctx 取消之后剩下的检查记为 Error（没跑完的预检不能算通过）；检查 panic（主机上的
 // 文件写得出人意料）记为 Error，不拖垮 agent。不是 Linux 时每项都是 Skipped。
@@ -437,11 +437,4 @@ func (e *Env) network() Network {
 		return e.Net
 	}
 	return OSNetwork{}
-}
-
-func (e *Env) now() time.Time {
-	if e.Now != nil {
-		return e.Now()
-	}
-	return time.Now()
 }

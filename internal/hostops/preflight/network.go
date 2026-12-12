@@ -160,7 +160,7 @@ func SelectNodeAddr(ctx context.Context, e *Env) (NodeAddr, error) {
 		if err != nil {
 			ips, lerr := e.network().LookupHost(ctx, host)
 			if lerr != nil {
-				return NodeAddr{}, fmt.Errorf("%w: resolve hub %s: %v", errNodeIPAbsent, host, lerr)
+				return NodeAddr{}, fmt.Errorf("%w: resolve hub %s: %w", errNodeIPAbsent, host, lerr)
 			}
 			for _, s := range ips {
 				if a, err := netip.ParseAddr(s); err == nil && a.Is4() {
@@ -174,11 +174,11 @@ func SelectNodeAddr(ctx context.Context, e *Env) (NodeAddr, error) {
 		}
 		rout, err := e.runner().Run(ctx, "ip", "-j", "-4", "route", "get", dst.String())
 		if err != nil {
-			return NodeAddr{}, fmt.Errorf("%w: no route to the hub %s: %v", errNodeIPAbsent, dst, err)
+			return NodeAddr{}, fmt.Errorf("%w: no route to the hub %s: %w", errNodeIPAbsent, dst, err)
 		}
 		_, src, err := ParseIPRouteGetJSON(rout)
 		if err != nil {
-			return NodeAddr{}, fmt.Errorf("%w: route to the hub %s: %v", errNodeIPAbsent, dst, err)
+			return NodeAddr{}, fmt.Errorf("%w: route to the hub %s: %w", errNodeIPAbsent, dst, err)
 		}
 		a, ok := find(src)
 		if !ok {

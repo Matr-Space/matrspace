@@ -1,3 +1,5 @@
+//go:build linux
+
 /*
 Copyright 2026 The MatrSpace Authors.
 
@@ -13,8 +15,6 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 */
-
-//go:build linux
 
 package preflight
 
@@ -78,8 +78,12 @@ func (OSSystem) OverlayProbe(ctx context.Context, dir string) error {
 		return fmt.Errorf("mount overlay: %w", err)
 	}
 	probeErr := func() error {
-		if b, err := os.ReadFile(filepath.Join(merged, "probe")); err != nil || string(b) != "lower" {
-			return fmt.Errorf("read through overlay: %v", err)
+		b, err := os.ReadFile(filepath.Join(merged, "probe"))
+		if err != nil {
+			return fmt.Errorf("read through overlay: %w", err)
+		}
+		if string(b) != "lower" {
+			return fmt.Errorf("read through overlay: got %q", b)
 		}
 		if err := os.WriteFile(filepath.Join(merged, "new"), []byte("upper"), 0o600); err != nil {
 			return fmt.Errorf("write through overlay: %w", err)

@@ -270,10 +270,7 @@ func analyzeKernel(e *Env) (KernelAnalysis, error) {
 		return a, err
 	}
 	a.ConfigSource = src
-	modDir, err := moduleDir(fsys, rel)
-	if err != nil {
-		return a, err
-	}
+	modDir := moduleDir(fsys, rel)
 	loadable, err := moduleNames(fsys, modDir+"/modules.dep", true)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return a, err
@@ -384,13 +381,13 @@ func readGzipLimit(fsys fs.FS, name string, limit int64) ([]byte, error) {
 }
 
 // moduleDir 返回 lib/modules/<版本>（合并 /usr 的系统上 /lib 是到 usr/lib 的链接；两处都试）。
-func moduleDir(fsys fs.FS, rel string) (string, error) {
+func moduleDir(fsys fs.FS, rel string) string {
 	for _, d := range []string{"lib/modules/" + rel, "usr/lib/modules/" + rel} {
 		if st, err := fs.Stat(fsys, d); err == nil && st.IsDir() {
-			return d, nil
+			return d
 		}
 	}
-	return "lib/modules/" + rel, nil
+	return "lib/modules/" + rel
 }
 
 // moduleNames 从 modules.dep（每行 “路径: 依赖”）或 modules.builtin（每行一个路径）里取模块名。
@@ -472,7 +469,7 @@ func checkKernelConfig(_ context.Context, e *Env) Result {
 		return warn(id, "optional-kernel-feature", "optional features unavailable or not loaded: %s", list(append(warnAbsent, warnLoadable...), 6)).
 			withDetails(details...)
 	}
-	return pass(id, "kernel-features-ok", "all %d required kernel options present", len(a.Options)).withDetails(details...)
+	return pass(id, "kernel-features-ok", "all %d kernel options present", len(a.Options)).withDetails(details...)
 }
 
 // Sysctls 返回 K-05 要求的 sysctl：平台自己的，加 CNI 适配层的（同名时以平台的为准）。

@@ -241,8 +241,11 @@ func firewalldZone(ctx context.Context, e *Env) (string, error) {
 		}
 	}
 	out, err := e.output(ctx, "firewall-cmd", "--get-default-zone")
-	if err != nil || !zoneRE.MatchString(out) {
-		return "", fmt.Errorf("firewall-cmd --get-default-zone: %v: %s", err, firstLine(out))
+	if err != nil {
+		return "", fmt.Errorf("firewall-cmd --get-default-zone: %w: %s", err, firstLine(out))
+	}
+	if !zoneRE.MatchString(out) {
+		return "", fmt.Errorf("firewall-cmd --get-default-zone: unexpected output %q", firstLine(out))
 	}
 	return out, nil
 }
@@ -445,16 +448,16 @@ func NMKeyfileUnmanaged(fsys fs.FS) ([]string, error) {
 			}
 			k = strings.TrimSpace(k)
 			items := splitNMList(v)
-			switch {
-			case k == "unmanaged-devices":
+			switch k {
+			case "unmanaged-devices":
 				cur = items
-			case k == "unmanaged-devices+":
+			case "unmanaged-devices+":
 				for _, it := range items {
 					if !slices.Contains(cur, it) {
 						cur = append(cur, it)
 					}
 				}
-			case k == "unmanaged-devices-":
+			case "unmanaged-devices-":
 				cur = slices.DeleteFunc(cur, func(s string) bool { return slices.Contains(items, s) })
 			}
 		}

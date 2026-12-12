@@ -218,8 +218,18 @@ func TestLimitsValidate(t *testing.T) {
 		func(l *Limits) { l.MaxSeries = 0 },
 		func(l *Limits) { l.BytesPerSecond = 0 },
 		func(l *Limits) { l.Burst = 0 },
-		func(l *Limits) { l.MaxInFlight = 0 },
+		func(l *Limits) { l.MaxInFlightPerCluster = 0 },
+		func(l *Limits) { l.MemoryBudgetBytes = 0 },
 		func(l *Limits) { l.Burst = l.MaxBodyBytes - 1 },
+		// 最大的请求放不进内存预算：它会永远等不到预留。
+		func(l *Limits) { l.MemoryBudgetBytes = l.maxRequestCost() - 1 },
+		func(l *Limits) { l.MaxDecodedBytes = maxLimitBytes + 1; l.MemoryBudgetBytes = 1 << 40 },
+		// 序列数上限大到改写输出超出 snappy 块的长度上限：成本按无穷大算，不能因溢出而通过。
+		func(l *Limits) {
+			l.MaxDecodedBytes = maxLimitBytes
+			l.MaxSeries = 1 << 40
+			l.MemoryBudgetBytes = 1 << 62
+		},
 	}
 	for i, m := range mutate {
 		l := DefaultLimits()
@@ -234,6 +244,16 @@ func TestLimitsValidate(t *testing.T) {
 	if _, err := NewProxy(nil, fakeClusters{}, DefaultLimits(), logr.Discard()); err == nil {
 		t.Error("NewProxy accepted a nil backend")
 	}
+	// 预算恰好等于最大请求的成本是合法的。
+	l := DefaultLimits()
+	l.MemoryBudgetBytes = l.maxRequestCost()
+	if err := l.Validate(); err != nil {
+		t.Errorf("budget equal to the largest request: %v", err)
+	}
+	// 默认的预算放得下最大的请求，且离网关容器的 512 MiB 上限足够远。
+	if d := DefaultLimits(); d.maxRequestCost() > d.MemoryBudgetBytes || d.MemoryBudgetBytes > 128<<20 {
+		t.Errorf("default budget %d, largest request %d", d.MemoryBudgetBytes, d.maxRequestCost())
+	}
 }
 
 // TestCheckOrder 按规格 §4.2 的顺序逐项核对失败码：每个用例同时违反排在它后面的检查，结果必须是
@@ -244,8 +264,8 @@ func TestCheckOrder(t *testing.T) {
 	small.Burst = 4 << 10
 	small.BytesPerSecond = 1
 
-	bomb := protoVarintBody(1<<31, 16)        // snappy 头声称 2 GiB
-	justOver := protoVarintBody(32<<20+1, 16) // 比 32 MiB 多一个字节
+	bomb := protoVarintBody(1<<31, 16)                                         // snappy 头声称 2 GiB
+	justOver := protoVarintBody(uint64(DefaultLimits().MaxDecodedBytes)+1, 16) // 比解压后的上限多一个字节
 	notSnappy := []byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01}
 	notProto := snappy.Encode(nil, []byte{0x0a, 0x05, 0x01})
 	tooBig := bytes.Repeat([]byte{0}, int(small.MaxBodyBytes)+1)
@@ -273,6 +293,7 @@ func TestCheckOrder(t *testing.T) {
 	}{
 		{"no principal", "", http.MethodPost, rwHeaders(), tooBig, small, 403, "", metav1.StatusReasonForbidden},
 		{"method", member1, http.MethodPut, withHeader("Content-Encoding", "zstd"), tooBig, small, 405, "", metav1.StatusReasonMethodNotAllowed},
+		{"invalid cluster ID", "Hub_Cluster", http.MethodPost, withHeader("Content-Encoding", "zstd"), tooBig, small, 503, "10", metav1.StatusReasonServiceUnavailable},
 		{"GET", member1, http.MethodGet, rwHeaders(), nil, small, 405, "", metav1.StatusReasonMethodNotAllowed},
 		{"no encoding", member1, http.MethodPost, withHeader("Content-Encoding"), tooBig, small, 415, "", metav1.StatusReasonUnsupportedMediaType},
 		{"zstd (VictoriaMetrics protocol)", member1, http.MethodPost, withHeader("Content-Encoding", "zstd"), tooBig, small, 415, "", metav1.StatusReasonUnsupportedMediaType},
@@ -538,33 +559,6 @@ func TestAllDroppedSkipsBackend(t *testing.T) {
 	res := h.p.Write(context.Background(), member1, rwHeaders(), bytes.NewReader(body))
 	if res.Code != 204 || res.Dropped[DropMissingName] != 1 || len(h.backend.calls()) != 0 {
 		t.Fatalf("result %+v, backend calls %d", res, len(h.backend.calls()))
-	}
-}
-
-// TestMaxInFlight：同时处理的请求满了，等至多 inFlightWait，仍满就 429；空出来之后照常。
-func TestMaxInFlight(t *testing.T) {
-	l := DefaultLimits()
-	l.MaxInFlight = 1
-	h := newProxyHarness(t, l)
-	h.p.inFlightWait = 50 * time.Millisecond
-	h.backend.block = make(chan struct{})
-	h.backend.entered = make(chan struct{}, 1)
-	body := spoofBody(t)
-
-	done := make(chan Result, 1)
-	go func() { done <- h.p.Write(context.Background(), member1, rwHeaders(), bytes.NewReader(body)) }()
-	<-h.backend.entered
-	res := h.p.Write(context.Background(), member2, rwHeaders(), bytes.NewReader(body))
-	if res.Code != http.StatusTooManyRequests || res.RetryAfter != 5*time.Second {
-		t.Fatalf("second concurrent write = %+v", res)
-	}
-	close(h.backend.block)
-	if res := <-done; res.Code != 204 {
-		t.Fatalf("first write = %+v", res)
-	}
-	h.backend.entered = nil
-	if res := h.p.Write(context.Background(), member2, rwHeaders(), bytes.NewReader(body)); res.Code != 204 {
-		t.Fatalf("after the slot is free: %+v", res)
 	}
 }
 

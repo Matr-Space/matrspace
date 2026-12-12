@@ -69,6 +69,14 @@ func FuzzRewrite(f *testing.F) {
 		if st.In > maxSeries || st.Series+st.DroppedTotal() != st.In || st.Relabeled > st.In {
 			t.Fatalf("inconsistent stats %+v", st)
 		}
+		// 输出不超过预先算出的上限：Rewrite 只分配这一次，写入代理按它预留内存。
+		in2, growable, err := countSeries(in, maxSeries)
+		if err != nil || in2 != st.In || growable > in2 {
+			t.Fatalf("countSeries = %d, %d, %v; Rewrite saw %d series", in2, growable, err, st.In)
+		}
+		if bound := outputBound(len(in), growable, id); len(out) > bound {
+			t.Fatalf("output has %d bytes, over the bound %d", len(out), bound)
+		}
 		series := assertSingleClusterID(t, out, id)
 		if len(series) != st.Series {
 			t.Fatalf("output has %d series, stats say %d", len(series), st.Series)

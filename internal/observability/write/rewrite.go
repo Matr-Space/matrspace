@@ -157,16 +157,94 @@ var (
 //   - 元数据（字段 3）与不认识的字段丢掉。
 //
 // clusterID 必须是合法的集群 ID（DNS 标签，同 Cluster 的 spec.clusterID）。maxSeries > 0 时，请求里
-// 的序列数超过它就返回 ErrTooManySeries。报文不合法时返回 ErrMalformed。输出里每条序列恰好有
-// 一个 cluster_id，值就是 clusterID；对输出再调一次 Rewrite 得到相同的字节。
+// 的序列数超过它就返回 ErrTooManySeries，这在分配输出之前就查出来。报文不合法时返回 ErrMalformed。
+// 输出里每条序列恰好有一个 cluster_id，值就是 clusterID；对输出再调一次 Rewrite 得到相同的字节。
+//
+// 内存：输出只分配一次，大小是 outputBound 算出的上限（输入长度加每条可能留下的序列至多变长的
+// 字节数），改写过程中不再扩容；另外只有至多 MaxLabelsPerSeries 个标签的切片头。写入代理按这个上限
+// 预留内存（proxy.go）。
 func Rewrite(uncompressed []byte, clusterID string, maxSeries int) ([]byte, Stats, error) {
-	var st Stats
-	if errs := validation.IsDNS1123Label(clusterID); len(errs) > 0 {
-		return nil, st, fmt.Errorf("invalid cluster ID %q: %s", clusterID, strings.Join(errs, "; "))
+	if err := validClusterID(clusterID); err != nil {
+		return nil, Stats{}, err
 	}
-	rw := rewriter{clusterID: label{name: []byte(backend.ClusterIDLabel), value: []byte(clusterID)}}
-	// 输出与输入大小相当：每条序列多一个 cluster_id，少掉元数据与保留标签。
-	out := make([]byte, 0, len(uncompressed)+len(uncompressed)/8+64)
+	in, growable, err := countSeries(uncompressed, maxSeries)
+	if err != nil {
+		return nil, Stats{In: in}, err
+	}
+	return rewrite(uncompressed, clusterID, make([]byte, 0, outputBound(len(uncompressed), growable, clusterID)))
+}
+
+// validClusterID 检查集群 ID 是 DNS 标签（同 Cluster 的 spec.clusterID）。
+func validClusterID(id string) error {
+	if errs := validation.IsDNS1123Label(id); len(errs) > 0 {
+		return fmt.Errorf("invalid cluster ID %q: %s", id, strings.Join(errs, "; "))
+	}
+	return nil
+}
+
+// minKeptSeriesBytes 是一条能留下的序列的负载下限：它至少有一个 __name__ 标签，值不为空，编码后是
+// 标签字段头 2 字节、名字字段 2+8 字节、值字段至少 2+1 字节。更短的序列一定被丢掉，不会变长。
+const minKeptSeriesBytes = 2 + (2 + len(metricNameLabel)) + (2 + 1)
+
+// countSeries 只走一遍 WriteRequest 的顶层字段，不分配内存：数出序列数 in（超过 maxSeries 时返回
+// ErrTooManySeries）与负载不短于 minKeptSeriesBytes、可能留下的序列数 growable。顶层不合法时返回
+// ErrMalformed；序列内部留给 rewrite 检查。
+func countSeries(b []byte, maxSeries int) (in, growable int, err error) {
+	for len(b) > 0 {
+		num, typ, n := protowire.ConsumeTag(b)
+		if n < 0 {
+			return in, growable, fmt.Errorf("%w: %w", ErrMalformed, protowire.ParseError(n))
+		}
+		b = b[n:]
+		if num != fieldWriteRequestTimeseries {
+			// 元数据（字段 3）与不认识的字段：跳过（仍要能解析，否则整个报文不合法）。
+			m := protowire.ConsumeFieldValue(num, typ, b)
+			if m < 0 {
+				return in, growable, fmt.Errorf("%w: field %d: %w", ErrMalformed, num, protowire.ParseError(m))
+			}
+			b = b[m:]
+			continue
+		}
+		if typ != protowire.BytesType {
+			return in, growable, fmt.Errorf("%w: timeseries has wire type %d", ErrMalformed, typ)
+		}
+		ts, m := protowire.ConsumeBytes(b)
+		if m < 0 {
+			return in, growable, fmt.Errorf("%w: timeseries: %w", ErrMalformed, protowire.ParseError(m))
+		}
+		b = b[m:]
+		in++
+		if maxSeries > 0 && in > maxSeries {
+			return in, growable, fmt.Errorf("%w: more than %d", ErrTooManySeries, maxSeries)
+		}
+		if len(ts) >= minKeptSeriesBytes {
+			growable++
+		}
+	}
+	return in, growable, nil
+}
+
+// seriesGrowth 是改写让一条序列至多变长的字节数：多一个 cluster_id 标签字段，序列的长度前缀至多多
+// 一个字节（变长不到 128 字节，而能留下的序列负载至少 minKeptSeriesBytes 字节）。别的部分不会变长：
+// 标签只重新编码名字与值，长度用最短的 varint；样本等字段逐字节复制；删掉的标签与字段只会变短。
+func seriesGrowth(clusterID string) int {
+	l := label{name: []byte(backend.ClusterIDLabel), value: []byte(clusterID)}
+	return protowire.SizeTag(fieldTimeSeriesLabels) + protowire.SizeBytes(labelSize(l)) + 1
+}
+
+// outputBound 是改写输出的长度上限：n 是输入长度，growable 是 countSeries 数出的可能留下的序列数。
+func outputBound(n, growable int, clusterID string) int {
+	return n + growable*seriesGrowth(clusterID)
+}
+
+// rewrite 是 Rewrite 的主体：clusterID 已检查过，out 是按 outputBound 预先分配的空切片。
+func rewrite(uncompressed []byte, clusterID string, out []byte) ([]byte, Stats, error) {
+	var st Stats
+	rw := rewriter{
+		clusterID: label{name: []byte(backend.ClusterIDLabel), value: []byte(clusterID)},
+		// 至多记 MaxLabelsPerSeries 个，再插一个 cluster_id：一次分配，之后不扩容。
+		kept: make([]label, 0, MaxLabelsPerSeries+1),
+	}
 	b := uncompressed
 	for len(b) > 0 {
 		num, typ, n := protowire.ConsumeTag(b)
@@ -175,7 +253,6 @@ func Rewrite(uncompressed []byte, clusterID string, maxSeries int) ([]byte, Stat
 		}
 		b = b[n:]
 		if num != fieldWriteRequestTimeseries {
-			// 元数据（字段 3）与不认识的字段：跳过（仍要能解析，否则整个报文不合法）。
 			m := protowire.ConsumeFieldValue(num, typ, b)
 			if m < 0 {
 				return nil, st, fmt.Errorf("%w: field %d: %w", ErrMalformed, num, protowire.ParseError(m))
@@ -192,9 +269,6 @@ func Rewrite(uncompressed []byte, clusterID string, maxSeries int) ([]byte, Stat
 		}
 		b = b[m:]
 		st.In++
-		if maxSeries > 0 && st.In > maxSeries {
-			return nil, st, fmt.Errorf("%w: more than %d", ErrTooManySeries, maxSeries)
-		}
 		var err error
 		if out, err = rw.appendSeries(out, ts, &st); err != nil {
 			return nil, st, err
@@ -208,17 +282,29 @@ type label struct{ name, value []byte }
 // rewriter 在序列之间复用切片，免得每条序列都分配。
 type rewriter struct {
 	clusterID label
-	labels    []label
 	kept      []label
-	raw       [][]byte
+}
+
+// seriesFlags 是解析一条序列时顺带做的检查，按标签逐个累计。
+type seriesFlags struct {
+	relabeled    bool // 有保留标签（已删去）
+	hasName      bool // 有值不为空的 __name__
+	invalidName  bool // 有不合法的标签名
+	invalidValue bool // 有不合法的标签值
+	tooMany      bool // 留下的标签超过 MaxLabelsPerSeries，后面的没有记下
 }
 
 // appendSeries 解析一条 TimeSeries，改写后追加到 out；序列被丢掉时 out 不变。
+//
+// 第一遍只为留下的标签记切片头，至多 MaxLabelsPerSeries 个：保留标签与值为空的标签当场跳过，超出
+// 上限的不再记（这条序列反正要丢）。样本、exemplar、直方图只累计长度，第二遍直接从 ts 复制。这样
+// 解析用的内存随标签数上限而不是随报文里的字段数增长：几个字节一个的空标签或空样本不会被放大成
+// 每个几十字节的切片头。
 func (rw *rewriter) appendSeries(out, ts []byte, st *Stats) ([]byte, error) {
-	rw.labels, rw.raw = rw.labels[:0], rw.raw[:0]
-	b := ts
-	for len(b) > 0 {
-		field := b
+	rw.kept = rw.kept[:0]
+	var f seriesFlags
+	rawSize := 0
+	for b := ts; len(b) > 0; {
 		num, typ, n := protowire.ConsumeTag(b)
 		if n < 0 {
 			return out, fmt.Errorf("%w: timeseries: %w", ErrMalformed, protowire.ParseError(n))
@@ -235,15 +321,15 @@ func (rw *rewriter) appendSeries(out, ts []byte, st *Stats) ([]byte, error) {
 			}
 			b = b[m:]
 			if num != fieldTimeSeriesLabels {
-				// 样本、exemplar、直方图：连同字段头逐字节留下。
-				rw.raw = append(rw.raw, field[:n+m])
+				// 样本、exemplar、直方图：连同字段头逐字节留下，第二遍复制。
+				rawSize += n + m
 				continue
 			}
 			l, err := parseLabel(v)
 			if err != nil {
 				return out, err
 			}
-			rw.labels = append(rw.labels, l)
+			rw.observe(l, &f)
 		default:
 			m := protowire.ConsumeFieldValue(num, typ, b)
 			if m < 0 {
@@ -253,22 +339,10 @@ func (rw *rewriter) appendSeries(out, ts []byte, st *Stats) ([]byte, error) {
 		}
 	}
 
-	relabeled := false
-	rw.kept = rw.kept[:0]
-	for _, l := range rw.labels {
-		if isReserved(l.name) {
-			relabeled = true
-			continue
-		}
-		if len(l.value) == 0 {
-			continue
-		}
-		rw.kept = append(rw.kept, l)
-	}
-	if relabeled {
+	if f.relabeled {
 		st.Relabeled++
 	}
-	if reason, ok := rw.check(); !ok {
+	if reason, ok := rw.check(f); !ok {
 		st.Dropped[reason]++
 		return out, nil
 	}
@@ -276,12 +350,9 @@ func (rw *rewriter) appendSeries(out, ts []byte, st *Stats) ([]byte, error) {
 	i, _ := slices.BinarySearchFunc(rw.kept, rw.clusterID, compareLabels)
 	rw.kept = slices.Insert(rw.kept, i, rw.clusterID)
 
-	size := 0
+	size := rawSize
 	for _, l := range rw.kept {
 		size += protowire.SizeTag(fieldTimeSeriesLabels) + protowire.SizeBytes(labelSize(l))
-	}
-	for _, r := range rw.raw {
-		size += len(r)
 	}
 	out = protowire.AppendTag(out, fieldWriteRequestTimeseries, protowire.BytesType)
 	out = protowire.AppendVarint(out, uint64(size))
@@ -293,33 +364,57 @@ func (rw *rewriter) appendSeries(out, ts []byte, st *Stats) ([]byte, error) {
 		out = protowire.AppendTag(out, fieldLabelValue, protowire.BytesType)
 		out = protowire.AppendBytes(out, l.value)
 	}
-	for _, r := range rw.raw {
-		out = append(out, r...)
+	// 第二遍：按原来的顺序复制样本、exemplar、直方图。第一遍已确认每个字段都能解析。
+	for b := ts; len(b) > 0; {
+		num, typ, n := protowire.ConsumeTag(b)
+		m := protowire.ConsumeFieldValue(num, typ, b[n:])
+		switch num {
+		case fieldTimeSeriesSamples, fieldTimeSeriesExemplars, fieldTimeSeriesHistograms:
+			out = append(out, b[:n+m]...)
+		}
+		b = b[n+m:]
 	}
 	st.Series++
 	return out, nil
 }
 
-// check 校验去掉保留标签之后的标签（就地排序），返回丢弃的原因。
-func (rw *rewriter) check() (DropReason, bool) {
-	hasName := false
-	for _, l := range rw.kept {
-		if string(l.name) == metricNameLabel {
-			hasName = true
-		}
+// observe 处理一个解析出来的标签：保留标签与值为空的标签跳过，其余的做逐个能做的检查，并在
+// MaxLabelsPerSeries 之内记下。
+func (rw *rewriter) observe(l label, f *seriesFlags) {
+	switch {
+	case isReserved(l.name):
+		f.relabeled = true
+		return
+	case len(l.value) == 0:
+		return
 	}
-	if !hasName {
+	if string(l.name) == metricNameLabel {
+		f.hasName = true
+	}
+	if !validLabelName(l.name) {
+		f.invalidName = true
+	}
+	if len(l.value) > MaxLabelBytes || !utf8.Valid(l.value) {
+		f.invalidValue = true
+	}
+	if len(rw.kept) < MaxLabelsPerSeries {
+		rw.kept = append(rw.kept, l)
+	} else {
+		f.tooMany = true
+	}
+}
+
+// check 按固定的先后给出丢弃的原因：缺 __name__、标签名不合法、标签值不合法、标签名重复、标签过多。
+// 前三项在解析时已逐个标签查过；重复只在记下的标签里查（就地排序），标签多到没有全记下的序列若
+// 在记下的部分里没有重复，原因记为标签过多——反正都要丢。
+func (rw *rewriter) check(f seriesFlags) (DropReason, bool) {
+	switch {
+	case !f.hasName:
 		return DropMissingName, false
-	}
-	for _, l := range rw.kept {
-		if !validLabelName(l.name) {
-			return DropInvalidLabelName, false
-		}
-	}
-	for _, l := range rw.kept {
-		if len(l.value) > MaxLabelBytes || !utf8.Valid(l.value) {
-			return DropInvalidLabelValue, false
-		}
+	case f.invalidName:
+		return DropInvalidLabelName, false
+	case f.invalidValue:
+		return DropInvalidLabelValue, false
 	}
 	slices.SortFunc(rw.kept, compareLabels)
 	for i := 1; i < len(rw.kept); i++ {
@@ -327,7 +422,7 @@ func (rw *rewriter) check() (DropReason, bool) {
 			return DropDuplicateLabel, false
 		}
 	}
-	if len(rw.kept)+1 > MaxLabelsPerSeries {
+	if f.tooMany || len(rw.kept)+1 > MaxLabelsPerSeries {
 		return DropTooManyLabels, false
 	}
 	return 0, true

@@ -26,10 +26,19 @@ limitations under the License.
 // 2.0 一律 415，vmagent 要带 -remoteWrite.forcePromProto=true。报文用 protowire 逐字段改写：标签
 // 重新编码，样本、exemplar、直方图逐字节复制，元数据丢掉。
 //
-// 检查的顺序与失败码（规格 §4.2）：方法 405（MachineHandler）、Content-Encoding 415、Content-Type 415、
-// 同时处理的请求数 429（规格之外加的一层，见 Limits.MaxInFlight）、请求体大小 413、每集群令牌桶 429（Retry-After: 5）、解压后大小 413（先看 snappy 头里的长度，不先
-// 分配）、解码 400、集群可写 403。后端的结果：2xx → 204，400 → 400，401/403 → 503（凭据问题，后端
-// 客户端已安排重读），其余（429、5xx、超时、连不上）→ 503（Retry-After: 10，vmagent 在磁盘上缓冲）。
+// 检查的顺序与失败码（规格 §4.2，加了规格之外的几项，标“另加”）：方法 405（MachineHandler）；集群 ID
+// 不合法 503（另加，Retry-After: 10，见 Proxy.write）；Content-Encoding 415；Content-Type 415；
+// Content-Length 超过请求体上限 413（另加，不必读）；本集群同时处理的请求数 429（另加，Retry-After: 5，
+// 见 Limits.MaxInFlightPerCluster）；请求体大小 413，读请求体超时 408（另加，机器端点）；每集群令牌桶
+// 429（Retry-After: 5）；解压后大小 413（先看 snappy 头里的长度，不先分配）；内存预算 429（另加，
+// Retry-After: 5，见 Limits.MemoryBudgetBytes）；解码 400（序列过多 413）；集群可写 403。后端的结果：
+// 2xx → 204，400 → 400，401/403 → 503（凭据问题，后端客户端已安排重读），其余（429、5xx、超时、
+// 连不上）→ 503（Retry-After: 10，vmagent 在磁盘上缓冲）。
+//
+// 内存与公平：写入代理跑在网关里，网关同时承担所有 API 的授权，所以一个集群的写入不能占满网关的
+// 内存，也不能挤掉别的集群的写入。读请求体时只占本集群的位置（每集群至多 MaxInFlightPerCluster 个，
+// 机器端点另有读超时），慢慢送请求体的集群只卡住自己；读完之后按这个请求要分配的字节数从全局的
+// 内存预算里预留，解压、改写、编码都在预留之内，送给后端时只留压缩后的大小。
 package write
 
 import (
@@ -38,16 +47,22 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"mime"
+	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-logr/logr"
 	"github.com/klauspost/compress/snappy"
+	"golang.org/x/sync/semaphore"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
 
 	"matrspace.com/matrspace/internal/assertion"
 	"matrspace.com/matrspace/internal/requestid"
@@ -57,8 +72,10 @@ import (
 type Limits struct {
 	// MaxBodyBytes 是压缩后请求体的上限（--observability-write-max-body-bytes），默认 4 MiB。
 	MaxBodyBytes int64
-	// MaxDecodedBytes 是解压后的上限（--observability-write-max-decoded-bytes），默认 32 MiB；解压前
-	// 按 snappy 头里写的长度检查。
+	// MaxDecodedBytes 是解压后的上限（--observability-write-max-decoded-bytes），默认 16 MiB；解压前
+	// 按 snappy 头里写的长度检查。规格写的是 32 MiB，这里改小：它决定了一个请求至多预留多少内存
+	// （见 MemoryBudgetBytes），而 vmagent 的块上限 -remoteWrite.maxBlockSize 按未压缩的大小算，默认
+	// 8 MiB，扩展里的 vmagent 设为 2 MiB，正常的写入离 16 MiB 很远。
 	MaxDecodedBytes int64
 	// MaxSeries 是一个请求里的序列数上限（--observability-write-max-series），默认 100000。
 	MaxSeries int
@@ -67,34 +84,97 @@ type Limits struct {
 	// 2 MiB/s 与 8 MiB。
 	BytesPerSecond int64
 	Burst          int64
-	// MaxInFlight 是所有集群合计同时在处理的写入请求数上限，默认 8。占位在读请求体之前，所以它也
-	// 限住了写入路径的内存：一个请求至多占 MaxBodyBytes 加两倍 MaxDecodedBytes 左右（压缩体、解压
-	// 结果、改写结果）。满了等至多 1 秒，仍满就 429（Retry-After: 5）。令牌桶在读完请求体之后才知道
-	// 字节数，挡不住许多连接同时送来大请求体，所以要这一层。
-	MaxInFlight int
+	// MaxInFlightPerCluster 是一个集群同时在处理的写入请求数上限，默认 2（规格之外加的一层）。占位在
+	// 读请求体之前，一直占到请求结束；满了等至多 1 秒，仍满就 429（Retry-After: 5）。令牌桶在读完请求
+	// 体之后才知道字节数，挡不住许多连接同时慢慢送请求体；有了这一层，一个集群（哪怕它的 agent 证书
+	// 泄露了）至多占这么多位置，读请求体卡住的也只是它自己的写入。agent 里的中继同时至多转 4 个请求
+	// （规格 §4.3），多出来的等一会儿，处理一个请求通常只要几毫秒。
+	MaxInFlightPerCluster int
+	// MemoryBudgetBytes 是所有集群合计在处理中的写入请求能预留的内存，默认 96 MiB（规格之外加的
+	// 一层）。读完请求体之后、解压之前，按这个请求从此要占的字节数一次预留：请求体缓冲、解压结果与
+	// 固定开销（decodeCost），改写输出与 snappy 编码（rewriteCost；序列数还不知道，先按上限算，数出
+	// 序列后降到确切的值）；编码之后只留压缩后的大小，直到后端写完。预留不到就等至多 1 秒，仍不够就
+	// 429（Retry-After: 5）。上限之内最大的请求也要放得进去（Validate）。网关容器的内存上限是 512 MiB（chart 的 values.yaml），Go 的
+	// 堆在两次回收之间还会长到存活内存的两倍左右，预算要给网关的授权与代理留足余量。
+	MemoryBudgetBytes int64
 }
 
-// DefaultLimits 返回规格 §4.2 的默认上限。
+// DefaultLimits 返回默认上限：规格 §4.2 的几项（解压后的上限改小，见 Limits），加上每集群的并发数与
+// 内存预算。
 func DefaultLimits() Limits {
 	return Limits{
-		MaxBodyBytes:    4 << 20,
-		MaxDecodedBytes: 32 << 20,
-		MaxSeries:       100000,
-		BytesPerSecond:  2 << 20,
-		Burst:           8 << 20,
-		MaxInFlight:     8,
+		MaxBodyBytes:          4 << 20,
+		MaxDecodedBytes:       16 << 20,
+		MaxSeries:             100000,
+		BytesPerSecond:        2 << 20,
+		Burst:                 8 << 20,
+		MaxInFlightPerCluster: 2,
+		MemoryBudgetBytes:     96 << 20,
 	}
 }
 
-// Validate 检查上限都为正，且一个最大的请求能放进令牌桶（否则它永远 429）。
+// maxLimitBytes 是请求体与解压后上限的最大可设值（1 GiB），远大于任何合理的设置；有它，成本的计算
+// 不会溢出，snappy 的最坏长度也总有定义。
+const maxLimitBytes = 1 << 30
+
+// Validate 检查上限都为正、不过大，一个最大的请求能放进令牌桶（否则它永远 429），也放得进内存预算
+// （否则它永远等不到预留）。
 func (l Limits) Validate() error {
 	switch {
-	case l.MaxBodyBytes <= 0, l.MaxDecodedBytes <= 0, l.MaxSeries <= 0, l.BytesPerSecond <= 0, l.Burst <= 0, l.MaxInFlight <= 0:
+	case l.MaxBodyBytes <= 0, l.MaxDecodedBytes <= 0, l.MaxSeries <= 0, l.BytesPerSecond <= 0, l.Burst <= 0,
+		l.MaxInFlightPerCluster <= 0, l.MemoryBudgetBytes <= 0:
 		return errors.New("observability write limits must all be positive")
+	case l.MaxBodyBytes > maxLimitBytes, l.MaxDecodedBytes > maxLimitBytes:
+		return fmt.Errorf("observability write body and decoded limits must not exceed %d bytes", maxLimitBytes)
 	case l.Burst < l.MaxBodyBytes:
 		return fmt.Errorf("observability write burst (%d) must be at least the maximum body size (%d)", l.Burst, l.MaxBodyBytes)
 	}
+	if c := l.maxRequestCost(); c > l.MemoryBudgetBytes {
+		return fmt.Errorf("observability write memory budget (%d) must be at least the cost of the largest allowed request (%d)",
+			l.MemoryBudgetBytes, c)
+	}
 	return nil
+}
+
+// requestOverhead 是一个请求在几块大缓冲之外的内存：snappy 编码用的哈希表（s2 从池里取，至多约
+// 600 KiB）、改写用的标签切片、结果与错误。
+const requestOverhead = 1 << 20
+
+// maxSeriesGrowth 是集群 ID 最长（DNS 标签 63 个字符）时一条序列至多变长的字节数。
+var maxSeriesGrowth = seriesGrowth(strings.Repeat("x", validation.DNS1123LabelMaxLength))
+
+// decodeCost 是解压这一步要预留的字节数：请求体的缓冲（已经读进来，解压时还在用）、解压结果与固定
+// 开销。
+func decodeCost(bodyCap, decodedLen int) int64 {
+	return int64(bodyCap) + int64(decodedLen) + requestOverhead
+}
+
+// rewriteCost 是改写与编码要预留的字节数：outCap 是改写输出的上限（outputBound），改写只分配这一次；
+// snappy 按最坏长度分配编码缓冲，压得小时再复制一份恰好大小的（不到最坏长度的一半，见 encode）。
+func rewriteCost(outCap int) int64 {
+	enc := int64(snappy.MaxEncodedLen(outCap))
+	if enc < 0 {
+		// 超出 snappy 块的长度上限（4 GiB）：当作放不进任何预算。
+		return math.MaxInt64
+	}
+	return int64(outCap) + enc + enc/2
+}
+
+// maxGrowable 是解压后 n 字节的报文里至多有几条可能留下的序列：每条至少占 minKeptSeriesBytes 加两
+// 字节的字段头，总数又不超过 maxSeries。
+func maxGrowable(n int64, maxSeries int) int {
+	return int(min(int64(maxSeries), n/int64(minKeptSeriesBytes+2)))
+}
+
+// maxRequestCost 是这些上限之内一个请求至多预留的字节数（请求体缓冲的容量不超过 MaxBodyBytes+1，
+// 见 readBody）。
+func (l Limits) maxRequestCost() int64 {
+	outCap := l.MaxDecodedBytes + int64(maxGrowable(l.MaxDecodedBytes, l.MaxSeries))*int64(maxSeriesGrowth)
+	rc := rewriteCost(int(outCap))
+	if rc == math.MaxInt64 {
+		return rc
+	}
+	return decodeCost(int(l.MaxBodyBytes)+1, int(l.MaxDecodedBytes)) + rc
 }
 
 // ClusterState 回答一个集群现在能不能写入指标。实现（X2.5 的接线）基于网关的 Cluster 缓存：集群
@@ -122,8 +202,11 @@ const (
 
 	retryAfterRateLimited = 5 * time.Second
 	retryAfterUnavailable = 10 * time.Second
-	// inFlightWait 是 MaxInFlight 满时等待空位的上限。
-	inFlightWait = time.Second
+	// admitWait 是等本集群的位置与等内存预算各自的上限。
+	admitWait = time.Second
+	// bodyReadTimeout 是机器端点从收到请求头起读完请求体的时限。vmagent 的块至多几 MiB，经长连接
+	// 送到网关用不了这么久；慢于它的连接占着本集群的位置，要尽快放掉。
+	bodyReadTimeout = 15 * time.Second
 	// warnInterval 是同一集群“保留标签被覆盖”告警日志的最小间隔。
 	warnInterval = time.Minute
 	// sweepInterval 是清理空闲的令牌桶与告警记录的间隔。
@@ -160,6 +243,9 @@ type Result struct {
 	// backendStatus 与 cause 只写进日志。
 	backendStatus int
 	cause         error
+	// reservedPeak 是这个请求从内存预算里预留的最大字节数，reservedCost 是数出序列之后降到的确切
+	// 成本（测试用）。
+	reservedPeak, reservedCost int64
 }
 
 // Proxy 是写入代理，可并发使用。
@@ -169,13 +255,21 @@ type Proxy struct {
 	limits   Limits
 	log      logr.Logger
 	now      func() time.Time
-	inFlight chan struct{}
-	// inFlightWait 是等空位的上限（inFlightWait 常量；测试里改短）。
-	inFlightWait time.Duration
+	// budget 是内存预算（Limits.MemoryBudgetBytes），按字节加权。
+	budget *semaphore.Weighted
+	// reserved 是所有请求当前从预算里预留的字节数合计；onReserve 不为空时每次变化后收到它（测试用）。
+	reserved  atomic.Int64
+	onReserve func(total int64)
+	// admitWait 与 bodyReadTimeout 是同名常量（测试里改短）。
+	admitWait       time.Duration
+	bodyReadTimeout time.Duration
+	// noDeadline 保证“读请求体没法定时限”的日志只写一次。
+	noDeadline sync.Once
 
 	mu        sync.Mutex
 	buckets   map[assertion.ClusterID]*bucket
 	warned    map[assertion.ClusterID]time.Time
+	slots     map[assertion.ClusterID]*clusterSlots
 	lastSweep time.Time
 }
 
@@ -188,15 +282,17 @@ func NewProxy(b Backend, clusters ClusterState, l Limits, log logr.Logger) (*Pro
 		return nil, err
 	}
 	return &Proxy{
-		backend:      b,
-		clusters:     clusters,
-		limits:       l,
-		log:          log,
-		now:          time.Now,
-		inFlight:     make(chan struct{}, l.MaxInFlight),
-		inFlightWait: inFlightWait,
-		buckets:      map[assertion.ClusterID]*bucket{},
-		warned:       map[assertion.ClusterID]time.Time{},
+		backend:         b,
+		clusters:        clusters,
+		limits:          l,
+		log:             log,
+		now:             time.Now,
+		budget:          semaphore.NewWeighted(l.MemoryBudgetBytes),
+		admitWait:       admitWait,
+		bodyReadTimeout: bodyReadTimeout,
+		buckets:         map[assertion.ClusterID]*bucket{},
+		warned:          map[assertion.ClusterID]time.Time{},
+		slots:           map[assertion.ClusterID]*clusterSlots{},
 	}, nil
 }
 
@@ -209,6 +305,7 @@ type ClusterPrincipalFunc func(*http.Request) (assertion.ClusterID, bool)
 func (p *Proxy) MachineHandler(principal ClusterPrincipalFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := p.now()
+		bodyRead := p.bodyDeadline(w)
 		id, ok := principal(r)
 		if !ok || id == "" {
 			res := Result{Code: http.StatusForbidden, Reason: "metrics write requires an agent machine certificate"}
@@ -224,40 +321,98 @@ func (p *Proxy) MachineHandler(principal ClusterPrincipalFunc) http.Handler {
 			respond(w, res)
 			return
 		}
-		respond(w, p.Write(ctx, id, r.Header, r.Body))
+		respond(w, p.serve(ctx, request{id: id, header: r.Header, body: r.Body, size: r.ContentLength, bodyRead: bodyRead}))
 	})
+}
+
+// bodyDeadline 给这个请求的读取定时限，返回读完请求体之后清掉时限的函数。
+//
+// 网关的 http.Server 只设了 ReadHeaderTimeout，请求体读多久没人管；本集群的位置挡住了慢慢送请求体
+// 的连接去占别的集群的份额，时限再让它尽快放掉自己的位置。到时限还没读完的，读请求体失败（HTTP/1
+// 随后关掉连接，HTTP/2 只关这个流）。时限从请求一进来就定：不读请求体就回应的请求（415、413 等），
+// 服务端回应前也要读掉剩下的请求体，有时限它才不会被挂住。读完请求体之后清掉：HTTP/1 的服务端读完
+// 请求体就在后台读连接，那里读超时会取消请求的 context，后端写入还要用它。读失败时不清，剩下的读取
+// 照样到时限失败，连接随之关掉。
+func (p *Proxy) bodyDeadline(w http.ResponseWriter) (clear func()) {
+	rc := http.NewResponseController(w)
+	if err := rc.SetReadDeadline(time.Now().Add(p.bodyReadTimeout)); err != nil {
+		p.noDeadline.Do(func() {
+			p.log.Info("observability.write: cannot set a read deadline on metrics write requests; only the per-cluster in-flight limit bounds slow bodies",
+				"error", err.Error())
+		})
+		return nil
+	}
+	return func() { _ = rc.SetReadDeadline(time.Time{}) }
 }
 
 // Write 处理一个远程写入请求：h 是请求头（只看 Content-Encoding 与 Content-Type，一个也不转发），
 // body 是请求体。id 是认证得到的集群 ID，盖到每条序列上。每个请求写一条审计日志。
+//
+// Write 不给读 body 定时限（它只拿到 io.Reader）：调用方要自己限住，否则送得慢的请求体会一直占着
+// 这个集群的位置。MachineHandler 用 http.ResponseController 定了读超时；hub 中继（规格 §4.3 的
+// FuncForwarder）所在的 HTTP 服务要设 ReadTimeout 或同样定读超时。
 func (p *Proxy) Write(ctx context.Context, id assertion.ClusterID, h http.Header, body io.Reader) Result {
+	return p.serve(ctx, request{id: id, header: h, body: body, size: -1})
+}
+
+// request 是一个写入请求的输入。
+type request struct {
+	id     assertion.ClusterID
+	header http.Header
+	body   io.Reader
+	// size 是 Content-Length，不知道时为负。
+	size int64
+	// bodyRead 不为空时在完整读完请求体之后调用（清掉读超时）。
+	bodyRead func()
+}
+
+func (p *Proxy) serve(ctx context.Context, req request) Result {
 	start := p.now()
-	res := p.write(ctx, id, h, body)
-	p.record(ctx, id, start, res)
+	res := p.write(ctx, req)
+	p.record(ctx, req.id, start, res)
 	return res
 }
 
-func (p *Proxy) write(ctx context.Context, id assertion.ClusterID, h http.Header, body io.Reader) Result {
-	if !snappyEncoded(h) {
+func (p *Proxy) write(ctx context.Context, req request) Result {
+	id := req.id
+	if err := validClusterID(string(id)); err != nil {
+		// 集群 ID 来自认证（agent 的机器证书，或 hub 中继接线时给的 hub 集群 ID），不来自请求体。它不
+		// 合法是服务端的状态问题（例如 hub 的集群 ID 还没解析出来、接线错了），不是客户端的错：回 503
+		// 让采集器在磁盘上缓冲、稍后重试，不回 400（vmagent 收到 400 就丢掉这块数据）；也不先扣令牌桶、
+		// 不为这个 ID 建表项。
+		return Result{Code: http.StatusServiceUnavailable, RetryAfter: retryAfterUnavailable,
+			Reason: "the writer's cluster identity is not resolved", cause: err}
+	}
+	if !snappyEncoded(req.header) {
 		return Result{Code: http.StatusUnsupportedMediaType,
 			Reason: "Content-Encoding must be snappy (Prometheus remote write 1.0; run vmagent with -remoteWrite.forcePromProto=true)"}
 	}
-	if !remoteWrite1(h) {
+	if !remoteWrite1(req.header) {
 		return Result{Code: http.StatusUnsupportedMediaType,
 			Reason: "Content-Type must be application/x-protobuf (Prometheus remote write 1.0)"}
 	}
-	release, ok := p.acquire(ctx)
-	if !ok {
-		return Result{Code: http.StatusTooManyRequests, RetryAfter: retryAfterRateLimited, Reason: "too many concurrent metrics writes"}
-	}
-	defer release()
-	raw, err := readBody(body, p.limits.MaxBodyBytes)
-	if errors.Is(err, errBodyTooLarge) {
+	if req.size > p.limits.MaxBodyBytes {
 		return Result{Code: http.StatusRequestEntityTooLarge,
 			Reason: fmt.Sprintf("request body exceeds %d bytes", p.limits.MaxBodyBytes)}
 	}
-	if err != nil {
+	release, ok := p.acquireCluster(ctx, id)
+	if !ok {
+		return Result{Code: http.StatusTooManyRequests, RetryAfter: retryAfterRateLimited,
+			Reason: "too many concurrent metrics writes from this cluster"}
+	}
+	defer release()
+	raw, err := readBody(req.body, p.limits.MaxBodyBytes, req.size)
+	switch {
+	case errors.Is(err, errBodyTooLarge):
+		return Result{Code: http.StatusRequestEntityTooLarge,
+			Reason: fmt.Sprintf("request body exceeds %d bytes", p.limits.MaxBodyBytes)}
+	case isTimeout(err):
+		return Result{Code: http.StatusRequestTimeout, Reason: "request body was not received in time", cause: err}
+	case err != nil:
 		return Result{Code: http.StatusBadRequest, Reason: "cannot read request body", cause: err}
+	}
+	if req.bodyRead != nil {
+		req.bodyRead()
 	}
 	res := Result{Bytes: len(raw)}
 	if !p.allow(id, len(raw)) {
@@ -273,18 +428,42 @@ func (p *Proxy) write(ctx context.Context, id assertion.ClusterID, h http.Header
 		res.Code, res.Reason = http.StatusRequestEntityTooLarge, fmt.Sprintf("decoded body exceeds %d bytes", p.limits.MaxDecodedBytes)
 		return res
 	}
+
+	// 从这里起按要分配的字节数预留内存。一次预留整个上限（序列数还不知道，按解压后的长度能装下的
+	// 最多序列算），数出序列之后再降到确切的成本：分两次预留会让几个请求各占着第一份、一起等第二份，
+	// 谁也拿不到。
+	admitCtx, cancel := context.WithTimeout(ctx, p.admitWait)
+	defer cancel()
+	resv := &reservation{p: p}
+	defer func() { resv.shrinkTo(0) }()
+	bodyCap := cap(raw) // 之后不再引用 raw，解压之后它就可以回收
+	err = resv.grow(admitCtx, decodeCost(bodyCap, n)+
+		rewriteCost(outputBound(n, maxGrowable(int64(n), p.limits.MaxSeries), string(id))))
+	res.reservedPeak = resv.peak
+	if err != nil {
+		return overBudget(res, err)
+	}
 	decoded, err := snappy.Decode(nil, raw)
 	if err != nil {
 		res.Code, res.Reason, res.cause = http.StatusBadRequest, "body is not a snappy block", err
 		return res
 	}
-	out, st, err := Rewrite(decoded, string(id), p.limits.MaxSeries)
-	res.Stats = st
+	in, growable, err := countSeries(decoded, p.limits.MaxSeries)
+	res.In = in
 	switch {
 	case errors.Is(err, ErrTooManySeries):
 		res.Code, res.Reason = http.StatusRequestEntityTooLarge, fmt.Sprintf("more than %d series in one request", p.limits.MaxSeries)
 		return res
 	case err != nil:
+		res.Code, res.Reason, res.cause = http.StatusBadRequest, "body is not a remote-write 1.0 WriteRequest", err
+		return res
+	}
+	outCap := outputBound(len(decoded), growable, string(id))
+	resv.shrinkTo(decodeCost(bodyCap, n) + rewriteCost(outCap))
+	res.reservedCost = resv.n
+	out, st, err := rewrite(decoded, string(id), make([]byte, 0, outCap))
+	res.Stats = st
+	if err != nil {
 		res.Code, res.Reason, res.cause = http.StatusBadRequest, "body is not a remote-write 1.0 WriteRequest", err
 		return res
 	}
@@ -300,7 +479,10 @@ func (p *Proxy) write(ctx context.Context, id assertion.ClusterID, h http.Header
 		res.Code = http.StatusNoContent
 		return res
 	}
-	code, err := p.backend.Write(ctx, snappy.Encode(nil, out))
+	enc := encode(out)
+	// 解压结果与改写输出从此不再用；后端写入（至多 10 秒）期间只占压缩后的这一份。
+	resv.shrinkTo(int64(cap(enc)))
+	code, err := p.backend.Write(ctx, enc)
 	res.backendStatus, res.cause = code, err
 	switch {
 	case err == nil && code/100 == 2:
@@ -315,23 +497,132 @@ func (p *Proxy) write(ctx context.Context, id assertion.ClusterID, h http.Header
 	return res
 }
 
-// acquire 占一个处理中的位置，至多等 1 秒。
-func (p *Proxy) acquire(ctx context.Context) (release func(), ok bool) {
-	release = func() { <-p.inFlight }
+// encode 压缩改写后的报文。snappy 按最坏长度分配编码缓冲（比输入还长一点）；压得小（不到一半）时
+// 复制一份恰好大小的，大缓冲随即成为垃圾，后端写入期间只占压缩后的大小。
+func encode(out []byte) []byte {
+	enc := snappy.Encode(nil, out)
+	if len(enc) > cap(enc)/2 {
+		return enc
+	}
+	small := make([]byte, len(enc))
+	copy(small, enc)
+	return small
+}
+
+// overBudget 把预留失败映射成结果：等不到预留是 429；成本超过整个预算（Validate 之后不该出现）
+// 是 413，免得客户端无休止地重试一个永远放不进去的请求。
+func overBudget(res Result, err error) Result {
+	if errors.Is(err, errOverBudget) {
+		res.Code, res.Reason, res.cause = http.StatusRequestEntityTooLarge, "request needs more memory than the metrics write budget", err
+		return res
+	}
+	res.Code, res.RetryAfter, res.Reason, res.cause = http.StatusTooManyRequests, retryAfterRateLimited, "metrics write memory budget exhausted", err
+	return res
+}
+
+// clusterSlots 是一个集群同时在处理的写入请求的位置。refs 是占着位置与正在等位置的请求数，归零时
+// 从表里删掉：表的大小随正在写入的集群数变化，不随历史上出现过的集群 ID 增长。
+type clusterSlots struct {
+	sem  chan struct{}
+	refs int // 由 Proxy.mu 保护
+}
+
+// acquireCluster 占 id 的一个位置，至多等 admitWait。
+func (p *Proxy) acquireCluster(ctx context.Context, id assertion.ClusterID) (release func(), ok bool) {
+	p.mu.Lock()
+	s := p.slots[id]
+	if s == nil {
+		s = &clusterSlots{sem: make(chan struct{}, p.limits.MaxInFlightPerCluster)}
+		p.slots[id] = s
+	}
+	s.refs++
+	p.mu.Unlock()
+	unref := func() {
+		p.mu.Lock()
+		if s.refs--; s.refs == 0 {
+			delete(p.slots, id)
+		}
+		p.mu.Unlock()
+	}
+	if !p.take(ctx, s.sem) {
+		unref()
+		return nil, false
+	}
+	return func() {
+		<-s.sem
+		unref()
+	}, true
+}
+
+// take 往 sem 里放一个，至多等 admitWait。
+func (p *Proxy) take(ctx context.Context, sem chan struct{}) bool {
 	select {
-	case p.inFlight <- struct{}{}:
-		return release, true
+	case sem <- struct{}{}:
+		return true
 	default:
 	}
-	t := time.NewTimer(p.inFlightWait)
+	t := time.NewTimer(p.admitWait)
 	defer t.Stop()
 	select {
-	case p.inFlight <- struct{}{}:
-		return release, true
+	case sem <- struct{}{}:
+		return true
 	case <-t.C:
 	case <-ctx.Done():
 	}
-	return nil, false
+	return false
+}
+
+// errOverBudget 表示一个请求的成本超过整个内存预算。
+var errOverBudget = errors.New("request cost exceeds the memory budget")
+
+// reservation 是一个请求从内存预算里预留的字节数，只在处理这个请求的 goroutine 里用。
+type reservation struct {
+	p    *Proxy
+	n    int64
+	peak int64
+}
+
+// grow 再预留 n 字节，等到 ctx 结束为止。
+func (r *reservation) grow(ctx context.Context, n int64) error {
+	if n > r.p.limits.MemoryBudgetBytes-r.n {
+		// semaphore 对超过总量的请求会一直等到 ctx 结束；直接拒掉。
+		return errOverBudget
+	}
+	if err := r.p.budget.Acquire(ctx, n); err != nil {
+		return err
+	}
+	r.n += n
+	r.peak = max(r.peak, r.n)
+	r.p.noteReserved(n)
+	return nil
+}
+
+// shrinkTo 把预留降到 n 字节，归还多出的部分。
+func (r *reservation) shrinkTo(n int64) {
+	if d := r.n - n; d > 0 {
+		r.p.budget.Release(d)
+		r.n = n
+		r.p.noteReserved(-d)
+	}
+}
+
+func (p *Proxy) noteReserved(delta int64) {
+	total := p.reserved.Add(delta)
+	if p.onReserve != nil {
+		p.onReserve(total)
+	}
+}
+
+// isTimeout 报告读请求体的错误是不是读超时（HTTP/1 的连接超时，或 HTTP/2 的流超时）。
+func isTimeout(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return true
+	}
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
 }
 
 // snappyEncoded 要求恰好一个 Content-Encoding，值为 snappy。zstd（VictoriaMetrics 协议）、gzip、
@@ -358,22 +649,44 @@ func remoteWrite1(h http.Header) bool {
 
 var errBodyTooLarge = errors.New("request body too large")
 
-// readBody 至多读 max+1 字节；超过 max（或外层的 http.MaxBytesReader 先拦下）返回 errBodyTooLarge。
-func readBody(body io.Reader, maxBytes int64) ([]byte, error) {
+// readBody 读请求体，超过 maxBytes（或外层的 http.MaxBytesReader 先拦下）时返回 errBodyTooLarge。
+// size 是 Content-Length（不知道时为负）：知道时一次分配 size+1 字节（多一个字节好读到 EOF，不必为它
+// 扩容），否则从 64 KiB 起翻倍。缓冲的容量不超过 maxBytes+1，内存预算按它算（decodeCost）。
+func readBody(body io.Reader, maxBytes, size int64) ([]byte, error) {
 	if body == nil {
 		return nil, nil
 	}
-	b, err := io.ReadAll(io.LimitReader(body, maxBytes+1))
-	if err != nil {
-		if mbe := (*http.MaxBytesError)(nil); errors.As(err, &mbe) {
-			return nil, errBodyTooLarge
-		}
-		return nil, err
+	limit := maxBytes + 1
+	initial := min(limit, 64<<10)
+	if size >= 0 {
+		initial = min(limit, size+1)
 	}
-	if int64(len(b)) > maxBytes {
+	buf := make([]byte, 0, initial)
+	for {
+		if len(buf) == cap(buf) {
+			if int64(len(buf)) >= limit {
+				return nil, errBodyTooLarge
+			}
+			grown := make([]byte, len(buf), min(limit, 2*int64(cap(buf))))
+			copy(grown, buf)
+			buf = grown
+		}
+		n, err := body.Read(buf[len(buf):cap(buf)])
+		buf = buf[:len(buf)+n]
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			if mbe := (*http.MaxBytesError)(nil); errors.As(err, &mbe) {
+				return nil, errBodyTooLarge
+			}
+			return nil, err
+		}
+	}
+	if int64(len(buf)) > maxBytes {
 		return nil, errBodyTooLarge
 	}
-	return b, nil
+	return buf, nil
 }
 
 // record 写审计日志与指标。审计的主体是采集器 matr:collector:<ID>，经 via 写入（决定 OB-2：阶段一
@@ -457,6 +770,8 @@ func statusReason(code int) metav1.StatusReason {
 		return metav1.StatusReasonForbidden
 	case http.StatusMethodNotAllowed:
 		return metav1.StatusReasonMethodNotAllowed
+	case http.StatusRequestTimeout:
+		return metav1.StatusReasonTimeout
 	case http.StatusRequestEntityTooLarge:
 		return metav1.StatusReasonRequestEntityTooLarge
 	case http.StatusUnsupportedMediaType:

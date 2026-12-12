@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -139,6 +140,9 @@ func TestRewriteGolden(t *testing.T) {
 			}
 			if st != tc.wantStat {
 				t.Errorf("stats = %+v, want %+v", st, tc.wantStat)
+			}
+			if _, growable, err := countSeries(in, 0); err != nil || len(out) > outputBound(len(in), growable, testClusterID) {
+				t.Errorf("output %d bytes over the bound (%v)", len(out), err)
 			}
 			want := encodeWriteRequest(t, tc.want, nil)
 			if !bytes.Equal(out, want) {
@@ -309,6 +313,48 @@ func assertSingleClusterID(t testing.TB, out []byte, id string) []decodedSeries 
 		}
 	}
 	return series
+}
+
+// TestRewriteMemoryIsBoundedByOutput：一条序列里塞上几十万个几个字节的字段（空标签、空样本、互不
+// 相同的标签），解析用的内存不随字段数放大：Rewrite 分配的全部内存不超过输出的上限加一点固定开销。
+// 改之前每个标签记一个 48 字节的切片头、每个样本记一个 24 字节的，2 字节一个的字段能放大二十多倍。
+func TestRewriteMemoryIsBoundedByOutput(t *testing.T) {
+	const fields = 300000
+	name := wireField(1, wireLabel([]byte("__name__"), []byte("up")))
+	var distinct [][]byte
+	for i := range fields {
+		distinct = append(distinct, wireField(1, wireLabel(fmt.Appendf(nil, "l%06d", i), []byte("v"))))
+	}
+	cases := []struct {
+		name       string
+		series     []byte
+		wantSeries int
+		wantDrop   DropReason
+	}{
+		{"empty labels and empty samples", wireSeries(name, bytes.Repeat([]byte{0x0a, 0x00}, fields), bytes.Repeat([]byte{0x12, 0x00}, fields)), 1, 0},
+		{"too many distinct labels", wireSeries(append([][]byte{name}, distinct...)...), 0, DropTooManyLabels},
+		{"reserved labels repeated", wireSeries(name, bytes.Repeat(wireField(1, wireLabel([]byte("cluster"), []byte("x"))), fields)), 1, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := wireRequest(tc.series)
+			var before, after runtime.MemStats
+			runtime.GC()
+			runtime.ReadMemStats(&before)
+			out, st, err := Rewrite(in, testClusterID, 0)
+			runtime.ReadMemStats(&after)
+			if err != nil || st.Series != tc.wantSeries || (tc.wantSeries == 0 && st.Dropped[tc.wantDrop] != 1) {
+				t.Fatalf("Rewrite = %+v, %v", st, err)
+			}
+			if tc.wantSeries == 1 {
+				assertSingleClusterID(t, out, testClusterID)
+			}
+			bound := uint64(outputBound(len(in), 1, testClusterID))
+			if alloc := after.TotalAlloc - before.TotalAlloc; alloc > bound+64<<10 {
+				t.Fatalf("Rewrite of %d bytes allocated %d, over the output bound %d", len(in), alloc, bound)
+			}
+		})
+	}
 }
 
 // TestRewriteDoesNotAliasInput：输出不与输入共享内存（调用方会复用或释放输入）。

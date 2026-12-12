@@ -153,8 +153,8 @@ func TestEnvironments(t *testing.T) {
 		{"cluster recreated under the same name", func(f *fixture) {
 			f.s.Projects[0].Status.Environments[0].ClusterUID = "uid-of-the-old-cluster"
 		}, want{skipped: SkipClusterUIDChanged}},
-		{"workspace no longer authorises the cluster", func(f *fixture) { f.s.Workspaces[0].Spec.Clusters = []string{"other"} }, want{skipped: SkipNotAuthorized}},
-		{"empty authorisation means the hub only", func(f *fixture) { f.s.Workspaces[0].Spec.Clusters = nil }, want{skipped: SkipNotAuthorized}},
+		{"workspace no longer authorizes the cluster", func(f *fixture) { f.s.Workspaces[0].Spec.Clusters = []string{"other"} }, want{skipped: SkipNotAuthorized}},
+		{"empty authorization means the hub only", func(f *fixture) { f.s.Workspaces[0].Spec.Clusters = nil }, want{skipped: SkipNotAuthorized}},
 		{"removed environment, Retain", func(f *fixture) { f.s.Projects[0].Spec.Environments = nil }, want{skipped: SkipRemoved}},
 		{"removed environment, Delete", func(f *fixture) {
 			f.s.Projects[0].Spec.Environments = nil
@@ -166,13 +166,19 @@ func TestEnvironments(t *testing.T) {
 			f.s.Projects[0].Spec.EnvironmentDeletionPolicy = tenantv1alpha1.EnvironmentDeletionDelete
 		}, want{rendered: true, deleting: true}},
 		// 显式删除不受授权收回影响：删除是收窄，停在半路反而让项目控制器等到保留期满。
-		{"removed environment, Delete, de-authorised", func(f *fixture) {
+		{"removed environment, Delete, de-authorized", func(f *fixture) {
 			f.s.Projects[0].Spec.Environments = nil
 			f.s.Projects[0].Spec.EnvironmentDeletionPolicy = tenantv1alpha1.EnvironmentDeletionDelete
 			f.s.Workspaces[0].Spec.Clusters = nil
 		}, want{rendered: true, deleting: true}},
 		{"environment moved to another namespace", func(f *fixture) { f.s.Projects[0].Spec.Environments[0].Namespace = "elsewhere" }, want{skipped: SkipRemoved}},
 		{"imported claim", func(f *fixture) { f.s.NamespaceClaims[0].Spec.Imported = true }, want{skipped: SkipImported}},
+		{"reserved namespace", func(f *fixture) {
+			f.s.Projects[0].Spec.Environments[0].Namespace = "kube-system"
+			f.s.Projects[0].Status.Environments[0].Namespace = "kube-system"
+			f.s.NamespaceClaims[0].Spec.Namespace = "kube-system"
+			f.s.NamespaceClaims[0].Name = tenantv1alpha1.NamespaceClaimName(memberClusterID, "kube-system")
+		}, want{skipped: SkipReserved}},
 		{"claim names another project", func(f *fixture) { f.s.NamespaceClaims[0].Spec.Project.Name = "api" }, want{skipped: SkipClaimMismatch}},
 		{"claim without UID", func(f *fixture) { f.s.NamespaceClaims[0].UID = "" }, want{skipped: SkipClaimMismatch}},
 		{"claim of a vanished project", func(f *fixture) { f.s.Projects = nil }, want{skipped: SkipProjectNotFound}},
@@ -233,9 +239,9 @@ func TestEnvironments(t *testing.T) {
 
 type namespaceView struct{ labels, annotations map[string]string }
 
-// TestHubClusterAuthorisedByDefault：spec.clusters 为空的企业空间只授权 Hub 类型的集群；授权不看 hub 是否还
+// TestHubClusterAuthorizedByDefault：spec.clusters 为空的企业空间只授权 Hub 类型的集群；授权不看 hub 是否还
 // “接受新环境”，接入别的集群之后已有的 hub 环境照常渲染（RFC 0002 §13.3、§13.4）。
-func TestHubClusterAuthorisedByDefault(t *testing.T) {
+func TestHubClusterAuthorizedByDefault(t *testing.T) {
 	f := newFixture(t)
 	f.cluster(clusterv1alpha1.HubClusterName, clusterv1alpha1.ClusterTypeHub, hubClusterID)
 	f.cluster("prod", clusterv1alpha1.ClusterTypeManaged, memberClusterID)
@@ -446,18 +452,15 @@ func TestUndeliveredClusters(t *testing.T) {
 	f.s.WorkspaceRoles = append(f.s.WorkspaceRoles, iamv1alpha1.WorkspaceRole{ObjectMeta: metav1.ObjectMeta{Name: "ns-deleter"},
 		Spec: iamv1alpha1.WorkspaceRoleSpec{RoleSpec: iamv1alpha1.RoleSpec{Templates: ss("ns-delete")}}})
 	f.cluster(clusterv1alpha1.HubClusterName, clusterv1alpha1.ClusterTypeHub, hubClusterID)
-	var clusters, envs []string
+	var clusters []string
 	for i := range 55 {
 		name := fmt.Sprintf("m%02d", i)
 		f.cluster(name, clusterv1alpha1.ClusterTypeManaged, fmt.Sprintf("c-%012d", i))
 		clusters = append(clusters, name)
 	}
 	f.workspace("shop", append(ss(clusterv1alpha1.HubClusterName), clusters...)...)
-	for _, cl := range clusters {
-		envs = append(envs, cl)
-	}
 	var es []env
-	for _, cl := range envs {
+	for _, cl := range clusters {
 		es = append(es, env{cl, cl, ""})
 	}
 	f.project("shop", "web", es...)

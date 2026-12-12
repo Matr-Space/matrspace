@@ -133,7 +133,16 @@ const (
 	SkipNotAuthorized = "NotAuthorized"
 	// SkipRemoved：环境已从项目移除（或项目在删除），删除策略为 Retain，命名空间由租户同步器停用。
 	SkipRemoved = "Removed"
+	// SkipReserved：保留命名空间（default、kube-*、matr-*）不能被项目引用（RFC 0001 §10.5 第 2 条）。准入策略与
+	// 项目控制器已经拦下；声明仍指向它时编译器也不渲染，免得给系统命名空间打上租户的归属标签与绑定。
+	SkipReserved = "ReservedNamespace"
 )
+
+// reservedNamespace 报告 ns 是不是保留命名空间（RFC 0001 §10.5 第 2 条的固定部分；管理员在参数对象里追加的
+// 名单由准入策略执行，编译器看不到）。
+func reservedNamespace(ns string) bool {
+	return ns == "default" || strings.HasPrefix(ns, "kube-") || strings.HasPrefix(ns, "matr-")
+}
 
 // environment 是一个要渲染的环境命名空间。
 type environment struct {
@@ -356,6 +365,9 @@ func (c *Compiled) plan(name string) (*memberPlan, error) {
 		}
 		p := c.projects[types.UID(claim.Spec.Project.UID)]
 		switch {
+		case reservedNamespace(ns):
+			skip(SkipReserved)
+			continue
 		case p == nil:
 			skip(SkipProjectNotFound)
 			continue

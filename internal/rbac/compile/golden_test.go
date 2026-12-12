@@ -124,7 +124,7 @@ type shardView struct {
 func shardViews(shards []GroupShard) []shardView {
 	out := make([]shardView, len(shards))
 	for i, s := range shards {
-		out[i] = shardView{s.Name, s.Groups}
+		out[i] = shardView(s)
 	}
 	return out
 }

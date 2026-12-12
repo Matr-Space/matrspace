@@ -315,9 +315,11 @@ type peerSet struct {
 	s *Server
 	o PeerOptions
 
-	mu      sync.Mutex
-	links   map[string]*peerLink
-	holders map[tunnel.ClusterID]map[string]struct{}
+	mu    sync.Mutex
+	links map[string]*peerLink
+	// holders 按链路对象（不是 peer ID）记谁登记了哪个集群：AddPeer 换地址时新旧两条链路短暂并存，旧链路
+	// 退出时只清掉它自己的登记。
+	holders map[tunnel.ClusterID]map[*peerLink]struct{}
 }
 
 type peerLink struct {
@@ -336,7 +338,7 @@ type linkConn struct {
 }
 
 func newPeerSet(s *Server, o PeerOptions) *peerSet {
-	return &peerSet{s: s, o: o, links: map[string]*peerLink{}, holders: map[tunnel.ClusterID]map[string]struct{}{}}
+	return &peerSet{s: s, o: o, links: map[string]*peerLink{}, holders: map[tunnel.ClusterID]map[*peerLink]struct{}{}}
 }
 
 // AddPeer 登记 peer id（addr 是它的 peer 端口，host:port）并开始维持到它的链路，直到 RemovePeer、Shutdown
@@ -455,21 +457,27 @@ func (ps *peerSet) upLinks() int {
 func (ps *peerSet) holder(id tunnel.ClusterID) string {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
-	for p := range ps.holders[id] {
-		return p
+	for l := range ps.holders[id] {
+		return l.id
 	}
 	return ""
 }
 
+// linkFor 返回经它能拨到集群 id 的链路连接：优先仍在 peer 集合里的链路。
 func (ps *peerSet) linkFor(id tunnel.ClusterID) *linkConn {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
-	for p := range ps.holders[id] {
-		if l := ps.links[p]; l != nil && l.cur != nil {
+	var fallback *linkConn
+	for l := range ps.holders[id] {
+		if l.cur == nil {
+			continue
+		}
+		if ps.links[l.id] == l {
 			return l.cur
 		}
+		fallback = l.cur
 	}
-	return nil
+	return fallback
 }
 
 // setLocked 记下 peer l 上 id 的增减；id 是否“在某个 peer 上”因此变化时通知 Watch。
@@ -478,13 +486,13 @@ func (ps *peerSet) setLocked(l *peerLink, id tunnel.ClusterID, on bool) {
 	if on {
 		l.clusters[id] = struct{}{}
 		if ps.holders[id] == nil {
-			ps.holders[id] = map[string]struct{}{}
+			ps.holders[id] = map[*peerLink]struct{}{}
 		}
-		ps.holders[id][l.id] = struct{}{}
+		ps.holders[id][l] = struct{}{}
 	} else {
 		delete(l.clusters, id)
 		if h := ps.holders[id]; h != nil {
-			delete(h, l.id)
+			delete(h, l)
 			if len(h) == 0 {
 				delete(ps.holders, id)
 			}

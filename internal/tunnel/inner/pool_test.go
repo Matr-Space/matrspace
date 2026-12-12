@@ -443,3 +443,48 @@ func TestServerConfigAdvertisesBothProtocols(t *testing.T) {
 	}
 	_, _ = io.Discard.Write(nil)
 }
+
+// TestRedialWhenStreamClosedDuringHandshake：握手途中流被对端关掉（remotedialer 的流清单误关刚拨出的流）时重拨
+// 一次；证书核对失败不重拨。
+func TestRedialWhenStreamClosedDuringHandshake(t *testing.T) {
+	p := newTestPKI(t)
+	tun := tunneltest.New()
+	a := startAgent(t, tun, "cl-a", p.agentOptions(t, "cl-a"))
+	var dials atomic.Int64
+	flaky := tunnel.DialFunc(func(ctx context.Context, id tunnel.ClusterID) (net.Conn, error) {
+		if dials.Add(1) == 1 {
+			c, peer := net.Pipe()
+			_ = peer.Close() // 第一条流一拨出就被对端关掉
+			return c, nil
+		}
+		return tun.Dial(ctx, id)
+	})
+	pool := p.newPool(t, flaky, nil)
+	for name, rt := range map[string]http.RoundTripper{"复用": pool.Transport("cl-a"), "升级": pool.FreshTransport("cl-a")} {
+		dials.Store(0)
+		resp, err := get(t, rt, "cl-a", HealthzPath)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s：%d %v", name, resp.StatusCode, err)
+		}
+		if dials.Load() != 2 {
+			t.Fatalf("%s：拨了 %d 次，期望 2", name, dials.Load())
+		}
+	}
+	if a.hits.Load() != 2 {
+		t.Fatalf("agent 端点收到 %d 个请求", a.hits.Load())
+	}
+
+	// 证书核对失败（拨 A 拿到 B）：不重拨。
+	startAgent(t, tun, "cl-b", p.agentOptions(t, "cl-b"))
+	var misrouted atomic.Int64
+	wrong := tunnel.DialFunc(func(ctx context.Context, _ tunnel.ClusterID) (net.Conn, error) {
+		misrouted.Add(1)
+		return tun.Dial(ctx, "cl-b")
+	})
+	if _, err := get(t, p.newPool(t, wrong, nil).Transport("cl-a"), "cl-a", HealthzPath); !errors.Is(err, tunnel.ErrDialFailed) {
+		t.Fatalf("串集群：%v", err)
+	}
+	if misrouted.Load() != 1 {
+		t.Fatalf("证书核对失败后拨了 %d 次，期望 1", misrouted.Load())
+	}
+}

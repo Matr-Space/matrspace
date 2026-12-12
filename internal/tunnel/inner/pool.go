@@ -211,6 +211,11 @@ func (p *Pool) newPooledTransport(id tunnel.ClusterID) *http.Transport {
 // dialTLS 经隧道拨到集群 id 并做内层 TLS 握手。错误分类（RFC 0002 §9.1）：没有会话、会话中途断开由拨号器
 // 给出（tunnel.ErrNoSession、tunnel.ErrSessionLost）；握手失败（含对端证书不是 matr:agent:<id>）归为
 // tunnel.ErrDialFailed；调用方取消时返回包装了 ctx.Err() 的错误。
+//
+// 握手途中连接被对端关掉时重拨一次。remotedialer 两端的会话每 60 秒互送一次“活着的流”清单，收到的一方
+// 关掉清单里没有的流；网关刚拨出、agent 还没收到 Connect 的那条流，会被 agent 在此之前发出的清单误关
+// （窗口约一个往返，上游的行为）。这时还没有发出任何请求，重拨是安全的。证书核对失败、超时、会话断开与
+// 调用方取消不重拨。
 func (p *Pool) dialTLS(ctx context.Context, id tunnel.ClusterID, protos []string) (net.Conn, error) {
 	// 先取本端证书与信任材料，取不到就不占用隧道流。
 	cert, err := certificate(p.o.Certificate)
@@ -221,9 +226,23 @@ func (p *Pool) dialTLS(ctx context.Context, id tunnel.ClusterID, protos []string
 	if err != nil {
 		return nil, fmt.Errorf("%w: cluster %s: %w", tunnel.ErrDialFailed, id, err)
 	}
+	c, retry, err := p.dialTLSOnce(ctx, id, protos, cert, tr)
+	if retry {
+		c, _, err = p.dialTLSOnce(ctx, id, protos, cert, tr)
+	}
+	return c, err
+}
+
+// peerRejected 标记 VerifyConnection 的拒绝：对端证书不对，重拨也一样。
+type peerRejected struct{ err error }
+
+func (e *peerRejected) Error() string { return e.err.Error() }
+func (e *peerRejected) Unwrap() error { return e.err }
+
+func (p *Pool) dialTLSOnce(ctx context.Context, id tunnel.ClusterID, protos []string, cert *tls.Certificate, tr Trust) (net.Conn, bool, error) {
 	raw, err := p.o.Dialer.Dial(ctx, id)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	want := AgentURI(id)
 	cfg := &tls.Config{
@@ -233,27 +252,33 @@ func (p *Pool) dialTLS(ctx context.Context, id tunnel.ClusterID, protos []string
 		// Go 的主机名校验不认 URI 主体备用名：关掉内建校验，改由 VerifyConnection 核对链与身份。
 		InsecureSkipVerify: true,
 		VerifyConnection: func(cs tls.ConnectionState) error {
-			return VerifyPeer(cs.PeerCertificates, tr, p.o.Clock(), x509.ExtKeyUsageServerAuth, want)
+			if err := VerifyPeer(cs.PeerCertificates, tr, p.o.Clock(), x509.ExtKeyUsageServerAuth, want); err != nil {
+				return &peerRejected{err}
+			}
+			return nil
 		},
 		GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { return cert, nil },
 	}
 	tc := tls.Client(raw, cfg)
 	hctx, cancel := context.WithTimeout(ctx, p.o.HandshakeTimeout)
 	defer cancel()
-	if err := tc.HandshakeContext(hctx); err != nil {
-		_ = tc.Close()
-		switch {
-		case ctx.Err() != nil:
-			return nil, fmt.Errorf("inner tls handshake with cluster %s: %w", id, ctx.Err())
-		case errors.Is(err, tunnel.ErrSessionLost):
-			return nil, fmt.Errorf("inner tls handshake with cluster %s: %w", id, err)
-		default:
-			// 只带下层错误的文本、不放进错误链：握手超时等下层错误不应让调用方按 context.DeadlineExceeded
-			// 之类分类，分类只看 ErrDialFailed。
-			return nil, fmt.Errorf("%w: inner tls handshake with cluster %s: %s", tunnel.ErrDialFailed, id, err.Error())
-		}
+	err = tc.HandshakeContext(hctx)
+	if err == nil {
+		return tc, false, nil
 	}
-	return tc, nil
+	_ = tc.Close()
+	var rejected *peerRejected
+	switch {
+	case ctx.Err() != nil:
+		return nil, false, fmt.Errorf("inner tls handshake with cluster %s: %w", id, ctx.Err())
+	case errors.Is(err, tunnel.ErrSessionLost):
+		return nil, false, fmt.Errorf("inner tls handshake with cluster %s: %w", id, err)
+	default:
+		retry := hctx.Err() == nil && !errors.As(err, &rejected)
+		// 只带下层错误的文本、不放进错误链：握手超时等下层错误不应让调用方按 context.DeadlineExceeded
+		// 之类分类，分类只看 ErrDialFailed。
+		return nil, retry, fmt.Errorf("%w: inner tls handshake with cluster %s: %s", tunnel.ErrDialFailed, id, err.Error())
+	}
 }
 
 // ErrWrongAgentHost 表示请求的 URL 不是这个传输层所属集群的 agent 端点。

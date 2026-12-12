@@ -54,7 +54,7 @@ export function ApiResourceListPage() {
           </Link>
         </span>
       }
-      description={`${params.resource}${group === '' ? '' : `.${group}`} · ${params.version}`}
+      description={`${params.resource}${group === '' ? '' : `.${group}`} · ${resource?.version ?? params.version}`}
     >
       {discovery.isPending ? (
         <Loading />

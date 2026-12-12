@@ -165,6 +165,20 @@ describe('版本记录与回滚（W11）', () => {
     expect((await within(dialog).findByText(/已暂停/)).textContent).toContain('kubectl rollout resume');
   });
 
+  it('工作负载没有可用的选择器：回滚对话框与两个页签都只给说明，不列出全部对象', async () => {
+    const gateway = createMockGateway();
+    const web = gateway.store.get('host', 'apps', 'deployments', env, 'web') as Workload & { spec: { selector?: unknown } };
+    web.spec.selector = { matchLabels: {} };
+    gateway.store.set('host', 'apps', 'deployments', web);
+    renderAt(`/clusters/host/namespaces/${env}/deployments/web?tab=pods`, gateway);
+    await heading('web');
+    expect(await screen.findByText(/没有可用的标签选择器/)).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: '回滚' }));
+    const dialog = await screen.findByRole('dialog', { name: '回滚 web' });
+    expect(await within(dialog).findByText(/没有可用的标签选择器/)).toBeTruthy();
+    expect(gateway.requests.some((r) => r.url.includes('/replicasets') || r.url.includes('/pods?'))).toBe(false);
+  });
+
   it('hub 系统命名空间里的 DaemonSet：能看版本记录，没有回滚', async () => {
     const { gateway } = renderAt('/clusters/host/namespaces/kube-system/daemonsets/cilium?tab=revisions');
     await heading('cilium');

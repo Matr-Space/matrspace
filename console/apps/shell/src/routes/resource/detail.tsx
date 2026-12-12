@@ -267,7 +267,8 @@ function ResourceDetail({ cluster, kind, namespace, name }: ResourceDetailProps)
           </TabPanel>
           {kind.logs === true && (
             <TabPanel value="logs">
-              <LogsTab cluster={cluster} pod={query.data as Pod} initialContainer={search.container} />
+              {/* 查询参数里的容器变了（例如从容器组的另一个链接进来）时重新挂载，按新容器读。 */}
+              <LogsTab key={search.container ?? ''} cluster={cluster} pod={query.data as Pod} initialContainer={search.container} />
             </TabPanel>
           )}
           {kind.pods === true && (

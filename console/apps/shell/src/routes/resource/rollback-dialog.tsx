@@ -66,7 +66,7 @@ export function RollbackDialog({ cluster, kind, owner, toRevision, onClose, relo
   const { t } = useI18n();
   const client = useApiClient();
   const queryClient = useQueryClient();
-  const { query: history } = useWorkloadHistory(cluster, kind, owner);
+  const { labelSelector, query: history } = useWorkloadHistory(cluster, kind, owner);
   const source = kind.rollout ?? 'replicaSet';
   const namespace = owner.metadata.namespace;
   const objectRef = kindObjectRef(kind, cluster, owner.metadata.name, namespace);
@@ -142,14 +142,17 @@ export function RollbackDialog({ cluster, kind, owner, toRevision, onClose, relo
       }
     >
       <Stack gap={3}>
-        {history.isPending && kind.rollout !== undefined ? (
+        {labelSelector === undefined || kind.rollout === undefined ? (
+          // 没有可用的选择器时历史查询不会发出，不能一直显示“加载中”。
+          <Callout tone="warning" title={t('shell.pods.noSelector')} />
+        ) : history.isPending ? (
           <Loading />
         ) : history.error !== null ? (
           <ErrorView error={history.error} cluster />
         ) : planned.error !== undefined ? (
           <ErrorView error={planned.error} />
         ) : plan === undefined ? (
-          <Callout tone="warning" title={t('shell.pods.noSelector')} />
+          <Loading />
         ) : plan.kind === 'skip' ? (
           <Callout
             tone="info"

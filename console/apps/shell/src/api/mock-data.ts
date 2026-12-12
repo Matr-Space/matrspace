@@ -660,7 +660,7 @@ export function mockSeed(now: number = Date.now()): MockSeed {
           architecture: 'amd64',
         },
         addresses: [
-          { type: 'InternalIP', address: '10.0.1.21' },
+          { type: 'InternalIP', address: '10.0.0.12' },
           { type: 'Hostname', address: 'member-1-node-1' },
         ],
         capacity: { cpu: '4', memory: '8025012Ki', pods: '110' },

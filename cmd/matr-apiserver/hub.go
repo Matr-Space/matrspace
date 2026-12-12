@@ -76,6 +76,14 @@ func (o *singleClusterOptions) bindFlags(fs *flag.FlagSet) {
 // validate 在 newHubDeps 的开头调用：参数不对时网关不起来，不必等缓存同步。
 //
 // 只有接线自己用的参数放这里；几块共用、或属于监听与过滤器链的参数仍放 gateway.Options。
+//
+// 零值的约定：每块参数的零值必须能通过 validate，并且表示“关闭”——那块接线在零值下不缓存、不包过滤器、
+// mount 不填任何东西、不起后台任务。hub_test.go 的 testSingleCluster 与 newTestHub 不绑定参数，wire
+// 就是零值：TestHubOnEnvtest 经 newHubDeps（会调用 validate），TestHubWiresTheSameHandlers 挂上全部
+// 接线，都用它；那两个测试不归接线的各项改，所以“零值 = 关闭”是各块参数的契约，不是默认值的巧合。
+// 开关参数（X2.5 的可观测、X1-4b 的 --host-plane）本来就默认关闭，照此写不多花什么。命令行默认值
+// 可以与零值不同（例如超时），但默认值同样要通过 validate：不带参数启动的网关必须起得来
+// （TestWireOptionsZeroAndDefaults 核对两者）。
 type wireOptions struct {
 	observability observabilityOptions // wire_observability.go
 	host          hostOptions          // wire_host.go
@@ -87,10 +95,15 @@ type wireFlagHook interface {
 	validate() error
 }
 
-// hooks 按字段顺序列出各块的参数（TestWireOptionsHooks 核对每个字段都在、顺序一致）。
-func (o *wireOptions) hooks() []wireFlagHook {
+// wireHookList 按字段顺序列出 o 里各块的参数（TestWireOptionsHooks 核对每个字段都在、顺序一致）。
+// 写成变量是为了测试：换成假的钩子，才能核对 singleClusterOptions.bindFlags 与 newHubDeps 确实经过
+// 这里；真实的两块暂时没有参数、validate 恒为 nil，调用点被删掉也看不出来，而之后加参数的 X2.5、
+// X1-4b 改不了本文件。
+var wireHookList = func(o *wireOptions) []wireFlagHook {
 	return []wireFlagHook{&o.observability, &o.host}
 }
+
+func (o *wireOptions) hooks() []wireFlagHook { return wireHookList(o) }
 
 func (o *wireOptions) bindFlags(fs *flag.FlagSet) {
 	for _, hk := range o.hooks() {
@@ -132,9 +145,23 @@ type hubDeps struct {
 
 	// 下面三个由 wire_machine.go 在它的 mount 里读、交给机器端点与 /registration/v1/（v0.3.0 计划 XK12、
 	// XK13、XK37）。在 machineWiring() 构造时读不到：那时各块都还没有 mount。为空表示那一项没有开启。
+	//
+	// 反方向的依赖也走这三个字段，不另加字段（本文件在 X0.1 之后没有人改）：主机面要在吊销后 10 秒内
+	// 经 P2.1 的 ConnTracker.CloseIdentity("host", id) 断开主机的连接（lifecycle §7.3），机器端点要
+	// 主机面的认证器（XK13：一类身份一个 Authenticator）；而 host 排在 machine 之前 mount，machine 建的
+	// 东西经 hubDeps 到不了 wire_host.go，http.Handler 本身也带不出认证器。约定：hostPlane 放的处理器
+	// 另外实现 P2.1 定义的接口（例如 interface{ Authenticator() machine.Authenticator } 与
+	// interface{ BindConns(*machine.ConnTracker) }），wire_machine.go 建好 ConnTracker 之后、构造
+	// machine.Options 之前对 h.hostPlane 做类型断言，取出认证器、交出连接表；hostPlane 不为空却没有
+	// 实现时 mount 报错、网关不起来，不能悄悄地不认证或不断连。P2.1 也可以直接把 machine.Options.Host
+	// 定义成带这些方法的接口，断言照旧在 wire_machine.go 里。两种都只改 wire_machine.go 与
+	// wire_host.go；接口的名字与方法由 P2.1 定，经 X0.0 记入计划 §12.2.4。metricsWrite、hostPools
+	// 要反向的东西时照此办理。
 	metricsWrite http.Handler // wire_observability.go：POST /agent/v1/metrics/write → machine.Options.MetricsWrite
 	hostPlane    http.Handler // wire_host.go：/host/v1/... → machine.Options.Host
-	hostPools    http.Handler // wire_host.go：/registration/v1/hostpools/... → registration.Handlers.HostPools
+	// hostPools 是 XK12 之外加的（主机池令牌的处理器在 X1 的包里，要经这里才到得了 wire_machine.go）。
+	// 计划 §12.2.4 还没有写谁填它、谁读它，见 wire_host.go 的注释。
+	hostPools http.Handler // wire_host.go：/registration/v1/hostpools/... → registration.Handlers.HostPools
 }
 
 // wiring 是一块接线（一个 wire_*.go）。各部分都可以为空。

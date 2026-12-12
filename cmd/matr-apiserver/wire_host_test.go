@@ -17,13 +17,17 @@ limitations under the License.
 package main
 
 import (
+	"net/http"
 	"reflect"
 	"testing"
+
+	"matrspace.com/matrspace/internal/gateway"
 )
 
 // 主机面接线还是桩（计划 X0.1）：不缓存、不包过滤器、不起后台任务、不绑参数；单独挂上不填 Handlers 的
 // 任何字段，与其余接线一起挂上之后 h.hostPlane 与 h.hostPools 都为空（/host/v1/ 随机器端点处理，
-// 主机面不另占 Handlers 的字段）。X1-4b、X1-4c 接上之后改写本测试。
+// 主机面不另占 Handlers 的字段），也不改变 /host/v1/ 与 /registration/v1/hostpools/ 的回答。
+// X1-4b 接上之后改写本测试。
 func TestHostWiringIsInert(t *testing.T) {
 	h := newTestHub()
 	w := h.hostWiring()
@@ -34,7 +38,9 @@ func TestHostWiringIsInert(t *testing.T) {
 		t.Fatalf("桩不应缓存、包过滤器或起后台任务：cache=%d wrap=%v run=%d", len(w.cache), w.wrap != nil, len(w.run))
 	}
 
-	alone := &hubDeps{opts: h.opts, wirings: []wiring{w}}
+	// 接线要从 alone 自己构造：mount 闭包写的是构造它的那个 hubDeps 的字段。
+	alone := newTestHub()
+	alone.wirings = []wiring{alone.hostWiring()}
 	hs, err := alone.handlers(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -55,6 +61,13 @@ func TestHostWiringIsInert(t *testing.T) {
 	if h.hostPlane != nil || h.hostPools != nil {
 		t.Fatalf("hostPlane = %v，hostPools = %v，期望都为空", h.hostPlane, h.hostPools)
 	}
+	machine := func(hs gateway.Handlers) http.Handler { return hs.Machine }
+	registration := func(hs gateway.Handlers) http.Handler { return hs.Registration }
+	assertStubRoutes(t, "host", []stubRoute{
+		{method: http.MethodGet, path: "/host/v1/info", mount: "/host/v1/", handler: machine},
+		{method: http.MethodGet, path: "/host/v1/bootstrap", mount: "/host/v1/", handler: machine},
+		{method: http.MethodPost, path: "/registration/v1/hostpools/p/enrollment-tokens", mount: "/registration/v1/", handler: registration},
+	})
 
 	if got := flagDefaults(h.opts.wire.host.bindFlags); len(got) != 0 {
 		t.Fatalf("桩不应绑定参数：%v", got)

@@ -34,7 +34,7 @@ func (h *hubDeps) observabilityWiring() wiring {
 // observabilityOptions 是可观测接线的命令行参数（wireOptions 的一项，绑定与校验的时机见那里）。
 //
 // 尚无参数。X2.5 在这里绑定 internal/observability 的参数（--observability-*、--metrics-relay-*），
-// 开关默认关闭，关闭时上面的处理器都不接。
+// 开关默认关闭，关闭时上面的处理器都不接；零值也要表示关闭（见 wireOptions）。
 type observabilityOptions struct{}
 
 func (*observabilityOptions) bindFlags(*flag.FlagSet) {}

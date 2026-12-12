@@ -449,8 +449,8 @@ func dcTestComponentBD(ctx context.Context, t *testing.T, c client.Client) {
 					ReleaseName: b + deliveryv1alpha1.ClusterReleaseSuffix, Namespace: deliveryv1alpha1.ExtensionNamespacePrefix + b,
 					ValuesDigest: vd, ValuesSecretRef: deliveryv1alpha1.ValuesSecretPrefix + b + "-" + vd[7:19],
 				},
-				ApplyOptions: &deliveryv1alpha1.ApplyOptions{ForceConflicts: ptr.To(true), Timeout: &metav1.Duration{Duration: 20 * time.Minute}},
-				Priority:     10,
+				ApplyOptions:  &deliveryv1alpha1.ApplyOptions{ForceConflicts: ptr.To(true), Timeout: &metav1.Duration{Duration: 20 * time.Minute}},
+				Priority:      10,
 				Compatibility: &deliveryv1alpha1.Compatibility{AgentContract: 1, KubernetesVersions: ">=1.36.0-0 <1.38.0-0"},
 			},
 		}

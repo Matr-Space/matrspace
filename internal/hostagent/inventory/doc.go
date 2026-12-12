@@ -23,8 +23,13 @@ limitations under the License.
 // 这里登记的项，不靠排除列表（总体设计 4.5）。所以本包把“登记错了会删错东西”当作首要风险：
 //
 //   - 路径类的项必须是规范的绝对路径，且不能是系统目录本身（/、/etc、/usr、/var/lib 等，见
-//     protectedPaths）；agent 自己的目录（/var/lib/matr-hostagent、/etc/matr-hostagent）里只能登记
-//     Agent 类，或 artifacts/ 下的 StagedArtifact。
+//     protectedPaths）。重置时要删的类别的文件、目录与挂载点只能在这个类别的允许位置下（白名单，
+//     例如 CNI 只在 /etc/cni/net.d/、/var/lib/cilium 等处，EtcdData 只是 /var/lib/etcd）；Agent 类只能
+//     是二进制、单元文件与配置目录，数据目录、身份、状态、本清单与审计都不能登记；/etc/hosts 只能作
+//     HostsBlock 登记，系统的核心文件不能作 File 登记（预检修复改写的三个除外）。见 paths.go。
+//   - 名字与规则的模式只能在末尾带 *，之前至少 3 个字符；网络规则的标识是固定的几类
+//     （iptables-chain:、ip-rule-pref:、route-table:、tc-filter:、xdp-program:），没有能写成通配
+//     而删掉整张表的一段；防火墙规则不接受模式。见 rules.go。
 //   - 每个类别在 Reset 时的去留按 §11.2 固定（Category.Retention）。目录项会连同里面的东西一起删，
 //     所以目录里的项不能比目录留得更久：重入时要删的目录里，不能登记重入时要保留的项（例如 CNI
 //     目录里不能有 PreflightFix 的文件）。违反时登记失败。
@@ -34,6 +39,9 @@ limitations under the License.
 //
 // 使用约定（写入方，即 X1-2 的修复与 X1-3b 的操作）：先登记、后落盘，先删除、后注销。崩溃发生在
 // 两步之间时，清单里多一项不存在的东西（清理时跳过），而不会少一项存在的东西（清理时漏掉）。
+//
+// ManagedPath 是“某个路径归不归平台管”的判断（引导适配器、S-03、S-06 用）：拿不准时不回答“不管”，
+// 非规范的路径报错，比对前解析父目录里的符号链接（/usr 合并的系统上 /lib 与 /usr/lib 是同一处）。
 //
 // 写入经 internal/hostagent/state/atomicfile：原子替换，读改写在 manifest.json.lock 的 flock 下。
 package inventory

@@ -19,7 +19,6 @@ package inventory
 import (
 	"errors"
 	"fmt"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -33,7 +32,8 @@ type Kind string
 
 // 种类（实现规格 lifecycle §9.2.4）。
 const (
-	// KindFile 是一个文件。
+	// KindFile 是一个文件；清理要删的类别在允许的位置可以写成模式（最后一段一个 *，如
+	// /etc/cni/net.d/*.cilium_bak）。
 	KindFile Kind = "File"
 	// KindDir 是一个目录（清理时连同内容一起删）。
 	KindDir Kind = "Dir"
@@ -47,15 +47,17 @@ const (
 	KindPackage Kind = "Package"
 	// KindNetIface 是网络接口名或名字模式（cilium_*、lxc*）。
 	KindNetIface Kind = "NetIface"
-	// KindNetRule 是网络规则的标识（表名、链名或其模式，如 iptables:filter:CILIUM_*）。
+	// KindNetRule 是网络规则的标识，写法是“<类别>:<值>”（见 RuleIPTablesChain 等），如
+	// iptables-chain:CILIUM_*。
 	KindNetRule Kind = "NetRule"
-	// KindMount 是挂载点。
+	// KindMount 是挂载点；同样可以写成模式（如网络命名空间 /var/run/netns/cilium-*）。
 	KindMount Kind = "Mount"
 	// KindHostsBlock 是 /etc/hosts 里平台管理的那一段（# BEGIN matrspace-managed … # END）。
 	KindHostsBlock Kind = "HostsBlock"
 	// KindNMConfig 是 /etc/NetworkManager/conf.d/ 下的配置片段。
 	KindNMConfig Kind = "NMConfig"
-	// KindFirewallRule 是防火墙规则的标识（firewalld 服务、ufw 规则、nft 表）。
+	// KindFirewallRule 是防火墙规则的标识，写法是“<后端>:<…>”（firewalld 的服务、ufw 的规则、nft 的
+	// 平台表；见 validateFirewallRule）。
 	KindFirewallRule Kind = "FirewallRule"
 	// KindImage 是导入 containerd 的镜像引用。
 	KindImage Kind = "Image"
@@ -176,45 +178,15 @@ func OpRef(opType string, sequence int64) string {
 var ErrInvalidItem = errors.New("invalid install manifest item")
 
 var (
-	opRE       = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,63}#[0-9]{1,19}$`)
-	unitRE     = regexp.MustCompile(`^[A-Za-z0-9:_.\\@-]{1,250}\.(service|socket|device|mount|automount|swap|target|path|timer|slice|scope)$`)
-	packageRE  = regexp.MustCompile(`^[a-z0-9][a-z0-9+._-]{0,127}$`)
-	ifaceRE    = regexp.MustCompile(`^[A-Za-z0-9_.:@*?-]{1,15}$`)
-	ruleNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:/=@*?+-]{2,127}$`)
+	opRE      = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,63}#[0-9]{1,19}$`)
+	unitRE    = regexp.MustCompile(`^[A-Za-z0-9:_.\\@-]{1,250}\.(service|socket|device|mount|automount|swap|target|path|timer|slice|scope)$`)
+	packageRE = regexp.MustCompile(`^[a-z0-9][a-z0-9+._-]{0,127}$`)
+	ifaceRE   = regexp.MustCompile(`^[A-Za-z0-9_.:@*?-]{1,15}$`)
 )
 
 // minLiteralPrefix 是名字模式里第一个通配符之前至少要有的字符数：挡住“*”“l*”之类会匹配到别人的
 // 接口或规则的模式。
 const minLiteralPrefix = 3
-
-// 不能作为登记项路径的系统目录。清理会删登记的目录，所以这些目录本身任何时候都不能登记；它们下面
-// 具体的文件或子目录可以。
-var protectedPaths = map[string]bool{}
-
-func init() {
-	for _, p := range []string{
-		"/", "/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib32", "/lib64", "/libx32", "/media", "/mnt",
-		"/opt", "/proc", "/root", "/run", "/sbin", "/srv", "/sys", "/tmp", "/usr", "/var",
-		"/usr/bin", "/usr/sbin", "/usr/lib", "/usr/lib32", "/usr/lib64", "/usr/libexec", "/usr/share", "/usr/include",
-		"/usr/local", "/usr/local/bin", "/usr/local/sbin", "/usr/local/lib", "/usr/local/share",
-		"/var/lib", "/var/log", "/var/run", "/var/tmp", "/var/cache", "/var/spool", "/var/mail",
-		"/etc/systemd", "/etc/systemd/system", "/usr/lib/systemd", "/usr/lib/systemd/system", "/lib/systemd", "/lib/systemd/system",
-		"/etc/sysctl.d", "/etc/modules-load.d", "/etc/NetworkManager", "/etc/NetworkManager/conf.d",
-		"/etc/cni", "/etc/cni/net.d", "/opt/cni", "/opt/cni/bin", "/etc/containerd", "/etc/containerd/certs.d",
-		"/etc/kubernetes", "/etc/kubernetes/manifests", "/etc/kubernetes/pki", "/etc/kubernetes/matrspace",
-		"/etc/apt", "/etc/yum.repos.d", "/etc/pki", "/etc/ssl", "/etc/ssh",
-		"/etc/kubernetes/node-feature-discovery", "/etc/containerd/conf.d",
-	} {
-		protectedPaths[p] = true
-	}
-}
-
-// agent 自己的目录（实现规格 lifecycle §9.1）。
-const (
-	agentDataDir      = "/var/lib/matr-hostagent"
-	agentArtifactsDir = agentDataDir + "/artifacts"
-	agentConfigDir    = "/etc/matr-hostagent"
-)
 
 // Validate 核对一项本身（与清单里别的项无关的规则）。
 func (it Item) Validate() error {
@@ -260,6 +232,10 @@ func (it Item) Validate() error {
 		if !unitRE.MatchString(it.Path) {
 			return bad("not a systemd unit name")
 		}
+		// Retire 停用并删掉 agent 自己的单元（lifecycle §9.7.7）：登记成 Agent 的只能是它的单元。
+		if it.Category == Agent && it.Path != agentUnitName {
+			return bad("the agent's only unit is %s", agentUnitName)
+		}
 	case KindPackage:
 		if !packageRE.MatchString(it.Path) {
 			return bad("not a package name")
@@ -271,63 +247,17 @@ func (it Item) Validate() error {
 		if err := checkPattern(it.Path); err != nil {
 			return bad("%v", err)
 		}
-	case KindNetRule, KindFirewallRule:
-		if !ruleNameRE.MatchString(it.Path) {
-			return bad("not a rule identifier")
+	case KindNetRule:
+		if err := validateNetRule(it.Path); err != nil {
+			return bad("%v", err)
 		}
-		if err := checkPattern(it.Path); err != nil {
+	case KindFirewallRule:
+		if err := validateFirewallRule(it.Path); err != nil {
 			return bad("%v", err)
 		}
 	case KindImage:
 		if _, err := name.ParseReference(it.Path, name.StrictValidation); err != nil {
 			return bad("not an image reference with a tag or digest: %v", err)
-		}
-	}
-	return nil
-}
-
-func validatePath(it Item) error {
-	p := it.Path
-	switch {
-	case !filepath.IsAbs(p) || !strings.HasPrefix(p, "/"):
-		return errors.New("not an absolute path")
-	case filepath.Clean(p) != p:
-		return errors.New("not a clean path")
-	case strings.ContainsAny(p, "\x00\n\r"):
-		return errors.New("control characters in the path")
-	case len(p) > 4096:
-		return errors.New("path too long")
-	case protectedPaths[p]:
-		return errors.New("a system directory cannot be registered")
-	case strings.Count(p, "/") < 2:
-		return errors.New("top-level paths cannot be registered")
-	}
-	switch it.Kind {
-	case KindSysctl:
-		if !inDirWithSuffix(p, "/etc/sysctl.d", ".conf") {
-			return errors.New("sysctl fragments live in /etc/sysctl.d/*.conf")
-		}
-	case KindModulesLoad:
-		if !inDirWithSuffix(p, "/etc/modules-load.d", ".conf") {
-			return errors.New("modules-load fragments live in /etc/modules-load.d/*.conf")
-		}
-	case KindNMConfig:
-		if !inDirWithSuffix(p, "/etc/NetworkManager/conf.d", ".conf") {
-			return errors.New("NetworkManager fragments live in /etc/NetworkManager/conf.d/*.conf")
-		}
-	case KindHostsBlock:
-		if p != "/etc/hosts" {
-			return errors.New("the managed hosts block lives in /etc/hosts")
-		}
-	}
-	// agent 自己的目录：Agent 类可以；数据目录的 artifacts/ 下还可以是 StagedArtifact。身份、审计、
-	// 状态文件与本清单因此不会被登记成清理时要删的东西。
-	if under(p, agentDataDir) || under(p, agentConfigDir) {
-		switch {
-		case it.Category == Agent:
-		case it.Category == StagedArtifact && strings.HasPrefix(p, agentArtifactsDir+"/"):
-		default:
-			return fmt.Errorf("only Agent items (and StagedArtifact under %s/) live in the agent's own directories", agentArtifactsDir)
 		}
 	}
 	return nil
@@ -339,15 +269,6 @@ func checkPattern(s string) error {
 		return fmt.Errorf("pattern needs at least %d literal characters before a wildcard", minLiteralPrefix)
 	}
 	return nil
-}
-
-func inDirWithSuffix(p, dir, suffix string) bool {
-	return filepath.Dir(p) == dir && strings.HasSuffix(p, suffix) && len(filepath.Base(p)) > len(suffix)
-}
-
-// under 表示 p 是 dir 本身或在 dir 之下。
-func under(p, dir string) bool {
-	return p == dir || strings.HasPrefix(p, dir+"/")
 }
 
 func knownKind(k Kind) bool {

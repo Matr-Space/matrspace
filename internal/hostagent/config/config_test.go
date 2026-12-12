@@ -257,7 +257,8 @@ func TestLayout(t *testing.T) {
 }
 
 // TestLayoutMatchesInventory：安装清单对 agent 自己目录的保护用的是同一组路径——身份、状态与审计
-// 不能登记成清理时要删的东西，制品目录下可以登记已落盘的制品。
+// 不能登记成清理时要删的东西，也不能登记成 Agent（Retire 要保留审计与状态，lifecycle §9.7.7）；
+// 二进制、单元与配置可以登记成 Agent，制品目录下可以登记已落盘的制品。
 func TestLayoutMatchesInventory(t *testing.T) {
 	l := config.DefaultLayout()
 	for _, it := range []inventory.Item{
@@ -266,13 +267,22 @@ func TestLayoutMatchesInventory(t *testing.T) {
 		{Kind: inventory.KindDir, Path: l.JournalDir(), Category: inventory.KubeletData, Op: "Reset#1"},
 		{Kind: inventory.KindFile, Path: l.ConfigFile, Category: inventory.PreflightFix, Op: "Remediate#1"},
 		{Kind: inventory.KindDir, Path: config.PlatformConfigDir, Category: inventory.NodeConfig, Op: "ApplyNodeConfig#1"},
+		{Kind: inventory.KindDir, Path: l.DataDir, Category: inventory.Agent, Op: "Install#0"},
+		{Kind: inventory.KindDir, Path: l.JournalDir(), Category: inventory.Agent, Op: "Install#0"},
+		{Kind: inventory.KindFile, Path: l.StateFile(), Category: inventory.Agent, Op: "Install#0"},
+		{Kind: inventory.KindFile, Path: l.ManifestFile(), Category: inventory.Agent, Op: "Install#0"},
+		{Kind: inventory.KindDir, Path: l.IdentityDir(), Category: inventory.Agent, Op: "Install#0"},
+		{Kind: inventory.KindDir, Path: l.ArtifactsDir(), Category: inventory.Agent, Op: "Install#0"},
 	} {
 		if err := it.Validate(); !errors.Is(err, inventory.ErrInvalidItem) {
 			t.Errorf("%s 不应能登记为 %s：%v", it.Path, it.Category, err)
 		}
 	}
 	for _, it := range []inventory.Item{
-		{Kind: inventory.KindDir, Path: l.DataDir, Category: inventory.Agent, Op: "Install#0"},
+		{Kind: inventory.KindDir, Path: l.BinDir(), Category: inventory.Agent, Op: "Install#0"},
+		{Kind: inventory.KindFile, Path: filepath.Join(l.BinDir(), "matr-hostagent"), Category: inventory.Agent, Op: "Install#0"},
+		{Kind: inventory.KindDir, Path: filepath.Dir(l.ConfigFile), Category: inventory.Agent, Op: "Install#0"},
+		{Kind: inventory.KindFile, Path: l.ConfigFile, Category: inventory.Agent, Op: "Install#0"},
 		{Kind: inventory.KindFile, Path: config.BinaryLink, Category: inventory.Agent, Op: "Install#0"},
 		{Kind: inventory.KindFile, Path: config.UnitFile, Category: inventory.Agent, Op: "Install#0"},
 		{Kind: inventory.KindSystemdUnit, Path: config.UnitName, Category: inventory.Agent, Op: "Install#0"},

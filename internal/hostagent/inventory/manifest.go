@@ -24,8 +24,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"matrspace.com/matrspace/internal/hostagent/state/atomicfile"
 )
@@ -139,26 +141,138 @@ func (m *Manifest) Select(categories ...Category) []Item {
 	return out
 }
 
-// ManagedPath 返回管着文件系统路径 p 的那一项：路径类项与 p 相同，或目录项包含 p；有多项时取最
-// 具体（路径最长）的。p 不是规范绝对路径时返回 false。S-03、S-06 用它判断“不是平台写入的”，引导
-// 适配器用它拒绝落在平台管理路径上的用户文件（RFC 0004 §5.6 解析契约第 3 条）。
-func (m *Manifest) ManagedPath(p string) (Item, bool) {
+// ErrInvalidPath 表示交给 ManagedPath 的路径不是规范的绝对路径。调用方必须拒绝这样的路径：带 ..、
+// 重复的 / 的写法可能绕开比对，落到平台管理的路径上。
+var ErrInvalidPath = errors.New("not a clean absolute path")
+
+// Resolver 把一个存在的目录解析成不含符号链接的真实路径，语义同 filepath.EvalSymlinks：目录不存在
+// 时返回满足 errors.Is(err, fs.ErrNotExist) 的错误。
+type Resolver func(dir string) (string, error)
+
+// RootResolver 返回把路径挂在 root 之下解析的 Resolver，给测试与主机模拟（L-18，对应
+// config.Layout.Under）用。root 里的符号链接要写成相对的；解析到 root 之外时报错。
+func RootResolver(root string) Resolver {
+	return func(dir string) (string, error) {
+		realRoot, err := filepath.EvalSymlinks(root)
+		if err != nil {
+			return "", err
+		}
+		r, err := filepath.EvalSymlinks(filepath.Join(realRoot, dir))
+		if err != nil {
+			return "", err
+		}
+		rel, err := filepath.Rel(realRoot, r)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
+			return "", fmt.Errorf("%s resolves outside %s", dir, root)
+		}
+		return filepath.Join("/", rel), nil
+	}
+}
+
+// ManagedPath 返回管着文件系统路径 p 的那一项，按本机的符号链接解析（见 ManagedPathWith）。
+func (m *Manifest) ManagedPath(p string) (Item, bool, error) {
+	return m.ManagedPathWith(p, filepath.EvalSymlinks)
+}
+
+// ManagedPathWith 返回管着文件系统路径 p 的那一项：路径类项与 p 相同、目录项包含 p，或文件与挂载点
+// 的模式匹配 p；有多项时取最具体（路径最长）的。agent 自己的数据目录与配置目录不登记（Retire 要保留
+// 审计与状态），但同样是平台管理的：它们下面没有更具体的项时，返回一项合成的 Agent 目录项。
+//
+// 这是安全判断：引导适配器用它拒绝落在平台管理路径上的用户文件（RFC 0004 §5.6 解析契约第 3 条），
+// S-03、S-06 用它判断“不是平台写入的”。所以拿不准时不回答“不管”：
+//
+//   - p 不是规范的绝对路径（带 ..、重复的 /、结尾的 /、相对路径）时返回 ErrInvalidPath，调用方必须
+//     拒绝。
+//   - 比对之前把 p 与各项的父目录都用 resolve 解析掉符号链接（父目录不存在时解析最长的存在的祖先，
+//     其余各段原样接上）。/usr 合并的系统（Ubuntu 24.04、Debian 13、Rocky 9：/lib → usr/lib、
+//     /bin → usr/bin）上，/lib/systemd/system/x.service 与登记的 /usr/lib/systemd/system/x.service
+//     是同一个文件。最后一段不解析：登记的可能就是符号链接本身（/usr/local/bin/matr-hostagent）。
+//   - 解析出错（不存在除外：权限、链接成环、某一段不是目录）时返回错误。
+func (m *Manifest) ManagedPathWith(p string, resolve Resolver) (Item, bool, error) {
 	if !filepath.IsAbs(p) || filepath.Clean(p) != p {
-		return Item{}, false
+		return Item{}, false, fmt.Errorf("%w: %q", ErrInvalidPath, p)
+	}
+	c := canonicalizer{resolve: resolve, dirs: map[string]string{}}
+	cp, err := c.path(p)
+	if err != nil {
+		return Item{}, false, err
 	}
 	var best Item
 	found := false
+	consider := func(it Item) {
+		if !found || len(it.Path) > len(best.Path) {
+			best, found = it, true
+		}
+	}
 	for _, it := range m.Items {
 		if !it.Kind.IsPath() {
 			continue
 		}
-		if it.Path == p || (it.Kind == KindDir && under(p, it.Path)) {
-			if !found || len(it.Path) > len(best.Path) {
-				best, found = it, true
-			}
+		ci, err := c.path(it.Path)
+		if err != nil {
+			return Item{}, false, err
+		}
+		if covers(it.Kind, ci, cp) {
+			consider(it)
 		}
 	}
-	return best, found
+	for _, d := range []string{agentDataDir, agentConfigDir} {
+		cd, err := c.path(d)
+		if err != nil {
+			return Item{}, false, err
+		}
+		if under(cp, cd) {
+			consider(Item{Kind: KindDir, Path: d, Category: Agent, Op: OpRef("Install", 0)})
+		}
+	}
+	return best, found, nil
+}
+
+// covers 表示（已解析的）登记路径 item 管着 p：相同；目录包含 p；或最后一段是模式而与 p 匹配。
+func covers(k Kind, item, p string) bool {
+	if base := filepath.Base(item); strings.Contains(base, "*") {
+		ok, err := path.Match(base, filepath.Base(p))
+		return err == nil && ok && filepath.Dir(item) == filepath.Dir(p)
+	}
+	return item == p || (k == KindDir && under(p, item))
+}
+
+// canonicalizer 解析路径父目录里的符号链接，按目录缓存（一次 ManagedPath 里各项的父目录多有重复）。
+type canonicalizer struct {
+	resolve Resolver
+	dirs    map[string]string
+}
+
+// path 返回 p 的父目录解析后接上最后一段的路径。父目录不存在时解析最长的存在的祖先，其余各段原样
+// 接上。
+func (c *canonicalizer) path(p string) (string, error) {
+	if p == "/" {
+		return p, nil
+	}
+	dir, rest := filepath.Dir(p), filepath.Base(p)
+	for {
+		r, err := c.dir(dir)
+		if err == nil {
+			return filepath.Join(r, rest), nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) || dir == "/" {
+			return "", fmt.Errorf("resolve %s: %w", dir, err)
+		}
+		rest = filepath.Join(filepath.Base(dir), rest)
+		dir = filepath.Dir(dir)
+	}
+}
+
+func (c *canonicalizer) dir(d string) (string, error) {
+	if r, ok := c.dirs[d]; ok {
+		return r, nil
+	}
+	r, err := c.resolve(d)
+	if err != nil {
+		return "", err
+	}
+	c.dirs[d] = r
+	return r, nil
 }
 
 // Decode 解析并校验清单的内容（严格解码），失败时返回包着 ErrCorrupt 的错误。

@@ -27,6 +27,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -45,6 +46,7 @@ import (
 	opsv1alpha1 "matrspace.com/matrspace/api/ops/v1alpha1"
 	tenantv1alpha1 "matrspace.com/matrspace/api/tenant/v1alpha1"
 	"matrspace.com/matrspace/internal/envtestutil"
+	"matrspace.com/matrspace/internal/rbac/builtin"
 )
 
 func TestRunnableWaitsForCancel(t *testing.T) {
@@ -145,7 +147,9 @@ func TestKernelCRDsMatchAPITypes(t *testing.T) {
 // 更新、再建一个对象，返回最后一步的错误）。wantErr 为空表示最后一步成功，否则最后一步必须是 Invalid 错误
 // 且错误信息含 wantErr。check 在成功时检查读回的对象。
 type validationCase struct {
-	name    string
+	name string
+	// before 在创建 obj 之前运行，用来清掉前面的用例留下的同名对象。
+	before  func(ctx context.Context, c client.Client) error
 	obj     client.Object
 	mutate  func(client.Object)
 	patch   client.Patch
@@ -213,6 +217,7 @@ func TestKernelCRDValidation(t *testing.T) {
 		{"projects", projectCases()},
 		{"namespaceclaims", namespaceClaimCases()},
 		{"samples", sampleCases(t)},
+		{"builtin", builtinCases(t)},
 	}
 	for _, g := range groups {
 		t.Run(g.name, func(t *testing.T) {
@@ -225,6 +230,11 @@ func TestKernelCRDValidation(t *testing.T) {
 
 func runValidationCase(ctx context.Context, t *testing.T, c client.Client, tc validationCase) {
 	t.Helper()
+	if tc.before != nil {
+		if err := tc.before(ctx, c); err != nil {
+			t.Fatalf("准备失败：%v", err)
+		}
+	}
 	obj := tc.obj.DeepCopyObject().(client.Object)
 	err := c.Create(ctx, obj)
 	switch {
@@ -944,6 +954,48 @@ func sampleCases(t *testing.T) []validationCase {
 			t.Fatalf("%s：%v", name, err)
 		}
 		cases = append(cases, validationCase{name: name, obj: obj})
+	}
+	return cases
+}
+
+// builtinCases 确认内置角色目录（internal/rbac/builtin 的 catalog.yaml，计划 P0.6）的每个对象都被 iam 组的
+// CRD（计划 P0.5b）接受，读回的 spec 与目录一致：目录按自己的结构体解码，不依赖 API 的 Go 类型，字段名或
+// 上限与 CRD 不一致时，这里会被拒绝，或字段在读回时被裁掉。前面的用例可能建过同名的角色（如 WorkspaceRole
+// member），所以每个用例先删掉同名对象。
+func builtinCases(t *testing.T) []validationCase {
+	catalog, err := builtin.Load()
+	if err != nil {
+		t.Fatalf("读取内置角色目录失败：%v", err)
+	}
+	objs, err := catalog.Objects()
+	if err != nil {
+		t.Fatalf("内置角色目录转成对象失败：%v", err)
+	}
+	var cases []validationCase
+	for _, obj := range objs {
+		want := obj.Object["spec"]
+		cases = append(cases, validationCase{
+			name: obj.GetKind() + "/" + obj.GetName(),
+			before: func(ctx context.Context, c client.Client) error {
+				old := &unstructured.Unstructured{}
+				old.SetGroupVersionKind(obj.GroupVersionKind())
+				old.SetName(obj.GetName())
+				return client.IgnoreNotFound(c.Delete(ctx, old))
+			},
+			obj: obj,
+			check: func(t *testing.T, got client.Object) {
+				u, ok := got.(*unstructured.Unstructured)
+				if !ok {
+					t.Fatalf("读回的是 %T，不是 unstructured", got)
+				}
+				if !equality.Semantic.DeepEqual(u.Object["spec"], want) {
+					t.Errorf("读回的 spec 与目录不一致（字段被裁掉或被改写）：\n读回 %v\n目录 %v", u.Object["spec"], want)
+				}
+			},
+		})
+	}
+	if len(cases) == 0 {
+		t.Fatal("内置角色目录是空的")
 	}
 	return cases
 }

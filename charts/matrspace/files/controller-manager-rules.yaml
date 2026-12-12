@@ -120,6 +120,26 @@
   - patch
   - update
 - apiGroups:
+  - iam.matrspace.com
+  resources:
+  - oauthauthorizationcodes
+  - oauthgrants
+  - oauthpkcechallenges
+  verbs:
+  - delete
+  - list
+  - watch
+- apiGroups:
+  - iam.matrspace.com
+  resources:
+  - revocations
+  verbs:
+  - create
+  - delete
+  - list
+  - patch
+  - watch
+- apiGroups:
   - ops.matrspace.com
   resources:
   - collectiontasks

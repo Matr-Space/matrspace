@@ -33,6 +33,7 @@ func TestAllControllersRegistered(t *testing.T) {
 		"delivery-bundle",
 		"extension-installation",
 		"hub-registration",
+		"iam-identitygc",
 		"iam-mcpaccesspolicy",
 		"iam-user",
 		"ops-supportbundle",

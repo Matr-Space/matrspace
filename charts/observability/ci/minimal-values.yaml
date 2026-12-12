@@ -1,0 +1,7 @@
+# 只给 make helm-lint 与 hack/verify-charts.sh 用：渲染所需的最少取值（默认取值按设计渲染失败：镜像仓库地址
+# 由平台注入，本地 PV 必须给出节点名）。registry.invalid 是保留的不可解析域名。
+matrspace:
+  imageRegistry: registry.invalid/matrspace/images
+storage:
+  localPV:
+    node: hub-node-1

@@ -1,0 +1,55 @@
+# 尽量多的取值：平台为纳管集群注入的整块 matrspace（以及同样的 global.matrspace，XK-36）、自定义的中继地址、
+# 校验 kubelet 证书、非默认的抓取与写入参数、调度。
+matrspace:
+  imageRegistry: registry.invalid:5000/matrspace/images
+  imagePullSecrets:
+    - name: matr-registry-pull
+  bundle: observability
+  cluster:
+    name: member-1
+    id: 2b8e1f0a-6c4d-4e3b-8a7f-5d9c0b1e2f3a
+    type: Managed
+  namespace:
+    podSecurity: restricted
+global:
+  matrspace:
+    imageRegistry: registry.invalid:5000/matrspace/images
+    imagePullSecrets:
+      - name: matr-registry-pull
+    bundle: observability
+    cluster:
+      name: member-1
+      id: 2b8e1f0a-6c4d-4e3b-8a7f-5d9c0b1e2f3a
+      type: Managed
+    namespace:
+      podSecurity: restricted
+image:
+  pullPolicy: Always
+relay:
+  url: http://matr-agent-metrics.matr-system.svc.cluster.local:9440/api/v1/write
+  audience: matrspace.com/metrics-relay
+  tokenExpirationSeconds: 7200
+scrapeInterval: 15s
+platformNamespacesRegex: "^(kube-system|matr-system|matr-ext-.*)$"
+kubelet:
+  caFile: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+remoteWrite:
+  flushInterval: 5s
+  maxBlockSize: 1MiB
+  maxDiskUsagePerURL: 256MB
+tmpSizeLimit: 512Mi
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    memory: 1Gi
+priorityClassName: system-cluster-critical
+nodeSelector:
+  kubernetes.io/os: linux
+tolerations:
+  - key: node-role.kubernetes.io/control-plane
+    operator: Exists
+    effect: NoSchedule
+affinity:
+  nodeAffinity: {}

@@ -1,0 +1,202 @@
+{
+  "title": "observability-cluster chart 的取值",
+  "description": "安装引擎以 SkipSchemaValidation 运行（组件 chart 契约第 9 条），本 schema 只在用 Helm 命令行时起作用；会影响安全与正确性的取值由模板再校验一遍。matrspace 与 global.matrspace 由平台注入，不在 values.yaml 里。",
+  "type": "object",
+  "additionalProperties": false,
+  "definitions": {
+    "platform": {
+      "description": "平台注入的取值（组件规格 §6.5；XK-1、XK-36）",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "imageRegistry": {
+          "type": "string"
+        },
+        "imagePullSecrets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "bundle": {
+          "type": "string"
+        },
+        "cluster": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "Managed",
+                "SelfBuilt",
+                "Hub"
+              ]
+            }
+          }
+        },
+        "namespace": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "podSecurity": {
+              "type": "string",
+              "enum": [
+                "restricted",
+                "baseline",
+                "privileged"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "stringMap": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "duration": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*(ms|s|m|h)$"
+    },
+    "byteSize": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*(KB|MB|GB|KiB|MiB|GiB)?$"
+    }
+  },
+  "properties": {
+    "global": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "matrspace": {
+          "$ref": "#/definitions/platform"
+        }
+      }
+    },
+    "matrspace": {
+      "$ref": "#/definitions/platform"
+    },
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository",
+        "digest"
+      ],
+      "properties": {
+        "repository": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tag": {
+          "type": "string"
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "pullPolicy": {
+          "type": "string",
+          "enum": [
+            "Always",
+            "IfNotPresent",
+            "Never"
+          ]
+        }
+      }
+    },
+    "relay": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "audience",
+        "tokenExpirationSeconds"
+      ],
+      "properties": {
+        "url": {
+          "type": "string",
+          "pattern": "^$|^https?://[A-Za-z0-9.-]+(:[0-9]+)?/api/v1/write$"
+        },
+        "audience": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tokenExpirationSeconds": {
+          "type": "integer",
+          "minimum": 600,
+          "maximum": 86400
+        }
+      }
+    },
+    "scrapeInterval": {
+      "$ref": "#/definitions/duration"
+    },
+    "platformNamespacesRegex": {
+      "type": "string",
+      "minLength": 1
+    },
+    "kubelet": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "caFile": {
+          "type": "string",
+          "pattern": "^$|^/"
+        }
+      }
+    },
+    "remoteWrite": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "flushInterval": {
+          "$ref": "#/definitions/duration"
+        },
+        "maxBlockSize": {
+          "$ref": "#/definitions/byteSize"
+        },
+        "maxDiskUsagePerURL": {
+          "$ref": "#/definitions/byteSize"
+        }
+      }
+    },
+    "tmpSizeLimit": {
+      "type": "string",
+      "minLength": 1
+    },
+    "resources": {
+      "type": "object"
+    },
+    "priorityClassName": {
+      "type": "string"
+    },
+    "nodeSelector": {
+      "$ref": "#/definitions/stringMap"
+    },
+    "tolerations": {
+      "type": "array"
+    },
+    "affinity": {
+      "type": "object"
+    }
+  }
+}

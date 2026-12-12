@@ -1,0 +1,10 @@
+# 本地 kind 开发（make deploy-observability-dev，mk/observability.mk）：没有平台的安装引擎，镜像仓库给空串，
+# 镜像按规范名从上游拉取。make 目标另把 image.digest 换成多架构索引的 digest，kind 节点按自己的架构取镜像。
+matrspace:
+  imageRegistry: ""
+resources:
+  requests:
+    cpu: 20m
+    memory: 64Mi
+  limits:
+    memory: 256Mi

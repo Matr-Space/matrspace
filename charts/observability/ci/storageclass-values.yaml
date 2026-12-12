@@ -1,0 +1,9 @@
+# 在已有集群上用 Helm 装的 hub：按 StorageClass 动态供给，平台注入拉取凭据。
+matrspace:
+  imageRegistry: registry.invalid:5000/matrspace/images
+  imagePullSecrets:
+    - name: matr-registry-pull
+storage:
+  mode: storageClass
+  storageClassName: fast-ssd
+  size: 50Gi

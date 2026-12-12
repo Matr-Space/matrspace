@@ -1,0 +1,67 @@
+{{- /*
+Copyright 2026 The MatrSpace Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/ -}}
+{{- /*
+后端命名空间没有绕过网关的网络入口（obs §6；决定 OB-6，出口第 7 条）。
+
+1. observability-default-deny：命名空间里的全部 Pod 入站、出站都拒绝。后端不抓取、不查 DNS，不需要任何出站。
+2. observability-backend-from-gateway：唯一的放行，内核命名空间里带网关标签的 Pod → 后端 8428/TCP。
+   namespaceSelector 与 podSelector 写在同一个 from 元素里，是“且”：别的命名空间里冒用网关标签的 Pod 不放行。
+   命名空间按 kubernetes.io/metadata.name 选，这个标签由 Kubernetes 自动设置（1.22 起），租户改不了。
+hub 自己的 vmagent 也不直连后端，经网关的指标中继写入（决定 OB-3），所以这里不放行它。
+
+kubelet 的探针从节点发起，NetworkPolicy 的语义放行节点到本节点 Pod 的流量。节点上以 root 运行的进程能连 Pod
+地址，这不是租户路径（节点 root 即 hub 失守，总体设计 4.6）。用标准的 networking.k8s.io/v1，由 CNI 执行
+（自举的 hub 上是 Cilium）；在已有集群上用 Helm 装的 hub，“CNI 执行 NetworkPolicy”是安装前提。
+*/ -}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: observability-default-deny
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "observability.labels" (dict "root" . "name" "victoria-metrics") | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: observability-backend-from-gateway
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "observability.labels" (dict "root" . "name" "victoria-metrics") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "observability.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.gateway.namespace | quote }}
+          podSelector:
+            matchLabels:
+              {{- range $k, $v := .Values.gateway.podLabels }}
+              {{ $k }}: {{ $v | quote }}
+              {{- end }}
+      ports:
+        - port: 8428
+          protocol: TCP

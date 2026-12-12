@@ -1,0 +1,245 @@
+{
+  "title": "observability chart 的取值",
+  "description": "安装引擎以 SkipSchemaValidation 运行（组件 chart 契约第 9 条），本 schema 只在用 Helm 命令行时起作用；会影响安全与正确性的取值由模板再校验一遍。matrspace 与 global.matrspace 由平台注入，不在 values.yaml 里。",
+  "type": "object",
+  "additionalProperties": false,
+  "definitions": {
+    "platform": {
+      "description": "平台注入的取值（组件规格 §6.5；XK-1、XK-36）",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "imageRegistry": {
+          "type": "string"
+        },
+        "imagePullSecrets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "bundle": {
+          "type": "string"
+        },
+        "cluster": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "Managed",
+                "SelfBuilt",
+                "Hub"
+              ]
+            }
+          }
+        },
+        "namespace": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "podSecurity": {
+              "type": "string",
+              "enum": [
+                "restricted",
+                "baseline",
+                "privileged"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "stringMap": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "positiveInteger": {
+      "type": "integer",
+      "minimum": 1
+    }
+  },
+  "properties": {
+    "global": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "matrspace": {
+          "$ref": "#/definitions/platform"
+        }
+      }
+    },
+    "matrspace": {
+      "$ref": "#/definitions/platform"
+    },
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository",
+        "digest"
+      ],
+      "properties": {
+        "repository": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tag": {
+          "type": "string"
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "pullPolicy": {
+          "type": "string",
+          "enum": [
+            "Always",
+            "IfNotPresent",
+            "Never"
+          ]
+        }
+      }
+    },
+    "retentionPeriod": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*[hdwy]?$"
+    },
+    "storage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "size"
+      ],
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "localPV",
+            "storageClass",
+            "emptyDir"
+          ]
+        },
+        "size": {
+          "type": "string",
+          "minLength": 1
+        },
+        "storageClassName": {
+          "type": "string"
+        },
+        "localPV": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "type": "string",
+              "pattern": "^/"
+            },
+            "node": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "auth": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "existingSecret",
+        "adminKeysSecret"
+      ],
+      "properties": {
+        "existingSecret": {
+          "type": "string",
+          "minLength": 1
+        },
+        "adminKeysSecret": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "gateway": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "namespace",
+        "podLabels",
+        "serviceAccount"
+      ],
+      "properties": {
+        "namespace": {
+          "type": "string",
+          "minLength": 1
+        },
+        "podLabels": {
+          "$ref": "#/definitions/stringMap",
+          "minProperties": 1
+        },
+        "serviceAccount": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "search": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxQueryDuration": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*(ms|s|m|h)$"
+        },
+        "maxConcurrentRequests": {
+          "$ref": "#/definitions/positiveInteger"
+        },
+        "maxUniqueTimeseries": {
+          "$ref": "#/definitions/positiveInteger"
+        },
+        "maxPointsPerTimeseries": {
+          "$ref": "#/definitions/positiveInteger"
+        }
+      }
+    },
+    "maxInsertRequestSize": {
+      "type": "integer",
+      "minimum": 1048576
+    },
+    "resources": {
+      "type": "object"
+    },
+    "priorityClassName": {
+      "type": "string"
+    },
+    "nodeSelector": {
+      "$ref": "#/definitions/stringMap"
+    },
+    "tolerations": {
+      "type": "array"
+    },
+    "affinity": {
+      "type": "object"
+    }
+  }
+}

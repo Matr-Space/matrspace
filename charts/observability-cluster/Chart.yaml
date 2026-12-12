@@ -1,0 +1,19 @@
+# 可观测扩展 observability 的成员集群侧（obs §5.2；决定 OB-1、OB-7、OB-8）：每个集群一个 vmagent，抓取 kubelet 与
+# 平台命名空间里带注解的 Pod，经指标中继写到 hub（决定 OB-2、OB-3）。
+# 发布名按 RFC 0003 §5.12 固定为 observability-cluster；命名空间在普通成员集群上是 matr-ext-observability，在 hub 这个
+# 集群上是 matr-ext-observability-cluster。成员上由组件 Bundle 安装（X3），hub 上由 matrctl hub extension install 安装（XK-5）。
+apiVersion: v2
+name: observability-cluster
+description: MatrSpace 可观测扩展的成员集群侧：vmagent，抓取 kubelet 与平台组件的指标，经 agent（成员）或网关（hub）的指标中继写入 hub。
+type: application
+# 与平台版本一起发布（总体设计 10.4 的版本元组），打包时由发版工具设版本；开发期固定为 0.0.0-dev。
+version: 0.0.0-dev
+# 上游 vmagent 的版本，与 values.yaml 的 image.tag 一致（hack/verify-observability-charts.sh 核对）。
+appVersion: "v1.158.0"
+# 与 agent chart 相同：纳管集群为上游在维的三个次版本（当前 1.35–1.37），hub 注册为 Hub 类型的 Cluster 时为 1.33–1.37
+# （总体设计 7.1）；取两者的下限。
+kubeVersion: ">=1.33.0-0"
+keywords:
+  - kubernetes
+  - observability
+  - vmagent

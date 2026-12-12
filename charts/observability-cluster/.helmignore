@@ -1,0 +1,13 @@
+# helm package 时忽略的文件。
+.DS_Store
+.git/
+.gitignore
+*.swp
+*.bak
+*.tmp
+*.orig
+*~
+.idea/
+.vscode/
+# chart-testing 用的取值文件只用于 CI，不进 chart 包。
+ci/

@@ -1,0 +1,69 @@
+# observability-cluster chart（可观测扩展的成员集群侧）的默认值。
+#
+# 发布 observability-cluster，装在普通成员集群的命名空间 matr-ext-observability，hub 这个集群上装在
+# matr-ext-observability-cluster（RFC 0003 §5.12；决定 OB-7）。命名空间由安装引擎建（PSA restricted，XK-10），
+# 本 chart 不含 Namespace 对象。对象名与集群级 RBAC 的名字是固定的，一个集群只装一份。
+#
+# 平台注入的取值 matrspace.*（不在本文件里，也不能由 --set 或行的取值覆盖，XK-36）：
+#   matrspace.imageRegistry     镜像仓库地址加前缀，形如 <仓库>/<前缀>/images；镜像渲染为
+#                               <imageRegistry>/<规范主机>/<路径>@sha256:<digest>（RFC 0003 §3.6、§12.3 第 4 条；
+#                               XK-1）。没有注入时渲染失败；只在开发安装时显式给空串，得到规范名。
+#   matrspace.imagePullSecrets  拉取凭据，平台给 [{name: matr-registry-pull}]（XK-9）。
+#   matrspace.cluster.type      Managed、SelfBuilt 或 Hub。给出时须与命名空间一致：Hub 当且仅当命名空间以 -cluster
+#                               结尾（RFC 0003 §5.12），否则渲染失败。
+# 渲染不依赖 values.schema.json（组件 chart 契约第 9 条）：模板自己校验会影响安全与正确性的取值。
+
+image:
+  # 规范名（含规范主机 docker.io），平台的仓库前缀拼在它前面。
+  repository: docker.io/victoriametrics/vmagent
+  # 只作说明，镜像一律按 digest 引用。与 Chart.yaml 的 appVersion 一致。
+  tag: v1.158.0-scratch
+  # linux/amd64 的平台清单 digest（离线包只带这一份，供应链规格 §4.1；2026-12-10 查得、2026-12-12 复核）。
+  # 发版时由发版工具按 hack/release/images.lock 第 3 列重写（行的 valuesPath 为 image.digest，XK-30），不要手改。
+  digest: sha256:cc6fa04fa9073c6966f7077d5589c467d6d495afd0577e3fed4e00f468cfccb8
+  pullPolicy: IfNotPresent
+
+relay:
+  # 指标中继的写入地址（决定 OB-2、OB-3）。为空时按命名空间取：
+  #   以 -cluster 结尾（hub 这个集群）→ 网关的 hub 内部中继 http://matr-metrics-relay.matr-platform.svc:9440/api/v1/write
+  #   其余（成员集群）             → agent 里的中继     http://matr-agent-metrics.matr-system.svc:9440/api/v1/write
+  # 中继只收 POST /api/v1/write，所以自定义的地址也必须以 /api/v1/write 结尾。
+  url: ""
+  # vmagent 的投射令牌的受众，与中继的 --metrics-relay-audience 一致。中继据此、并按固定的 ServiceAccount
+  # observability-cluster-vmagent 与令牌绑定 Pod 认证 vmagent（TokenReview）。
+  audience: matrspace.com/metrics-relay
+  # 投射令牌的有效期（秒）。kubelet 在到期前轮换，vmagent 每秒重读令牌文件。
+  tokenExpirationSeconds: 3600
+
+scrapeInterval: 30s
+# 只抓取这些命名空间里带注解 observability.matrspace.com/scrape: "true" 的 Pod（决定 OB-8）：平台组件自报的数据，
+# 租户命名空间里的 Pod 一律不抓。GPU 扩展的 dcgm-exporter 在 matr-ext-gpu 里（计划 §12.2.6 第 3 条）。
+platformNamespacesRegex: "^(kube-system|matr-.*)$"
+
+kubelet:
+  # 校验 kubelet 服务端证书用的 CA 文件（容器里的路径）。为空时不校验（决定 OB-8：kubeadm 默认的 kubelet 服务端
+  # 证书是自签的）；这是集群内部一处已知的完整性局限。kubelet 证书由集群 CA 签发时（serverTLSBootstrap），填
+  # /var/run/secrets/kubernetes.io/serviceaccount/ca.crt 即可，不必另挂文件。
+  caFile: ""
+
+remoteWrite:
+  flushInterval: 10s
+  # 单块上限，须小于中继与写入代理的请求体上限（压缩后 4 MiB）。
+  maxBlockSize: 2MiB
+  # 连不上中继时在 /tmp 的 emptyDir 里缓冲（决定 OB-13）；须小于 tmpSizeLimit。
+  maxDiskUsagePerURL: 512MB
+
+# /tmp 的 emptyDir 上限：写入缓冲。
+tmpSizeLimit: 1Gi
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+
+priorityClassName: ""
+nodeSelector: {}
+tolerations: []
+affinity: {}

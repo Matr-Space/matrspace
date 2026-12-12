@@ -1,0 +1,63 @@
+# 尽量多的取值：平台注入的整块 matrspace（以及同样的 global.matrspace，XK-36）、非默认的存储与查询上限、调度。
+matrspace:
+  imageRegistry: registry.invalid/matrspace/images
+  imagePullSecrets:
+    - name: matr-registry-pull
+  bundle: observability
+  cluster:
+    name: hub
+    id: 7f0c5b6e-2d3a-4f4e-9b1c-0a9d8e7f6c5b
+    type: Hub
+  namespace:
+    podSecurity: restricted
+global:
+  matrspace:
+    imageRegistry: registry.invalid/matrspace/images
+    imagePullSecrets:
+      - name: matr-registry-pull
+    bundle: observability
+    cluster:
+      name: hub
+      id: 7f0c5b6e-2d3a-4f4e-9b1c-0a9d8e7f6c5b
+      type: Hub
+    namespace:
+      podSecurity: restricted
+image:
+  pullPolicy: Always
+retentionPeriod: 30d
+storage:
+  mode: localPV
+  size: 40Gi
+  localPV:
+    path: /data/matrspace/observability
+    node: hub-node-1.example.invalid
+auth:
+  existingSecret: observability-backend-auth
+  adminKeysSecret: observability-admin-keys
+gateway:
+  namespace: matr-platform
+  podLabels:
+    app.kubernetes.io/name: matr-apiserver
+    app.kubernetes.io/part-of: matrspace
+  serviceAccount: matr-apiserver
+search:
+  maxQueryDuration: 45s
+  maxConcurrentRequests: 4
+  maxUniqueTimeseries: 50000
+  maxPointsPerTimeseries: 1000
+maxInsertRequestSize: 33554432
+resources:
+  requests:
+    cpu: 500m
+    memory: 1Gi
+  limits:
+    memory: 2Gi
+priorityClassName: system-cluster-critical
+nodeSelector:
+  kubernetes.io/os: linux
+tolerations:
+  - key: node-role.kubernetes.io/control-plane
+    operator: Exists
+    effect: NoSchedule
+affinity:
+  podAntiAffinity: {}

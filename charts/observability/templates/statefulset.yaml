@@ -1,0 +1,181 @@
+{{- /*
+Copyright 2026 The MatrSpace Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/ -}}
+{{- /*
+VictoriaMetrics 单节点（obs §5.1；决定 OB-1、OB-11）：1 个副本，不降采样、不备份（社区版）。
+
+没有绕过网关的入口（决定 OB-6，出口第 7 条）：
+- 每个路径都要基本认证（/health 等健康检查除外），凭据只有网关读得到。用户名经环境变量展开进参数
+  （$(VM_HTTP_AUTH_USERNAME)，与 Secret 只有一处来源）；口令写成 file://，后端每次从文件重读，引导钩子换口令
+  不必重启。
+- 四个会改数据或状态的管理端点各要一个 authKey，值随机且没人持有；设了 authKey 的端点不再接受基本认证，
+  网关的凭据泄露也删不了数据。
+- 不挂 ServiceAccount 令牌，不用主机网络与主机端口；入站只有网关、出站全拒（networkpolicy.yaml）。
+
+参数一律经 quote 输出：取值里的换行不能多注入一条参数。Pod 模板里不放随版本或随渲染变化的内容
+（不加配置的校验和注解），阶段二接管同版本的发布时 Pod 不重建（RFC 0003 §12.3 第 4 条）。
+*/ -}}
+{{- $st := .Values.storage -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: observability-victoria-metrics
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "observability.labels" (dict "root" . "name" "victoria-metrics") | nindent 4 }}
+spec:
+  replicas: 1
+  serviceName: observability-victoria-metrics
+  podManagementPolicy: OrderedReady
+  updateStrategy:
+    type: RollingUpdate
+  selector:
+    matchLabels:
+      {{- include "observability.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "observability.podLabels" . | nindent 8 }}
+    spec:
+      serviceAccountName: observability-victoria-metrics
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with (include "observability.imagePullSecrets" .) }}
+      {{- . | nindent 6 }}
+      {{- end }}
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
+      # 后端在 SIGTERM 时把内存里的数据落盘，给足时间。
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: victoria-metrics
+          image: {{ include "observability.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - "-storageDataPath=/storage"
+            - {{ printf "-retentionPeriod=%s" (toString .Values.retentionPeriod) | quote }}
+            - "-httpListenAddr=:8428"
+            - "-httpAuth.username=$(VM_HTTP_AUTH_USERNAME)"
+            - "-httpAuth.password=file:///etc/vm-auth/password"
+            - "-deleteAuthKey=file:///etc/vm-keys/delete"
+            - "-snapshotAuthKey=file:///etc/vm-keys/snapshot"
+            - "-forceMergeAuthKey=file:///etc/vm-keys/forceMerge"
+            - "-search.resetCacheAuthKey=file:///etc/vm-keys/resetCache"
+            - {{ printf "-search.maxQueryDuration=%s" .Values.search.maxQueryDuration | quote }}
+            - {{ printf "-search.maxConcurrentRequests=%d" (int64 .Values.search.maxConcurrentRequests) | quote }}
+            - {{ printf "-search.maxUniqueTimeseries=%d" (int64 .Values.search.maxUniqueTimeseries) | quote }}
+            - {{ printf "-search.maxPointsPerTimeseries=%d" (int64 .Values.search.maxPointsPerTimeseries) | quote }}
+            - "-search.logSlowQueryDuration=10s"
+            - {{ printf "-maxInsertRequestSize=%d" (int64 .Values.maxInsertRequestSize) | quote }}
+            - "-denyQueryTracing"
+            - "-loggerFormat=json"
+          env:
+            - name: VM_HTTP_AUTH_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.auth.existingSecret | quote }}
+                  key: username
+          ports:
+            - name: http
+              containerPort: 8428
+              protocol: TCP
+          # 存储大时打开需要一段时间，启动期单独放宽。/health 不要求认证，kubelet 从节点探测，不受
+          # NetworkPolicy 限制（NetworkPolicy 的语义放行节点到本节点 Pod 的流量）。
+          startupProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 30
+            failureThreshold: 5
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: storage
+              mountPath: /storage
+            - name: auth
+              mountPath: /etc/vm-auth
+              readOnly: true
+            - name: admin-keys
+              mountPath: /etc/vm-keys
+              readOnly: true
+      volumes:
+        - name: storage
+          {{- if eq $st.mode "emptyDir" }}
+          # 只用于开发与测试：Pod 重新调度即丢数据。
+          emptyDir:
+            sizeLimit: {{ $st.size | quote }}
+          {{- else }}
+          persistentVolumeClaim:
+            claimName: observability-victoria-metrics
+          {{- end }}
+        # 两个 Secret 都按键列出：缺了键或缺了 Secret，Pod 起不来，后端不会以缺认证的状态运行。
+        # 只让 Pod 的 fsGroup（65534）读。
+        - name: auth
+          secret:
+            secretName: {{ .Values.auth.existingSecret | quote }}
+            defaultMode: 0440
+            items:
+              - key: password
+                path: password
+        - name: admin-keys
+          secret:
+            secretName: {{ .Values.auth.adminKeysSecret | quote }}
+            defaultMode: 0440
+            items:
+              - key: delete
+                path: delete
+              - key: snapshot
+                path: snapshot
+              - key: forceMerge
+                path: forceMerge
+              - key: resetCache
+                path: resetCache
+      {{- /* localPV 模式下不必另写节点亲和：PV 的 nodeAffinity 由调度器的卷绑定一并考虑，Pod 只会落到数据目录所在的节点。 */}}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

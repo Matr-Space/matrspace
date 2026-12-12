@@ -1,0 +1,115 @@
+{{- /*
+Copyright 2026 The MatrSpace Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/ -}}
+{{- /*
+vmagent 的抓取配置（obs §5.2；决定 OB-8）。
+
+1. kubelet-resource：每个节点 kubelet 的 /metrics/resource，全部序列（节点、Pod、容器的 CPU 与内存）。
+2. kubelet-cadvisor：kubelet 的 /metrics/cadvisor，只留 machine_cpu_cores 与 machine_memory_bytes（容量）。
+   cadvisor 的其余序列量大且多半按容器展开，固定查询不用。
+3. platform-pods：只在 platformNamespacesRegex 匹配的命名空间里、带注解 observability.matrspace.com/scrape: "true"
+   与 observability.matrspace.com/port: "<端口>" 的 Pod（GPU 扩展的 dcgm-exporter 是其中之一）。honor_labels: false：
+   目标标签 namespace、pod、node 由 vmagent 按服务发现的结果打，Pod 自报的同名标签被改名为 exported_*，冒充不了
+   （总体设计 4.1“不采信应用自报的同名属性”）。租户命名空间里的 Pod 一律不抓。
+
+序列里不打集群标签：cluster_id 由 hub 的写入代理按写入凭据盖上，客户端带来的同名标签一律删掉（决定 OB-2、OB-9）。
+
+kubelet 的地址用服务发现的默认值（节点地址加 status.daemonEndpoints 里的 kubelet 端口，IPv6 地址带方括号），
+不自己拼。kubelet 的 TLS 默认不校验（决定 OB-8），kubelet.caFile 给出时校验。kubelet 用 vmagent 的 API 令牌经
+TokenReview 认证、按 nodes/metrics 授权，所以抓 kubelet 不需要 nodes/proxy。
+
+Pod 的地址：IPv4 与 IPv6 各一条改写规则（IPv6 要加方括号）。只抓 Running 的 Pod，不抓 init 容器；没有端口注解的
+Pod 不抓，不去猜它在哪个端口上提供指标。
+
+配置改了不重启 vmagent：-promscrape.configCheckInterval 让它定期重读（deployment.yaml），Pod 模板不带配置的校验和。
+*/ -}}
+{{- $tls := "insecure_skip_verify: true" -}}
+{{- with .Values.kubelet.caFile }}
+{{- $tls = printf "ca_file: %s" (toJson .) -}}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: observability-cluster-vmagent-config
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "observability-cluster.labels" . | nindent 4 }}
+data:
+  scrape.yaml: |
+    global:
+      scrape_interval: {{ .Values.scrapeInterval }}
+    scrape_configs:
+      - job_name: kubelet-resource
+        honor_labels: false
+        scheme: https
+        metrics_path: /metrics/resource
+        bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        tls_config:
+          {{ $tls }}
+        kubernetes_sd_configs:
+          - role: node
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_node_name]
+            target_label: node
+      - job_name: kubelet-cadvisor
+        honor_labels: false
+        scheme: https
+        metrics_path: /metrics/cadvisor
+        bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        tls_config:
+          {{ $tls }}
+        kubernetes_sd_configs:
+          - role: node
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_node_name]
+            target_label: node
+        metric_relabel_configs:
+          - source_labels: [__name__]
+            regex: "machine_cpu_cores|machine_memory_bytes"
+            action: keep
+      - job_name: platform-pods
+        honor_labels: false
+        kubernetes_sd_configs:
+          - role: pod
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_namespace]
+            regex: {{ .Values.platformNamespacesRegex | toJson }}
+            action: keep
+          - source_labels: [__meta_kubernetes_pod_annotation_observability_matrspace_com_scrape]
+            regex: "true"
+            action: keep
+          - source_labels: [__meta_kubernetes_pod_annotation_observability_matrspace_com_port]
+            regex: "[0-9]{1,5}"
+            action: keep
+          - source_labels: [__meta_kubernetes_pod_phase]
+            regex: "Running"
+            action: keep
+          - source_labels: [__meta_kubernetes_pod_container_init]
+            regex: "true"
+            action: drop
+          - source_labels: [__meta_kubernetes_pod_ip, __meta_kubernetes_pod_annotation_observability_matrspace_com_port]
+            regex: "([0-9.]+);([0-9]+)"
+            replacement: "$1:$2"
+            target_label: __address__
+          - source_labels: [__meta_kubernetes_pod_ip, __meta_kubernetes_pod_annotation_observability_matrspace_com_port]
+            regex: "([0-9A-Fa-f]*:[0-9A-Fa-f:.]*);([0-9]+)"
+            replacement: "[$1]:$2"
+            target_label: __address__
+          - source_labels: [__meta_kubernetes_namespace]
+            target_label: namespace
+          - source_labels: [__meta_kubernetes_pod_name]
+            target_label: pod
+          - source_labels: [__meta_kubernetes_pod_node_name]
+            target_label: node

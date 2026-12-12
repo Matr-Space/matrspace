@@ -1,0 +1,36 @@
+{{- /*
+Copyright 2026 The MatrSpace Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/ -}}
+{{- $onHub := include "observability-cluster.onHub" . -}}
+已在命名空间 {{ .Release.Namespace }} 安装可观测扩展的{{ if $onHub }} hub 这个集群上的{{ end }}成员集群侧（vmagent {{ .Chart.AppVersion }}，每 {{ .Values.scrapeInterval }} 抓取一次）。
+
+  写入：{{ include "observability-cluster.relayURL" . }}
+  {{- if $onHub }}（网关的 hub 内部指标中继，Service matr-platform/matr-metrics-relay）{{ else }}（matr-agent 里的指标中继，Service matr-system/matr-agent-metrics）{{ end }}
+  中继只放行 ServiceAccount {{ .Release.Namespace }}/observability-cluster-vmagent 的投射令牌（受众 {{ .Values.relay.audience }}）。
+
+{{- if ne .Release.Name "observability-cluster" }}
+
+警告：发布名应当是 observability-cluster（RFC 0003 §5.12），当前是 {{ .Release.Name }}。阶段二的扩展只能接管同名的发布。
+{{- end }}
+{{- if not (has .Release.Namespace (list "matr-ext-observability" "matr-ext-observability-cluster")) }}
+
+警告：应当装在 matr-ext-observability（成员集群）或 matr-ext-observability-cluster（hub 这个集群），当前是 {{ .Release.Namespace }}。
+中继默认只放行这两个命名空间之一里的 vmagent，写入会被拒绝。
+{{- end }}
+{{- if not .Values.kubelet.caFile }}
+
+注意：抓取 kubelet 时不校验它的服务端证书（kubelet.caFile 为空，决定 OB-8）。kubelet 证书由集群 CA 签发时，
+设 kubelet.caFile=/var/run/secrets/kubernetes.io/serviceaccount/ca.crt。
+{{- end }}

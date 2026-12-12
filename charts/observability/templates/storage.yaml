@@ -1,0 +1,77 @@
+{{- /*
+Copyright 2026 The MatrSpace Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/ -}}
+{{- /*
+后端的存储（obs §5.1；决定 OB-7、OB-11）。
+
+localPV：自举的 hub 上没有存储供给器（决定 R-3），用一块本地 PersistentVolume，经 nodeAffinity 钉在数据目录
+所在的节点上。PV 带 claimRef 预先绑定到本 chart 的 PVC：否则在 PVC 建好之前（或卸载后重装的间隙），任何命名空间里
+storageClassName 为空、容量合适的 PVC 都可能先绑上这块盘，读到全部集群的指标。回收策略 Retain：卸载时删掉的只是
+对象，节点上的数据留着，重装后照常读到。
+storageClass：在已有集群上用 Helm 装的 hub，按 StorageClass 动态供给。
+emptyDir：只用于开发与测试，见 statefulset.yaml。
+*/ -}}
+{{- $st := .Values.storage -}}
+{{- if eq $st.mode "localPV" }}
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: observability-victoria-metrics
+  labels:
+    {{- include "observability.labels" (dict "root" . "name" "victoria-metrics") | nindent 4 }}
+spec:
+  capacity:
+    storage: {{ $st.size | quote }}
+  volumeMode: Filesystem
+  accessModes: ["ReadWriteOnce"]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef:
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    namespace: {{ .Release.Namespace }}
+    name: observability-victoria-metrics
+  local:
+    path: {{ $st.localPV.path | quote }}
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values: [{{ $st.localPV.node | quote }}]
+---
+{{- end }}
+{{- if ne $st.mode "emptyDir" }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: observability-victoria-metrics
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "observability.labels" (dict "root" . "name" "victoria-metrics") | nindent 4 }}
+spec:
+  accessModes: ["ReadWriteOnce"]
+  volumeMode: Filesystem
+  resources:
+    requests:
+      storage: {{ $st.size | quote }}
+  {{- if eq $st.mode "localPV" }}
+  storageClassName: ""
+  volumeName: observability-victoria-metrics
+  {{- else if $st.storageClassName }}
+  storageClassName: {{ $st.storageClassName | quote }}
+  {{- end }}
+{{- end }}

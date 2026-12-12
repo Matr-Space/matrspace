@@ -1,0 +1,17 @@
+# 可观测扩展 observability 的 hub 侧（obs §5.1；决定 OB-1、OB-7）：VictoriaMetrics 单节点社区版，只经网关读写。
+# 发布名与命名空间按 RFC 0003 §5.12 的按侧规则固定为 observability / matr-ext-observability，阶段二的扩展才能原地接管
+# （RFC 0003 §12.3 第 1 条）。由 matrctl hub extension install 以 Helm 4 SDK 安装（计划 §12.2.1，XK-4），不用 Helm 命令行。
+apiVersion: v2
+name: observability
+description: MatrSpace 可观测扩展的 hub 侧：VictoriaMetrics 单节点指标后端，只有网关能读写（默认拒绝的 NetworkPolicy、基本认证）。
+type: application
+# 与平台版本一起发布（总体设计 10.4 的版本元组），打包时由发版工具设版本；开发期固定为 0.0.0-dev。
+version: 0.0.0-dev
+# 上游 VictoriaMetrics 的版本，与 values.yaml 的 image.tag 一致（hack/verify-observability-charts.sh 核对）。
+appVersion: "v1.158.0"
+# 与内核 chart 相同：hub 须在 Cluster API 管理集群的支持范围内，当前 1.33–1.37（总体设计 7.1）。
+kubeVersion: ">=1.33.0-0"
+keywords:
+  - kubernetes
+  - observability
+  - victoriametrics

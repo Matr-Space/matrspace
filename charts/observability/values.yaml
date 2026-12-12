@@ -1,0 +1,83 @@
+# observability chart（可观测扩展的 hub 侧）的默认值。
+#
+# 发布 observability，装在 hub 的命名空间 matr-ext-observability（RFC 0003 §5.12；决定 OB-7）。命名空间由安装引擎
+# 建（带 PSA restricted 与 extension.matrspace.com/name 标签，XK-10），本 chart 不含 Namespace 对象。对象名是固定的，
+# 一个 hub 只装一份。
+#
+# 平台注入的取值 matrspace.*（不在本文件里，也不能由 --set 或行的取值覆盖，XK-36）：
+#   matrspace.imageRegistry     镜像仓库地址加前缀，形如 <仓库>/<前缀>/images；镜像渲染为
+#                               <imageRegistry>/<规范主机>/<路径>@sha256:<digest>，与阶段二 post-renderer 的改写结果
+#                               逐字相同（RFC 0003 §3.6、§12.3 第 4 条；XK-1）。没有注入时渲染失败；只在开发安装时
+#                               显式给空串，得到规范名（ci/kind-dev-values.yaml）。
+#   matrspace.imagePullSecrets  拉取凭据，平台给 [{name: matr-registry-pull}]（XK-9）。
+#   matrspace.bundle、cluster、namespace  其余平台事实，本 chart 不用。
+# 渲染不依赖 values.schema.json（安装引擎以 SkipSchemaValidation 运行，组件 chart 契约第 9 条）：模板自己校验
+# 会影响安全与正确性的取值。
+
+image:
+  # 规范名（含规范主机 docker.io），平台的仓库前缀拼在它前面。
+  repository: docker.io/victoriametrics/victoria-metrics
+  # 只作说明，镜像一律按 digest 引用。与 Chart.yaml 的 appVersion 一致。
+  tag: v1.158.0-scratch
+  # linux/amd64 的平台清单 digest（离线包只带这一份，供应链规格 §4.1；2026-12-10 查得、2026-12-12 复核）。
+  # 发版时由发版工具按 hack/release/images.lock 第 3 列重写（行的 valuesPath 为 image.digest，XK-30），不要手改。
+  digest: sha256:35869f9e1eb02fe83698d5ce3b3b0e6b6af30496dce680bb5f168cec10fde0de
+  pullPolicy: IfNotPresent
+
+# 数据保留期（决定 OB-11）。网关的 --observability-retention 要与它一致：查询的起点不早于“现在减保留期”。
+# VictoriaMetrics 的写法：数字加 h、d、w、y，只写数字表示月。
+retentionPeriod: 15d
+
+storage:
+  # localPV：本地 PersistentVolume，自举的 hub 上用（hub 上没有存储供给器，决定 R-3、OB-7）；
+  # storageClass：按 StorageClass 动态供给，在已有集群上用 Helm 装的 hub 用；
+  # emptyDir：只用于开发与测试，Pod 重新调度即丢数据。
+  mode: localPV
+  size: 20Gi
+  # storageClass 模式下的 StorageClass；为空时用集群的默认 StorageClass。
+  storageClassName: ""
+  localPV:
+    # 节点上的数据目录，须事先建好并归 65534:65534 所有、权限 0700（安装胶水 lib/observability.sh 做，obs §9）。
+    path: /var/lib/matrspace/observability
+    # 数据目录所在节点的名字（kubernetes.io/hostname），localPV 模式下必填：安装时传
+    # --set observability.storage.localPV.node=$(hostname)（计划 XI.5）。
+    node: ""
+
+auth:
+  # 后端基本认证的凭据 Secret，键 username 与 password；只有网关的 ServiceAccount 读得到（gateway-rbac.yaml）。
+  # 本 chart 不建它（不用 lookup 保持随机口令，XK-6）：由可观测扩展的引导钩子在不存在时建（计划 §12.2.1），
+  # 开发时由 make deploy-observability-dev 先建。Secret 不在时 Pod 起不来，后端不会以无口令的状态运行。
+  existingSecret: observability-backend-auth
+  # 四个管理端点的 authKey，键 delete、snapshot、forceMerge、resetCache，值随机且没有任何人持有，这些端点因此
+  # 对网关的凭据也是关的（obs §5.1）。同样由引导钩子建。
+  adminKeysSecret: observability-admin-keys
+
+# 唯一能访问后端的客户端：内核的网关（决定 OB-6）。NetworkPolicy 只放行这个命名空间里带这些标签的 Pod，
+# 凭据 Secret 只让这个 ServiceAccount 读。内核装在平台命名空间 matr-platform（RFC 0001 §14，决定 H-5）。
+gateway:
+  namespace: matr-platform
+  podLabels:
+    app.kubernetes.io/name: matr-apiserver
+  serviceAccount: matr-apiserver
+
+# 查询上限（obs §5.1）。网关自己的查询并发与超时另有限制，这里是后端的最后一道。
+search:
+  maxQueryDuration: 30s
+  maxConcurrentRequests: 8
+  maxUniqueTimeseries: 100000
+  maxPointsPerTimeseries: 600
+
+# 单个写入请求的上限（字节），与网关写入代理的解压后上限（--observability-write-max-decoded-bytes，32 MiB）一致。
+maxInsertRequestSize: 33554432
+
+resources:
+  requests:
+    cpu: 200m
+    memory: 512Mi
+  limits:
+    memory: 1Gi
+
+priorityClassName: ""
+nodeSelector: {}
+tolerations: []
+affinity: {}

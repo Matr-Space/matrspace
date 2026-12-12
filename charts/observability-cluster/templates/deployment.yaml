@@ -1,0 +1,158 @@
+{{- /*
+Copyright 2026 The MatrSpace Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/ -}}
+{{- /*
+vmagent（obs §5.2；决定 OB-1、OB-2、OB-8）：每个集群一个副本，抓取后经指标中继写到 hub。
+
+写入路径（决定 OB-2、OB-3）：vmagent 以投射令牌（受众 relay.audience、绑定 Pod、一小时轮换）调用中继的
+POST /api/v1/write；成员集群上中继在 matr-agent 里，经连接 (2) 以本集群的 agent 证书写到 hub，hub 这个集群上中继在
+网关里。vmagent 不直连后端，也不自报集群身份：cluster_id 由 hub 的写入代理盖上。
+- -remoteWrite.forcePromProto=true：写入代理只收 Prometheus remote-write 1.0（snappy），拒绝 VictoriaMetrics 自己的
+  zstd 协议（obs §4.2 第 2、3 条）。
+- -remoteWrite.bearerTokenFile：vmagent 每秒重读，kubelet 轮换的令牌随即生效。
+- 连不上中继时在 /tmp 的 emptyDir 里缓冲（-remoteWrite.tmpDataPath，上限 maxDiskUsagePerURL），恢复后补写。
+  所以是 Recreate：同时只有一个 vmagent 写，缓冲不在两个 Pod 之间分裂。
+
+vmagent 自己的 HTTP 端点（8429）要基本认证（secret.yaml），入站另由 NetworkPolicy 拒绝。
+
+参数一律经 quote 输出。Pod 模板里不放随渲染变化的内容：随机口令在 Secret 里，抓取配置由 vmagent 定期重读，
+不加校验和注解，升级与阶段二接管时 Pod 模板的哈希不因此改变（RFC 0003 §12.3 第 4 条）。
+*/ -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: observability-cluster-vmagent
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "observability-cluster.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "observability-cluster.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "observability-cluster.podLabels" . | nindent 8 }}
+    spec:
+      serviceAccountName: observability-cluster-vmagent
+      # 服务发现与抓取 kubelet 要 API 令牌（serviceaccount.yaml）。
+      automountServiceAccountToken: true
+      enableServiceLinks: false
+      {{- with (include "observability-cluster.imagePullSecrets" .) }}
+      {{- . | nindent 6 }}
+      {{- end }}
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: vmagent
+          image: {{ include "observability-cluster.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - "-promscrape.config=/etc/vmagent/scrape.yaml"
+            - "-promscrape.configCheckInterval=30s"
+            - {{ printf "-remoteWrite.url=%s" (include "observability-cluster.relayURL" .) | quote }}
+            - "-remoteWrite.bearerTokenFile=/var/run/secrets/matrspace/relay/token"
+            - "-remoteWrite.forcePromProto=true"
+            - {{ printf "-remoteWrite.flushInterval=%s" (toString .Values.remoteWrite.flushInterval) | quote }}
+            - {{ printf "-remoteWrite.maxBlockSize=%s" (toString .Values.remoteWrite.maxBlockSize) | quote }}
+            - "-remoteWrite.tmpDataPath=/tmp/vmagent"
+            - {{ printf "-remoteWrite.maxDiskUsagePerURL=%s" (toString .Values.remoteWrite.maxDiskUsagePerURL) | quote }}
+            - "-httpListenAddr=:8429"
+            - "-httpAuth.username=vmagent"
+            - "-httpAuth.password=file:///etc/vmagent-auth/password"
+            - "-loggerFormat=json"
+          ports:
+            - name: http
+              containerPort: 8429
+              protocol: TCP
+          # /health 不要求认证；kubelet 从节点探测，不受 NetworkPolicy 限制。
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            failureThreshold: 5
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/vmagent
+              readOnly: true
+            - name: auth
+              mountPath: /etc/vmagent-auth
+              readOnly: true
+            - name: relay-token
+              mountPath: /var/run/secrets/matrspace/relay
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: observability-cluster-vmagent-config
+        - name: auth
+          secret:
+            secretName: observability-cluster-vmagent-auth
+            defaultMode: 0440
+            items:
+              - key: password
+                path: password
+        # 写入中继用的令牌：受众只有中继，拿去访问 Kubernetes API 无效；绑定 Pod，中继核对它（TokenReview 的
+        # authentication.kubernetes.io/pod-uid）。只让 Pod 的 fsGroup（65534）读。
+        - name: relay-token
+          projected:
+            defaultMode: 0440
+            sources:
+              - serviceAccountToken:
+                  audience: {{ .Values.relay.audience | quote }}
+                  expirationSeconds: {{ int64 .Values.relay.tokenExpirationSeconds }}
+                  path: token
+        - name: tmp
+          emptyDir:
+            sizeLimit: {{ .Values.tmpSizeLimit | quote }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

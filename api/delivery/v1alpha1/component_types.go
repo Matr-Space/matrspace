@@ -37,7 +37,7 @@ const (
 	// ValuesKey 是 values Secret 里唯一的键，内容是规范化的 JSON。
 	ValuesKey = "values.json"
 	// ExtensionNamespacePrefix 是组件 release 所在命名空间的前缀：matr-ext-<Bundle 名>；hub 这个集群上
-	// 成员集群侧的 release 另加 -cluster 后缀（RFC 0003 §5.12、§12.3 第 1 条）。
+	// 成员集群侧 release 的命名空间另加 -cluster 后缀（RFC 0003 §5.12、§12.3 第 1 条）。
 	ExtensionNamespacePrefix = "matr-ext-"
 	// ClusterReleaseSuffix 是成员集群侧 release 名的后缀：<Bundle 名>-cluster（RFC 0003 §12.3 第 1 条）。
 	ClusterReleaseSuffix = "-cluster"

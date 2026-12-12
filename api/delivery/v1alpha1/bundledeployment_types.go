@@ -79,8 +79,8 @@ const (
 	// tenant.cluster、tenant.ws.<企业空间 UID>、component.<Bundle 名>）。组件类只在 BundleDeployment
 	// 驱动的应用里加；hub 的引导安装不加（计划 XK11）。
 	LabelOwner = "delivery.matrspace.com/owner"
-	// LabelBundleDeployment 标记 hub 上属于某个 BundleDeployment 的对象（承载生成内容的 ConfigMap、组件类的
-	// values Secret）与组件类的 Helm release 记录，值是该 BundleDeployment 的名字。
+	// LabelBundleDeployment 标记属于某个 BundleDeployment 的对象，值是它的名字：hub 上承载生成内容的
+	// ConfigMap 与组件类的 values Secret；成员集群上组件类的 Helm release 记录（组件包规格 §6.5、§7.4）。
 	LabelBundleDeployment = "delivery.matrspace.com/bundledeployment"
 	// ContentKey 是生成内容的 ConfigMap 里唯一的 binaryData 键。
 	ContentKey = "content.json.gz"

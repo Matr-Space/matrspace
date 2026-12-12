@@ -42,7 +42,7 @@ func ownedMetadataKeys(entries []metav1.ManagedFieldsEntry, manager, field strin
 			continue
 		}
 		var root, meta, keys map[string]json.RawMessage
-		if json.Unmarshal(e.FieldsV1.Raw, &root) != nil || json.Unmarshal(root["f:metadata"], &meta) != nil ||
+		if json.Unmarshal(e.FieldsV1.GetRawBytes(), &root) != nil || json.Unmarshal(root["f:metadata"], &meta) != nil ||
 			json.Unmarshal(meta["f:"+field], &keys) != nil {
 			continue
 		}

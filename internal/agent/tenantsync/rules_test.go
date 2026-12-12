@@ -63,7 +63,7 @@ func written(m *metav1.ObjectMeta, manager string, op metav1.ManagedFieldsOperat
 	}
 	fields += `}}}`
 	m.ManagedFields = append(m.ManagedFields, metav1.ManagedFieldsEntry{Manager: manager, Operation: op, APIVersion: "v1",
-		FieldsType: "FieldsV1", FieldsV1: &metav1.FieldsV1{Raw: []byte(fields)}})
+		FieldsType: "FieldsV1", FieldsV1: metav1.NewFieldsV1(fields)})
 	return m
 }
 

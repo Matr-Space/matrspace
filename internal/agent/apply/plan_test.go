@@ -119,7 +119,7 @@ func managed(u *unstructured.Unstructured, manager string, op metav1.ManagedFiel
 	}
 	fields += `}}}`
 	u.SetManagedFields(append(u.GetManagedFields(), metav1.ManagedFieldsEntry{Manager: manager, Operation: op, APIVersion: "v1",
-		FieldsType: "FieldsV1", FieldsV1: &metav1.FieldsV1{Raw: []byte(fields)}}))
+		FieldsType: "FieldsV1", FieldsV1: metav1.NewFieldsV1(fields)}))
 	return u
 }
 

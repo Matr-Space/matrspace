@@ -293,7 +293,7 @@ func (a *Applier) Sync(ctx context.Context, req Request) (Result, error) {
 		// 记录读不回来：清理不了，也不能报告清理完成，否则拉取模块会移除终结器、对象永远留下。按来源标签列出
 		// 对象来清理不行：RFC 0002 §6.8 只清理记在清单里的对象。
 		err := fmt.Errorf("%w: %s; the objects it applied are unknown, so the cleanup needs manual confirmation "+
-			"(remove the objects labelled %s=%s that no other bundle deployment lists, then the finalizer)",
+			"(remove the objects labeled %s=%s that no other bundle deployment lists, then the finalizer)",
 			ErrRecordUnreadable, b.Name, deliveryv1alpha1.LabelOwner, owner)
 		return Result{Failures: []Failure{{Object: b.Name, Message: truncate(err.Error())}}}, err
 	}

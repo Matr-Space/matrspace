@@ -68,6 +68,10 @@ const (
 	HeartbeatWindow = 90 * time.Second
 	// TunnelProbeWindow：ClusterReport 里最后一次收到网关隧道探测的时刻距今不超过它时 TunnelReachable 为真。
 	TunnelProbeWindow = 90 * time.Second
+	// ClockSkewTolerance：Lease 的 renewTime 与上报的探测时刻最多比 hub 的时钟晚这么多。这两个时刻都由成员集群的
+	// agent 写（RFC 0002 把成员集群当作可信度更低的一方），晚得更多的时刻不可信：照常按“距今多久”判断，一个远在
+	// 将来的时刻会一直算新鲜，agent 写一次就能在停止心跳之后让集群一直显示在线。
+	ClockSkewTolerance = 30 * time.Second
 	// StatusInterval 是非 Hub 集群的重排间隔：条件的新鲜度靠它重新判定。
 	StatusInterval = 30 * time.Second
 	// CertificateCriticalWindow：证书剩余不足它时 CertificateExpiring 的原因是 Critical，并写 Warning 事件。
@@ -88,12 +92,14 @@ const (
 	ReasonInvalidRecords    = "InvalidIdentityRecords"
 	ReasonResidualNamespace = "ResidualNamespace"
 
-	ReasonLeaseRenewed   = "LeaseRenewed"
-	ReasonLeaseExpired   = "LeaseExpired"
-	ReasonNeverConnected = "NeverConnected"
+	ReasonLeaseRenewed     = "LeaseRenewed"
+	ReasonLeaseExpired     = "LeaseExpired"
+	ReasonNeverConnected   = "NeverConnected"
+	ReasonInvalidRenewTime = "InvalidRenewTime"
 
-	ReasonProbeReceived = "ProbeReceived"
-	ReasonNoRecentProbe = "NoRecentProbe"
+	ReasonProbeReceived    = "ProbeReceived"
+	ReasonNoRecentProbe    = "NoRecentProbe"
+	ReasonInvalidProbeTime = "InvalidProbeTime"
 
 	ReasonCertificateValid    = "Valid"
 	ReasonCertificateExpiring = "Expiring"

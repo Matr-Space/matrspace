@@ -117,6 +117,7 @@ func TestPhasePriority(t *testing.T) {
 	expired := []identityRecord{record("ab", testNow.Add(-31*24*time.Hour), 30*24*time.Hour)}
 	live := leaseRenewedAt(testNow.Add(-30 * time.Second))
 	stale := leaseRenewedAt(testNow.Add(-91 * time.Second))
+	future := leaseRenewedAt(testNow.Add(time.Hour))
 	deleting := metav1.NewTime(testNow)
 	for _, tc := range []struct {
 		name     string
@@ -134,6 +135,8 @@ func TestPhasePriority(t *testing.T) {
 		{"deleting beats everything", true, observation{records: expired, lease: live, awaitingApproval: true}, clusterv1alpha1.ClusterPhaseDeleting},
 		{"lease without a certificate is not connected", false, observation{lease: live}, clusterv1alpha1.ClusterPhasePending},
 		{"invalid records are not registered", false, observation{lease: live, recordsErr: errors.New("bad")}, clusterv1alpha1.ClusterPhasePending},
+		// renewTime 远在将来：不因为它一直显示 Connected。
+		{"registered, lease from the future", false, observation{records: fresh, lease: future}, clusterv1alpha1.ClusterPhaseDisconnected},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := managedCluster()
@@ -164,6 +167,11 @@ func TestHeartbeatAndTunnelWindows(t *testing.T) {
 		{"lease without renewTime", &coordinationv1.Lease{}, nil, ReasonNeverConnected, ReasonNotReported},
 		{"at the window", leaseRenewedAt(testNow.Add(-HeartbeatWindow)), at(TunnelProbeWindow), ReasonLeaseRenewed, ReasonProbeReceived},
 		{"past the window", leaseRenewedAt(testNow.Add(-HeartbeatWindow - time.Second)), at(TunnelProbeWindow + time.Second), ReasonLeaseExpired, ReasonNoRecentProbe},
+		// 成员集群的时钟略快：容差之内照常算新鲜。
+		{"ahead within the skew", leaseRenewedAt(testNow.Add(ClockSkewTolerance)), at(-ClockSkewTolerance), ReasonLeaseRenewed, ReasonProbeReceived},
+		// 远在将来的时刻不算新鲜：否则 agent 写一次就能在停止心跳后一直显示在线。
+		{"ahead past the skew", leaseRenewedAt(testNow.Add(ClockSkewTolerance + time.Second)), at(-ClockSkewTolerance - time.Second), ReasonInvalidRenewTime, ReasonInvalidProbeTime},
+		{"an hour ahead", leaseRenewedAt(testNow.Add(time.Hour)), at(-time.Hour), ReasonInvalidRenewTime, ReasonInvalidProbeTime},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := managedCluster()
@@ -173,11 +181,18 @@ func TestHeartbeatAndTunnelWindows(t *testing.T) {
 					Tunnel: &clusterv1alpha1.ReportTunnel{LastInboundProbeTime: tc.probe}}}
 			}
 			applyStatus(c, o)
-			if got := meta.FindStatusCondition(c.Status.Conditions, clusterv1alpha1.ClusterAgentConnected); got.Reason != tc.agent {
-				t.Fatalf("AgentConnected %+v, want reason %s", got, tc.agent)
+			agent := meta.FindStatusCondition(c.Status.Conditions, clusterv1alpha1.ClusterAgentConnected)
+			if agent.Reason != tc.agent || (agent.Status == metav1.ConditionTrue) != (tc.agent == ReasonLeaseRenewed) {
+				t.Fatalf("AgentConnected %+v, want reason %s", agent, tc.agent)
 			}
-			if got := meta.FindStatusCondition(c.Status.Conditions, clusterv1alpha1.ClusterTunnelReachable); got.Reason != tc.tunnel {
-				t.Fatalf("TunnelReachable %+v, want reason %s", got, tc.tunnel)
+			tunnel := meta.FindStatusCondition(c.Status.Conditions, clusterv1alpha1.ClusterTunnelReachable)
+			if tunnel.Reason != tc.tunnel || (tunnel.Status == metav1.ConditionTrue) != (tc.tunnel == ReasonProbeReceived) {
+				t.Fatalf("TunnelReachable %+v, want reason %s", tunnel, tc.tunnel)
+			}
+			// 不可信的 renewTime 不进 status.agent.lastHeartbeatTime。
+			hb := c.Status.Agent != nil && c.Status.Agent.LastHeartbeatTime != nil
+			if want := tc.lease != nil && tc.lease.Spec.RenewTime != nil && tc.agent != ReasonInvalidRenewTime; hb != want {
+				t.Fatalf("lastHeartbeatTime set = %v, want %v", hb, want)
 			}
 		})
 	}

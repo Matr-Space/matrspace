@@ -235,6 +235,12 @@ func applyMemberStatus(c *clusterv1alpha1.Cluster, s conditionSetter, o observat
 	}
 }
 
+// fromTheFuture 报告成员集群写的时刻 t 是否晚于 hub 的时钟 now 超过 ClockSkewTolerance。这样的时刻不当作新鲜：
+// 否则 now.Sub(t) 是负数，永远落在窗口内。
+func fromTheFuture(now, t time.Time) bool {
+	return t.Sub(now) > ClockSkewTolerance
+}
+
 func setAgentConnected(s conditionSetter, o observation) bool {
 	var renew *metav1.MicroTime
 	if o.lease != nil {
@@ -243,6 +249,11 @@ func setAgentConnected(s conditionSetter, o observation) bool {
 	switch {
 	case renew == nil:
 		s.set(clusterv1alpha1.ClusterAgentConnected, metav1.ConditionFalse, ReasonNeverConnected, "the agent has never renewed its heartbeat lease")
+		return false
+	case fromTheFuture(o.now, renew.Time):
+		s.set(clusterv1alpha1.ClusterAgentConnected, metav1.ConditionFalse, ReasonInvalidRenewTime,
+			"the heartbeat lease was renewed at "+renew.UTC().Format(time.RFC3339)+", later than the hub's clock ("+
+				o.now.UTC().Format(time.RFC3339)+"); the member cluster's clock is wrong or the lease was not written by a healthy agent")
 		return false
 	case o.now.Sub(renew.Time) <= HeartbeatWindow:
 		s.set(clusterv1alpha1.ClusterAgentConnected, metav1.ConditionTrue, ReasonLeaseRenewed, "")
@@ -263,6 +274,10 @@ func setTunnelReachable(s conditionSetter, o observation) {
 	switch {
 	case last == nil:
 		s.set(clusterv1alpha1.ClusterTunnelReachable, metav1.ConditionFalse, ReasonNotReported, "the agent has not reported a probe through the tunnel")
+	case fromTheFuture(o.now, last.Time):
+		s.set(clusterv1alpha1.ClusterTunnelReachable, metav1.ConditionFalse, ReasonInvalidProbeTime,
+			"the agent reports a probe through the tunnel at "+last.UTC().Format(time.RFC3339)+", later than the hub's clock ("+
+				o.now.UTC().Format(time.RFC3339)+")")
 	case o.now.Sub(last.Time) <= TunnelProbeWindow:
 		s.set(clusterv1alpha1.ClusterTunnelReachable, metav1.ConditionTrue, ReasonProbeReceived, "")
 	default:
@@ -394,7 +409,8 @@ func effectiveProfile(c *clusterv1alpha1.Cluster) clusterv1alpha1.PrivilegeProfi
 }
 
 // agentStatus 汇总 status.agent：版本、契约与持有的公钥集、信任包版本取自上报；证书取自 hub 一侧的签发记录；
-// 心跳取自 Lease（RFC 0002 §8.2）。什么都没有时为 nil。
+// 心跳取自 Lease（RFC 0002 §8.2）。什么都没有时为 nil。renewTime 晚于 hub 的时钟超过 ClockSkewTolerance 时不填
+// lastHeartbeatTime：读它算“多久之前”的一方会得到同样的错觉；那个时刻写在 AgentConnected 的说明里。
 func agentStatus(o observation, latest identityRecord, registered bool) *clusterv1alpha1.ClusterAgentStatus {
 	var a clusterv1alpha1.ClusterAgentStatus
 	if o.report != nil && o.report.Status.Agent != nil {
@@ -407,7 +423,7 @@ func agentStatus(o observation, latest identityRecord, registered bool) *cluster
 		t := metav1.NewTime(latest.NotAfter.Truncate(time.Second))
 		a.CertificateNotAfter = &t
 	}
-	if o.lease != nil && o.lease.Spec.RenewTime != nil {
+	if o.lease != nil && o.lease.Spec.RenewTime != nil && !fromTheFuture(o.now, o.lease.Spec.RenewTime.Time) {
 		t := metav1.NewTime(o.lease.Spec.RenewTime.Truncate(time.Second))
 		a.LastHeartbeatTime = &t
 	}

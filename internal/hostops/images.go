@@ -165,8 +165,8 @@ func (o ImportOptions) withDefaults() (ImportOptions, ocispec.Platform, error) {
 // 每个镜像起标签名与 digest 名两个名字，Pin 为真时都钉住，然后核对 containerd 与 CRI 两层视图。
 //
 // 只传从这些平台清单可达的 blob（清单、配置、各层），签名、SBOM 等 referrer 不进 containerd。每个 blob 边传边按
-// 描述符核对 digest 与大小，对不上就中断管道，ctr 读到不完整的 tar 而失败，不会建出任何镜像（镜像记录在 ctr
-// 读完整个 tar 之后才创建）。
+// 描述符核对 digest 与大小，对不上就中断管道；index.json 写在最后，ctr 收到的归档缺了它而失败，不会建出任何
+// 镜像（镜像记录在 ctr 读完整个 tar 之后才按 index.json 创建）。
 //
 // 重复调用是幂等的：同名镜像被改指到同一个清单、标签整组替换为钉住标签。
 func ImportImages(ctx context.Context, src content.ReadOnlyStorage, imgs []ImageRef, o ImportOptions) error {
@@ -429,8 +429,13 @@ func runImport(ctx context.Context, src content.Fetcher, plan *importPlan, o Imp
 	return nil
 }
 
-// writeImportLayout 写一个最小的 OCI layout tar：oci-layout、index.json、各 blob。条目的时间、属主固定，同样的
-// 输入得到同样的字节。
+// writeImportLayout 写一个最小的 OCI layout tar：oci-layout、各 blob，最后是 index.json。条目的时间、属主固定，
+// 同样的输入得到同样的字节。
+//
+// index.json 必须最后写。写的一侧出错时管道被关掉，os/exec 只是关掉子进程的标准输入，ctr 看到的是干净的 EOF；
+// Go 的 archive/tar 把落在条目边界上的 EOF 当作归档正常结束（containerd 的 ImportIndex 用的就是它）。index.json
+// 在前的话，ctr 会拿已经收到的部分建镜像：镜像记录建好了、层却不全，解包失败时名字（还钉住了）已经留在
+// containerd 里。index.json 在最后，截断在任何位置都只会得到“缺少 index.json”或读到半个条目，一个镜像也不建。
 func writeImportLayout(ctx context.Context, w io.Writer, src content.Fetcher, plan *importPlan) error {
 	tw := tar.NewWriter(w)
 	layout, err := json.Marshal(ocispec.ImageLayout{Version: ocispec.ImageLayoutVersion})
@@ -438,9 +443,6 @@ func writeImportLayout(ctx context.Context, w io.Writer, src content.Fetcher, pl
 		return err
 	}
 	if err := writeTarFile(tw, ocispec.ImageLayoutFile, int64(len(layout)), bytes.NewReader(layout)); err != nil {
-		return err
-	}
-	if err := writeTarFile(tw, ocispec.ImageIndexFile, int64(len(plan.index)), bytes.NewReader(plan.index)); err != nil {
 		return err
 	}
 	for _, d := range plan.blobs {
@@ -457,6 +459,12 @@ func writeImportLayout(ctx context.Context, w io.Writer, src content.Fetcher, pl
 		if err := writeBlob(ctx, tw, src, name, d); err != nil {
 			return err
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := writeTarFile(tw, ocispec.ImageIndexFile, int64(len(plan.index)), bytes.NewReader(plan.index)); err != nil {
+		return err
 	}
 	return tw.Close()
 }

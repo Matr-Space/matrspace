@@ -189,7 +189,9 @@ type installer struct {
 	listen netip.Addr
 
 	certPEM, keyPEM, caPEM []byte
-	res                    InstallResult
+	// zotSum 是来源 zot 的 SHA-256（十六进制），在动主机之前算好、核对过。
+	zotSum string
+	res    InstallResult
 }
 
 // sha256HexRE 是小写十六进制的 SHA-256。
@@ -251,6 +253,12 @@ func newInstaller(o InstallOptions) (*installer, error) {
 	}
 	if !st.Mode().IsRegular() || st.Size() == 0 {
 		return nil, fmt.Errorf("zot binary %s is not a non-empty regular file", o.ZotBinary)
+	}
+	if in.zotSum, err = fileSHA256(o.ZotBinary); err != nil {
+		return nil, fmt.Errorf("zot binary: %w", err)
+	}
+	if o.ZotSHA256 != "" && in.zotSum != o.ZotSHA256 {
+		return nil, fmt.Errorf("zot binary %s has SHA-256 %s, want %s", o.ZotBinary, in.zotSum, o.ZotSHA256)
 	}
 	return in, nil
 }
@@ -468,13 +476,7 @@ func (in *installer) password(u string) (string, error) {
 func (in *installer) installBinary() error {
 	p := in.o.BinaryPath
 	full := in.fs.real(p)
-	srcSum, err := fileSHA256(in.o.ZotBinary)
-	if err != nil {
-		return fmt.Errorf("zot binary: %w", err)
-	}
-	if in.o.ZotSHA256 != "" && srcSum != in.o.ZotSHA256 {
-		return fmt.Errorf("zot binary %s has SHA-256 %s, want %s", in.o.ZotBinary, srcSum, in.o.ZotSHA256)
-	}
+	srcSum := in.zotSum
 	rootOwned := &owner{0, 0}
 	if cur, err := fileSHA256(full); err == nil && cur == srcSum {
 		if err := os.Chmod(full, 0o755); err != nil {

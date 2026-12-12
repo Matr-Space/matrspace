@@ -1,0 +1,8 @@
+# 由 MatrSpace 生成（hostops/registry）：hub 内置仓库 hub.example.test:5000 的 containerd 主机配置，重新安装时会被覆盖。
+server = "https://hub.example.test:5000"
+capabilities = ["pull", "resolve"]
+ca = "/etc/containerd/certs.d/hub.example.test:5000/ca.crt"
+
+[host."https://hub.example.test:5000"]
+  capabilities = ["pull", "resolve"]
+  ca = "/etc/containerd/certs.d/hub.example.test:5000/ca.crt"

@@ -418,7 +418,7 @@ func runImport(ctx context.Context, src content.Fetcher, plan *importPlan, o Imp
 	case writeErr != nil && !errors.Is(writeErr, errImportStreamAbandoned):
 		// 写 layout 失败（blob 读不到、digest 对不上）是根因；ctr 随后读到截断的 tar，它的报错只作补充。
 		if runErr != nil {
-			return fmt.Errorf("stream image layout to %s: %w (ctr: %v)", o.Ctr, writeErr, runErr)
+			return fmt.Errorf("stream image layout to %s: %w (ctr: %w)", o.Ctr, writeErr, runErr)
 		}
 		return fmt.Errorf("stream image layout to %s: %w", o.Ctr, writeErr)
 	case runErr != nil:

@@ -1,0 +1,82 @@
+{
+  "distSpecVersion": "1.1.1",
+  "storage": {
+    "rootDirectory": "/var/lib/matrspace/registry",
+    "dedupe": true,
+    "gc": true,
+    "gcDelay": "1h",
+    "gcInterval": "24h",
+    "retention": {
+      "dryRun": false,
+      "delay": "24h",
+      "policies": [
+        {
+          "repositories": [
+            "matrspace/**"
+          ],
+          "deleteReferrers": false,
+          "deleteUntagged": false
+        },
+        {
+          "repositories": [
+            "**"
+          ],
+          "deleteReferrers": false,
+          "deleteUntagged": false
+        }
+      ]
+    }
+  },
+  "http": {
+    "address": "0.0.0.0",
+    "port": "5000",
+    "realm": "matrspace",
+    "tls": {
+      "cert": "/etc/matrspace/registry/tls.crt",
+      "key": "/etc/matrspace/registry/tls.key"
+    },
+    "auth": {
+      "htpasswd": {
+        "path": "/etc/matrspace/registry/htpasswd"
+      }
+    },
+    "accessControl": {
+      "repositories": {
+        "**": {
+          "policies": [],
+          "defaultPolicy": []
+        },
+        "matrspace/**": {
+          "policies": [
+            {
+              "users": [
+                "matr-import"
+              ],
+              "actions": [
+                "read",
+                "create",
+                "update"
+              ]
+            },
+            {
+              "users": [
+                "matr-reader"
+              ],
+              "actions": [
+                "read"
+              ]
+            }
+          ],
+          "defaultPolicy": []
+        }
+      },
+      "adminPolicy": {
+        "users": [],
+        "actions": []
+      }
+    }
+  },
+  "log": {
+    "level": "info"
+  }
+}

@@ -1,0 +1,21 @@
+# 由 MatrSpace 生成（hostops/registry），重新安装时会被覆盖。
+[Unit]
+Description=MatrSpace built-in registry (zot)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=matr-registry
+Group=matr-registry
+ExecStart=/usr/local/bin/zot serve /etc/matrspace/registry/config.json
+Restart=always
+RestartSec=5
+LimitNOFILE=1048576
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/matrspace/registry
+
+[Install]
+WantedBy=multi-user.target

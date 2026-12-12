@@ -54,8 +54,8 @@ func ParseAddress(address string) (host string, port int, err error) {
 		if a.Zone() != "" {
 			return "", 0, fmt.Errorf("registry address %q: zoned IPv6 addresses are not supported", address)
 		}
-		if a.Is6() && !strings.HasPrefix(address, "[") {
-			return "", 0, fmt.Errorf("registry address %q: IPv6 hosts must be in brackets", address)
+		if a.Is6() != strings.HasPrefix(address, "[") {
+			return "", 0, fmt.Errorf("registry address %q: IPv6 hosts and only IPv6 hosts go in brackets", address)
 		}
 		return h, port, nil
 	}

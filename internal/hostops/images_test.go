@@ -66,8 +66,8 @@ type fakeContainerd struct {
 	// lsHook 非空时代替正常的 images ls 行为。
 	lsHook func(args []string) ([]byte, error)
 	// criLag 是每个名字在 CRI 里“看得见”之前要失败的 inspecti 次数（模拟事件异步更新缓存）。
-	criLag   int
-	criSeen  map[string]int
+	criLag    int
+	criSeen   map[string]int
 	criPinOff bool
 }
 
@@ -613,7 +613,9 @@ func TestImportImagesCtrFailures(t *testing.T) {
 			f := newFakeContainerd(t)
 			f.importHook = tc.hook
 			done := make(chan error, 1)
-			go func() { done <- ImportImages(context.Background(), store, []ImageRef{pause.ref, agent.ref}, f.options()) }()
+			go func() {
+				done <- ImportImages(context.Background(), store, []ImageRef{pause.ref, agent.ref}, f.options())
+			}()
 			select {
 			case err := <-done:
 				if err == nil || !strings.Contains(err.Error(), tc.want) {

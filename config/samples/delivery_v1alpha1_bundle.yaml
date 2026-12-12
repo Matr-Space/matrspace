@@ -1,8 +1,43 @@
-# Bundle：把一个制品按某种策略交付到一组集群（集群级，面向平台管理员与平台控制器）。总体设计 4.4。
-# 名称已按 RFC 定稿，字段随实现写定、以 RFC 定稿文本为准；脚手架阶段 spec 只留空骨架。
-# TODO(RFC 0002 §6.2)：制品引用、目标集群、values 引用、发布策略；本组按自研薄 agent 写（验证 2 的结论是维持自研，RFC 0002 §3）。
+# Bundle：把一个制品按某种策略交付到一组集群（集群级，面向平台管理员与平台控制器）。总体设计 4.4；RFC 0002 §6.2。
+# v0.3.0 的 Bundle 只有平台内置的组件类：由 matr-controller-manager 的 Bundle 物化器按已验签的版本清单写，
+# 准入策略只放行它（组件包规格 §6.3、§6.8；决定 X3-D1、X3-D2）。这里只为说明形状，通常不手工创建。
+# 成员集群侧的 release：<名>-cluster，在 matr-ext-<名>；chart 按摘要从各集群自己的仓库取，仓库地址不写在这里。
 apiVersion: delivery.matrspace.com/v1alpha1
 kind: Bundle
 metadata:
-  name: bundle-sample
-spec: {}
+  name: observability
+  labels:
+    delivery.matrspace.com/builtin: "true"
+  annotations:
+    delivery.matrspace.com/side: cluster
+    delivery.matrspace.com/pod-security: restricted
+    delivery.matrspace.com/release-version: v0.3.0
+    delivery.matrspace.com/manifest-digest: sha256:aba2c3dfc15f359f9d57db047a88b200bd8657d070603e3dad7fdcb00a2ee421
+spec:
+  class: Component
+  source:
+    oci:
+      repository: charts/observability-cluster
+      digest: sha256:46a73f9757f106ece4fbc58ff5cf5be76fc2a58543f429bf517aa650c1ceee78
+      artifactType: helm-chart
+  helm:
+    releaseName: observability-cluster
+    namespace: matr-ext-observability
+    # 不得出现 matrspace 与 global.matrspace：平台按集群注入（计划 XK36）。
+    values:
+      vmagent:
+        scrapeInterval: 30s
+  targets:
+    # {} 表示每个非 Hub 集群；Hub 只能经 clusters 点名（RFC 0002 §6.6）。
+    clusterSelector: {}
+    excludeClusters:
+    - edge-3
+  applyOptions:
+    forceConflicts: true
+    driftCorrection: Enabled
+    deletionPolicy: Delete
+    timeout: 10m
+    healthChecks: Default
+    rollbackOnFailure: true
+  rollout:
+    strategy: AllAtOnce

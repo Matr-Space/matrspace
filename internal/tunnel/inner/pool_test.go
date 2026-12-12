@@ -206,28 +206,33 @@ func TestInnerTLSRejectsNonGatewayClients(t *testing.T) {
 		"另一个集群的 agent 证书":    p.agentCert(t, "cl-b"),
 		"主机证书":               p.hostCert(t, "h-1"),
 		"别的根签的 matr:gateway": issue(t, p.rogueGatewayCA, pki.GatewayTunnelTemplate()),
+		"对照：matr:gateway":    p.gatewayCert(t),
 	}
 	for name, cert := range clients {
+		control := strings.HasPrefix(name, "对照")
 		pool, err := NewPool(PoolOptions{Dialer: tun, Certificate: fixed(cert), Trust: fixed(p.agentTrust())})
 		if err != nil {
 			t.Fatal(err)
 		}
 		for kind, rt := range map[string]http.RoundTripper{"复用": pool.Transport("cl-a"), "升级": pool.FreshTransport("cl-a")} {
-			// TLS 1.3 的客户端在服务端核对客户端证书之前就完成握手，拒绝以告警的形式出现在第一次读上。
+			// TLS 1.3 的客户端在服务端核对客户端证书之前就完成握手，拒绝出现在之后的读写上：多半是告警
+			// （bad certificate；HTTP/2 一侧报“连接建立不了”），也可能是 agent 一侧已经关掉连接。对照组用同样的
+			// 连接池参数只换成网关证书，所以失败只能来自客户端证书。
+			before := a.hits.Load()
 			resp, err := get(t, rt, "cl-a", HealthzPath)
-			if err == nil {
+			switch {
+			case control && err != nil:
+				t.Fatalf("%s（%s）：%v", name, kind, err)
+			case control:
+				_ = resp.Body.Close()
+			case err == nil:
 				_ = resp.Body.Close()
 				t.Fatalf("%s（%s）：内层 TLS 接受了非 matr:gateway 的客户端证书", name, kind)
-			}
-			// HTTP/2 一侧在读对方的 SETTINGS 时收到告警，报“连接建立不了”；HTTP/1.1 一侧直接报告警。
-			if msg := err.Error(); !strings.Contains(msg, "tls: bad certificate") && !strings.Contains(msg, "client conn could not be established") {
-				t.Fatalf("%s（%s）：错误 = %v，期望内层 TLS 的拒绝", name, kind, err)
+			case a.hits.Load() != before:
+				t.Fatalf("%s（%s）：请求到达了 agent 端点", name, kind)
 			}
 		}
 		pool.Close()
-	}
-	if a.hits.Load() != 0 {
-		t.Fatalf("agent 端点收到了 %d 个请求", a.hits.Load())
 	}
 }
 

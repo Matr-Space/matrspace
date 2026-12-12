@@ -236,13 +236,9 @@ func (c *Connector) Serve(ctx context.Context, h http.Handler) error {
 		if held >= c.o.ResetAfter {
 			attempt = 0
 		}
-		d := c.o.MinBackoff << attempt
-		if d > c.o.MaxBackoff || d <= 0 {
-			d = c.o.MaxBackoff
-		} else {
-			attempt++
-		}
-		d = time.Duration(float64(d) * (0.5 + rand.Float64()*0.5))
+		var d time.Duration
+		d, attempt = backoff(attempt, c.o.MinBackoff, c.o.MaxBackoff)
+		d = jitter(d)
 		c.o.Log.Info("Tunnel session to hub is down; reconnecting", "after", d.Round(time.Millisecond),
 			"heldFor", held.Round(time.Second), "reason", fmt.Sprint(err))
 		select {
@@ -251,6 +247,21 @@ func (c *Connector) Serve(ctx context.Context, h http.Handler) error {
 		case <-time.After(d):
 		}
 	}
+}
+
+// backoff 返回第 attempt 次（从 0 起）重连之前的等待（抖动之前）与下一次的 attempt：min、2min、4min……
+// 到 max 为止。
+func backoff(attempt int, minDelay, maxDelay time.Duration) (time.Duration, int) {
+	d := minDelay << attempt
+	if d > maxDelay || d <= 0 || attempt >= 62 {
+		return maxDelay, attempt
+	}
+	return d, attempt + 1
+}
+
+// jitter 返回 [d/2, d) 里的随机值（抖动 50%）：一批 agent 同时断开时（副本退出）不会同时重连。
+func jitter(d time.Duration) time.Duration {
+	return time.Duration(float64(d) * (0.5 + rand.Float64()*0.5))
 }
 
 // connectOnce 建一个会话并服务到它断开，返回会话保持的时长（没建成时为 0）与原因。

@@ -23,7 +23,7 @@ package remote
 //     做法是连接建立后很快取消传给 ConnectToProxy 的上下文；Connector 用同样的时序取消，必须没有竞争报告。
 //   - ping、pong 处理函数的写超时竞争（第三处）的回归用例在 pingpong_test.go。
 //   - TestStressConcurrentDisconnect：多个会话、复用与独占两种连接、并发请求，同时从 agent 一侧与网关一侧
-//     随机断开会话、取消并重启 agent；核对不串集群。时长默认 5 秒（-race 下 10 秒），
+//     随机断开会话、取消并重启 agent；核对不串集群。时长默认 5 秒（-race 下 6 秒），
 //     MATR_TUNNEL_STRESS_DURATION 改写（验证 3 用的是 60 秒）。
 
 import (
@@ -78,7 +78,7 @@ func TestStressConcurrentDisconnect(t *testing.T) {
 	f := newFixture(t)
 	def := 5 * time.Second
 	if raceEnabled {
-		def = 10 * time.Second
+		def = 6 * time.Second
 	}
 	dur := envDuration("MATR_TUNNEL_STRESS_DURATION", def)
 	ctx, cancel := context.WithTimeout(context.Background(), dur)

@@ -60,8 +60,11 @@ func TestIdentity(t *testing.T) {
 		o.OnError = func(err error) { mu.Lock(); rejections = append(rejections, err); mu.Unlock() }
 	})
 	stopDup := run(t, dup, agentHandler(id1))
-	waitFor(t, "重复会话被拒绝", func() bool { return counter(f.srv.m.rejected.WithLabelValues(rejectDuplicate)) >= 1 })
+	waitFor(t, "连接器收到拒绝", func() bool { mu.Lock(); defer mu.Unlock(); return len(rejections) > 0 })
 	stopDup()
+	if counter(f.srv.m.rejected.WithLabelValues(rejectDuplicate)) < 1 {
+		t.Fatal("rejected{duplicate} 没有计数")
+	}
 	if dup.Connected() || dup.connects.Load() != 0 {
 		t.Fatal("重复会话被接受了")
 	}

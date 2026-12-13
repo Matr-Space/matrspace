@@ -129,7 +129,7 @@ func (r *EnrollmentReconciler) newerToken(ctx context.Context, rec token.Record,
 func newerPeer(rec token.Record, s *corev1.Secret, peers []corev1.Secret) string {
 	for i := range peers {
 		p := &peers[i]
-		if p.UID == s.UID || !token.IsTokenSecret(p) {
+		if p.Name == s.Name || !token.IsTokenSecret(p) {
 			continue
 		}
 		pr, err := token.RecordFromSecret(p)
@@ -274,7 +274,7 @@ func (r *TokenReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	// s 是这一组里最新的：签发新的即作废旧的，旧的未消费令牌在这里一并删除，不等它们各自的事件。
 	for i := range peers.Items {
 		p := &peers.Items[i]
-		if p.UID == s.UID || !token.IsTokenSecret(p) || token.ConsumedBy(p) != "" {
+		if p.Name == s.Name || !token.IsTokenSecret(p) || token.ConsumedBy(p) != "" {
 			continue
 		}
 		if pr, err := token.RecordFromSecret(p); err == nil && pr.ClusterUID == rec.ClusterUID {

@@ -215,11 +215,16 @@ func (e headEntry) equal(o headEntry) bool {
 //
 // 两个写入者（选主失效时旧的 agent 还没停下）：
 //   - 分片名带各自的会话标记，互不重名，一个写入者不会覆盖另一个写入者已经提交的分片；
-//   - 装载时先写一次目录（fence）：旧写入者此后任何一次目录写入都因 resourceVersion 不符而失败，它在路上的
-//     分片不会再被提交，可以当作遗留分片清理；
-//   - 目录写入失败（冲突、超时、响应丢失）时重新装载：目录里已经是这次的记录，就是写成了，只是响应丢了；
-//     不是，那次写入已被重新装载时的 fence 挡住、不可能再提交，这时它的分片才删。重新装载也失败时什么都不删，
-//     清单标为过期，下一次写入之前先重新装载。
+//   - Load 先写一次目录（fence），把目录的 Writer 换成本实例：旧写入者此后任何一次目录写入都因
+//     resourceVersion 不符而失败，它在路上的分片不会再被提交，可以当作遗留分片清理；
+//   - 目录写入确定失败（409：resourceVersion 前置条件不符，这次写入没有、也不会再提交）时只重读目录，不 fence；
+//     结果不明（超时、响应丢失、5xx）时先 fence 挡住那次写入，再重读。之后看集群里的目录：已经是这次的记录，
+//     就是写成了，只是响应丢了；不是，它的分片才删。重读也失败时什么都不删，清单标为过期，下一次写入之前先
+//     fence 并重读；
+//   - 重读或 fence 时看到目录的 Writer 已不是本实例，就是另一个写入者在本实例之后 Load 过：本实例被接手，
+//     删掉自己这次写的分片之后不再写目录、不再删分片，此后的写入一律返回 ErrFenced，直到再次 Load。被接手的
+//     一方不 fence 抢回来：否则两个都在跑的写入者每次写入都让对方的下一次写入冲突，谁也写不成，收回的授权
+//     一直收不回。只有 Load（Applier.Init）换 Writer，后 Load 的一方（新选出的主）写得下去。
 //
 // 方法可以并发调用；持久化按调用顺序串行。
 type Inventory struct {
@@ -232,8 +237,11 @@ type Inventory struct {
 
 	mu     sync.Mutex
 	loaded bool
-	// stale 为真表示内存里的目录可能与集群不一致（一次目录写入结果不明，或重新装载没做完）：写入之前先重新装载。
-	stale  bool
+	// stale 为真表示内存里的目录可能与集群不一致（一次目录写入结果不明，或重新装载没做完）：写入之前先 fence
+	// 并重读。
+	stale bool
+	// fenced 为真表示本实例已被接手（见 ErrFenced）：不再写目录、不再删分片，直到再次 Load。
+	fenced bool
 	headRV string
 	head   head
 	recs   map[types.UID]Record
@@ -261,6 +269,23 @@ var ErrNotLoaded = errors.New("inventory not loaded")
 // 旧记录可能已经过期，这次不写，重新读过清单之后再来。
 var ErrInventoryReloaded = errors.New("inventory reloaded after a write of unknown outcome; retry with the current records")
 
+// ErrFenced 表示本实例已被接手：另一个写入者在本实例之后 Load 了清单（选主失效时新选出的 agent 已经开始
+// 工作）。本实例此后不再写目录、不再删分片，写入一律返回它，直到再次 Load。调用方应当停下（交出主身份或退出
+// 进程），不要用 Load 抢回来：两个都在跑的写入者互相抢，谁也写不成。
+var ErrFenced = errors.New("inventory taken over by a newer writer")
+
+// fencedError 是带着发现被接手时读到的目录的 ErrFenced：afterFailedWrite 据它判断这次写入的分片能不能删。
+type fencedError struct {
+	writer string
+	head   head
+}
+
+func (e *fencedError) Error() string {
+	return fmt.Sprintf("%v (the head is now written by session %q)", ErrFenced, e.writer)
+}
+
+func (e *fencedError) Unwrap() error { return ErrFenced }
+
 // errCorrupt 标出确定读不回来的记录（见 Record.Corrupt）。没有它的读错误是暂时性的。
 var errCorrupt = errors.New("inventory record corrupt")
 
@@ -274,27 +299,48 @@ func corruptf(format string, args ...any) error {
 // 挡住其余内容的应用与清理。读的时候遇到暂时性错误则返回错误，由调用方（Applier.Init）重试：把一条完好的记录
 // 标成坏的，它记着的待清理对象就没有人管了。
 //
-// 装载会写一次目录（fence，见 Inventory 的说明），并把上一个写入者可能遗留的分片名记进 Garbage 清理掉。
+// 装载会写一次目录（fence，见 Inventory 的说明），把目录的 Writer 换成本实例（此前被接手的本实例也由此重新
+// 成为写入者），并把上一个写入者可能遗留的分片名记进 Garbage 清理掉。只在持有主身份时调用。
 func (inv *Inventory) Load(ctx context.Context) error {
 	inv.mu.Lock()
 	defer inv.mu.Unlock()
-	return inv.loadLocked(ctx)
+	return inv.loadLocked(ctx, true)
 }
 
-// reload 重新装载清单（Applier 遇到坏记录时先重读一次）。
+// reload 重读清单（Applier 遇到坏记录时先重读一次）。清单过期时与写入之前一样先 fence 再重读；不过期时没有
+// 可能还会提交的目录写入，只重读、不写目录。不换 Writer：被接手的本实例返回 ErrFenced。
 func (inv *Inventory) reload(ctx context.Context) error {
 	inv.mu.Lock()
 	defer inv.mu.Unlock()
-	return inv.loadLocked(ctx)
+	switch err := inv.ready(ctx); {
+	case errors.Is(err, ErrInventoryReloaded):
+		return nil // 清单过期，刚刚 fence 并重读过
+	case err != nil:
+		return err
+	}
+	return inv.refreshLocked(ctx)
 }
 
-func (inv *Inventory) loadLocked(ctx context.Context) error {
+// loadLocked 以 fence 装载清单。takeover 为真（Load）时把 Writer 换成本实例；为假（清单过期、目录写入结果
+// 不明之后）时 Writer 已不是本实例就不写，返回 ErrFenced。
+func (inv *Inventory) loadLocked(ctx context.Context, takeover bool) error {
 	// 没做完之前内存里的目录不可信：fence 已经换了 resourceVersion，旧的目录内容不能再拿来写。
 	inv.stale = true
-	h, err := inv.fence(ctx)
+	h, err := inv.fence(ctx, takeover)
 	if err != nil {
 		return err
 	}
+	recs, err := inv.readRecords(ctx, h)
+	if err != nil {
+		return err
+	}
+	inv.head, inv.recs, inv.loaded, inv.stale = h, recs, true, false
+	inv.collectFenced(ctx)
+	return nil
+}
+
+// readRecords 按目录 h 读回全部记录。确定读不回来的记录以 Corrupt 标出；暂时性错误返回错误。
+func (inv *Inventory) readRecords(ctx context.Context, h head) (map[types.UID]Record, error) {
 	recs := make(map[types.UID]Record, len(h.Records))
 	for uid, e := range h.Records {
 		r, err := inv.readRecord(ctx, uid, e)
@@ -305,13 +351,60 @@ func (inv *Inventory) loadLocked(ctx context.Context) error {
 				"uid", uid, "bundleDeployment", e.Name)
 			r = Record{UID: uid, Name: e.Name, Class: e.Class, Source: e.Source, Corrupt: true}
 		default:
-			return fmt.Errorf("read inventory record %s (%s): %w", e.Name, uid, err)
+			return nil, fmt.Errorf("read inventory record %s (%s): %w", e.Name, uid, err)
 		}
 		recs[uid] = r
 	}
-	inv.head, inv.recs, inv.loaded, inv.stale = h, recs, true, false
+	return recs, nil
+}
+
+// collectFenced 在 fence 之后清理垃圾分片，并把清理后的名单写回目录。
+//
+// fence 把上一个写入者可能遗留的分片名先写进目录的 Garbage 再删：fence 与删除之间崩溃，下一个装载者还能从
+// 目录里找到它们。删掉之后必须把剩下的名单写回：每个进程的会话标记都不同，每次装载都多出 maxRecordParts 个
+// 名字，安静的集群上没有别的写入把清理后的名单落盘（内容不变的 Put 不写目录），反复重启（崩溃循环、apiserver
+// 抖动时 Init 失败退出）就让目录越长越大，每次装载对每个名字发一次 DELETE，最终超过 Secret 的上限，fence
+// 写不进去，装载永远失败：这个集群上什么都不再应用，收回的授权也收不回。
+//
+// 这次写入以 fence 之后的 resourceVersion 为前置条件，没写成（被接手、结果不明）时名单里多出的只是已经删掉
+// 的名字，不影响正确性：清单标为过期，下一次写入之前先 fence 并重读，名单在那时或下次装载时再写回。
+func (inv *Inventory) collectFenced(ctx context.Context) {
+	before := len(inv.head.Garbage)
 	inv.collect(ctx)
+	if len(inv.head.Garbage) >= before {
+		return
+	}
+	if err := inv.commit(ctx, inv.head); err != nil {
+		inv.stale = true
+		inv.log.V(1).Info("could not record the collected inventory parts in the head; retried before the next write", "err", err.Error())
+	}
+}
+
+// refreshLocked 重读目录与全部记录，不写目录。只在本实例没有可能还会提交的目录写入时用（写入确定失败、清单
+// 不过期）：那时不需要 fence。目录的 Writer 不是本实例时本实例已被接手，返回 ErrFenced。
+func (inv *Inventory) refreshLocked(ctx context.Context) error {
+	h, rv, err := inv.readHead(ctx)
+	if err != nil {
+		return err
+	}
+	if h.Writer != inv.token {
+		return inv.depose(h)
+	}
+	recs, err := inv.readRecords(ctx, h)
+	if err != nil {
+		return err
+	}
+	inv.head, inv.headRV, inv.recs, inv.stale = h, rv, recs, false
 	return nil
+}
+
+// depose 记下本实例已被接手（目录 h 的 Writer 不是本实例），返回带着 h 的 ErrFenced。
+func (inv *Inventory) depose(h head) error {
+	if !inv.fenced {
+		inv.log.Info("inventory taken over by a newer writer; this instance no longer writes it", "writer", h.Writer)
+	}
+	inv.fenced = true
+	return &fencedError{writer: h.Writer, head: h}
 }
 
 // readHead 读目录；不存在时返回空目录与空的 resourceVersion。
@@ -346,11 +439,17 @@ func (inv *Inventory) readHead(ctx context.Context) (head, string, error) {
 // 上一个装载者（Writer，可能就是本实例）此后写过的分片名都从 Next 起连续分配、至多 maxRecordParts 个；没有被
 // 记录引用的就是遗留分片（写了分片、没写成目录就停下了）。它们的名字记进 Garbage，由 collect 删除：fence 之后
 // 它们不可能再被引用。
-func (inv *Inventory) fence(ctx context.Context) (head, error) {
+//
+// takeover 为假时（不是 Load，而是本实例清单过期、写入结果不明之后挡住自己可能还在路上的写入）只在 Writer 仍是
+// 本实例时写；不是时本实例已被接手，返回 ErrFenced，不抢回来（见 Inventory 的说明）。
+func (inv *Inventory) fence(ctx context.Context, takeover bool) (head, error) {
 	for range fenceAttempts {
 		h, rv, err := inv.readHead(ctx)
 		if err != nil {
 			return head{}, err
+		}
+		if !takeover && h.Writer != inv.token {
+			return head{}, inv.depose(h)
 		}
 		nh := h.clone()
 		if h.Writer != "" {
@@ -370,7 +469,8 @@ func (inv *Inventory) fence(ctx context.Context) (head, error) {
 		if err != nil {
 			return head{}, err
 		}
-		inv.headRV = newRV
+		// 写成了：本实例是写入者（takeover 为假时本来就是）。
+		inv.headRV, inv.fenced = newRV, false
 		return nh, nil
 	}
 	return head{}, fmt.Errorf("inventory head %s/%s kept changing while it was being loaded", inv.namespace, inv.headName())
@@ -478,7 +578,7 @@ func (inv *Inventory) Put(ctx context.Context, r Record) error {
 		name := inv.partName(nh.Next)
 		nh.Next++
 		if err := inv.writePart(ctx, name, data[off:min(off+deliveryv1alpha1.MaxPartBytes, len(data))]); err != nil {
-			inv.discardParts(ctx, append(entry.Parts, name)) // 失败的那次创建可能已经提交
+			inv.discardParts(ctx, append(entry.Parts, name), inv.head) // 失败的那次创建可能已经提交
 			return err
 		}
 		entry.Parts = append(entry.Parts, name)
@@ -527,34 +627,62 @@ func (inv *Inventory) Delete(ctx context.Context, uid types.UID) error {
 	return nil
 }
 
-// ready 在写入之前核对清单已装载、且与集群一致：上一次目录写入的结果不明（清单过期）时先重新装载，装载成功也
-// 返回 ErrInventoryReloaded——调用方据以算出新记录的旧记录可能已经过期。
+// ready 在写入之前核对清单已装载、本实例没有被接手、且与集群一致：上一次目录写入的结果不明（清单过期）时先
+// fence 并重读，成功也返回 ErrInventoryReloaded——调用方据以算出新记录的旧记录可能已经过期。
 func (inv *Inventory) ready(ctx context.Context) error {
 	if !inv.loaded {
 		return ErrNotLoaded
 	}
+	if inv.fenced {
+		return ErrFenced
+	}
 	if !inv.stale {
 		return nil
 	}
-	if err := inv.loadLocked(ctx); err != nil {
+	if err := inv.loadLocked(ctx, false); err != nil {
+		if errors.Is(err, ErrFenced) {
+			return err
+		}
 		return fmt.Errorf("inventory state unknown after an earlier failed write: %w", err)
 	}
 	return ErrInventoryReloaded
 }
 
-// afterFailedWrite 处理一次失败的目录写入 werr：写入可能没有提交，也可能提交了、只是响应丢了（超时）。重新装载
-// 清单（其中的 fence 挡住那次写入以后再提交），然后看集群里的目录：committed 为真就是写成了，返回 nil；否则那次
-// 写入确定没有、也不会再提交，它写的分片 parts 这时才删，返回 werr。重新装载也失败时什么都不删，清单标为过期，
-// 返回 werr。
+// afterFailedWrite 处理一次失败的目录写入 werr，然后看集群里的目录：committed 为真就是写成了，返回 nil；否则
+// 那次写入确定没有、也不会再提交，它写的分片 parts 这时才删，返回 werr。
+//
+//   - 409（resourceVersion 前置条件不符）：这次写入确定没有提交、以后也不会（目录的 resourceVersion 只增不减，
+//     前置条件再也满足不了），只重读、不 fence。client-go 收到带 Retry-After 的 5xx 会自己重发，第一次其实
+//     已经提交时重发的那次是 409，所以照样看 committed。
+//   - 其余错误（超时、响应丢失、5xx、连接断开）结果不明：写入可能已经提交，也可能还在 apiserver 里、稍后才
+//     提交。先 fence（换掉 resourceVersion，那次写入以后不可能再提交）再重读。
+//   - 重读或 fence 发现本实例已被接手：那次写入要么在接手之前已经提交（读到的目录里看得到），要么因为接手时的
+//     fence 换了 resourceVersion 再也不会提交；没被引用的分片带本实例的会话标记，别人不会引用，删掉。之后什么
+//     都不写，返回 ErrFenced。不 fence 抢回来：抢回来会让新的写入者下一次写入冲突、它又抢回去，谁也写不成。
+//   - 重读或 fence 也失败时什么都不删，清单标为过期（下一次写入之前先 fence 并重读），返回 werr。
 func (inv *Inventory) afterFailedWrite(ctx context.Context, werr error, parts []string, committed func(head) bool) error {
-	if err := inv.loadLocked(ctx); err != nil {
+	var err error
+	if apierrors.IsConflict(werr) {
+		err = inv.refreshLocked(ctx)
+	} else {
+		err = inv.loadLocked(ctx, false)
+	}
+	var fe *fencedError
+	switch {
+	case errors.As(err, &fe):
+		if !committed(fe.head) {
+			inv.discardParts(ctx, parts, fe.head)
+		}
+		return fmt.Errorf("%w (after: %w)", err, werr)
+	case err != nil:
+		inv.stale = true
 		return fmt.Errorf("%w (the inventory could not be re-read to tell whether the write took effect: %w)", werr, err)
 	}
 	if committed(inv.head) {
 		inv.log.Info("inventory head write reported an error but took effect", "err", werr.Error())
 		return nil
 	}
-	inv.discardParts(ctx, parts)
+	inv.discardParts(ctx, parts, inv.head)
 	return werr
 }
 
@@ -619,15 +747,20 @@ func (inv *Inventory) writeHead(ctx context.Context, rv string, h head) (string,
 	return s.ResourceVersion, nil
 }
 
-// discardParts 删除没有被目录引用的分片；删不掉的记进内存里目录的 Garbage，随下一次写入落盘、届时再删。
-func (inv *Inventory) discardParts(ctx context.Context, names []string) {
-	refs := inv.head.references()
+// discardParts 删除 names 里没有被目录 h 引用的分片；删不掉的记进内存里目录的 Garbage，随下一次写入落盘、届时
+// 再删。本实例已被接手时不再写目录，删不掉的只记日志：分片带着 LabelInventory，可以按标签找出来人工清理。
+func (inv *Inventory) discardParts(ctx context.Context, names []string, h head) {
+	refs := h.references()
 	for _, n := range names {
 		if refs[n] {
 			continue
 		}
 		s := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: n, Namespace: inv.namespace}}
 		if err := inv.c.Delete(ctx, s); err != nil && !apierrors.IsNotFound(err) {
+			if inv.fenced {
+				inv.log.Info("could not delete an unreferenced inventory part after being taken over; remove it by hand", "secret", n, "err", err.Error())
+				continue
+			}
 			inv.log.V(1).Info("could not delete unreferenced inventory part", "secret", n, "err", err.Error())
 			if !slices.Contains(inv.head.Garbage, n) {
 				inv.head.Garbage = append(inv.head.Garbage, n)
@@ -637,7 +770,8 @@ func (inv *Inventory) discardParts(ctx context.Context, names []string) {
 }
 
 // collect 删除目录里记着的垃圾分片；删不掉的留到下次。仍被某条记录引用的名字只从名单里去掉、不删（名单里的
-// 名字后来又被本实例分配给了新记录）。目录本身不为此重写，剩下的名单随下一次写入落盘。
+// 名字后来又被本实例分配给了新记录）。写入之后的 collect 不为此重写目录，剩下的名单随下一次写入落盘（名单里
+// 至多是这一次换下的分片）；装载时 fence 加进来的名字由 collectFenced 写回。
 func (inv *Inventory) collect(ctx context.Context) {
 	refs := inv.head.references()
 	var left []string

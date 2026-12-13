@@ -220,31 +220,287 @@ func TestInventoryCrashBeforeHeadWrite(t *testing.T) {
 	}
 }
 
-// TestInventoryHeadConflict：另一个写入者改过目录（选主失效）时写入失败，不覆盖。
+// persisted 不写目录地读回集群里的清单。newInventory 会 fence、接手清单：测试里还要接着用原来的实例时，看
+// 落盘的状态要用它。
+func persisted(t *testing.T, c client.Client) (head, map[types.UID]Record) {
+	t.Helper()
+	peek := NewInventory(c, names.SystemNamespace, MemberInventoryPrefix, logr.Discard())
+	h, _, err := peek.readHead(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	recs, err := peek.readRecords(t.Context(), h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h, recs
+}
+
+// callCounter 数经过它的写请求（Create、Update、Delete），测试据以断言被接手的写入者不再动清单。
+type callCounter struct{ writes, deletes int }
+
+func (n *callCounter) funcs() interceptor.Funcs {
+	return interceptor.Funcs{
+		Create: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			n.writes++
+			return cl.Create(ctx, obj, opts...)
+		},
+		Update: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+			n.writes++
+			return cl.Update(ctx, obj, opts...)
+		},
+		Delete: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+			n.deletes++
+			return cl.Delete(ctx, obj, opts...)
+		},
+	}
+}
+
+// TestInventoryHeadConflict：另一个写入者在本实例之后装载了清单（选主失效，新选出的 agent 已经开始工作）。旧
+// 写入者的写入冲突、不覆盖；它被接手，之后的写入一律返回 ErrFenced、不再碰清单，新的写入者每次都写得下去。
+//
+// 修复之前，旧写入者冲突之后重新装载时 fence 抢回 Writer，新写入者的下一次写入跟着冲突、又抢回去：两个轮流
+// 写入的实例各 10 次写入一次也没写成，收回的授权在旧进程停下之前一直收不回。
 func TestInventoryHeadConflict(t *testing.T) {
+	base := fake.NewClientBuilder().Build()
+	var oldCalls callCounter
+	old := newInventory(t, interceptor.NewClient(base, oldCalls.funcs()))
+	if err := old.Put(t.Context(), sampleRecord(t, "u1", "system.admin", 0)); err != nil {
+		t.Fatal(err)
+	}
+	cur := newInventory(t, base)
+	callsWhenFenced := -1
+	for i := range 10 {
+		r := sampleRecord(t, "u2", "system.guards", 0)
+		r.Generation = int64(10 + i)
+		if err := cur.Put(t.Context(), r); err != nil {
+			t.Fatalf("round %d: the newer writer must commit: %v", i, err)
+		}
+		o := sampleRecord(t, "u3", "system.about", 0)
+		o.Generation = int64(10 + i)
+		err := old.Put(t.Context(), o)
+		if !errors.Is(err, ErrFenced) {
+			t.Fatalf("round %d: the writer that was taken over must get ErrFenced, got %v", i, err)
+		}
+		if i == 0 {
+			// 第一次是目录写入冲突、重读时发现被接手。
+			if !apierrors.IsConflict(err) {
+				t.Fatalf("the first write after the takeover must report the conflict too: %v", err)
+			}
+			callsWhenFenced = oldCalls.writes + oldCalls.deletes
+		}
+	}
+	if got := oldCalls.writes + oldCalls.deletes; got != callsWhenFenced {
+		t.Fatalf("the writer that was taken over kept writing: %d calls after it learned, want none", got-callsWhenFenced)
+	}
+	if err := old.Delete(t.Context(), "u1"); !errors.Is(err, ErrFenced) {
+		t.Fatalf("delete by the writer that was taken over: %v", err)
+	}
+	if err := old.reload(t.Context()); !errors.Is(err, ErrFenced) {
+		t.Fatalf("re-read by the writer that was taken over: %v", err)
+	}
+
+	h, recs := persisted(t, base)
+	if h.Writer != cur.token {
+		t.Fatalf("the head must stay with the newer writer, got writer %q", h.Writer)
+	}
+	if r, ok := recs["u2"]; !ok || r.Corrupt || r.Generation != 19 {
+		t.Fatalf("record of the newer writer: ok=%v %+v", ok, r)
+	}
+	if r, ok := recs["u1"]; !ok || r.Corrupt {
+		t.Fatalf("record committed before the takeover: ok=%v %+v", ok, r)
+	}
+	if _, ok := recs["u3"]; ok {
+		t.Fatal("a write of the writer that was taken over was committed")
+	}
+	// 旧写入者冲突那次写的分片删掉了：只剩目录与两条记录各一片。
+	if names := secretNames(t, base); len(names) != 3 {
+		t.Fatalf("expected the head and one part per record, got %v", names)
+	}
+
+	// 再次 Load 是明确的接手（重新拿到主身份）：旧实例重新成为写入者，另一方被接手。
+	if err := old.Load(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Put(t.Context(), sampleRecord(t, "u3", "system.about", 0)); err != nil {
+		t.Fatalf("after an explicit Load the instance writes again: %v", err)
+	}
+	r := sampleRecord(t, "u2", "system.guards", 0)
+	r.Generation = 99
+	if err := cur.Put(t.Context(), r); !errors.Is(err, ErrFenced) {
+		t.Fatalf("the instance taken over by the explicit Load must get ErrFenced: %v", err)
+	}
+}
+
+// TestInventoryConflictWithoutTakeover：目录被别人改过、Writer 仍是本实例（例如有人改了目录 Secret 的标签）。
+// 写入冲突之后只重读、不 fence（目录的 Fence 不变），下一次写入照常：不会一直拿着过期的 resourceVersion 写不
+// 进去（S10）。
+func TestInventoryConflictWithoutTakeover(t *testing.T) {
 	c := fake.NewClientBuilder().Build()
-	a := newInventory(t, c)
-	if err := a.Put(t.Context(), sampleRecord(t, "u1", "system.admin", 0)); err != nil {
+	inv := newInventory(t, c)
+	if err := inv.Put(t.Context(), sampleRecord(t, "u1", "system.admin", 0)); err != nil {
 		t.Fatal(err)
 	}
-	b := newInventory(t, c)
-	if err := b.Put(t.Context(), sampleRecord(t, "u2", "system.guards", 0)); err != nil {
+	var s corev1.Secret
+	if err := c.Get(t.Context(), client.ObjectKey{Namespace: names.SystemNamespace, Name: inv.headName()}, &s); err != nil {
 		t.Fatal(err)
 	}
-	err := a.Put(t.Context(), sampleRecord(t, "u3", "system.about", 0))
-	if !apierrors.IsConflict(errors.Unwrap(err)) && !apierrors.IsConflict(err) {
-		t.Fatalf("stale writer must get a conflict, got %v", err)
+	s.Labels["example.com/touched"] = "true"
+	if err := c.Update(t.Context(), &s); err != nil {
+		t.Fatal(err)
 	}
-	// 冲突之后 a 重读了目录：不会一直拿着过期的 resourceVersion 写不进去（S10）。重读时 a 看到了 b 的记录，
-	// 再写也不会覆盖它。
-	if err := a.Put(t.Context(), sampleRecord(t, "u3", "system.about", 0)); err != nil {
+	before, _ := persisted(t, c)
+
+	err := inv.Put(t.Context(), sampleRecord(t, "u2", "system.guards", 0))
+	if !apierrors.IsConflict(err) || errors.Is(err, ErrFenced) {
+		t.Fatalf("want a plain conflict, got %v", err)
+	}
+	if after, _ := persisted(t, c); after.Fence != before.Fence || after.Writer != inv.token {
+		t.Fatalf("a definite conflict must not fence: fence %d → %d, writer %q", before.Fence, after.Fence, after.Writer)
+	}
+	if err := inv.Put(t.Context(), sampleRecord(t, "u2", "system.guards", 0)); err != nil {
 		t.Fatalf("after a conflict the writer must refresh its view of the head: %v", err)
 	}
-	again := newInventory(t, c)
-	for _, uid := range []types.UID{"u1", "u2", "u3"} {
-		if r, ok := again.Get(uid); !ok || r.Corrupt {
-			t.Fatalf("record %s: ok=%v corrupt=%v", uid, ok, r.Corrupt)
+	if _, recs := persisted(t, c); len(recs) != 2 || recs["u1"].Corrupt || recs["u2"].Corrupt {
+		t.Fatalf("records after the retry: %+v", recs)
+	}
+	if names := secretNames(t, c); len(names) != 3 {
+		t.Fatalf("the part of the conflicting write must be gone: %v", names)
+	}
+}
+
+// TestInventoryUnknownOutcomeAfterTakeover：被接手之后，旧写入者的目录写入结果不明（超时，其实没有写进去）。
+// 它 fence 之前先看 Writer：已不是自己就不 fence、不抢回来，返回 ErrFenced，删掉自己这次的分片；新的写入者
+// 照常写入。
+func TestInventoryUnknownOutcomeAfterTakeover(t *testing.T) {
+	base := fake.NewClientBuilder().Build()
+	timeout := false
+	old := newInventory(t, interceptor.NewClient(base, interceptor.Funcs{
+		Update: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+			if timeout && obj.GetName() == MemberInventoryPrefix+"-0" {
+				return apierrors.NewTimeoutError("injected: no response", 1)
+			}
+			return cl.Update(ctx, obj, opts...)
+		},
+	}))
+	if err := old.Put(t.Context(), sampleRecord(t, "u1", "system.admin", 0)); err != nil {
+		t.Fatal(err)
+	}
+	cur := newInventory(t, base)
+	timeout = true
+	if err := old.Put(t.Context(), sampleRecord(t, "u3", "system.about", 0)); !errors.Is(err, ErrFenced) {
+		t.Fatalf("want ErrFenced after the takeover, got %v", err)
+	}
+	if h, _ := persisted(t, base); h.Writer != cur.token {
+		t.Fatalf("the writer that was taken over fenced the head back: writer %q", h.Writer)
+	}
+	if err := cur.Put(t.Context(), sampleRecord(t, "u2", "system.guards", 0)); err != nil {
+		t.Fatalf("the newer writer must commit: %v", err)
+	}
+	if names := secretNames(t, base); len(names) != 3 {
+		t.Fatalf("expected the head and one part per committed record, got %v", names)
+	}
+}
+
+// TestInventoryLoadsDoNotGrowGarbage：每次装载由一个新实例做（每次重启的会话标记都不同），中间没有内容变化
+// （内容不变的 Put 不写目录）。目录里的 Garbage 不随重启增长，每次装载的 DELETE 有上限。
+//
+// 修复之前 fence 每次把上一个写入者的 maxRecordParts 个候选名写进目录，collect 删掉之后只改了内存：200 次
+// 重启后目录里有 3200 个名字、123 KB，每次装载发 3200 个 DELETE；约 1500 次之后目录超过 Secret 的上限，fence
+// 写不进去，装载永远失败。
+func TestInventoryLoadsDoNotGrowGarbage(t *testing.T) {
+	var calls callCounter
+	c := interceptor.NewClient(fake.NewClientBuilder().Build(), calls.funcs())
+	rec := sampleRecord(t, "u1", "system.admin", 0)
+	if err := newInventory(t, c).Put(t.Context(), rec); err != nil {
+		t.Fatal(err)
+	}
+	headSize := func() int {
+		var s corev1.Secret
+		if err := c.Get(t.Context(), client.ObjectKey{Namespace: names.SystemNamespace, Name: MemberInventoryPrefix + "-0"}, &s); err != nil {
+			t.Fatal(err)
 		}
+		return len(s.Data[headDataKey])
+	}
+	firstSize := 0
+	for i := range 50 {
+		calls.deletes = 0
+		inv := newInventory(t, c)
+		if calls.deletes > maxRecordParts {
+			t.Fatalf("load %d sent %d deletes, want at most %d", i, calls.deletes, maxRecordParts)
+		}
+		if err := inv.Put(t.Context(), rec); err != nil { // 内容不变
+			t.Fatal(err)
+		}
+		h, _ := persisted(t, c)
+		if len(h.Garbage) != 0 {
+			t.Fatalf("load %d left %d garbage names in the head: %v", i, len(h.Garbage), h.Garbage)
+		}
+		if i == 0 {
+			firstSize = headSize()
+		} else if got := headSize(); got > firstSize+16 { // Fence 与 Writer 的位数可以变
+			t.Fatalf("load %d: head grew from %d to %d bytes", i, firstSize, got)
+		}
+	}
+	if names := secretNames(t, c); len(names) != 2 {
+		t.Fatalf("expected the head and one part, got %v", names)
+	}
+}
+
+// TestInventoryFenceKeepsCandidatesUntilDeleted：fence 写进目录的遗留分片名，在真正删掉之前一直留在目录里。
+// 上一个写入者写了分片、目录没写成；下一个装载者 fence 之后、删除之前就停下了（删除全部失败）；再下一个装载者
+// 仍能从目录里找到那个分片并删掉。
+func TestInventoryFenceKeepsCandidatesUntilDeleted(t *testing.T) {
+	failHead, failDelete := false, false
+	base := fake.NewClientBuilder().Build()
+	c := interceptor.NewClient(base, interceptor.Funcs{
+		Update: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+			if failHead && obj.GetName() == MemberInventoryPrefix+"-0" {
+				return errors.New("simulated crash")
+			}
+			return cl.Update(ctx, obj, opts...)
+		},
+		Delete: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+			if failHead || failDelete {
+				return errors.New("simulated crash")
+			}
+			return cl.Delete(ctx, obj, opts...)
+		},
+	})
+	inv := newInventory(t, c)
+	r := sampleRecord(t, "u1", "system.admin", 0)
+	if err := inv.Put(t.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+	committed := secretNames(t, base)
+	failHead = true
+	r.Generation = 9
+	if err := inv.Put(t.Context(), r); err == nil {
+		t.Fatal("expected the head write to fail")
+	}
+	failHead = false
+	var leftover string
+	for _, n := range secretNames(t, base) {
+		if !slices.Contains(committed, n) {
+			leftover = n
+		}
+	}
+	if leftover == "" {
+		t.Fatal("the failed write left no part behind")
+	}
+
+	failDelete = true
+	newInventory(t, c) // fence 写成，删除全部失败
+	if h, _ := persisted(t, base); !slices.Contains(h.Garbage, leftover) {
+		t.Fatalf("the fence must record the leftover part before deleting it: %v", h.Garbage)
+	}
+	failDelete = false
+	newInventory(t, c)
+	if names := secretNames(t, base); slices.Contains(names, leftover) {
+		t.Fatalf("the leftover part was never collected: %v", names)
+	}
+	if h, _ := persisted(t, base); len(h.Garbage) != 0 {
+		t.Fatalf("collected names must leave the head: %v", h.Garbage)
 	}
 }
 
@@ -341,9 +597,9 @@ func TestInventoryUnknownOutcomeKeepsParts(t *testing.T) {
 	if err := inv.Put(t.Context(), r); err == nil {
 		t.Fatal("an unknown outcome must be reported")
 	}
-	// 这次写入其实提交了：它的分片必须还在，否则目录指向的记录读不回来。
-	if got, ok := newInventory(t, c).Get("u1"); !ok || got.Corrupt || got.Generation != 7 {
-		t.Fatalf("the parts of a write of unknown outcome were deleted: ok=%v %+v", ok, got)
+	// 这次写入其实提交了：它的分片必须还在，否则目录指向的记录读不回来。只读不写地看（另起实例装载会接手清单）。
+	if _, recs := persisted(t, c); recs["u1"].Corrupt || recs["u1"].Generation != 7 {
+		t.Fatalf("the parts of a write of unknown outcome were deleted: %+v", recs["u1"])
 	}
 	r.Generation = 8
 	if err := inv.Put(t.Context(), r); !errors.Is(err, ErrInventoryReloaded) {

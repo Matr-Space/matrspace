@@ -128,6 +128,11 @@ func TestKernelChecks(t *testing.T) {
 		set("boot/config-5.14.0-570.el9.x86_64", "CONFIG_OVERLAY_FS=m\nCONFIG_BRIDGE_NETFILTER=m\nCONFIG_BPF=y\nCONFIG_BPF_SYSCALL=y\nCONFIG_VXLAN=m\nCONFIG_NET_SCH_INGRESS=m\nCONFIG_INET_DIAG=m\nCONFIG_INET_DIAG_DESTROY=y\n"),
 		set("lib/modules/5.14.0-570.el9.x86_64/modules.dep", "kernel/fs/overlayfs/overlay.ko.xz:\nkernel/net/bridge/br_netfilter.ko.xz:\nkernel/drivers/net/vxlan/vxlan.ko.xz:\nkernel/net/ipv4/inet_diag.ko.xz:\n"),
 		set("proc/modules", "overlay 1 0 - Live 0\nbr_netfilter 1 0 - Live 0\nvxlan 1 0 - Live 0\ninet_diag 1 0 - Live 0\n"))
+	// 只缺 socket-LB 一组（SeverityWarn）的模块：K-04 只告警，K-06 不能因此要求 kernel-modules-extra。
+	elOptionalMissing := both(rocky("9.6"), set("proc/sys/kernel/osrelease", "5.14.0-570.el9.x86_64\n"),
+		set("boot/config-5.14.0-570.el9.x86_64", "CONFIG_OVERLAY_FS=m\nCONFIG_BRIDGE_NETFILTER=m\nCONFIG_BPF=y\nCONFIG_BPF_SYSCALL=y\nCONFIG_VXLAN=m\nCONFIG_NET_SCH_INGRESS=m\nCONFIG_INET_DIAG=m\nCONFIG_INET_DIAG_DESTROY=y\n"),
+		set("lib/modules/5.14.0-570.el9.x86_64/modules.dep", "kernel/fs/overlayfs/overlay.ko.xz:\nkernel/net/bridge/br_netfilter.ko.xz:\nkernel/drivers/net/vxlan/vxlan.ko.xz:\nkernel/net/sched/sch_ingress.ko.xz:\n"),
+		set("proc/modules", "overlay 1 0 - Live 0\nbr_netfilter 1 0 - Live 0\nvxlan 1 0 - Live 0\nsch_ingress 1 0 - Live 0\n"))
 	runCases(t, []checkCase{
 		{name: "cgroup v2", id: "K-01", status: StatusPass, code: "cgroup-v2"},
 		{name: "混合模式", id: "K-01", status: StatusReject, code: "cgroup-not-v2", contains: "systemd.unified_cgroup_hierarchy=1",
@@ -177,6 +182,9 @@ func TestKernelChecks(t *testing.T) {
 			mutate: both(elModuleMissing, cmd("rpm -q kernel-modules-extra-5.14.0-570.el9.x86_64", "package kernel-modules-extra-5.14.0-570.el9.x86_64 is not installed", errExit))},
 		{name: "EL 已装", id: "K-06", status: StatusPass, code: "installed",
 			mutate: both(elModuleMissing, cmd("rpm -q kernel-modules-extra-5.14.0-570.el9.x86_64", "kernel-modules-extra-5.14.0-570.el9.x86_64", nil))},
+		{name: "EL 只缺可选组的模块时 K-04 告警", id: "K-04", status: StatusWarn, code: "optional-kernel-feature", contains: "socket-lb:CONFIG_INET_DIAG",
+			mutate: elOptionalMissing},
+		{name: "EL 只缺可选组的模块时不要求 kernel-modules-extra", id: "K-06", status: StatusPass, code: "not-needed", mutate: elOptionalMissing},
 		{name: "rpm 出错", id: "K-06", status: StatusError,
 			mutate: both(elModuleMissing, cmd("rpm -q kernel-modules-extra-5.14.0-570.el9.x86_64", "rpmdb: lock", errExit))},
 	})

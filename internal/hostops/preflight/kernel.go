@@ -232,6 +232,10 @@ type OptionStatus struct {
 	State    OptionState
 }
 
+// Required 报告这一项缺失时是否拒绝：只有 SeverityWarn 一组（Cilium 的 socket-LB）缺项只告警，没写处置的按
+// 必需处理。K-04 与 K-06 用同一个判断：K-04 只告警的缺项，K-06 不能因为它要求装 kernel-modules-extra。
+func (o OptionStatus) Required() bool { return o.Severity != SeverityWarn }
+
 // KernelAnalysis 是 K-04 对全部要求的内核配置项的判定，修复（hostops/remedy 的 K-04）按它加载模块。
 type KernelAnalysis struct {
 	// Release 是运行的内核版本。
@@ -430,7 +434,7 @@ func checkKernelConfig(_ context.Context, e *Env) Result {
 		if o.Option.Module != "" && (o.State == OptionLoadable || o.State == OptionModuleMissing) {
 			name += "(" + o.Option.Module + ")"
 		}
-		req := o.Severity != SeverityWarn
+		req := o.Required()
 		switch {
 		case o.State == OptionAbsent && req:
 			absent = append(absent, name)
@@ -541,7 +545,7 @@ func checkKernelBoundPackages(ctx context.Context, e *Env) Result {
 	if err != nil {
 		return failed(id, err)
 	}
-	needed := slices.ContainsFunc(a.Options, func(s OptionStatus) bool { return s.State == OptionModuleMissing })
+	needed := slices.ContainsFunc(a.Options, func(s OptionStatus) bool { return s.State == OptionModuleMissing && s.Required() })
 	if !needed {
 		return pass(id, "not-needed", "no required module is missing from the running kernel's packages")
 	}

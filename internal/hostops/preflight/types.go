@@ -38,7 +38,7 @@ const (
 	// ProfileUpgrade 是升级前的档位（RFC 0004 §6.5 U-04）。
 	ProfileUpgrade Profile = "Upgrade"
 	// ProfileControlPlane 是控制面资格的主机：在 Install 的基础上附加更严的阈值（R-01 的 CPU、D-01 的
-	// etcd 目录、D-05、N-06 的控制面端口）。
+	// etcd 目录、D-05、N-06 的控制面端口）。它是基本档位，不能另加在 Install 上（见 RunChecks）。
 	ProfileControlPlane Profile = "ControlPlane"
 	// ProfileHub 是 hub 主机，由 matrctl 用同一套检查运行，等同 ControlPlane（RFC 0004 §6.1、§17.1）。
 	ProfileHub Profile = "Hub"

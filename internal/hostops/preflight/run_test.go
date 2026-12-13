@@ -219,6 +219,15 @@ func TestRunChecksContract(t *testing.T) {
 	if _, err := RunChecks(ctx, linuxEnv(), checks, ProfileInstall, "gpu"); err == nil {
 		t.Error("未知的另加档位应当报错")
 	}
+	// 基本档位决定阈值：控制面一类的档位另加在 Install 上会按工作节点的阈值跑控制面的检查，Upgrade 加它们
+	// 会带进只对新装主机的检查，都拒绝。
+	for _, base := range []Profile{ProfileInstall, ProfileUpgrade} {
+		for _, extra := range []Profile{ProfileInstall, ProfileUpgrade, ProfileControlPlane, ProfileHub} {
+			if _, err := RunChecks(ctx, linuxEnv(), checks, base, extra); err == nil {
+				t.Errorf("%s 加 %s 应当报错", base, extra)
+			}
+		}
+	}
 	if _, err := RunChecks(ctx, linuxEnv(), []Check{passCheck("K-01", ProfileInstall), passCheck("K-01", ProfileInstall)}, ProfileInstall); err == nil {
 		t.Error("重复编号应当报错")
 	}
@@ -329,5 +338,20 @@ func TestTruncateUTF8(t *testing.T) {
 		if len(s) <= 256 && got != s {
 			t.Errorf("不超长的不应改动")
 		}
+	}
+}
+
+// 1 个 CPU 的主机：以 ControlPlane 为基本档位时 R-01 拒绝；Install 加 ControlPlane 不能绕过它。
+func TestControlPlaneThresholdsNeedTheBaseProfile(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture()
+	f.fs["sys/devices/system/cpu/online"] = file("0\n")
+	c, _ := Lookup("R-01")
+	res, err := RunChecks(ctx, f.env, []Check{c}, ProfileControlPlane)
+	if err != nil || len(res) != 1 || res[0].Status != StatusReject {
+		t.Fatalf("ControlPlane：%+v %v", res, err)
+	}
+	if _, err := RunChecks(ctx, f.env, []Check{c}, ProfileInstall, ProfileControlPlane); err == nil {
+		t.Fatal("Install 加 ControlPlane 应当报错，而不是按工作节点的阈值放行")
 	}
 }

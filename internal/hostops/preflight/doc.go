@@ -27,7 +27,8 @@ limitations under the License.
 //
 //   - 档位（Profile）：Install（入池与认领前）、Upgrade（升级前，§6.5）、ControlPlane（控制面资格的主机，
 //     附加更严的阈值）、Hub（hub 主机，由 matrctl 运行，等同 ControlPlane）、GPU（GPU 节点的附加检查，
-//     §19）。一次运行有一个基本档位，可以另加档位（如 Install 加 GPU）。
+//     §19）。一次运行有一个基本档位，阈值按它定；另加的档位只能是只增加检查的 GPU（如 Install 加 GPU），
+//     控制面的阈值要以 ControlPlane 或 Hub 为基本档位。
 //   - 处置（Status）：Pass、Warn（可以继续，结果进 Host 的 status）、Reject（不能装、不能升级）、Fixable
 //     （列出修复动作，管理员在 Host.spec.preflight.allowedFixes 里逐项授权后由 Remediate 执行，见
 //     hostops/remedy）、Skipped（不适用，或所需的输入这次没有）、Error（检查本身没能完成）。

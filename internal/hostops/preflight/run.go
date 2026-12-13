@@ -40,6 +40,8 @@ var (
 	baseProfiles  = []Profile{ProfileInstall, ProfileUpgrade, ProfileControlPlane, ProfileHub}
 	freshProfiles = []Profile{ProfileInstall, ProfileControlPlane, ProfileHub}
 	cpProfiles    = []Profile{ProfileControlPlane, ProfileHub}
+	// addOnProfiles 是可以另加在基本档位上的档位：只增加检查，不改阈值。
+	addOnProfiles = []Profile{ProfileGPU}
 )
 
 // check 是目录里一项检查的实现。
@@ -109,7 +111,7 @@ func Lookup(id string) (Check, bool) {
 	return nil, false
 }
 
-// Run 以基本档位 p（另加档位 extra）运行 Catalog 里属于这些档位的检查。
+// Run 以基本档位 p（另加档位 extra）运行 Catalog 里属于这些档位的检查。extra 只能是附加档位 GPU，见 RunChecks。
 func Run(ctx context.Context, e *Env, p Profile, extra ...Profile) ([]Result, error) {
 	return RunChecks(ctx, e, Catalog(), p, extra...)
 }
@@ -117,16 +119,27 @@ func Run(ctx context.Context, e *Env, p Profile, extra ...Profile) ([]Result, er
 // RunChecks 以基本档位 p（另加档位 extra）运行 checks 里属于这些档位的检查，按 checks 的顺序。主机 agent 在
 // GPU 档位下把 gpucheck 的检查接在 Catalog 后面传进来（计划 XK26）。
 //
+// 基本档位决定阈值（controlPlane 只看它），所以另加的档位只能是只增加检查、不改阈值的附加档位（GPU）：
+// Install 加 ControlPlane 会让 D-05、N-09 这些控制面才有的检查按工作节点的阈值跑（R-01 不查 CPU、D-01 不算
+// etcd 目录、N-06 与 C-03 不看控制面端口），悄悄放宽控制面的要求；Upgrade 加 ControlPlane 又会把只对新装的
+// 主机跑的检查带进升级。要控制面的阈值，就以 ControlPlane 或 Hub 为基本档位。
+//
 // 每项检查都有结果：ctx 取消之后剩下的检查记为 Error（没跑完的预检不能算通过）；检查 panic（主机上的
 // 文件写得出人意料）记为 Error，不拖垮 agent。不是 Linux 时每项都是 Skipped。
 func RunChecks(ctx context.Context, e *Env, checks []Check, p Profile, extra ...Profile) ([]Result, error) {
 	if e == nil {
 		return nil, errors.New("preflight: nil environment")
 	}
-	want := map[Profile]bool{}
-	for _, q := range append([]Profile{p}, extra...) {
+	if !p.Valid() {
+		return nil, fmt.Errorf("preflight: unknown profile %q", p)
+	}
+	want := map[Profile]bool{p: true}
+	for _, q := range extra {
 		if !q.Valid() {
 			return nil, fmt.Errorf("preflight: unknown profile %q", q)
+		}
+		if !slices.Contains(addOnProfiles, q) {
+			return nil, fmt.Errorf("preflight: %s is a base profile, not an add-on (add-ons: %v); run it as the base profile", q, addOnProfiles)
 		}
 		want[q] = true
 	}

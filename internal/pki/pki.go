@@ -85,8 +85,8 @@ func (k Kind) compressedValidity() bool {
 //
 // 一律是协议规定的原值。三种机器身份证书（agent、主机 agent、网关隧道）的有效期 V 在测试构建
 // （构建标签 matrtesttime）里要压缩到分钟级，kind e2e 才走得完续期（RFC 0002 §4.4 末，internal/timescale）：
-// 压缩只在 SignLeaf 里做一次（LeafTemplate.IssuedValidity），模板与范围检查都用这里的原值。
-// 根、中间 CA 与服务端证书按年计，任何构建里都不压缩。
+// 压缩只在 SignLeaf 里做一次（LeafTemplate.issuedValidity，不低于 minCompressedValidity），模板与范围检查
+// 都用这里的原值。根、中间 CA 与服务端证书按年计，任何构建里都不压缩。
 const (
 	RootValidity          = 10 * 365 * 24 * time.Hour
 	IntermediateValidity  = 3 * 365 * 24 * time.Hour
@@ -95,13 +95,21 @@ const (
 	GatewayTunnelValidity = 30 * 24 * time.Hour
 	DefaultAgentValidity  = 30 * 24 * time.Hour
 	// MinAgentValidity、MaxAgentValidity 是平台级可配置的 7–90 天（RFC 0002 §4.4）。主机 agent 证书与之对齐
-	// （§19 第 10 条，决定 H-2），网关隧道证书固定 30 天也落在其中，所以 SignLeaf 对三种机器身份证书都按它核对。
+	// （RFC 0002 §18 第 10 条（决定 H-2）、§11.3），网关隧道证书固定 30 天也落在其中，所以 SignLeaf 对三种
+	// 机器身份证书都按它核对。
 	MinAgentValidity    = 7 * 24 * time.Hour
 	MaxAgentValidity    = 90 * 24 * time.Hour
 	DefaultHostValidity = 30 * 24 * time.Hour
 
 	// ClockSkew 是生效时间往前拨的量，容忍时钟偏差（RFC 0002 §4.3 共同项）。
 	ClockSkew = 5 * time.Minute
+
+	// minCompressedValidity 是测试构建（matrtesttime）里机器身份证书签出的有效期下限，生产构建里不起作用
+	// （LeafTemplate.issuedValidity）。取 2×ClockSkew：往前拨的 ClockSkew 不压缩，签出的有效期至少是它的两倍，
+	// 续期点（NotBefore 与 NotAfter 的中点）才至少在签发后 ClockSkew/2，剩余三分之一的告警线至少在签发后
+	// ClockSkew。它恰好等于默认系数下压缩后的 30 天，默认的 e2e 节奏（V = 10 分钟、续期点在签发后 2 分 30 秒）不变；
+	// 取 3×ClockSkew 会把默认的 30 天也抬到 15 分钟。
+	minCompressedValidity = 2 * ClockSkew
 )
 
 // organization 是平台签出的证书主体里的组织名。

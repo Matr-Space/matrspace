@@ -31,8 +31,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"matrspace.com/matrspace/internal/timescale"
 )
 
 const testClusterID = "3f0c1a2e-7b4d-4c9a-9e21-5d6f7a8b9c0d"
@@ -153,8 +151,8 @@ func TestLeafTemplates(t *testing.T) {
 		ips       []string
 		eku       []x509.ExtKeyUsage
 		forbidden x509.ExtKeyUsage // 不能通过的用途
-		// validity 是协议规定的有效期（模板里的原值）；compressed 表示测试构建里签进证书的是
-		// timescale.Scale(validity)（internal/timescale 包文档“经过 Scale”一栏），生产构建里两者相同。
+		// validity 是协议规定的有效期（模板里的原值）；compressed 表示测试构建里签进证书的是压缩后的值
+		// wantIssuedValidity(validity)（internal/timescale 包文档“经过 Scale”一栏），生产构建里两者相同。
 		validity   time.Duration
 		compressed bool
 	}{
@@ -203,10 +201,10 @@ func TestLeafTemplates(t *testing.T) {
 			}
 			issued := tt.validity
 			if tt.compressed {
-				issued = timescale.Scale(tt.validity)
+				issued = wantIssuedValidity(tt.validity)
 			}
-			if tt.tmpl.Validity != tt.validity || tt.tmpl.IssuedValidity() != issued {
-				t.Errorf("template validity %s, issued %s; want %s, issued %s", tt.tmpl.Validity, tt.tmpl.IssuedValidity(), tt.validity, issued)
+			if tt.tmpl.Validity != tt.validity || tt.tmpl.issuedValidity() != issued {
+				t.Errorf("template validity %s, issued %s; want %s, issued %s", tt.tmpl.Validity, tt.tmpl.issuedValidity(), tt.validity, issued)
 			}
 			if !c.NotBefore.Equal(wantNotBefore(testNow)) || !c.NotAfter.Equal(testNow.Add(issued).Truncate(time.Second)) {
 				t.Errorf("validity %s–%s", c.NotBefore, c.NotAfter)
@@ -432,7 +430,7 @@ func TestNotBeforeFloor(t *testing.T) {
 func TestLeafNotAfterCappedByIssuer(t *testing.T) {
 	// 中间 CA 只剩签出有效期的三分之一：生产构建里是 10 天，测试构建里按压缩后的 10 分钟算是 200 秒。
 	tmpl := AgentTemplate(testClusterID, DefaultAgentValidity)
-	p := newTestPKI(t, testNow.Add(-IntermediateValidity+tmpl.IssuedValidity()/3))
+	p := newTestPKI(t, testNow.Add(-IntermediateValidity+tmpl.issuedValidity()/3))
 	l, err := IssueLeaf(p.ints[KindAgent], tmpl, testNow)
 	if err != nil {
 		t.Fatal(err)

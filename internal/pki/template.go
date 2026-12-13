@@ -162,15 +162,17 @@ type LeafTemplate struct {
 	IPAddresses []net.IP
 	ExtKeyUsage []x509.ExtKeyUsage
 	// Validity 是协议规定的有效期原值，任何构建里都不压缩：SignLeaf 按它做范围检查（agent、主机 agent、
-	// 网关隧道 7–90 天），签发时才换算成 IssuedValidity。调用方不要先经 timescale.Scale 再传进来：压缩后的
-	// 值过不了范围检查，过得了的也会被再压缩一次（测试构建里 30 天先压成 10 分钟，再压就到 1 秒下限）。
+	// 网关隧道 7–90 天），签发时才换算成签进证书的有效期（issuedValidity）。调用方不要先经 timescale.Scale 再
+	// 传进来：默认系数下压缩后的值过不了范围检查（30 天成了 10 分钟）；系数很小（不大于 90/7）时有的压缩值落在
+	// 7–90 天里，照样过检查并被再压缩一次。范围检查的下限拦不全，只能靠调用方传原值。
 	Validity time.Duration
 	// NotBeforeFloor 不为零时，生效时间取 max(now − ClockSkew, NotBeforeFloor)：吊销（写
 	// spec.agent.certificatesNotBefore）之后重签的证书不能早于它，否则会被网关的复查拒绝（RFC 0002 §4.5）。
 	NotBeforeFloor time.Time
 }
 
-// IssuedValidity 返回按模板签出的证书从签发时刻起算的有效期（签发者自己先到期时 SignLeaf 另外截断）。
+// issuedValidity 返回按模板签出的证书从签发时刻起算的有效期（签发者自己先到期时 SignLeaf 另外截断）。调用前
+// 模板已过 validate 的范围检查。
 //
 // agent、主机 agent 与网关隧道证书是 timescale.Scale(Validity)：生产构建里就是 Validity；测试构建
 // （构建标签 matrtesttime）里按压缩系数缩短，默认系数下 30 天变成 10 分钟，kind e2e 因此几分钟内就走到续期点
@@ -178,13 +180,24 @@ type LeafTemplate struct {
 // 函数里：范围检查必须对着原值做（internal/timescale 包文档“经过 Scale”一栏：先压缩再检查，范围检查必然失败），
 // 而模板的 Validity 正是交给范围检查的那个值。服务端证书按年计，任何构建里都是 Validity。
 //
-// 运行时的续期点、告警线等一律由证书自己的 NotBefore 与 NotAfter 推出（证书里已是压缩后的有效期），
-// 不拿本函数或 Validity 另算，免得 hub 与 agent 两侧各自换算出不同的时点。
-func (t LeafTemplate) IssuedValidity() time.Duration {
-	if t.Issuer.compressedValidity() {
-		return timescale.Scale(t.Validity)
+// 测试构建里压缩后的值另有下限 minCompressedValidity（10 分钟）。生效时间往前拨的 ClockSkew（5 分钟）容忍的是
+// 真实的时钟偏差，不随测试缩短；压缩后的有效期不长于它时，续期点 NotBefore + (NotAfter − NotBefore)/2 在签发
+// 之前或正当签发，剩余三分之一的告警线也离签发不远：默认系数下平台值或 spec.agent.certificateValidity 取 7–15 天
+// 时压成 140–300 秒，agent 一拿到证书就续期、每张新证书又立刻续期，只受续期退避（测试构建里压到 1 秒）的节制，
+// hub 也一签出就显示 Expiring。系数调大时 30 天的默认值同样会落到这里。下限只在 Enabled 时生效：生产构建里
+// Scale 是恒等、范围检查已保证不短于 7 天，签出的有效期与 Validity 逐字节相同，不因这里变长。
+//
+// 不导出：运行时的续期点、告警线等一律由证书自己的 NotBefore 与 NotAfter 推出（证书里已是压缩后的有效期），
+// hub 与 agent 的代码不能拿模板另算，否则两侧各自换算出不同的时点（internal/timescale 包文档）。
+func (t LeafTemplate) issuedValidity() time.Duration {
+	if !t.Issuer.compressedValidity() {
+		return t.Validity
 	}
-	return t.Validity
+	v := timescale.Scale(t.Validity)
+	if timescale.Enabled {
+		v = max(v, minCompressedValidity)
+	}
+	return v
 }
 
 // MachineURI 返回机器身份的 URI 主体备用名：matr:agent:<集群 ID>、matr:host:<主机 ID>、matr:gateway。
@@ -198,7 +211,7 @@ func MachineURI(k Kind, id string) string {
 
 // AgentTemplate 是 agent 证书：agent 中间 CA 签发，URI matr:agent:<集群 ID>，客户端认证与服务端认证
 // （隧道内的 TLS 用它作服务端证书，RFC 0002 §9.5），无 DNS 与 IP 主体备用名。validity 在 7 天到 90 天之间，
-// 调用方取 min(平台值, spec.agent.certificateValidity)，传原值；测试构建的压缩由 SignLeaf 做（IssuedValidity）。
+// 调用方取 min(平台值, spec.agent.certificateValidity)，传原值；测试构建的压缩由 SignLeaf 做。
 func AgentTemplate(clusterID string, validity time.Duration) LeafTemplate {
 	uri := MachineURI(KindAgent, clusterID)
 	return LeafTemplate{
@@ -209,8 +222,8 @@ func AgentTemplate(clusterID string, validity time.Duration) LeafTemplate {
 }
 
 // HostTemplate 是主机 agent 证书：主机中间 CA 签发，URI matr:host:<主机 ID>，只有客户端认证（RFC 0002 §11.2，
-// 供 C 线使用）。validity 与 agent 证书对齐，在 7 天到 90 天之间（§19 第 10 条，决定 H-2），传原值；测试构建的
-// 压缩由 SignLeaf 做（IssuedValidity）。
+// 供 C 线使用）。validity 与 agent 证书对齐，在 7 天到 90 天之间（RFC 0002 §18 第 10 条（决定 H-2）、§11.3），
+// 传原值；测试构建的压缩由 SignLeaf 做。
 func HostTemplate(hostID string, validity time.Duration) LeafTemplate {
 	uri := MachineURI(KindHost, hostID)
 	return LeafTemplate{
@@ -278,10 +291,13 @@ func (t *LeafTemplate) validate(ca *CA) error {
 			return fmt.Errorf("extended key usage %v is not allowed under the %s intermediate CA", u, ca.Kind)
 		}
 	}
-	// 范围检查对着原值 t.Validity 做，在任何构建里结果相同；测试构建的压缩在这之后（IssuedValidity）。
-	// 三种机器身份证书都要求 7–90 天：agent 是平台级可配置范围，主机 agent 与之对齐（决定 H-2），网关隧道固定
-	// 30 天。下限同时拦住已经压缩过的值：调用方误把 timescale.Scale 的结果传进来，测试构建里会被压缩两次
-	// （10 分钟再压到 1 秒下限），这里在任何构建里都直接报错，不签出这种证书。
+	// 范围检查对着原值 t.Validity 做，在任何构建里结果相同；测试构建的压缩在这之后（issuedValidity）。
+	// 三种机器身份证书都要求 7–90 天：agent 是平台级可配置范围，主机 agent 与之对齐（RFC 0002 §18 第 10 条，
+	// 决定 H-2），网关隧道固定 30 天。
+	//
+	// 下限顺带拦住调用方误把 timescale.Scale 的结果传进来的情形，免得测试构建里压缩两次：默认系数 4320 下
+	// 30 天压成 10 分钟，这里直接报错。但只有系数大于 90/7（约 12.9）时才拦得全；系数很小时拦不住，比如系数 2
+	// 下压缩过的 30 天是 15 天，照样过检查并被再压成 7.5 天。下限不是完整的防线，调用方仍须传原值。
 	switch {
 	case t.Validity <= 0:
 		return errors.New("template validity must be positive")
@@ -325,9 +341,11 @@ func (t *LeafTemplate) validate(ca *CA) error {
 // SignLeaf 用中间 CA 按模板为 pub 签一张叶子证书。CSR 里除公钥之外的一切都由模板决定（RFC 0002 §4.3：
 // 注册控制器只取 CSR 里的公钥）。pub 必须是 ECDSA P-256。
 //
-// 有效期按原值 t.Validity 核对范围，签进证书的是 t.IssuedValidity()：NotAfter = now + IssuedValidity（不晚于
+// 有效期按原值 t.Validity 核对范围，签进证书的是 t.issuedValidity()：NotAfter = now + issuedValidity（不晚于
 // 签发者的到期时间）。生效时间往前 5 分钟（ClockSkew）容忍的是真实的时钟偏差，任何构建里都不压缩；NotAfter 从
 // 签发时刻而不是往前推过的 NotBefore 起算，测试构建里 10 分钟的证书才不会一到手就已过半（internal/timescale）。
+// 测试构建里机器身份证书签出的有效期不短于 minCompressedValidity，续期点因此在签发之后（签发者快到期、NotAfter
+// 被截断的除外）。
 func SignLeaf(ca *CA, pub crypto.PublicKey, t LeafTemplate, now time.Time) (*x509.Certificate, error) {
 	if err := t.validate(ca); err != nil {
 		return nil, err
@@ -340,7 +358,7 @@ func SignLeaf(ca *CA, pub crypto.PublicKey, t LeafTemplate, now time.Time) (*x50
 		return nil, err
 	}
 	nb := notBefore(now, t.NotBeforeFloor)
-	na := notAfter(now, t.IssuedValidity(), ca.Cert)
+	na := notAfter(now, t.issuedValidity(), ca.Cert)
 	if !nb.Before(na) {
 		return nil, fmt.Errorf("certificate would never be valid (notBefore %s, notAfter %s)", nb, na)
 	}

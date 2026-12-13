@@ -19,9 +19,9 @@ limitations under the License.
 // 有效期。带构建约束的源文件只能在 internal/timescale 里（make verify-testtime），所以测试构建这一侧靠真的
 // 带标签编译一次来测，不另写带标签的测试文件。
 //
-// 输出：第一行是 timescale 的 Enabled 与 Factor()；之后每类证书一行，名称加 NotAfter、NotBefore 相对签发时刻
-// 的偏移，有效期过不了范围检查时是 “rejected”；最后一行是默认 agent 证书的续期点（NotBefore 与 NotAfter
-// 的中点）相对签发时刻的偏移。
+// 输出：第一行是 timescale 的 Enabled 与 Factor()；之后每类证书一行，名称加四个相对签发时刻的偏移：NotAfter、
+// NotBefore、续期点（NotBefore 与 NotAfter 的中点，RFC 0002 §4.4 的 T）与告警线（剩余不足有效期三分之一的
+// 时刻，hub 的 CertificateExpiring 与 agent 的告警都按它）；有效期过不了范围检查时是 “rejected”。
 package main
 
 import (
@@ -75,6 +75,8 @@ func run() error {
 	}{
 		{"agent-default", pki.AgentTemplate(clusterID, pki.DefaultAgentValidity)},
 		{"agent-min", pki.AgentTemplate(clusterID, pki.MinAgentValidity)},
+		// 14 天：默认系数下压缩后只有 280 秒，短于往前拨的 5 分钟，测试构建里要抬到下限。
+		{"agent-14d", pki.AgentTemplate(clusterID, 14*24*time.Hour)},
 		{"agent-max", pki.AgentTemplate(clusterID, pki.MaxAgentValidity)},
 		// 调用方先压缩再传进来：测试构建里是 10 分钟，必须被拒，否则会被压缩两次。
 		{"agent-prescaled", pki.AgentTemplate(clusterID, timescale.Scale(pki.DefaultAgentValidity))},
@@ -85,7 +87,6 @@ func run() error {
 		{"gateway-tunnel", pki.GatewayTunnelTemplate()},
 		{"ingress", pki.IngressTemplate(hub, pki.Names{})},
 	}
-	var renew time.Duration
 	for _, c := range cases {
 		cert, err := pki.SignLeaf(cas[c.tmpl.Issuer], &key.PublicKey, c.tmpl, now)
 		if err != nil {
@@ -96,11 +97,10 @@ func run() error {
 			fmt.Println(c.name, "rejected")
 			continue
 		}
-		fmt.Println(c.name, cert.NotAfter.Sub(now), cert.NotBefore.Sub(now))
-		if c.name == "agent-default" {
-			renew = cert.NotBefore.Add(cert.NotAfter.Sub(cert.NotBefore) / 2).Sub(now)
-		}
+		lifetime := cert.NotAfter.Sub(cert.NotBefore)
+		renew := cert.NotBefore.Add(lifetime / 2)
+		warn := cert.NotAfter.Add(-lifetime / 3)
+		fmt.Println(c.name, cert.NotAfter.Sub(now), cert.NotBefore.Sub(now), renew.Sub(now), warn.Sub(now))
 	}
-	fmt.Println("renew-after", renew)
 	return nil
 }

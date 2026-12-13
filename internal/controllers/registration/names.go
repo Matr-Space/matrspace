@@ -107,4 +107,6 @@ const (
 	conflictRetry   = 30 * time.Second
 	caRetry         = time.Minute
 	consumerRecheck = 10 * time.Minute
+	// conflictBackoff 是写冲突后重排的基准间隔（加至多一倍的抖动）。
+	conflictBackoff = 100 * time.Millisecond
 )

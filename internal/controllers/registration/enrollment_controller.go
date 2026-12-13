@@ -30,6 +30,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/wait"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -103,8 +104,23 @@ func clusterOf(namespace string) (string, bool) {
 	return name, ok && name != ""
 }
 
-// Reconcile 处理一个 Enrollment。
+// Reconcile 处理一个 Enrollment。resourceVersion 冲突是并发写的正常结果（令牌被别的请求抢先消费、两个工作协程或副本
+// 同时写），不当错误报：稍后重排，重读之后按新状态判断。
 func (r *EnrollmentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	res, err := r.reconcile(ctx, req)
+	return retryConflicts(ctx, res, err)
+}
+
+// retryConflicts 把冲突换成一次带抖动的短暂重排。
+func retryConflicts(ctx context.Context, res ctrl.Result, err error) (ctrl.Result, error) {
+	if apierrors.IsConflict(err) {
+		logf.FromContext(ctx).V(1).Info("write conflict, retrying", "error", err.Error())
+		return ctrl.Result{RequeueAfter: wait.Jitter(conflictBackoff, 1)}, nil
+	}
+	return res, err
+}
+
+func (r *EnrollmentReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var e clusterv1alpha1.Enrollment
 	if err := r.Get(ctx, req.NamespacedName, &e); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)

@@ -218,8 +218,13 @@ const TokenControllerName = "registration-tokens"
 
 // +kubebuilder:rbac:groups=cluster.matrspace.com,resources=clusters,verbs=get;list;watch
 
-// Reconcile 处理一枚令牌。
+// Reconcile 处理一枚令牌。删除带前置条件，令牌在读出之后被消费或改过时冲突，稍后重排重新判断。
 func (r *TokenReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	res, err := r.reconcile(ctx, req)
+	return retryConflicts(ctx, res, err)
+}
+
+func (r *TokenReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 	var s corev1.Secret
 	if err := r.Tokens.Get(ctx, req.NamespacedName, &s); err != nil {

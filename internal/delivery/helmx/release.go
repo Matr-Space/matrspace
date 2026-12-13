@@ -18,9 +18,14 @@ package helmx
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -69,8 +74,18 @@ type Options struct {
 	// tokens.Source 的传输层会在过期前换新）。
 	Config func(ctx context.Context) (*rest.Config, error)
 	// OwnerBD 是驱动这次应用的 BundleDeployment 名 component.<名>：作为 delivery.matrspace.com/owner 加在
-	// chart 的对象上，并作为 release 记录的标签。bootstrap 为空，不加归属标签（决定 XK11）。
+	// chart 的对象上，并作为 release 记录的标签 delivery.matrspace.com/bundledeployment。非空时，已经存在的
+	// release 的最新记录必须带着同一个标签，否则动作之前返回 ReasonReleaseNotOwned：BundleDeployment 驱动
+	// 的应用不接管别人装的 release（例如 bootstrap 装的 hub 侧 release；hub 写错 BD 时这一条挡住它）。
+	// bootstrap 为空，不加归属标签（决定 XK11），也不做这项核对。
 	OwnerBD string
+	// TrustedRecords 是调用方在自己上一次 Helm 动作之后记下的 release 记录内容摘要（RecordDigests）。非空时，
+	// 动作之前 release 现有的每一条记录的内容摘要都必须在其中，否则返回 ReasonReleaseRecordChanged，什么也
+	// 不做。release 的记录是 release 命名空间里的 Secret，能在那里建 Secret 的人都能写；Helm 升级时按记录里
+	// 的清单决定删什么，失败回滚、漂移纠正与卸载按记录里的清单与钩子建对象，执行身份是 cluster-admin 一级
+	// 的 matr-installer，所以只能按调用方自己写下的记录动手。只核对最新一条不够：最新一条不是 deployed
+	// 时 Helm 用更早的记录，状态（不在摘要里）又谁都能改。为空时不核对（bootstrap；调用方还没有记录时）。
+	TrustedRecords []string
 	// ImageRegistry 是 values 里的 matrspace.imageRegistry，PostRenderer 按它检查镜像。
 	ImageRegistry string
 	// ForceConflicts 让 server-side apply 在字段冲突时强制接管（内置组件为真：平台是它们唯一的写者）。
@@ -112,9 +127,13 @@ type Action string
 const (
 	ActionInstall Action = "install"
 	ActionUpgrade Action = "upgrade"
+	// ActionReapply 是 Reapply：把最新一版原样再应用一次。
+	ActionReapply Action = "reapply"
 )
 
-// Result 是 InstallOrUpgrade、Reapply 的结果。
+// Result 是 InstallOrUpgrade、Reapply 的结果。出错时也返回：Action 非空表示动作已经开始（核对都已通过），
+// 之后的失败可能已经写了 Helm 记录，调用方要重新读一次记录（RecordDigests）；Action 为空表示动作之前就
+// 停下了，记录没有变。
 type Result struct {
 	Action Action
 	// Revision 是动作完成后部署着的 Helm 版本号。
@@ -146,8 +165,8 @@ func configure(ctx context.Context, r Release, o Options) (*action.Configuration
 	return cfg, nil
 }
 
-// latest 返回 release 版本号最大的那条记录；没有记录时返回 (nil, nil)。
-func latest(cfg *action.Configuration, name string) (*release.Release, error) {
+// history 返回 release 的全部 Helm 记录，按版本号从小到大；没有记录时返回 nil。
+func history(cfg *action.Configuration, name string) ([]*release.Release, error) {
 	hist, err := action.NewHistory(cfg).Run(name)
 	if errors.Is(err, driver.ErrReleaseNotFound) {
 		return nil, nil
@@ -155,26 +174,157 @@ func latest(cfg *action.Configuration, name string) (*release.Release, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read history of release %s: %w", name, err)
 	}
-	var newest *release.Release
+	out := make([]*release.Release, 0, len(hist))
 	for _, h := range hist {
 		r, ok := h.(*release.Release)
-		if !ok {
+		if !ok || r == nil {
 			return nil, fmt.Errorf("release %s: unsupported release record %T", name, h)
 		}
-		if newest == nil || r.Version > newest.Version {
-			newest = r
-		}
+		out = append(out, r)
 	}
-	return newest, nil
+	slices.SortFunc(out, func(a, b *release.Release) int { return a.Version - b.Version })
+	return out, nil
 }
 
-// Latest 返回 release 最新的一条 Helm 记录（任何状态）；release 不存在时返回 (nil, nil)。
+func lastOf(hist []*release.Release) *release.Release {
+	if len(hist) == 0 {
+		return nil
+	}
+	return hist[len(hist)-1]
+}
+
+// latest 返回 release 版本号最大的那条记录；没有记录时返回 (nil, nil)。
+func latest(cfg *action.Configuration, name string) (*release.Release, error) {
+	hist, err := history(cfg, name)
+	if err != nil {
+		return nil, err
+	}
+	return lastOf(hist), nil
+}
+
+// Latest 返回 release 最新的一条 Helm 记录（任何状态），不做核对；release 不存在时返回 (nil, nil)。
 func Latest(ctx context.Context, r Release, o Options) (*release.Release, error) {
 	cfg, err := configure(ctx, r, o)
 	if err != nil {
 		return nil, err
 	}
 	return latest(cfg, r.Name)
+}
+
+// LatestChecked 与 Latest 相同，但先按 o 核对 release 的全部记录（OwnerBD、TrustedRecords，见 Options），
+// 核对不过时返回 ReasonReleaseNotOwned 或 ReasonReleaseRecordChanged。
+func LatestChecked(ctx context.Context, r Release, o Options) (*release.Release, error) {
+	cfg, err := configure(ctx, r, o)
+	if err != nil {
+		return nil, err
+	}
+	hist, err := history(cfg, r.Name)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkRecords(r, hist, o); err != nil {
+		return nil, err
+	}
+	return lastOf(hist), nil
+}
+
+// recordContent 是 RecordDigest 摘要的内容：一条记录里决定 Helm 会对集群做什么的部分。
+type recordContent struct {
+	Name        string          `json:"name"`
+	Namespace   string          `json:"namespace"`
+	Chart       *chart.Chart    `json:"chart"`
+	Config      map[string]any  `json:"config"`
+	Manifest    string          `json:"manifest"`
+	Hooks       []*release.Hook `json:"hooks"`
+	ApplyMethod string          `json:"applyMethod"`
+}
+
+// RecordDigest 返回一条 release 记录内容的摘要 sha256:<十六进制>：release 名与命名空间、chart、values、渲染
+// 出的清单、钩子（不含钩子上次执行的时间与结果）与应用方式。不含版本号、状态与时间（Info）和标签：
+// helm rollback 把同样的内容复制成新的一版时摘要不变，Helm 改状态（superseded 等）时也不变。
+func RecordDigest(rel *release.Release) (string, error) {
+	if rel == nil {
+		return "", errors.New("helmx: no release record")
+	}
+	hooks := make([]*release.Hook, 0, len(rel.Hooks))
+	for _, h := range rel.Hooks {
+		if h == nil {
+			continue
+		}
+		c := *h
+		c.LastRun = release.HookExecution{}
+		hooks = append(hooks, &c)
+	}
+	b, err := json.Marshal(recordContent{
+		Name: rel.Name, Namespace: rel.Namespace, Chart: rel.Chart, Config: rel.Config,
+		Manifest: rel.Manifest, Hooks: hooks, ApplyMethod: rel.ApplyMethod,
+	})
+	if err != nil {
+		return "", fmt.Errorf("helmx: digest of release %s revision %d: %w", rel.Name, rel.Version, err)
+	}
+	sum := sha256.Sum256(b)
+	return "sha256:" + hex.EncodeToString(sum[:]), nil
+}
+
+func recordDigests(hist []*release.Release) ([]string, error) {
+	var out []string
+	for _, rel := range hist {
+		d, err := RecordDigest(rel)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	slices.Sort(out)
+	return slices.Compact(out), nil
+}
+
+// RecordDigests 返回 release 现有全部记录内容的摘要，排序去重；release 不存在时返回 nil。调用方在自己的
+// 每次 Helm 动作之后读一次记下来，下一次动作前作为 Options.TrustedRecords 交回。
+func RecordDigests(ctx context.Context, r Release, o Options) ([]string, error) {
+	cfg, err := configure(ctx, r, o)
+	if err != nil {
+		return nil, err
+	}
+	hist, err := history(cfg, r.Name)
+	if err != nil {
+		return nil, err
+	}
+	return recordDigests(hist)
+}
+
+// checkRecords 按 o 核对 release 的现有记录：OwnerBD 非空时最新一条要带本 BundleDeployment 的标签，
+// TrustedRecords 非空时每一条的内容都要在其中（见 Options）。没有记录时总是通过。
+func checkRecords(r Release, hist []*release.Release, o Options) error {
+	last := lastOf(hist)
+	if last == nil {
+		return nil
+	}
+	if o.OwnerBD != "" && last.Labels[LabelBundleDeployment] != o.OwnerBD {
+		return newError(ReasonReleaseNotOwned, "release %s exists, but its latest record (revision %d) was not written for bundle deployment %s (%s=%q); "+
+			"the platform does not take over a release it did not install", r, last.Version, o.OwnerBD, LabelBundleDeployment, last.Labels[LabelBundleDeployment])
+	}
+	if len(o.TrustedRecords) == 0 {
+		return nil
+	}
+	var changed []string
+	for _, rel := range hist {
+		d, err := RecordDigest(rel)
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(o.TrustedRecords, d) {
+			changed = append(changed, strconv.Itoa(rel.Version))
+		}
+	}
+	if len(changed) == 0 {
+		return nil
+	}
+	return newError(ReasonReleaseRecordChanged, "release %s: Helm record revision(s) %s hold content the platform did not write "+
+		"(Secrets in %s were created or edited outside the platform); the platform does not upgrade, correct or uninstall from such records: "+
+		"check `helm history %s -n %s`, delete the records you do not recognize (Secret sh.helm.release.v1.%s.v<revision>) "+
+		"or run `helm uninstall %s -n %s`, then the next retry proceeds",
+		r, strings.Join(changed, ", "), r.Namespace, r.Name, r.Namespace, r.Name, r.Name, r.Namespace)
 }
 
 // pendingError 判断最新记录是否卡在进行中的状态（决定 X3-D12）：pending-install、pending-upgrade、
@@ -193,24 +343,32 @@ func pendingError(r Release, rel *release.Release) error {
 	if !rel.Info.LastDeployed.IsZero() {
 		since = " since " + rel.Info.LastDeployed.UTC().Format(time.RFC3339)
 	}
-	return newError(ReasonHelmPending, "release %s revision %d is %s%s; the platform does not unlock it automatically: "+
+	e := newError(ReasonHelmPending, "release %s revision %d is %s%s; the platform does not unlock it automatically: "+
 		"run `helm rollback %s -n %s` or `helm uninstall %s -n %s` on this cluster, then the next retry proceeds",
 		r, rel.Version, st, since, r.Name, r.Namespace, r.Name, r.Namespace)
+	e.Revision = rel.Version
+	return e
 }
 
-// Plan 报告 InstallOrUpgrade 将做的动作，不改任何东西；release 卡住时返回 ReasonHelmPending。
+// Plan 报告 InstallOrUpgrade 将做的动作，不改任何东西。release 的记录核对不过时返回
+// ReasonReleaseNotOwned 或 ReasonReleaseRecordChanged（见 Options），卡住时返回 ReasonHelmPending。调用方
+// 在写命名空间与 CRD 之前调它：这几种情况下集群里什么都不该动。
 func Plan(ctx context.Context, r Release, o Options) (Action, *release.Release, error) {
 	cfg, err := configure(ctx, r, o)
 	if err != nil {
 		return "", nil, err
 	}
-	return plan(cfg, r)
+	return plan(cfg, r, o)
 }
 
-func plan(cfg *action.Configuration, r Release) (Action, *release.Release, error) {
-	last, err := latest(cfg, r.Name)
+func plan(cfg *action.Configuration, r Release, o Options) (Action, *release.Release, error) {
+	hist, err := history(cfg, r.Name)
 	if err != nil {
 		return "", nil, err
+	}
+	last := lastOf(hist)
+	if err := checkRecords(r, hist, o); err != nil {
+		return "", last, err
 	}
 	if err := pendingError(r, last); err != nil {
 		return "", last, err
@@ -224,6 +382,7 @@ func plan(cfg *action.Configuration, r Release) (Action, *release.Release, error
 // InstallOrUpgrade 安装或升级 release（实现规格 X3 §7.4）。调用方先做 EnsureNamespace 与 ApplyCRDs：Helm
 // 一律 SkipCRDs，也不建命名空间。
 //
+//   - 先按 o 核对 release 的记录（OwnerBD、TrustedRecords，见 Options），不过时什么也不做；
 //   - 没有记录（或只剩已卸载的记录）时安装，否则升级；最新记录卡在进行中时返回 ReasonHelmPending，不动它；
 //   - server-side apply，字段管理者 matr-helm；不做 values schema 校验（RFC 0003 §3.2）；
 //   - PostRenderer 检查组件 chart 契约并加标签，违反时返回的错误里带 *PostRenderError，集群不变；
@@ -247,7 +406,7 @@ func InstallOrUpgrade(ctx context.Context, r Release, ch *chart.Chart, vals map[
 	if err != nil {
 		return Result{}, err
 	}
-	act, prev, err := plan(cfg, r)
+	act, prev, err := plan(cfg, r, o)
 	if err != nil {
 		return Result{}, err
 	}
@@ -308,28 +467,63 @@ func InstallOrUpgrade(ctx context.Context, r Release, ch *chart.Chart, vals map[
 	}
 }
 
-// Reapply 用 release 自己记录的 chart 与 values 再升级一次（漂移纠正，实现规格 X3 §7.8：不需要 hub，
-// 断连时也能做）。最新记录不是 deployed 时不做，返回 ReasonHelmFailed（卡在进行中时是 ReasonHelmPending）。
+// Reapply 把 release 最新的一版原样再应用一次（漂移纠正，实现规格 X3 §7.8：不需要 hub，断连时也能做）。
+//
+// 用 Helm 的回滚动作“回滚到当前这一版”：清单取自这一版的记录（应用时已经过 PostRenderer），不重新渲染。
+// 不按记录里的 chart 与 values 重新升级：Helm 存记录时不存子 chart（chart.Chart 的 dependencies 是未导出
+// 字段，JSON 里没有），重新渲染会少掉全部子 chart 的对象，升级随即把它们删掉。钩子不跑（DisableHooks）：
+// 纠正只是把缺了的对象补回来，不是一次新的发布。成功后 Helm 记一版新的（内容与上一版相同，描述写明是漂移
+// 纠正）。
+//
+// 动作之前按 o 核对全部记录（OwnerBD、TrustedRecords），最新一版必须是 deployed；卡在进行中时返回
+// ReasonHelmPending，没有 deployed 的最新一版或回滚失败时返回 ReasonHelmFailed。
 func Reapply(ctx context.Context, r Release, o Options) (Result, error) {
+	timeout, err := o.timeout()
+	if err != nil {
+		return Result{}, err
+	}
 	cfg, err := configure(ctx, r, o)
 	if err != nil {
 		return Result{}, err
 	}
-	last, err := latest(cfg, r.Name)
+	hist, err := history(cfg, r.Name)
 	if err != nil {
 		return Result{}, err
 	}
+	if err := checkRecords(r, hist, o); err != nil {
+		return Result{}, err
+	}
+	last := lastOf(hist)
 	if err := pendingError(r, last); err != nil {
 		return Result{}, err
 	}
-	if last == nil || last.Info == nil || last.Info.Status != rcommon.StatusDeployed || last.Chart == nil {
+	if last == nil || last.Info == nil || last.Info.Status != rcommon.StatusDeployed {
 		return Result{}, newError(ReasonHelmFailed, "release %s has no deployed revision to re-apply", r)
 	}
-	return InstallOrUpgrade(ctx, r, last.Chart, last.Config, o)
+	rb := action.NewRollback(cfg)
+	rb.Version = last.Version
+	rb.DisableHooks = true
+	rb.ServerSideApply = "true"
+	rb.ForceConflicts = o.ForceConflicts
+	rb.WaitStrategy, rb.WaitOptions = o.wait(), []kube.WaitOption{kube.WithWaitContext(ctx)}
+	rb.WaitForJobs = rb.WaitStrategy == kube.StatusWatcherStrategy
+	rb.Timeout = timeout
+	rb.MaxHistory = maxHistory
+	rb.Description = fmt.Sprintf("matrspace drift correction: re-applied revision %d", last.Version)
+	if err := rb.Run(r.Name); err != nil {
+		return Result{Action: ActionReapply}, newError(ReasonHelmFailed, "re-apply revision %d of %s: %v", last.Version, r, err)
+	}
+	now, err := latest(cfg, r.Name)
+	if err != nil || now == nil {
+		return Result{Action: ActionReapply}, newError(ReasonHelmFailed, "re-applied revision %d of %s, but reading the new record failed: %v", last.Version, r, err)
+	}
+	return Result{Action: ActionReapply, Revision: now.Version, Manifest: now.Manifest}, nil
 }
 
 // Uninstall 卸载 release（删除策略 Delete，实现规格 X3 §7.6）：不留历史，release 不存在时什么也不做，
-// 等对象删完。CRD、命名空间与 release 之外的对象不动；Helm 只删带本 release 注解的对象。
+// 等对象删完。CRD、命名空间与 release 之外的对象不动；Helm 删的是最新一条记录清单里的对象，并跑它的
+// pre-delete、post-delete 钩子，所以动作之前同样按 o 核对全部记录（OwnerBD、TrustedRecords），不过时返回
+// ReasonReleaseNotOwned 或 ReasonReleaseRecordChanged，什么也不删。
 func Uninstall(ctx context.Context, r Release, o Options) error {
 	timeout, err := o.timeout()
 	if err != nil {
@@ -337,6 +531,16 @@ func Uninstall(ctx context.Context, r Release, o Options) error {
 	}
 	cfg, err := configure(ctx, r, o)
 	if err != nil {
+		return err
+	}
+	hist, err := history(cfg, r.Name)
+	if err != nil {
+		return err
+	}
+	if len(hist) == 0 {
+		return nil
+	}
+	if err := checkRecords(r, hist, o); err != nil {
 		return err
 	}
 	un := action.NewUninstall(cfg)

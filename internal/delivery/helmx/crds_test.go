@@ -17,6 +17,8 @@ limitations under the License.
 package helmx
 
 import (
+	"slices"
+	"strings"
 	"testing"
 
 	"helm.sh/helm/v4/pkg/chart/common"
@@ -87,5 +89,61 @@ spec: {}
 	crds, err = CRDsFromChart(chartWithCRDs(map[string]string{"crds/a.yaml": "---\n" + crdV1 + "---\n"}))
 	if err != nil || len(crds) != 1 {
 		t.Fatalf("CRDs = %v, %v", crds, err)
+	}
+}
+
+// TestEnabledCRDs：按 condition 或 tags 关掉的子 chart 的 crds/ 不算进来（Helm 的 install 与 upgrade 在读
+// crds/ 之前处理依赖），开着的照算；vals 不被改动。
+func TestEnabledCRDs(t *testing.T) {
+	nfdCRD := strings.ReplaceAll(strings.ReplaceAll(crdV1, "probes.e2e", "nodefeatures.nfd"), "e2e.matrspace.com", "nfd.matrspace.com")
+	nfdCRD = strings.ReplaceAll(nfdCRD, "{kind: Probe, plural: probes}", "{kind: NodeFeature, plural: nodefeatures}")
+	hamiCRD := strings.ReplaceAll(strings.ReplaceAll(crdV1, "probes.e2e", "devices.hami"), "e2e.matrspace.com", "hami.matrspace.com")
+	hamiCRD = strings.ReplaceAll(hamiCRD, "{kind: Probe, plural: probes}", "{kind: Device, plural: devices}")
+	build := func() *chart.Chart {
+		nfd := chartWithCRDs(map[string]string{"crds/nfd.yaml": nfdCRD})
+		nfd.Metadata.Name = "nfd"
+		hami := chartWithCRDs(map[string]string{"crds/hami.yaml": hamiCRD})
+		hami.Metadata.Name = "hami"
+		ch := chartWithCRDs(map[string]string{"crds/probes.yaml": crdV1}, nfd, hami)
+		ch.Metadata.Dependencies = []*chart.Dependency{
+			{Name: "nfd", Version: "0.1.0", Condition: "nfd.enabled"},
+			{Name: "hami", Version: "0.1.0", Tags: []string{"scheduler"}},
+		}
+		ch.Values = map[string]any{"nfd": map[string]any{"enabled": true}}
+		return ch
+	}
+	names := func(vals map[string]any) []string {
+		t.Helper()
+		crds, err := EnabledCRDs(build(), vals)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, c := range crds {
+			out = append(out, c.GetName())
+		}
+		slices.Sort(out)
+		return out
+	}
+	all := []string{"devices.hami.matrspace.com", "nodefeatures.nfd.matrspace.com", "probes.e2e.matrspace.com"}
+	if got := names(map[string]any{}); !slices.Equal(got, all) {
+		t.Fatalf("defaults: %v, want %v", got, all)
+	}
+	off := map[string]any{"nfd": map[string]any{"enabled": false}}
+	if got := names(off); !slices.Equal(got, []string{"devices.hami.matrspace.com", "probes.e2e.matrspace.com"}) {
+		t.Fatalf("nfd.enabled=false: %v", got)
+	}
+	if off["nfd"].(map[string]any)["enabled"] != false || len(off) != 1 {
+		t.Fatalf("vals were modified: %v", off)
+	}
+	if got := names(map[string]any{"tags": map[string]any{"scheduler": false}}); !slices.Equal(got, []string{"nodefeatures.nfd.matrspace.com", "probes.e2e.matrspace.com"}) {
+		t.Fatalf("tags.scheduler=false: %v", got)
+	}
+	// 未处理的 chart 上 CRDsFromChart 仍返回全部（它不看 values）。
+	if crds, err := CRDsFromChart(build()); err != nil || len(crds) != 3 {
+		t.Fatalf("CRDsFromChart = %d, %v", len(crds), err)
+	}
+	if _, err := EnabledCRDs(nil, nil); ReasonOf(err) != ReasonChartInvalid {
+		t.Fatalf("nil chart = %v", err)
 	}
 }

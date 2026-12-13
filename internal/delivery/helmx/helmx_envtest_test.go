@@ -18,18 +18,23 @@ package helmx_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"helm.sh/helm/v4/pkg/chart/common"
 	chart "helm.sh/helm/v4/pkg/chart/v2"
+	release "helm.sh/helm/v4/pkg/release/v1"
+	"helm.sh/helm/v4/pkg/storage"
+	"helm.sh/helm/v4/pkg/storage/driver"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -280,6 +285,121 @@ func TestHelmxEnvtest(t *testing.T) {
 		}
 		if _, err := helmx.Reapply(ctx, r, o); helmx.ReasonOf(err) != helmx.ReasonHelmFailed {
 			t.Fatalf("reapply without a release = %v", err)
+		}
+	})
+
+	t.Run("records, ownership and reapply with a subchart", func(t *testing.T) {
+		r := helmx.Release{Extension: "sub", Name: "sub-cluster", Namespace: "matr-ext-sub"}
+		o := helmx.Options{
+			Config:  func(context.Context) (*rest.Config, error) { return cfg, nil },
+			OwnerBD: "component.sub",
+			Timeout: time.Minute,
+		}
+		if err := helmx.EnsureNamespace(ctx, c, r, nil); err != nil {
+			t.Fatal(err)
+		}
+		child := &chart.Chart{
+			Metadata:  &chart.Metadata{APIVersion: chart.APIVersionV2, Name: "child", Version: "1.0.0"},
+			Templates: []*common.File{{Name: "templates/cm.yaml", Data: []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: child\n")}},
+		}
+		parent := &chart.Chart{
+			Metadata:  &chart.Metadata{APIVersion: chart.APIVersionV2, Name: "sub", Version: "1.0.0"},
+			Templates: []*common.File{{Name: "templates/cm.yaml", Data: []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: parent\n")}},
+		}
+		parent.AddDependency(child)
+		vals, err := helmx.WithPlatformValues(nil, helmx.PlatformValues("sub", helmx.ClusterFacts{Type: helmx.ClusterTypeManaged}, "", false, ""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := helmx.InstallOrUpgrade(ctx, r, parent, vals, o); err != nil {
+			t.Fatal(err)
+		}
+		trusted, err := helmx.RecordDigests(ctx, r, o)
+		if err != nil || len(trusted) != 1 {
+			t.Fatalf("record digests = %v, %v", trusted, err)
+		}
+		o.TrustedRecords = trusted
+		exists := func(name string) bool {
+			t.Helper()
+			err := c.Get(ctx, types.NamespacedName{Namespace: r.Namespace, Name: name}, &corev1.ConfigMap{})
+			if err != nil && !apierrors.IsNotFound(err) {
+				t.Fatal(err)
+			}
+			return err == nil
+		}
+		if !exists("parent") || !exists("child") {
+			t.Fatal("install did not create the parent and subchart objects")
+		}
+		// Helm 存记录时不存子 chart：这正是 Reapply 不按记录里的 chart 重新渲染的原因。
+		if l, err := helmx.Latest(ctx, r, o); err != nil || len(l.Chart.Dependencies()) != 0 {
+			t.Logf("note: the stored chart now keeps %d dependencies (%v); Reapply does not depend on it", len(l.Chart.Dependencies()), err)
+		}
+
+		// 漂移纠正：按记录里的 chart 重新渲染会丢掉 child；Reapply 用记录里的清单，两个都补回来。
+		for _, n := range []string{"parent", "child"} {
+			if err := c.Delete(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: r.Namespace, Name: n}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		res, err := helmx.Reapply(ctx, r, o)
+		if err != nil || res.Action != helmx.ActionReapply || res.Revision != 2 {
+			t.Fatalf("reapply = %+v, %v", res, err)
+		}
+		if !exists("parent") || !exists("child") {
+			t.Fatal("reapply did not re-create the parent and subchart objects")
+		}
+		after, err := helmx.RecordDigests(ctx, r, o)
+		if err != nil || !slices.Equal(after, trusted) {
+			t.Fatalf("a re-applied revision has new content: %v, %v (want %v)", after, err, trusted)
+		}
+
+		// 归属：别的 BundleDeployment 名不能升级、纠正或卸载它。
+		other := o
+		other.OwnerBD = "component.other"
+		if _, _, err := helmx.Plan(ctx, r, other); helmx.ReasonOf(err) != helmx.ReasonReleaseNotOwned {
+			t.Fatalf("plan for another owner = %v", err)
+		}
+		if err := helmx.Uninstall(ctx, r, other); helmx.ReasonOf(err) != helmx.ReasonReleaseNotOwned {
+			t.Fatalf("uninstall for another owner = %v", err)
+		}
+
+		// 有人改写了一条记录：Plan、InstallOrUpgrade、Reapply、Uninstall 都在动手之前停下。
+		cs := kubernetes.NewForConfigOrDie(cfg)
+		st := storage.Init(driver.NewSecrets(cs.CoreV1().Secrets(r.Namespace)))
+		last, err := st.Last(r.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lr := last.(*release.Release)
+		orig := lr.Manifest
+		lr.Manifest += "---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: smuggled\n  namespace: matr-ext-sub\n"
+		if err := st.Update(lr); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := helmx.Plan(ctx, r, o); helmx.ReasonOf(err) != helmx.ReasonReleaseRecordChanged {
+			t.Fatalf("plan with an edited record = %v", err)
+		}
+		if res, err := helmx.InstallOrUpgrade(ctx, r, parent, vals, o); helmx.ReasonOf(err) != helmx.ReasonReleaseRecordChanged || res.Action != "" {
+			t.Fatalf("upgrade with an edited record = %+v, %v", res, err)
+		}
+		if res, err := helmx.Reapply(ctx, r, o); helmx.ReasonOf(err) != helmx.ReasonReleaseRecordChanged || res.Action != "" {
+			t.Fatalf("reapply with an edited record = %+v, %v", res, err)
+		}
+		if err := helmx.Uninstall(ctx, r, o); helmx.ReasonOf(err) != helmx.ReasonReleaseRecordChanged {
+			t.Fatalf("uninstall with an edited record = %v", err)
+		}
+		if exists("smuggled") || !exists("parent") {
+			t.Fatal("an edited record let Helm act")
+		}
+		lr.Manifest = orig
+		if err := st.Update(lr); err != nil {
+			t.Fatal(err)
+		}
+		if err := helmx.Uninstall(ctx, r, o); err != nil {
+			t.Fatalf("uninstall after the record was restored: %v", err)
+		}
+		if exists("parent") || exists("child") {
+			t.Fatal("uninstall left objects behind")
 		}
 	})
 }

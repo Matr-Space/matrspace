@@ -41,13 +41,20 @@ const (
 	ReasonHelmFailed = "HelmFailed"
 	// ReasonRolledBack：升级失败，已回滚到上一个成功的版本（RFC 0002 §6.7“状态报告 Failed 并注明已回滚”）。
 	ReasonRolledBack = "RolledBack"
+	// ReasonReleaseNotOwned：release 已经存在，最新记录却不是驱动这次应用的 BundleDeployment 写的（没有
+	// delivery.matrspace.com/bundledeployment=<BD 名>，例如 bootstrap 装的 release）。平台不接管它。
+	ReasonReleaseNotOwned = "ReleaseNotOwned"
+	// ReasonReleaseRecordChanged：release 的 Helm 记录里有调用方最后一次动作之后别人写进或改过的内容
+	// （Options.TrustedRecords）。平台不按这样的记录升级、纠正或卸载。
+	ReasonReleaseRecordChanged = "ReleaseRecordChanged"
 )
 
 // Error 是带原因的失败。Helm 自己的错误包在 Err 里。
 type Error struct {
 	Reason string
 	Err    error
-	// Revision 只对 ReasonRolledBack 有意义：回滚后在集群里生效的 Helm 版本号。
+	// Revision 对 ReasonRolledBack 是回滚后在集群里生效的 Helm 版本号，对 ReasonHelmPending 是卡住的那一版；
+	// 其余原因为零。
 	Revision int
 }
 

@@ -26,9 +26,12 @@ limitations under the License.
 // 组成：
 //   - PlatformValues：平台注入的 values 块（matrspace 与 global.matrspace），各调用方算出的字节相同；
 //   - EnsureNamespace：以 server-side apply 建 release 命名空间并写 Pod 安全标签与拉取凭据（决定 X3-D6）；
-//   - ApplyCRDs：chart 的 crds/ 先于 chart 以 matr-extension 为字段管理者应用，存储版本不得丢（RFC 0002 §6.7）；
-//   - PostRenderer：强制组件 chart 契约第 2–4 条并加归属标签（实现规格 X3 §7.5）；
-//   - InstallOrUpgrade、Uninstall、Reapply：Helm 动作，release 卡在 pending-* 时不自动解锁（决定 X3-D12）。
+//   - EnabledCRDs、ApplyCRDs：按 values 处理依赖之后 chart 实际带上的 crds/，先于 chart 以 matr-extension 为
+//     字段管理者应用，存储版本不得丢（RFC 0002 §6.7），内核 API 组的 CRD 不碰；
+//   - PostRenderer：强制组件 chart 契约第 2–4 条并加归属标签（实现规格 X3 §7.5），检查落在 Helm 解码出的对象上；
+//   - InstallOrUpgrade、Uninstall、Reapply：Helm 动作，release 卡在 pending-* 时不自动解锁（决定 X3-D12）；
+//     动手之前核对 release 的 Helm 记录（BundleDeployment 驱动时要带它的标签，调用方记下的内容摘要
+//     RecordDigests 之外的记录一律不认），因为能写 release 命名空间里 Secret 的人都能写这些记录。
 //
 // Helm 的 server-side apply 字段管理者是进程级的全局变量 kube.ManagedFieldsManager，本包的 init 把它
 // 固定为 matr-helm（决定 X3-D7）。不固定时 Helm 取二进制名，agent 与 controller-manager 写出的管理者

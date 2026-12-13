@@ -27,6 +27,7 @@ import (
 	"time"
 
 	chart "helm.sh/helm/v4/pkg/chart/v2"
+	chartutil "helm.sh/helm/v4/pkg/chart/v2/util"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -70,7 +71,8 @@ var kernelAPIGroups = map[string]bool{
 // 只防止一个文件的 YAML 解码吃掉过多内存。
 const maxCRDBytes = 4 << 20
 
-// CRDsFromChart 读出 chart（含子 chart）crds/ 目录里的 CRD，按文件读入顺序返回。每个文档必须是
+// CRDsFromChart 读出 chart（含子 chart）crds/ 目录里的 CRD，按文件读入顺序返回。它不看 values：要 Helm
+// 实际会带上的那些，先处理依赖（EnabledCRDs）。每个文档必须是
 // apiextensions.k8s.io/v1 的 CustomResourceDefinition，名字不得重复；否则返回 ReasonChartInvalid。
 func CRDsFromChart(ch *chart.Chart) ([]*unstructured.Unstructured, error) {
 	var out []*unstructured.Unstructured
@@ -110,6 +112,24 @@ func CRDsFromChart(ch *chart.Chart) ([]*unstructured.Unstructured, error) {
 		}
 	}
 	return out, nil
+}
+
+// EnabledCRDs 返回 Helm 安装或升级这份 chart 时实际带上的 CRD：先按 vals 处理依赖
+// （chartutil.ProcessDependencies，Helm 的 install 与 upgrade 在读 crds/ 之前做的同一步），按子 chart 的
+// condition 与 tags 去掉关掉的子 chart，再读余下各 chart 的 crds/（CRDsFromChart）。直接对没处理过的 chart
+// 调 CRDsFromChart 会把关掉的子 chart 的 CRD 也算进来，ApplyCRDs 再强制接管集群里管理员自己装的同名
+// CRD（例如关掉 gpu 里的 NFD、自己装了 NFD 的集群）。
+//
+// ProcessDependencies 就地改 chart（去掉子 chart、改别名、并入 import-values），所以 ch 必须是单独载入的
+// 一份，不能是交给 InstallOrUpgrade 的那一份：Helm 要对原样的 chart 自己再处理一次。vals 不被修改。
+func EnabledCRDs(ch *chart.Chart, vals map[string]any) ([]*unstructured.Unstructured, error) {
+	if ch == nil || ch.Metadata == nil {
+		return nil, newError(ReasonChartInvalid, "no chart")
+	}
+	if err := chartutil.ProcessDependencies(ch, vals); err != nil {
+		return nil, newError(ReasonChartInvalid, "process dependencies of chart %s: %v", ch.Name(), err)
+	}
+	return CRDsFromChart(ch)
 }
 
 // ApplyCRDs 以 server-side apply（字段管理者 matr-extension，强制）应用组件的 CRD，并等它们 Established

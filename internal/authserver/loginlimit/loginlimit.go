@@ -59,8 +59,9 @@ const (
 	DefaultWindow = 5 * time.Minute
 	// DefaultLimit 是窗口内允许的失败次数（在途的尝试一起算）。
 	DefaultLimit = 10
-	// DefaultMaxKeys 是计数表的大小：超过时先清掉窗口外的项，防止被大量不同的用户名或来源撑大。并发上限同时
-	// 限住了失败记录的速度（每秒至多约 10 倍槽位数次），窗口内的表项因此有界。
+	// DefaultMaxKeys 是计数表的软上限：超过时先清掉窗口外的项，免得过期的用户名与来源越积越多。窗口内的项清不掉，
+	// 它们的增长受来源计数约束：每个来源（IPv4 地址或 IPv6 的 /64）每个窗口至多记 10 次失败，也就至多带进 10 个
+	// 用户名。
 	DefaultMaxKeys = 10000
 	// BusyRetryAfter 是槽位满时 503 响应的 Retry-After：一次核对约 100 毫秒，1 秒后多半已有空位。
 	BusyRetryAfter = time.Second

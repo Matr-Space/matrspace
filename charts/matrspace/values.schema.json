@@ -79,6 +79,18 @@
         }
       }
     },
+    "admission": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "requireReauth"
+      ],
+      "properties": {
+        "requireReauth": {
+          "type": "boolean"
+        }
+      }
+    },
     "hubClusterName": {
       "type": "string",
       "maxLength": 50,

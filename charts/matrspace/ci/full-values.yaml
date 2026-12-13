@@ -69,4 +69,6 @@ controllerManager:
       example.internal/sa: controller-manager
 rbac:
   create: true
+admission:
+  requireReauth: true
 tmpSizeLimit: 128Mi

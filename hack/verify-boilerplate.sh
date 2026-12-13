@@ -32,8 +32,9 @@
 # - 跳过 third_party/：那里是上游代码的补丁版，保留上游的许可与版权声明，不套本项目的许可头
 #   （third_party/remotedialer/MATRSPACE.md）。
 #
-# LICENSE 副本：两个 chart（以 OCI chart 发布）与 console/packages/sdk、ui（RFC 0003 §9.3 计划发布到 npm）
-# 的目录里各有一份与根目录逐字相同的 LICENSE：helm package 与 npm pack 只打包本目录。
+# LICENSE 副本：charts/ 下的四个 chart（内核与 agent 以 OCI chart 发布；可观测扩展的 observability 与
+# observability-cluster 是组件 chart，随签名的版本清单交付）与 console/packages/sdk、ui（RFC 0003 §9.3 计划发布
+# 到 npm）的目录里各有一份与根目录逐字相同的 LICENSE：helm package 与 npm pack 只打包本目录。
 #
 # 用法：hack/verify-boilerplate.sh [文件或目录 ...]，不带参数时检查整个仓库（含 LICENSE 副本）。
 # 不依赖 Go 工具链，可以在 CI 的任何 job 里运行。兼容 macOS 自带的 bash 3.2。
@@ -44,7 +45,7 @@ set -o pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BOILERPLATE="${ROOT_DIR}/hack/boilerplate.go.txt"
-LICENSE_COPIES="charts/matrspace charts/matr-agent console/packages/sdk console/packages/ui"
+LICENSE_COPIES="charts/matrspace charts/matr-agent charts/observability charts/observability-cluster console/packages/sdk console/packages/ui"
 
 if [ ! -f "${BOILERPLATE}" ]; then
   echo "错误：找不到许可头样板 ${BOILERPLATE}" >&2

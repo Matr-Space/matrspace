@@ -65,6 +65,18 @@ var kubeadmTrees = []Tree{
 	{Path: "/run/cluster-api"},
 }
 
+// kubelet 的 Pod 日志（RFC 0004 §11.2 “kubelet 的 Pod 目录”；检查点 1 的 S17）。kubeadm reset 不删它们，安装
+// 清单也登记不了（/var/log 是系统目录，KubeletData 只能登记在 /var/lib/kubelet 下），所以同 kubeadmTrees
+// 一样是固定的名字，两种语义都删，kubelet 或容器可能还在时不删（workloadsGone）。
+const (
+	// podLogDir 是 kubelet 的 podLogsDir：容器的标准输出与标准错误写在 <命名空间>_<Pod>_<UID>/<容器>/<n>.log。
+	// 取默认值：引导适配器不接受 KubeletConfiguration（internal/hostops/kubeadm），平台改不了它。
+	podLogDir = "/var/log/pods"
+	// containerLogDir 是 kubelet 给每个容器的日志建符号链接的目录（<Pod>_<命名空间>_<容器>-<容器 ID>.log
+	// → podLogDir 里的文件），日志采集器按它找日志。目录本身与里面别的东西不是 kubelet 的，不动。
+	containerLogDir = "/var/log/containers"
+)
+
 // 清理从不删除的位置（Plan.Keep 的固定部分）。它们和它们下面的东西都不删，也不能是任何删除项。
 const (
 	// nfdDir 是 node-feature-discovery 的本地特征目录（features.d 与 source.d）：GPU 驱动与特征钩子写在
@@ -135,6 +147,11 @@ type Plan struct {
 	// NodeFiles 是 kubeadm 生成的文件、etcd 与 kubelet 数据、平台写入的节点配置里登记的文件与目录。
 	// 多半已经随 Trees 删掉；/etc/kubernetes/matrspace 下的、/etc/containerd/certs.d 下的只经这里删。
 	NodeFiles []PathTarget `json:"nodeFiles,omitempty"`
+	// PodLogDir 是 kubelet 的 Pod 日志目录（/var/log/pods）：两种语义都删里面的全部东西，目录本身留下。
+	PodLogDir string `json:"podLogDir,omitempty"`
+	// ContainerLogDir 是 kubelet 给容器日志建符号链接的目录（/var/log/containers）：只删其中名字以 .log
+	// 结尾、目标落在 PodLogDir 之内的符号链接（kubelet 建的那些），目录与别的项留下。
+	ContainerLogDir string `json:"containerLogDir,omitempty"`
 	// HostsBlock 表示 /etc/hosts 里平台管理的那一段登记在要删的类别里：删掉那一段，不动别的行。
 	HostsBlock bool `json:"hostsBlock,omitempty"`
 	// Images 是安装清单里登记的镜像（只在回收时；已暂存的平台镜像），Run 成功之后随 Removed 注销。
@@ -230,6 +247,7 @@ func BuildPlan(o Options) (*Plan, error) {
 	p.NetNamespaces = slices.Clone(runtimeNetNamespaces)
 	p.IPTablesChains = slices.Clone(kubeletChains)
 	p.Trees = slices.Clone(kubeadmTrees)
+	p.PodLogDir, p.ContainerLogDir = podLogDir, containerLogDir
 
 	for _, it := range o.Manifest.Items {
 		if !o.Semantics.removes(it.Category) {

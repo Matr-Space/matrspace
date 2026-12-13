@@ -19,6 +19,7 @@ package cleanup
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -35,8 +36,8 @@ import (
 // Finding 是一项残留。
 type Finding struct {
 	// Check 是哪一类：kubelet、cri-container、cri-sandbox、netns、tc-filter、xdp-program、link、mount、
-	// ip-rule、route-table、vip、iptables-chain、path、tree、local-volume、image、content、probe（某项
-	// 读不出，核对不了也算残留）。
+	// ip-rule、route-table、vip、iptables-chain、path、tree、pod-log、local-volume、image、content、
+	// probe（某项读不出，核对不了也算残留）。
 	Check string `json:"check"`
 	// Name 是残留的东西。
 	Name string `json:"name"`
@@ -80,10 +81,11 @@ type Snapshot struct {
 
 // PathResidue 是一个仍在的路径。
 type PathResidue struct {
-	// Check 是 path（登记的文件或目录仍在）、tree（kubeadm 的目录树里还有东西）或 local-volume（回收后
-	// 本地卷里还有东西）。
+	// Check 是 path（登记的文件或目录仍在）、tree（kubeadm 的目录树里还有东西）、pod-log（kubelet 的
+	// Pod 日志目录里还有东西，或者还有 kubelet 建的容器日志链接）或 local-volume（回收后本地卷里还有
+	// 东西）。
 	Check string `json:"check"`
-	// Path 是真实路径；tree 与 local-volume 是剩下的那一项。
+	// Path 是真实路径；tree、pod-log 与 local-volume 是剩下的那一项。
 	Path string `json:"path"`
 }
 
@@ -172,7 +174,7 @@ func Judge(p *Plan, s *Snapshot) []Finding {
 	for _, pr := range s.Paths {
 		byCheck[pr.Check] = append(byCheck[pr.Check], pr.Path)
 	}
-	for _, c := range []string{"path", "tree", "local-volume"} {
+	for _, c := range []string{"path", "tree", "pod-log", "local-volume"} {
 		add(c, byCheck[c])
 	}
 
@@ -425,6 +427,7 @@ func (r *runner) collectPaths(s *Snapshot, probeErr func(error)) {
 			s.Paths = append(s.Paths, PathResidue{Check: "tree", Path: p})
 		}
 	}
+	r.collectPodLogs(s, probeErr, points)
 	if r.plan.Semantics == Reclaim {
 		for _, lv := range r.plan.LocalVolumes {
 			rp, err := r.fs.real(lv)
@@ -441,6 +444,35 @@ func (r *runner) collectPaths(s *Snapshot, probeErr func(error)) {
 				s.Paths = append(s.Paths, PathResidue{Check: "local-volume", Path: p})
 			}
 		}
+	}
+}
+
+// collectPodLogs 记下 kubelet 的 Pod 日志里剩下的（S17）：/var/log/pods 里的每一项（挂载点本身算一项），
+// 它不是目录时它本身（符号链接不跟随：日志可能就在链接指向的地方），以及 /var/log/containers 里剩下的
+// kubelet 链接。
+func (r *runner) collectPodLogs(s *Snapshot, probeErr func(error), points []string) {
+	rp, err := r.fs.real(r.plan.PodLogDir)
+	if err != nil {
+		probeErr(err)
+	} else if fi, err := r.fs.lstat(rp); err != nil {
+		probeErr(err)
+	} else if fi != nil && (fi.Mode()&fs.ModeSymlink != 0 || !fi.IsDir()) {
+		s.Paths = append(s.Paths, PathResidue{Check: "pod-log", Path: rp})
+	} else {
+		left, err := r.leftovers(rp, r.keep, points)
+		if err != nil {
+			probeErr(err)
+		}
+		for _, p := range left {
+			s.Paths = append(s.Paths, PathResidue{Check: "pod-log", Path: p})
+		}
+	}
+	links, err := r.containerLogLinks()
+	if err != nil {
+		probeErr(err)
+	}
+	for _, l := range links {
+		s.Paths = append(s.Paths, PathResidue{Check: "pod-log", Path: l})
 	}
 }
 

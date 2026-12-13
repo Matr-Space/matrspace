@@ -19,10 +19,15 @@ limitations under the License.
 // 的移植，限定在白名单之内：
 //
 //   - 除 kubeadm reset 自己负责的东西（/etc/kubernetes、/var/lib/kubelet、/var/lib/etcd、/run/kubeadm、
-//     /run/cluster-api 与 kubelet 的两条 iptables 链）、容器运行时的 Pod（CRI 的沙箱与 cni-* 网络命名空间）
-//     和回收时 containerd 的 k8s.io 名字空间里的全部镜像之外，只删安装清单（internal/hostagent/inventory）
-//     里登记的项，不靠排除列表（总体设计 4.5）。Cilium 的名字由 kubeadm.Run 在 Bootstrap 时按 CNI 适配层
-//     登记（internal/hostops/cni）。
+//     /run/cluster-api 与 kubelet 的两条 iptables 链）、容器运行时的 Pod（CRI 的沙箱与 cni-* 网络命名空间）、
+//     kubelet 的 Pod 日志（/var/log/pods 里的东西与 /var/log/containers 里 kubelet 建的链接）和回收时
+//     containerd 的 k8s.io 名字空间里的全部镜像之外，只删安装清单（internal/hostagent/inventory）里登记的
+//     项，不靠排除列表（总体设计 4.5）。Cilium 的名字由 kubeadm.Run 在 Bootstrap 时按 CNI 适配层登记
+//     （internal/hostops/cni）。
+//   - kubelet 的 Pod 日志（RFC 0004 §11.2 “kubelet 的 Pod 目录”，检查点 1 的 S17）：kubeadm reset 不删，
+//     安装清单也登记不了（/var/log 是系统目录），所以同 kubeadm 的目录树一样是固定的名字，两种语义都删：
+//     /var/log/pods 里的全部东西（目录本身留下），/var/log/containers 里名字以 .log 结尾、指向
+//     /var/log/pods 的符号链接（目录与别的项留下）。残留扫描核对两处都不再有剩下的。
 //   - 每个登记项的去留按它的类别（inventory.Category.Retention）：重入删 kubeadm 生成的文件、etcd 与
 //     kubelet 数据、CNI、平台写入的节点配置；回收另删已落盘的制品与声明的本地卷里的内容。预检修复、
 //     宿主包、agent、身份、审计、节点运行时从不删。
@@ -41,7 +46,7 @@ limitations under the License.
 //     目录（计划 XK27）、agent 的目录、声明的本地卷。符号链接不跟随。一次卸载有 CommandTimeout 的时限，
 //     卡住的 NFS 卷不会让 Reset 停在那里。
 //   - kubelet 或容器可能还在时（StopKubelet、RemoveContainers 失败，或 kubelet 仍在运行），不删
-//     /var/lib/kubelet 里的东西、不清空本地卷，Reset 失败。
+//     /var/lib/kubelet 里的东西与 Pod 日志、不清空本地卷，Reset 失败。
 //   - 本地卷不能在 /var/lib/kubelet 里：kubeadm reset 的 cleanup-node 阶段卸载并清空那里，Keep 管不到
 //     （BuildPlan 拒绝；与 lc §9.7.6 “声明的本地卷路径除外”的写法不同，见 localVolumeForbidden）。回收
 //     清空本地卷之前，Run 要求调用方经 Env.VerifyLocalVolumes 按预检 D-04 再校验一次。

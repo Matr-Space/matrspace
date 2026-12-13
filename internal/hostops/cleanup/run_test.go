@@ -97,6 +97,7 @@ func TestRunReentry(t *testing.T) {
 	if !h.exists("/etc/kubernetes/matrspace") {
 		t.Error("/etc/kubernetes/matrspace was removed")
 	}
+	assertPodLogsRemoved(t, h)
 	if h.verified != nil {
 		t.Errorf("Reentry ran the local-volume re-check: %v", h.verified)
 	}
@@ -197,6 +198,8 @@ func TestRunReentry(t *testing.T) {
 		{EventNetRule, "ip-rule", "-4 pref 9"},
 		{EventNetRule, "route-table", "-4 table 2004"},
 		{EventNetRule, "xdp-program", "cilium_host cil_xdp_entry"},
+		{EventFileDelete, "", "/var/log/pods/team-a_secret-app-7d9f_uid-b"},
+		{EventFileDelete, "", "/var/log/containers/secret-app-7d9f_team-a_app-0123abcd.log"},
 	} {
 		if !hasChange(changes, c.Event, c.Kind, c.Name) {
 			t.Errorf("no change event %+v", c)
@@ -214,7 +217,7 @@ func TestRunReentry(t *testing.T) {
 		steps = append(steps, s.Step)
 	}
 	want := []Step{StepRemovePods, StepKubeadmReset, StepStopKubelet, StepRemoveContainers, StepNetNamespaces, StepTCAndXDP, StepBPFFS,
-		StepMounts, StepPolicyRouting, StepLinks, StepVIPAddresses, StepCNIFiles, StepIPTables, StepKubeadmFiles, StepRestartContainerd}
+		StepMounts, StepPolicyRouting, StepLinks, StepVIPAddresses, StepCNIFiles, StepIPTables, StepKubeadmFiles, StepPodLogs, StepRestartContainerd}
 	if !slices.Equal(steps, want) {
 		t.Errorf("steps = %v", steps)
 	}
@@ -258,6 +261,7 @@ func TestRunReclaim(t *testing.T) {
 	if got := h.read("/etc/hosts"); got != hostsFile {
 		t.Errorf("/etc/hosts changed (the managed block is a PreflightFix): %q", got)
 	}
+	assertPodLogsRemoved(t, h)
 	if len(h.images) != 0 || len(h.blobs) != 0 || len(h.leases) != 0 || h.gcRuns != 1 {
 		t.Errorf("images %v, blobs %v, leases %v, %d garbage collections; Reclaim removes every image and collects garbage once",
 			h.images, h.blobs, h.leases, h.gcRuns)
@@ -491,6 +495,20 @@ func TestRunWorkloadsStillPresent(t *testing.T) {
 			if h.exists("/var/lib/etcd") || h.exists("/run/kubeadm") {
 				t.Error("the other kubeadm trees were kept")
 			}
+			// Pod 日志同样不删：容器可能还在写，kubelet 可能还在建链接（S17）。
+			for _, p := range podLogFiles {
+				if !h.exists(p) {
+					t.Errorf("%s was removed while kubelet or containers may still be present", p)
+				}
+			}
+			for l := range kubeletLogLinks {
+				if !h.exists(l) {
+					t.Errorf("%s was removed while kubelet or containers may still be present", l)
+				}
+			}
+			if !slices.ContainsFunc(rep.Residue, func(f Finding) bool { return f.Check == "pod-log" }) {
+				t.Errorf("residue = %v; the pod logs left behind must be reported", rep.Residue)
+			}
 			for _, s := range rep.Steps {
 				switch s.Step {
 				case StepKubeadmFiles:
@@ -500,6 +518,10 @@ func TestRunWorkloadsStillPresent(t *testing.T) {
 				case StepLocalVolumes:
 					if !strings.Contains(s.Error, "local volumes not wiped: not run") || !strings.Contains(s.Error, tc.want) {
 						t.Errorf("LocalVolumes error = %q", s.Error)
+					}
+				case StepPodLogs:
+					if !strings.Contains(s.Error, "pod logs not removed: not run") || !strings.Contains(s.Error, tc.want) {
+						t.Errorf("PodLogs error = %q", s.Error)
 					}
 				}
 			}
@@ -809,6 +831,9 @@ func TestRunRejectsTamperedPlan(t *testing.T) {
 		{"local volume swapped", func(p *Plan) { p.LocalVolumes = []string{"/data/other"} }},
 		{"removed item edited", func(p *Plan) { p.Removed[0].Path = "/etc/cni/net.d/*" }},
 		{"semantics flipped", func(p *Plan) { p.Semantics = Reclaim }},
+		{"pod log dir moved", func(p *Plan) { p.PodLogDir = "/" }},
+		{"container log dir moved", func(p *Plan) { p.ContainerLogDir = "/etc" }},
+		{"pod logs dropped", func(p *Plan) { p.PodLogDir, p.ContainerLogDir = "", "" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := ciliumNode(t)

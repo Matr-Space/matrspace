@@ -144,6 +144,34 @@ var foreignFiles = map[string]string{
 	"/usr/local/bin/matr-hostagent":                           "bin\n",
 	"/var/lib/matr-hostagent/artifacts/sha256-1111/kubelet":   "staged\n",
 	"/var/lib/matr-hostagent/artifacts/sha256-2222/unrelated": "not registered\n",
+	// /var/log 里不是 kubelet 的东西：系统日志、管理员放在 /var/log/containers 里的普通文件（名字也以
+	// .log 结尾）与它指向的日志。
+	"/var/log/syslog":                    "system log\n",
+	"/var/log/containers/site-agent.log": "a regular file, not a kubelet link\n",
+	"/var/log/site/agent.log":            "site agent log\n",
+}
+
+// podLogFiles 是前一个集群的 Pod 写到标准输出的日志（kubelet 的 podLogsDir，S17）。
+var podLogFiles = []string{
+	"/var/log/pods/kube-system_kube-apiserver-cp1_uid-a/kube-apiserver/0.log",
+	"/var/log/pods/team-a_secret-app-7d9f_uid-b/app/0.log",
+	"/var/log/pods/team-a_secret-app-7d9f_uid-b/app/0.log.20261201-000000.gz",
+}
+
+// kubeletLogLinks 是 kubelet 在 /var/log/containers 里给容器日志建的符号链接（链接 → 目标）。kubelet 写
+// 绝对路径；相对的一条核对按链接所在的目录解析。
+var kubeletLogLinks = map[string]string{
+	"/var/log/containers/secret-app-7d9f_team-a_app-0123abcd.log":                  "/var/log/pods/team-a_secret-app-7d9f_uid-b/app/0.log",
+	"/var/log/containers/kube-apiserver-cp1_kube-system_kube-apiserver-4567ef.log": "/var/log/pods/kube-system_kube-apiserver-cp1_uid-a/kube-apiserver/0.log",
+	"/var/log/containers/relative_team-a_app-89ab.log":                             "../pods/team-a_secret-app-7d9f_uid-b/app/0.log",
+}
+
+// foreignLogLinks 是 /var/log/containers 里不是 kubelet 建的符号链接（目标不在 /var/log/pods 里，或者
+// 名字不以 .log 结尾），清理不动。
+var foreignLogLinks = map[string]string{
+	"/var/log/containers/site-agent-link.log": "/var/log/site/agent.log",
+	"/var/log/containers/site-escape.log":     "/var/log/pods/../site/agent.log",
+	"/var/log/containers/site-pods-link":      "/var/log/pods/team-a_secret-app-7d9f_uid-b/app/0.log",
 }
 
 // hostsFile 带一段预检修复写的平台管理的 hosts 条目。
@@ -188,6 +216,16 @@ func ciliumNode(t *testing.T) *fakeHost {
 		h.write(p, "")
 	}
 	h.mkdir("/run/cilium/cgroupv2")
+	// kubelet 的 Pod 日志与链接，/var/log/containers 里别人的链接。
+	for _, p := range podLogFiles {
+		h.write(p, "password=hunter2\n")
+	}
+	for l, target := range kubeletLogLinks {
+		h.symlink(target, l)
+	}
+	for l, target := range foreignLogLinks {
+		h.symlink(target, l)
+	}
 	h.write("/proc/net/ip_tables_names", "filter\nnat\n")
 	h.mkdir("/proc/self")
 

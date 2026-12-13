@@ -59,6 +59,7 @@ func TestJudge(t *testing.T) {
 			{Check: "path", Path: "/opt/cni/bin/cilium-cni"},
 			{Check: "tree", Path: "/var/lib/etcd/member"},
 			{Check: "local-volume", Path: testLocalVol + "/pv-a"},
+			{Check: "pod-log", Path: "/var/log/pods/team-a_secret-app-7d9f_uid-b"},
 		},
 		Images:      []string{"registry.k8s.io/pause:3.10.1", "docker.io/library/site-tool:1"},
 		Content:     []string{"sha256:site-layer"},
@@ -83,6 +84,7 @@ func TestJudge(t *testing.T) {
 		{"iptables-chain", "ip6tables/filter/KUBE-FIREWALL"},
 		{"path", "/opt/cni/bin/cilium-cni"},
 		{"tree", "/var/lib/etcd/member"},
+		{"pod-log", "/var/log/pods/team-a_secret-app-7d9f_uid-b"},
 		{"local-volume", testLocalVol + "/pv-a"},
 		{"image", "registry.k8s.io/pause:3.10.1"},
 		{"image", "docker.io/library/site-tool:1"}, // 没登记的镜像同样是残留（S16）

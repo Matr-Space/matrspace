@@ -52,6 +52,7 @@ const (
 	StepCNIFiles          Step = "CNIFiles"
 	StepIPTables          Step = "IPTables"
 	StepKubeadmFiles      Step = "KubeadmFiles"
+	StepPodLogs           Step = "PodLogs"
 	StepImages            Step = "Images"
 	StepStagedArtifacts   Step = "StagedArtifacts"
 	StepLocalVolumes      Step = "LocalVolumes"
@@ -212,8 +213,8 @@ func (r *Report) Summary() string {
 //	crictl rmp（60 s，尽力而为）→ kubeadm reset -f --cleanup-tmp-dir（尽力而为）→ 停 kubelet →
 //	再删一遍 Pod 与 k8s.io 名字空间里剩下的容器 → 网络命名空间 → tc 过滤器与 XDP 程序 → bpffs →
 //	卸载挂载点 → 策略路由规则与路由表 → 接口 → VIP 地址 → CNI 的文件 → iptables 链 →
-//	kubeadm 的目录树与登记的节点配置 →（回收）k8s.io 名字空间里的全部镜像与租约、同步垃圾回收、
-//	已落盘的制品、本地卷里的内容 → 重启 containerd → 残留扫描。
+//	kubeadm 的目录树与登记的节点配置 → kubelet 的 Pod 日志 →（回收）k8s.io 名字空间里的全部镜像与租约、
+//	同步垃圾回收、已落盘的制品、本地卷里的内容 → 重启 containerd → 残留扫描。
 //
 // 每一步都是幂等的（先列出再删存在的），失败的一步不阻止后面的步骤：清理要尽量把主机清干净，最后由
 // 残留扫描判定。第一遍 crictl rmp 与 kubeadm reset 是尽力而为的：它们没做完的事后面的步骤会做，失败
@@ -221,9 +222,9 @@ func (r *Report) Summary() string {
 // 留下了已停止的 Pod 沙箱（rc 两台、dc 一台），因为第一遍删的时候 kubelet 还在重建静态 Pod。
 //
 // 回收时先经 Env.VerifyLocalVolumes 按 D-04 再校验本地卷，通不过就什么都不做。kubelet 或容器可能还在
-// （StopKubelet、RemoveContainers 失败，或 kubelet 仍在运行）时，/var/lib/kubelet 里的删除与本地卷的
-// 清空不做、记为失败：kubelet 会在读挂载表之后再挂上卷，删目录树就会删进去；容器还在时租户可能正往
-// 本地卷里写。
+// （StopKubelet、RemoveContainers 失败，或 kubelet 仍在运行）时，/var/lib/kubelet 里的删除、Pod 日志的
+// 删除与本地卷的清空不做、记为失败：kubelet 会在读挂载表之后再挂上卷，删目录树就会删进去；容器还在时
+// 日志还在写，租户可能正往本地卷里写。
 //
 // 返回的错误只表示输入不合规（什么都没做）；清理的结果在 Report 里（Report.Err）。
 func Run(ctx context.Context, env Env, plan *Plan) (*Report, error) {
@@ -323,6 +324,7 @@ func (r *runner) run(ctx context.Context) *Report {
 		{StepCNIFiles, r.cniFiles, true},
 		{StepIPTables, r.iptables, true},
 		{StepKubeadmFiles, r.kubeadmFiles, true},
+		{StepPodLogs, r.podLogs, true},
 		{StepImages, r.images, r.plan.Semantics == Reclaim},
 		{StepStagedArtifacts, r.stagedArtifacts, r.plan.Semantics == Reclaim},
 		{StepLocalVolumes, r.localVolumes, r.plan.Semantics == Reclaim},
@@ -1048,6 +1050,108 @@ func (r *runner) workloadsGone(ctx context.Context) error {
 		return fmt.Errorf("not run: cannot tell whether kubelet is stopped: %w", err)
 	}
 	return fmt.Errorf("not run: kubelet is %s", truncate(state, 32))
+}
+
+// podLogs 删 kubelet 的 Pod 日志（两种语义；RFC 0004 §11.2 “kubelet 的 Pod 目录”，检查点 1 的 S17）：
+// /var/log/pods 里的全部东西，与 /var/log/containers 里 kubelet 建的、指向 /var/log/pods 的符号链接。
+//
+// kubeadm reset 不碰这两处，安装清单也登记不了。不删的话，前一个集群的租户写到标准输出的东西（口令、
+// 个人信息）在回收之后、主机空闲时、先回收再报废之后都留在盘上；主机再被另一个集群认领，那个集群的
+// 管理员用挂 /var/log 的特权 DaemonSet 或跟着 /var/log/containers 的日志采集器就能读到，kubelet 回收
+// 孤儿日志目录之前一直在。重入同样删：日志属于被删掉的 Pod，新 kubelet 本来也会当孤儿回收。
+//
+// /var/log/pods 目录本身留下：RHEL 系上它带 container-selinux 的文件上下文，kubelet 重建的目录未必带，
+// containerd 就写不进日志；它是挂载点时也只能删里面的东西。它不是目录（符号链接不跟随）、里面有别的
+// 挂载点时不删进去，报失败。kubelet 或容器可能还在时一项都不删（workloadsGone）：容器还在写日志，
+// kubelet 还在建链接。
+func (r *runner) podLogs(ctx context.Context) error {
+	if err := r.workloadsGone(ctx); err != nil {
+		return fmt.Errorf("pod logs not removed: %w", err)
+	}
+	var errs []error
+	rp, err := r.fs.real(r.plan.PodLogDir)
+	if err != nil {
+		errs = append(errs, err)
+	} else if fi, err := r.fs.lstat(rp); err != nil {
+		errs = append(errs, err)
+	} else if fi != nil {
+		if fi.Mode()&fs.ModeSymlink != 0 || !fi.IsDir() {
+			errs = append(errs, fmt.Errorf("%s is not a directory (symbolic links are not followed); not removed", r.plan.PodLogDir))
+		} else if err := r.removeTree(ctx, rp, false, true, r.keep); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	links, err := r.containerLogLinks()
+	if err != nil {
+		errs = append(errs, err)
+	}
+	for _, l := range links {
+		if err := os.Remove(r.fs.os(l)); err != nil && !missing(err) {
+			errs = append(errs, err)
+			continue
+		}
+		r.changed(EventFileDelete, "", l)
+	}
+	return errors.Join(errs...)
+}
+
+// containerLogLinks 返回 ContainerLogDir 里 kubelet 建的符号链接（真实路径）：名字以 .log 结尾，链接的
+// 目标落在 PodLogDir 之内（只读链接本身，不跟随；相对的目标按链接所在的目录解析）。kubelet 用的是
+// 绝对路径的 /var/log/pods/…；/var/log 是指向别处的链接时也认它解析后的位置。别的文件、别的链接不算。
+// 目录不存在时没有；是符号链接或不是目录时报错：不跟随，也就核对不了。
+func (r *runner) containerLogLinks() ([]string, error) {
+	rp, err := r.fs.real(r.plan.ContainerLogDir)
+	if err != nil {
+		return nil, err
+	}
+	fi, err := r.fs.lstat(rp)
+	switch {
+	case err != nil:
+		return nil, err
+	case fi == nil:
+		return nil, nil
+	case fi.Mode()&fs.ModeSymlink != 0 || !fi.IsDir():
+		return nil, fmt.Errorf("%s is not a directory (symbolic links are not followed)", r.plan.ContainerLogDir)
+	}
+	logDirs := []string{r.plan.PodLogDir}
+	if resolved, err := r.fs.real(r.plan.PodLogDir); err == nil && resolved != r.plan.PodLogDir {
+		logDirs = append(logDirs, resolved)
+	}
+	names, err := r.fs.entries(rp)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	var errs []error
+	for _, n := range names {
+		if !strings.HasSuffix(n, ".log") {
+			continue
+		}
+		p := filepath.Join(rp, n)
+		fi, err := r.fs.lstat(p)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if fi == nil || fi.Mode()&fs.ModeSymlink == 0 {
+			continue
+		}
+		target, err := os.Readlink(r.fs.os(p))
+		if err != nil {
+			if !missing(err) {
+				errs = append(errs, err)
+			}
+			continue
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(rp, target)
+		}
+		target = filepath.Clean(target)
+		if slices.ContainsFunc(logDirs, func(d string) bool { return strictlyUnder(target, d) }) {
+			out = append(out, p)
+		}
+	}
+	return out, errors.Join(errs...)
 }
 
 func (r *runner) removeHostsBlock() error {

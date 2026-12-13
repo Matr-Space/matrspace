@@ -527,22 +527,8 @@ func (e *Engine) rebind(ctx context.Context, rel helmx.Release, o helmx.Options,
 // Pod 安全级别对齐命名空间（refreshNamespace）：输入不变时也要跟上 matr-registry 的凭据轮换，补回被删的
 // matr-registry-pull 与被改的 Pod 安全标签（复核修正）。返回的 bool 为真时 Result 与错误就是这次 Apply 的结果。
 func (e *Engine) noop(ctx context.Context, cfg *rest.Config, c client.Client, req Request, prev *Record, rel helmx.Release, st *applyStatus) (Result, bool, error) {
-	if prev == nil || prev.InProgress != nil || prev.HelmRevision == 0 ||
-		prev.ChartDigest != req.ChartDigest || prev.ValuesDigest != req.ValuesDigest ||
-		prev.Release != req.Release || prev.Namespace != req.Namespace ||
-		prev.OptionsHash != req.Options.hash() {
-		return Result{}, false, nil
-	}
-	if e.o.Side == SideMember && !prev.verified(req.ChartDigest) {
-		return Result{}, false, nil
-	}
-	last, err := helmx.LatestChecked(ctx, rel, e.helmOptions(cfg, req.Name, "", req.Options, prev.ReleaseRecords))
-	if err != nil || last == nil || last.Info == nil || last.Info.Status != rcommon.StatusDeployed || last.Version != int(prev.HelmRevision) {
-		// 核对不过的情况交给完整的应用路径报告（它在动手之前停下）。
-		return Result{}, false, nil
-	}
-	refs, err := helmx.ManifestObjects(last.Manifest)
-	if err != nil {
+	refs, ok := e.unchanged(ctx, cfg, req, prev, rel)
+	if !ok {
 		return Result{}, false, nil
 	}
 	rec := prev.clone()
@@ -555,6 +541,29 @@ func (e *Engine) noop(ctx context.Context, cfg *rest.Config, c client.Client, re
 	res := st.applied(req, rec, h)
 	res.NoOp = true
 	return res, true, nil
+}
+
+// unchanged 报告 noop 的前提是否成立，成立时返回 release 最新一版清单里的对象。任何一项不成立或读不出来
+// 都返回假：交给完整的应用路径，核对不过的情况由它在动手之前报告。
+func (e *Engine) unchanged(ctx context.Context, cfg *rest.Config, req Request, prev *Record, rel helmx.Release) ([]helmx.ObjectRef, bool) {
+	if prev == nil || prev.InProgress != nil || prev.HelmRevision == 0 ||
+		prev.ChartDigest != req.ChartDigest || prev.ValuesDigest != req.ValuesDigest ||
+		prev.Release != req.Release || prev.Namespace != req.Namespace ||
+		prev.OptionsHash != req.Options.hash() {
+		return nil, false
+	}
+	if e.o.Side == SideMember && !prev.verified(req.ChartDigest) {
+		return nil, false
+	}
+	last, err := helmx.LatestChecked(ctx, rel, e.helmOptions(cfg, req.Name, "", req.Options, prev.ReleaseRecords))
+	if err != nil || last == nil || last.Info == nil || last.Info.Status != rcommon.StatusDeployed || last.Version != int(prev.HelmRevision) {
+		return nil, false
+	}
+	refs, err := helmx.ManifestObjects(last.Manifest)
+	if err != nil {
+		return nil, false
+	}
+	return refs, true
 }
 
 func (e *Engine) verify(ctx context.Context, req Request, b string, manifest ocispec.Descriptor, rec *Record, st *applyStatus) error {

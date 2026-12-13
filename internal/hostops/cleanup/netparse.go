@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/netip"
 	"path"
+	"regexp"
 	"strconv"
 )
 
@@ -281,7 +282,7 @@ func ParseTCFilters(data []byte, dev, direction string) ([]TCFilter, error) {
 		if r.Kind != "bpf" || r.Options == nil || r.Options.Handle == "" {
 			continue
 		}
-		if r.Protocol == "" || r.Pref <= 0 || !handleRE(r.Options.Handle) {
+		if !protocolRE.MatchString(r.Protocol) || r.Pref <= 0 || !handleRE(r.Options.Handle) {
 			return nil, fmt.Errorf("unexpected JSON: bpf filter on %s %s without protocol, pref or a valid handle", dev, direction)
 		}
 		out = append(out, TCFilter{
@@ -291,6 +292,9 @@ func ParseTCFilters(data []byte, dev, direction string) ([]TCFilter, error) {
 	}
 	return out, nil
 }
+
+// protocolRE 核对 tc 打印的协议名（all、ip、802.1Q……）：它会作为参数原样交给 tc filter del。
+var protocolRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.]{0,15}$`)
 
 // handleRE 核对 tc 的过滤器句柄（0x1 这样的十六进制）：它会作为参数原样交给 tc filter del。
 func handleRE(h string) bool {

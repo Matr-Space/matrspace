@@ -23,6 +23,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -251,13 +252,13 @@ func newRunner(env Env, plan *Plan) (*runner, error) {
 	for _, k := range plan.Keep {
 		rk, err := r.fs.real(k)
 		if err != nil {
-			return nil, fmt.Errorf("%w: keep %s: %v", ErrInvalidPlan, k, err)
+			return nil, fmt.Errorf("%w: keep %s: %w", ErrInvalidPlan, k, err)
 		}
 		r.keep = append(r.keep, rk)
 	}
 	pc, err := r.fs.real(platformConfigDir)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s: %v", ErrInvalidPlan, platformConfigDir, err)
+		return nil, fmt.Errorf("%w: %s: %w", ErrInvalidPlan, platformConfigDir, err)
 	}
 	r.treeSkip = append(slices.Clone(r.keep), pc)
 	return r, nil
@@ -454,18 +455,9 @@ func (r *runner) removeContainers(ctx context.Context) error {
 }
 
 // containerIDRE 核对 containerd 的容器 ID（会作为参数交给 ctr）：CRI 用 64 位十六进制，别的客户端可以
-// 用别的写法，所以只要求是 containerd 允许的标识符字符。
-func containerIDRE(id string) bool {
-	if id == "" || len(id) > 76 || strings.HasPrefix(id, "-") {
-		return false
-	}
-	for _, c := range id {
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-' || c == '.') {
-			return false
-		}
-	}
-	return true
-}
+// 用别的写法，所以只要求是 containerd 允许的标识符字符（identifiers.Validate：字母数字开头，之后是字母
+// 数字与 . _ -，至多 76 个字符）。
+var containerIDRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,75}$`).MatchString
 
 // netNamespaces 删名字匹配的网络命名空间（cni-* 与 CNI 登记的 cilium-*）。
 func (r *runner) netNamespaces(ctx context.Context) error {

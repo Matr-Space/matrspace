@@ -102,8 +102,9 @@ type Request struct {
 // ErrNoNamespacePolicy 表示租户类的请求没有带命名空间规则表（Request.Admit）。租户类内容经 tenantsync 应用。
 var ErrNoNamespacePolicy = errors.New("apply: tenant content needs the namespace rule table (Request.Admit); apply it through tenantsync")
 
-// ErrRecordUnreadable 表示删除时本地清单里这个 BundleDeployment 的记录读不回来：它应用过哪些对象不知道，
-// 不能把“读不到”当成“没有”报告清理完成（RFC 0002 §6.9），终结器要留着。
+// ErrRecordUnreadable 表示本地清单里这个 BundleDeployment 的记录确定读不回来（Record.Corrupt）：它应用过哪些
+// 对象不知道，不能把“读不到”当成“没有”（RFC 0002 §6.9）——删除时不报告清理完成，终结器要留着；应用时不拿新
+// 记录取代它，否则它记着、还没清理的对象就丢了。
 var ErrRecordUnreadable = errors.New("inventory record unreadable")
 
 // Failure 是一个没有写成的对象。
@@ -259,7 +260,7 @@ func (a *Applier) clientFor(class deliveryv1alpha1.BundleClass) (client.Client, 
 
 // Sync 做一次应用：核对内容，合并同一来源的分片，读现状，Admit，计划，先把要写的对象记进清单，第一步，
 // 第二步，最后更新清单。返回的错误只表示这次没能开始或没能记账（租户类没有带 Admit、内容不合契约、读不到现状、
-// 写不了清单、删除时记录读不回来）；对象级的失败在 Result 里。
+// 写不了清单、记录读不回来）；对象级的失败在 Result 里。
 func (a *Applier) Sync(ctx context.Context, req Request) (Result, error) {
 	b := req.Bundle
 	if b.Class == deliveryv1alpha1.BundleClassTenant && req.Admit == nil {
@@ -289,13 +290,28 @@ func (a *Applier) Sync(ctx context.Context, req Request) (Result, error) {
 	defer unlock()
 
 	rec, hadRec := inv.Get(b.UID)
-	if req.Deleting && rec.Corrupt {
-		// 记录读不回来：清理不了，也不能报告清理完成，否则拉取模块会移除终结器、对象永远留下。按来源标签列出
-		// 对象来清理不行：RFC 0002 §6.8 只清理记在清单里的对象。
-		err := fmt.Errorf("%w: %s; the objects it applied are unknown, so the cleanup needs manual confirmation "+
-			"(remove the objects labeled %s=%s that no other bundle deployment lists, then the finalizer)",
-			ErrRecordUnreadable, b.Name, deliveryv1alpha1.LabelOwner, owner)
-		return Result{Failures: []Failure{{Object: b.Name, Message: truncate(err.Error())}}}, err
+	if hadRec && rec.Corrupt {
+		// 装载时确定读不回来（分片缺失、摘要不符、解不开）。先重读一次：装载与另一个写入者换记录撞在一起时，
+		// 读到的是已经被换掉的分片，重读就好了。重读遇到暂时性错误返回错误，这次不应用，下次重试。
+		if err := inv.reload(ctx); err != nil {
+			return Result{}, fmt.Errorf("re-read the inventory record of %s: %w", b.Name, err)
+		}
+		rec, hadRec = inv.Get(b.UID)
+	}
+	if hadRec && rec.Corrupt {
+		// 仍然读不回来：它应用过哪些对象不知道。删除时清理不了，也不能报告清理完成，否则拉取模块会移除终结器、
+		// 对象永远留下；应用时也不能拿新记录取代它，否则它记着、还没清理的对象（内容里已经删掉、上次没删成的
+		// 绑定，包括 cluster-admin 的）从此没有人记得，状态却报告就绪。按来源标签列出对象来重建清理范围不行：
+		// RFC 0002 §6.8 只清理记在清单里、且带本来源标记的对象。两种情况都要人工确认（RFC 0002 §6.9“读不到
+		// 不等于没有”）。
+		what := "applied over"
+		if req.Deleting {
+			what = "cleaned up"
+		}
+		err := fmt.Errorf("%w: %s; the objects it applied are unknown, so it is not %s until the record is repaired "+
+			"(remove the objects labeled %s=%s that no other bundle deployment lists, then the record)",
+			ErrRecordUnreadable, b.Name, what, deliveryv1alpha1.LabelOwner, owner)
+		return Result{Objects: len(b.Objects), Failed: len(b.Objects), Failures: []Failure{{Object: b.Name, Message: truncate(err.Error())}}}, err
 	}
 	if hadRec && rec.Source != "" && rec.Source != owner {
 		err := invalidf("%s used to apply as %q, now as %q", b.Name, rec.Source, owner)

@@ -21,6 +21,7 @@ import (
 	"cmp"
 	"compress/gzip"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -29,7 +30,6 @@ import (
 	"io"
 	"maps"
 	"slices"
-	"strconv"
 	"sync"
 
 	"github.com/go-logr/logr"
@@ -61,6 +61,13 @@ const (
 	headVersion   = 1
 	labelManaged  = "app.kubernetes.io/managed-by"
 	managedByThis = "matrspace"
+
+	// maxRecordParts 是一条记录至多切成几片。内容至多 MaxGeneratedParts 片压缩字节，记录里的内容是同一份
+	// 规范化 JSON，压缩后大小相近，16 片留足了余量。它同时是装载时替上一个写入者清理遗留分片的范围（见 fence）：
+	// 一次写入的分片名从目录的 Next 起连续分配，不会超出这个范围。
+	maxRecordParts = 16
+	// fenceAttempts 是装载时写目录（fence）遇到并发修改的重试次数。
+	fenceAttempts = 5
 )
 
 // Record 是本地清单里一个 BundleDeployment 的记录（RFC 0002 §6.8）。
@@ -88,8 +95,12 @@ type Record struct {
 	Pending []ObjectRef `json:"pending,omitempty"`
 	// Deleting 为真表示这个 BundleDeployment 正在删除（清理还没做完）：没有内容，不重放，不进组索引。
 	Deleting bool `json:"deleting,omitempty"`
-	// Corrupt 为真表示这条记录读不回来（分片缺失或摘要不符）：只有目录里的名字、类别与来源，对象与内容未知，
-	// 下次应用同一 BundleDeployment 时被新记录取代。这期间它应用过、后来从内容里删掉的对象清理不了。
+	// Corrupt 为真表示这条记录确定读不回来：分片不存在、长度或摘要与目录不符、解压或解码失败、记录里的 UID 与
+	// 目录不符。只有目录里的名字、类别与来源，对象与内容未知。读的时候遇到暂时性错误（apiserver 不可用、超时）
+	// 不算：那时装载失败、由调用方重试，不把一条完好的记录当成坏的。
+	//
+	// 应用器不拿新记录取代它（应用与删除都返回 ErrRecordUnreadable）：取代就丢掉了它记着、还没清理的对象，
+	// 已经收回的授权（包括 cluster-admin 的绑定）就永远留在集群里（RFC 0002 §6.9“读不到不等于没有”）。
 	Corrupt bool `json:"-"`
 }
 
@@ -152,11 +163,16 @@ func (r Record) clone() Record {
 
 // head 是本地清单的目录，存在 <前缀>-0 的 head.json 里。
 type head struct {
-	Version int                     `json:"version"`
+	Version int `json:"version"`
+	// Next 是下一个分片序号。只随目录的成功写入增长：一次写入没有提交时，下一次写入从同一个序号重新分配。
 	Next    int                     `json:"next"`
 	Records map[types.UID]headEntry `json:"records"`
-	// Garbage 是已不被引用、还没删掉的分片 Secret；装载时与下次写入后重试删除。
+	// Garbage 是已不被引用、还没删掉的分片 Secret；装载时与下次写入后重试删除。仍被某条记录引用的名字不删。
 	Garbage []string `json:"garbage,omitempty"`
+	// Writer 是最近一次装载本清单的写入者的会话标记（Inventory.token），分片名带着它。
+	Writer string `json:"writer,omitempty"`
+	// Fence 每次装载加一，让装载一定写一次目录（内容相同的更新 apiserver 不写 etcd，resourceVersion 不变）。
+	Fence int64 `json:"fence,omitempty"`
 }
 
 // headEntry 是目录里的一条：记录的元数据、压缩后记录的摘要与长度、按顺序拼接的分片 Secret。
@@ -175,12 +191,35 @@ func (h head) clone() head {
 	return h
 }
 
+// references 返回目录里记录引用着的全部分片名。
+func (h head) references() map[string]bool {
+	out := map[string]bool{}
+	for _, e := range h.Records {
+		for _, p := range e.Parts {
+			out[p] = true
+		}
+	}
+	return out
+}
+
+func (e headEntry) equal(o headEntry) bool {
+	return e.Name == o.Name && e.Class == o.Class && e.Source == o.Source && e.Digest == o.Digest && e.Size == o.Size &&
+		slices.Equal(e.Parts, o.Parts)
+}
+
 // Inventory 是本地清单：每个 BundleDeployment 一条 Record，持久化在命名空间 namespace 的 Secret 里。
 //
 // 布局：<前缀>-0 是目录（记录 → 分片 Secret 的名字与摘要）；每条记录序列化、gzip 压缩后按 900 KiB 切成分片，
-// 各存在一个 <前缀>-<n>（n ≥ 1，只增不复用，崩溃留下的未引用分片会被下一次分配覆盖）。换一条记录时先写新分片、
-// 再以 resourceVersion 前置条件写一次目录、最后删旧分片：任何一步之间崩溃，目录指向的都是一份完整的记录，
-// 读回时逐条核对摘要。目录的 resourceVersion 不符说明有另一个写入者（选主失效），写入失败、不覆盖。
+// 各存在一个 <前缀>-<n>-<会话标记>（n 取目录的 Next）。换一条记录时先写新分片、再以 resourceVersion 前置条件
+// 写一次目录、最后删旧分片：任何一步之间崩溃，目录指向的都是一份完整的记录，读回时逐条核对摘要。
+//
+// 两个写入者（选主失效时旧的 agent 还没停下）：
+//   - 分片名带各自的会话标记，互不重名，一个写入者不会覆盖另一个写入者已经提交的分片；
+//   - 装载时先写一次目录（fence）：旧写入者此后任何一次目录写入都因 resourceVersion 不符而失败，它在路上的
+//     分片不会再被提交，可以当作遗留分片清理；
+//   - 目录写入失败（冲突、超时、响应丢失）时重新装载：目录里已经是这次的记录，就是写成了，只是响应丢了；
+//     不是，那次写入已被重新装载时的 fence 挡住、不可能再提交，这时它的分片才删。重新装载也失败时什么都不删，
+//     清单标为过期，下一次写入之前先重新装载。
 //
 // 方法可以并发调用；持久化按调用顺序串行。
 type Inventory struct {
@@ -188,9 +227,13 @@ type Inventory struct {
 	namespace string
 	prefix    string
 	log       logr.Logger
+	// token 是本实例的会话标记：随机的 12 位十六进制，写进分片名与目录的 Writer。
+	token string
 
 	mu     sync.Mutex
 	loaded bool
+	// stale 为真表示内存里的目录可能与集群不一致（一次目录写入结果不明，或重新装载没做完）：写入之前先重新装载。
+	stale  bool
 	headRV string
 	head   head
 	recs   map[types.UID]Record
@@ -198,89 +241,176 @@ type Inventory struct {
 
 // NewInventory 返回命名空间 namespace 里、名字前缀为 prefix 的本地清单。用之前先 Load。
 func NewInventory(c client.Client, namespace, prefix string, log logr.Logger) *Inventory {
-	return &Inventory{c: c, namespace: namespace, prefix: prefix, log: log}
+	b := make([]byte, 6)
+	_, _ = rand.Read(b) // crypto/rand.Read 不会返回错误（出错时程序直接终止）
+	return &Inventory{c: c, namespace: namespace, prefix: prefix, log: log, token: hex.EncodeToString(b)}
 }
 
 func (inv *Inventory) headName() string { return inv.prefix + "-0" }
 
-func (inv *Inventory) partName(n int) string { return inv.prefix + "-" + strconv.Itoa(n) }
+func (inv *Inventory) partName(n int) string { return partNameOf(inv.prefix, n, inv.token) }
+
+func partNameOf(prefix string, n int, token string) string {
+	return fmt.Sprintf("%s-%d-%s", prefix, n, token)
+}
 
 // ErrNotLoaded 表示清单还没有 Load。
 var ErrNotLoaded = errors.New("inventory not loaded")
 
-// Load 读回清单。目录不存在时是空清单。读不回来的记录以 Corrupt 标出、记一条错误日志，不让整个装载失败：
-// 一条坏记录不应挡住其余内容的应用与清理。
+// ErrInventoryReloaded 表示清单在这次写入之前重新装载过（上一次目录写入的结果不明）：调用方据以算出这条记录的
+// 旧记录可能已经过期，这次不写，重新读过清单之后再来。
+var ErrInventoryReloaded = errors.New("inventory reloaded after a write of unknown outcome; retry with the current records")
+
+// errCorrupt 标出确定读不回来的记录（见 Record.Corrupt）。没有它的读错误是暂时性的。
+var errCorrupt = errors.New("inventory record corrupt")
+
+func corruptf(format string, args ...any) error {
+	return fmt.Errorf("%w: "+format, append([]any{errCorrupt}, args...)...)
+}
+
+// Load 读回清单。目录不存在时是空清单。
+//
+// 确定读不回来的记录（见 Record.Corrupt）以 Corrupt 标出、记一条错误日志，不让整个装载失败：一条坏记录不应
+// 挡住其余内容的应用与清理。读的时候遇到暂时性错误则返回错误，由调用方（Applier.Init）重试：把一条完好的记录
+// 标成坏的，它记着的待清理对象就没有人管了。
+//
+// 装载会写一次目录（fence，见 Inventory 的说明），并把上一个写入者可能遗留的分片名记进 Garbage 清理掉。
 func (inv *Inventory) Load(ctx context.Context) error {
 	inv.mu.Lock()
 	defer inv.mu.Unlock()
+	return inv.loadLocked(ctx)
+}
+
+// reload 重新装载清单（Applier 遇到坏记录时先重读一次）。
+func (inv *Inventory) reload(ctx context.Context) error {
+	inv.mu.Lock()
+	defer inv.mu.Unlock()
+	return inv.loadLocked(ctx)
+}
+
+func (inv *Inventory) loadLocked(ctx context.Context) error {
+	// 没做完之前内存里的目录不可信：fence 已经换了 resourceVersion，旧的目录内容不能再拿来写。
+	inv.stale = true
+	h, err := inv.fence(ctx)
+	if err != nil {
+		return err
+	}
+	recs := make(map[types.UID]Record, len(h.Records))
+	for uid, e := range h.Records {
+		r, err := inv.readRecord(ctx, uid, e)
+		switch {
+		case err == nil:
+		case errors.Is(err, errCorrupt):
+			inv.log.Error(err, "inventory record unreadable; the bundle deployment is not applied or cleaned up until the record is repaired",
+				"uid", uid, "bundleDeployment", e.Name)
+			r = Record{UID: uid, Name: e.Name, Class: e.Class, Source: e.Source, Corrupt: true}
+		default:
+			return fmt.Errorf("read inventory record %s (%s): %w", e.Name, uid, err)
+		}
+		recs[uid] = r
+	}
+	inv.head, inv.recs, inv.loaded, inv.stale = h, recs, true, false
+	inv.collect(ctx)
+	return nil
+}
+
+// readHead 读目录；不存在时返回空目录与空的 resourceVersion。
+func (inv *Inventory) readHead(ctx context.Context) (head, string, error) {
 	h := head{Version: headVersion, Next: 1, Records: map[types.UID]headEntry{}}
 	var s corev1.Secret
 	err := inv.c.Get(ctx, client.ObjectKey{Namespace: inv.namespace, Name: inv.headName()}, &s)
 	switch {
 	case apierrors.IsNotFound(err):
-		inv.headRV = ""
+		return h, "", nil
 	case err != nil:
-		return fmt.Errorf("read inventory head %s/%s: %w", inv.namespace, inv.headName(), err)
-	default:
-		if err := json.Unmarshal(s.Data[headDataKey], &h); err != nil {
-			return fmt.Errorf("inventory head %s/%s: %w", inv.namespace, inv.headName(), err)
-		}
-		if h.Version != headVersion {
-			return fmt.Errorf("inventory head %s/%s: unsupported version %d", inv.namespace, inv.headName(), h.Version)
-		}
-		if h.Records == nil {
-			h.Records = map[types.UID]headEntry{}
-		}
-		if h.Next < 1 {
-			h.Next = 1
-		}
-		inv.headRV = s.ResourceVersion
+		return head{}, "", fmt.Errorf("read inventory head %s/%s: %w", inv.namespace, inv.headName(), err)
 	}
-	recs := make(map[types.UID]Record, len(h.Records))
-	for uid, e := range h.Records {
-		r, err := inv.readRecord(ctx, uid, e)
-		if err != nil {
-			inv.log.Error(err, "inventory record unreadable; its objects cannot be cleaned up until the bundle deployment is applied again",
-				"uid", uid, "bundleDeployment", e.Name)
-			r = Record{UID: uid, Name: e.Name, Class: e.Class, Source: e.Source, Corrupt: true}
-		}
-		recs[uid] = r
+	if err := json.Unmarshal(s.Data[headDataKey], &h); err != nil {
+		return head{}, "", fmt.Errorf("inventory head %s/%s: %w", inv.namespace, inv.headName(), err)
 	}
-	inv.head, inv.recs, inv.loaded = h, recs, true
-	inv.collect(ctx)
-	return nil
+	if h.Version != headVersion {
+		return head{}, "", fmt.Errorf("inventory head %s/%s: unsupported version %d", inv.namespace, inv.headName(), h.Version)
+	}
+	if h.Records == nil {
+		h.Records = map[types.UID]headEntry{}
+	}
+	if h.Next < 1 {
+		h.Next = 1
+	}
+	return h, s.ResourceVersion, nil
 }
 
+// fence 读目录并以它的 resourceVersion 为前置条件写回：Writer 换成本实例，Fence 加一。写成之后，任何人基于更早
+// 的目录发出的写入（选主失效时旧写入者的写入，或本实例此前超时、可能还在路上的写入）都不会再提交。
+//
+// 上一个装载者（Writer，可能就是本实例）此后写过的分片名都从 Next 起连续分配、至多 maxRecordParts 个；没有被
+// 记录引用的就是遗留分片（写了分片、没写成目录就停下了）。它们的名字记进 Garbage，由 collect 删除：fence 之后
+// 它们不可能再被引用。
+func (inv *Inventory) fence(ctx context.Context) (head, error) {
+	for range fenceAttempts {
+		h, rv, err := inv.readHead(ctx)
+		if err != nil {
+			return head{}, err
+		}
+		nh := h.clone()
+		if h.Writer != "" {
+			refs := h.references()
+			for i := range maxRecordParts {
+				if n := partNameOf(inv.prefix, h.Next+i, h.Writer); !refs[n] && !slices.Contains(nh.Garbage, n) {
+					nh.Garbage = append(nh.Garbage, n)
+				}
+			}
+		}
+		nh.Writer = inv.token
+		nh.Fence++
+		newRV, err := inv.writeHead(ctx, rv, nh)
+		if apierrors.IsConflict(err) || apierrors.IsAlreadyExists(err) {
+			continue // 读与写之间有人改了目录：重读
+		}
+		if err != nil {
+			return head{}, err
+		}
+		inv.headRV = newRV
+		return nh, nil
+	}
+	return head{}, fmt.Errorf("inventory head %s/%s kept changing while it was being loaded", inv.namespace, inv.headName())
+}
+
+// readRecord 读回一条记录。确定读不回来时返回的错误带 errCorrupt（见 Record.Corrupt）；其余是暂时性错误。
 func (inv *Inventory) readRecord(ctx context.Context, uid types.UID, e headEntry) (Record, error) {
 	var buf bytes.Buffer
 	for _, name := range e.Parts {
 		var s corev1.Secret
-		if err := inv.c.Get(ctx, client.ObjectKey{Namespace: inv.namespace, Name: name}, &s); err != nil {
-			return Record{}, fmt.Errorf("part %s: %w", name, err)
+		err := inv.c.Get(ctx, client.ObjectKey{Namespace: inv.namespace, Name: name}, &s)
+		switch {
+		case apierrors.IsNotFound(err):
+			return Record{}, corruptf("part %s of record %s does not exist", name, uid)
+		case err != nil:
+			return Record{}, fmt.Errorf("read part %s of record %s: %w", name, uid, err)
 		}
 		buf.Write(s.Data[partDataKey])
 	}
 	if buf.Len() != e.Size || digestOf(buf.Bytes()) != e.Digest {
-		return Record{}, fmt.Errorf("parts of record %s do not match the digest in the head", uid)
+		return Record{}, corruptf("parts of record %s do not match the digest in the head", uid)
 	}
 	zr, err := gzip.NewReader(&buf)
 	if err != nil {
-		return Record{}, err
+		return Record{}, corruptf("record %s: %v", uid, err)
 	}
 	// 解压后的大小设上限：分片在成员集群的 Secret 里，被改成压缩炸弹时不让 agent 耗尽内存。
 	raw, err := io.ReadAll(io.LimitReader(zr, maxRecordBytes+1))
 	if err != nil {
-		return Record{}, err
+		return Record{}, corruptf("record %s: %v", uid, err)
 	}
 	if len(raw) > maxRecordBytes {
-		return Record{}, fmt.Errorf("record %s decompresses to more than %d bytes", uid, maxRecordBytes)
+		return Record{}, corruptf("record %s decompresses to more than %d bytes", uid, maxRecordBytes)
 	}
 	var r Record
 	if err := json.Unmarshal(raw, &r); err != nil {
-		return Record{}, err
+		return Record{}, corruptf("record %s: %v", uid, err)
 	}
 	if r.UID != uid {
-		return Record{}, fmt.Errorf("record under %s carries uid %s", uid, r.UID)
+		return Record{}, corruptf("record under %s carries uid %s", uid, r.UID)
 	}
 	return r, nil
 }
@@ -311,8 +441,8 @@ func (inv *Inventory) Records() []Record {
 func (inv *Inventory) Put(ctx context.Context, r Record) error {
 	inv.mu.Lock()
 	defer inv.mu.Unlock()
-	if !inv.loaded {
-		return ErrNotLoaded
+	if err := inv.ready(ctx); err != nil {
+		return err
 	}
 	r = r.clone()
 	r.Corrupt = false
@@ -329,6 +459,9 @@ func (inv *Inventory) Put(ctx context.Context, r Record) error {
 		return err
 	}
 	data := zb.Bytes()
+	if parts := (len(data) + deliveryv1alpha1.MaxPartBytes - 1) / deliveryv1alpha1.MaxPartBytes; parts > maxRecordParts {
+		return fmt.Errorf("inventory record %s would need %d parts, over %d", r.Name, parts, maxRecordParts)
+	}
 	entry := headEntry{Name: r.Name, Class: r.Class, Source: r.Source, Digest: digestOf(data), Size: len(data)}
 	old, had := inv.head.Records[r.UID]
 	if had && old.Digest == entry.Digest && old.Size == entry.Size && old.Name == entry.Name &&
@@ -337,23 +470,29 @@ func (inv *Inventory) Put(ctx context.Context, r Record) error {
 		return nil
 	}
 
+	// 分片名带本实例的会话标记、序号从内存里目录的 Next 起：没有任何已提交的目录引用它们（别的写入者的名字
+	// 标记不同；本实例此前结果不明的写入会让清单过期、先重新装载，见 ready）。所以写失败时可以直接删，上次没删
+	// 掉的同名遗留分片也可以覆盖。
 	nh := inv.head.clone()
 	for off := 0; off < len(data); off += deliveryv1alpha1.MaxPartBytes {
 		name := inv.partName(nh.Next)
 		nh.Next++
 		if err := inv.writePart(ctx, name, data[off:min(off+deliveryv1alpha1.MaxPartBytes, len(data))]); err != nil {
-			inv.deleteParts(ctx, entry.Parts)
+			inv.discardParts(ctx, append(entry.Parts, name)) // 失败的那次创建可能已经提交
 			return err
 		}
 		entry.Parts = append(entry.Parts, name)
 	}
 	nh.Records[r.UID] = entry
+	nh.Garbage = slices.DeleteFunc(nh.Garbage, func(n string) bool { return slices.Contains(entry.Parts, n) })
 	if had {
 		nh.Garbage = append(nh.Garbage, old.Parts...)
 	}
-	if err := inv.writeHead(ctx, nh); err != nil {
-		inv.deleteParts(ctx, entry.Parts)
-		return err
+	if err := inv.commit(ctx, nh); err != nil {
+		return inv.afterFailedWrite(ctx, err, entry.Parts, func(h head) bool {
+			e, ok := h.Records[r.UID]
+			return ok && e.equal(entry)
+		})
 	}
 	inv.head = nh
 	inv.recs[r.UID] = r
@@ -365,8 +504,8 @@ func (inv *Inventory) Put(ctx context.Context, r Record) error {
 func (inv *Inventory) Delete(ctx context.Context, uid types.UID) error {
 	inv.mu.Lock()
 	defer inv.mu.Unlock()
-	if !inv.loaded {
-		return ErrNotLoaded
+	if err := inv.ready(ctx); err != nil {
+		return err
 	}
 	old, had := inv.head.Records[uid]
 	if !had {
@@ -376,13 +515,47 @@ func (inv *Inventory) Delete(ctx context.Context, uid types.UID) error {
 	nh := inv.head.clone()
 	delete(nh.Records, uid)
 	nh.Garbage = append(nh.Garbage, old.Parts...)
-	if err := inv.writeHead(ctx, nh); err != nil {
-		return err
+	if err := inv.commit(ctx, nh); err != nil {
+		return inv.afterFailedWrite(ctx, err, nil, func(h head) bool {
+			_, ok := h.Records[uid]
+			return !ok
+		})
 	}
 	inv.head = nh
 	delete(inv.recs, uid)
 	inv.collect(ctx)
 	return nil
+}
+
+// ready 在写入之前核对清单已装载、且与集群一致：上一次目录写入的结果不明（清单过期）时先重新装载，装载成功也
+// 返回 ErrInventoryReloaded——调用方据以算出新记录的旧记录可能已经过期。
+func (inv *Inventory) ready(ctx context.Context) error {
+	if !inv.loaded {
+		return ErrNotLoaded
+	}
+	if !inv.stale {
+		return nil
+	}
+	if err := inv.loadLocked(ctx); err != nil {
+		return fmt.Errorf("inventory state unknown after an earlier failed write: %w", err)
+	}
+	return ErrInventoryReloaded
+}
+
+// afterFailedWrite 处理一次失败的目录写入 werr：写入可能没有提交，也可能提交了、只是响应丢了（超时）。重新装载
+// 清单（其中的 fence 挡住那次写入以后再提交），然后看集群里的目录：committed 为真就是写成了，返回 nil；否则那次
+// 写入确定没有、也不会再提交，它写的分片 parts 这时才删，返回 werr。重新装载也失败时什么都不删，清单标为过期，
+// 返回 werr。
+func (inv *Inventory) afterFailedWrite(ctx context.Context, werr error, parts []string, committed func(head) bool) error {
+	if err := inv.loadLocked(ctx); err != nil {
+		return fmt.Errorf("%w (the inventory could not be re-read to tell whether the write took effect: %w)", werr, err)
+	}
+	if committed(inv.head) {
+		inv.log.Info("inventory head write reported an error but took effect", "err", werr.Error())
+		return nil
+	}
+	inv.discardParts(ctx, parts)
+	return werr
 }
 
 func (inv *Inventory) secretMeta(name string) metav1.ObjectMeta {
@@ -392,7 +565,7 @@ func (inv *Inventory) secretMeta(name string) metav1.ObjectMeta {
 	}
 }
 
-// writePart 写一个分片：名字可能被上次崩溃留下的未引用分片占着，那时覆盖它。
+// writePart 写一个分片。名字带本实例的会话标记，只可能被本实例上次没删掉的遗留分片占着（见 Put），那时覆盖它。
 func (inv *Inventory) writePart(ctx context.Context, name string, data []byte) error {
 	s := &corev1.Secret{ObjectMeta: inv.secretMeta(name), Type: corev1.SecretTypeOpaque, Data: map[string][]byte{partDataKey: data}}
 	err := inv.c.Create(ctx, s)
@@ -414,41 +587,64 @@ func (inv *Inventory) writePart(ctx context.Context, name string, data []byte) e
 	return nil
 }
 
-func (inv *Inventory) writeHead(ctx context.Context, h head) error {
-	raw, err := json.Marshal(h)
+// commit 以内存里的 resourceVersion 为前置条件写目录 h。
+func (inv *Inventory) commit(ctx context.Context, h head) error {
+	rv, err := inv.writeHead(ctx, inv.headRV, h)
 	if err != nil {
 		return err
 	}
-	if len(raw) > deliveryv1alpha1.MaxPartBytes {
-		return fmt.Errorf("inventory head %s/%s would be %d bytes, over %d", inv.namespace, inv.headName(), len(raw), deliveryv1alpha1.MaxPartBytes)
-	}
-	s := &corev1.Secret{ObjectMeta: inv.secretMeta(inv.headName()), Type: corev1.SecretTypeOpaque, Data: map[string][]byte{headDataKey: raw}}
-	if inv.headRV == "" {
-		err = inv.c.Create(ctx, s)
-	} else {
-		s.ResourceVersion = inv.headRV
-		err = inv.c.Update(ctx, s)
-	}
-	if err != nil {
-		return fmt.Errorf("write inventory head %s/%s: %w", inv.namespace, inv.headName(), err)
-	}
-	inv.headRV = s.ResourceVersion
+	inv.headRV = rv
 	return nil
 }
 
-func (inv *Inventory) deleteParts(ctx context.Context, names []string) {
+// writeHead 写目录 h：rv 为空时创建，否则以 rv 为前置条件更新。返回新的 resourceVersion。
+func (inv *Inventory) writeHead(ctx context.Context, rv string, h head) (string, error) {
+	raw, err := json.Marshal(h)
+	if err != nil {
+		return "", err
+	}
+	if len(raw) > deliveryv1alpha1.MaxPartBytes {
+		return "", fmt.Errorf("inventory head %s/%s would be %d bytes, over %d", inv.namespace, inv.headName(), len(raw), deliveryv1alpha1.MaxPartBytes)
+	}
+	s := &corev1.Secret{ObjectMeta: inv.secretMeta(inv.headName()), Type: corev1.SecretTypeOpaque, Data: map[string][]byte{headDataKey: raw}}
+	if rv == "" {
+		err = inv.c.Create(ctx, s)
+	} else {
+		s.ResourceVersion = rv
+		err = inv.c.Update(ctx, s)
+	}
+	if err != nil {
+		return "", fmt.Errorf("write inventory head %s/%s: %w", inv.namespace, inv.headName(), err)
+	}
+	return s.ResourceVersion, nil
+}
+
+// discardParts 删除没有被目录引用的分片；删不掉的记进内存里目录的 Garbage，随下一次写入落盘、届时再删。
+func (inv *Inventory) discardParts(ctx context.Context, names []string) {
+	refs := inv.head.references()
 	for _, n := range names {
+		if refs[n] {
+			continue
+		}
 		s := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: n, Namespace: inv.namespace}}
 		if err := inv.c.Delete(ctx, s); err != nil && !apierrors.IsNotFound(err) {
 			inv.log.V(1).Info("could not delete unreferenced inventory part", "secret", n, "err", err.Error())
+			if !slices.Contains(inv.head.Garbage, n) {
+				inv.head.Garbage = append(inv.head.Garbage, n)
+			}
 		}
 	}
 }
 
-// collect 删除目录里记着的垃圾分片；删不掉的留到下次。目录本身不为此重写，剩下的名单随下一次写入落盘。
+// collect 删除目录里记着的垃圾分片；删不掉的留到下次。仍被某条记录引用的名字只从名单里去掉、不删（名单里的
+// 名字后来又被本实例分配给了新记录）。目录本身不为此重写，剩下的名单随下一次写入落盘。
 func (inv *Inventory) collect(ctx context.Context) {
+	refs := inv.head.references()
 	var left []string
 	for _, n := range inv.head.Garbage {
+		if refs[n] {
+			continue
+		}
 		s := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: n, Namespace: inv.namespace}}
 		if err := inv.c.Delete(ctx, s); err != nil && !apierrors.IsNotFound(err) {
 			left = append(left, n)

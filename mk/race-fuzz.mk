@@ -28,8 +28,11 @@
 #   - make test-fuzz（make ci-go 的一步，每个 PR 都跑）：FUZZ_TARGETS 每个跑 FUZZ_TIME，默认 10s。它是冒烟：
 #     种子语料先全部跑一遍，再在种子附近变异一小段时间，查的是“改动让不变式在近旁的输入上失效”。四十多个
 #     目标按 30s 跑要二十多分钟，CI 的 Go job 只有 40 分钟（还要跑 envtest、-race 等），所以每个 PR 只给 10s。
-#   - make test-fuzz-long（夜间任务调用，计划 XK-41 的夜间任务由 P4.3 接进 workflow）：FUZZ_TARGETS 加上只在
-#     夜间跑的 FUZZ_LONG_TARGETS，每个跑 FUZZ_LONG_TIME，默认 2m（全部约一个半小时）。真正往远处找输入靠它。
+#   - make test-fuzz-long（给夜间任务的长跑）：FUZZ_TARGETS 加上只在长跑里跑的 FUZZ_LONG_TARGETS，每个跑
+#     FUZZ_LONG_TIME，默认 2m（全部约一个半小时）。真正往远处找输入靠它。注意：现在还没有任何任务调用它——
+#     计划 XK-41 定下的夜间命令（P4.3 接进 workflow，X1-17 的 x-nightly.yaml 是退路）不含它，.github/workflows
+#     里也没有定时任务。接上之前 FUZZ_LONG_TARGETS 只跑种子语料（随 make test），其余目标每个 PR 只跑 FUZZ_TIME；
+#     要往远处找就在本地手动跑。
 #
 # 两档都按 $(sort) 去重（两个 mk 文件登记了同一个目标时只跑一次），逐个目标串行跑，第一个失败就停下；
 # 失败的输入由 go test 写进该包的 testdata/fuzz/<Fuzz 函数名>/，复现与修好后连同它一起提交，成为种子语料。
@@ -48,7 +51,7 @@ FUZZ_TARGETS += ./internal/requestinfo:FuzzClassify ./internal/requestinfo:FuzzR
 # 集群生命周期（X1）：主机 agent 读的本机文件（状态、清单、配置、日志）可能被改坏或被本机别的进程写过；
 # 主机执行库解析的 /etc/os-release、/proc/self/mountinfo、/proc/net/*、ARP 表、内核版本、iptables-save 与
 # iproute2 的输出，以及 hub 下发的引导数据（kubeadm 的 cloud-config）与 Pod 里用户写的镜像名，都是不可信输入；
-# providerID 也出现在成员集群的 Node 上。日志的 FuzzRecover 每次都 fsync，只在夜间跑（FUZZ_LONG_TARGETS）。
+# providerID 也出现在成员集群的 Node 上。日志的 FuzzRecover 每次都 fsync，只在长跑里跑（FUZZ_LONG_TARGETS）。
 FUZZ_TARGETS += ./internal/hostagent/state:FuzzDecode ./internal/hostagent/config:FuzzDecode \
 	./internal/hostagent/inventory:FuzzDecode ./internal/hostagent/inventory:FuzzRuleIdentifier \
 	./internal/hostagent/journal:FuzzVerify
@@ -79,7 +82,7 @@ FUZZ_LONG_TARGETS += ./internal/hostagent/journal:FuzzRecover
 #     的契约是“解析错了的规则表上算出来的删除是错的，所以一律报错”：重复声明应当报错。
 FUZZ_SEED_ONLY_TARGETS += ./internal/hostops/cleanup:FuzzParseIPTablesSave
 
-# 每个模糊测试跑多久（go test -fuzztime 的写法）：每个 PR 的冒烟与夜间的长跑。
+# 每个模糊测试跑多久（go test -fuzztime 的写法）：每个 PR 的冒烟与长跑。
 FUZZ_TIME ?= 10s
 FUZZ_LONG_TIME ?= 2m
 
@@ -103,7 +106,7 @@ test-fuzz: ## 每个 PR 的模糊测试冒烟：FUZZ_TARGETS 的每个目标各�
 	$(call RACE_FUZZ_RUN,$(FUZZ_TARGETS),$(FUZZ_TIME))
 
 .PHONY: test-fuzz-long
-test-fuzz-long: ## 夜间的模糊测试长跑：FUZZ_TARGETS 与 FUZZ_LONG_TARGETS 的每个目标各跑 FUZZ_LONG_TIME（默认 2m）
+test-fuzz-long: ## 模糊测试长跑（给夜间任务，还没有任务调用）：FUZZ_TARGETS 与 FUZZ_LONG_TARGETS 的每个目标各跑 FUZZ_LONG_TIME（默认 2m）
 	$(call RACE_FUZZ_RUN,$(FUZZ_TARGETS) $(FUZZ_LONG_TARGETS),$(FUZZ_LONG_TIME))
 
 # 批次 1 合入时有三十多个模糊测试没有登记，只在 make test 里跑种子语料（各工作项不拥有 mk 文件，登记留给了
@@ -115,8 +118,10 @@ test-fuzz-long: ## 夜间的模糊测试长跑：FUZZ_TARGETS 与 FUZZ_LONG_TARG
 #   - 暂时只跑种子语料的目标不能同时在另两个列表里（修好后要从 FUZZ_SEED_ONLY_TARGETS 删掉），每次逐个打印。
 #
 # 只看 _test.go 文件里行首的 func FuzzXxx(（模糊测试只能写在测试文件里；与 go test 的规则相同，Fuzz 之后
-# 不能紧跟小写字母，Fuzzy 之类不算）。不扫 testdata/ 与 third_party/（上游代码，有自己的 CI）。
-RACE_FUZZ_SCAN_DIRS := internal providers cmd test $(API_DIR)
+# 不能紧跟小写字母，Fuzzy 之类不算）。扫根 module 里有 Go 代码的顶层目录与 api module；hack/ 也属于根 module
+# （devpki、tools/gen-rbac 等都有测试）。不扫 testdata/ 与 third_party/（上游代码，有自己的 CI）。新加有 Go
+# 代码的顶层目录时加到这里，否则那里的模糊测试漏登记也查不出来。
+RACE_FUZZ_SCAN_DIRS := internal providers cmd test hack $(API_DIR)
 
 .PHONY: verify-fuzz-targets
 verify-fuzz-targets: ## 每个 func FuzzXxx 都登记过（FUZZ_TARGETS、FUZZ_LONG_TARGETS 或 FUZZ_SEED_ONLY_TARGETS），登记的目标也都存在

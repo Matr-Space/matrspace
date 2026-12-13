@@ -124,7 +124,7 @@ controller-gen、setup-envtest、kind、kustomize 不需要预先安装：`make 
 | `make verify-imports` | 在 `-mod=readonly` 下列出全部依赖，确认没有无法解析的导入（不联网查询本项目的 module 路径） |
 | `make verify-fmt` / `verify-scripts` / `verify-identity-headers` / `verify-binaries` / `verify-gomod` | gofmt 只检查不改写；脚本 `bash -n`；身份类请求头的字面量只在允许的包里；二进制带 `-trimpath`、不含本机路径、不是测试时间构建（`hack/verify-binaries.sh`）；go 命令没有改写 `go.mod` 与 `go.sum` |
 | `make test-race` / `test-race-tunnel` | 以 `-race` 运行 `RACE_PKGS` 登记的包（本地隧道、requestid、身份缓存、长连接、mirror、主机 agent、可观测等）/ 以 `-race -count=3` 运行隧道的全部测试（remotedialer 包装层的竞争回归用例，`mk/tunnel.mk`），都是 `ci-go` 的步骤 |
-| `make test-fuzz` / `test-fuzz-long` / `verify-fuzz-targets` | 每个 PR 的模糊测试冒烟，`FUZZ_TARGETS` 每个目标跑 `FUZZ_TIME`（默认 10s）/ 夜间长跑，另加 `FUZZ_LONG_TARGETS`，每个跑 `FUZZ_LONG_TIME`（默认 2m）/ 每个 `func FuzzXxx` 都已登记、登记的都存在（`mk/race-fuzz.mk`，约定见 [hack/README.md](hack/README.md)） |
+| `make test-fuzz` / `test-fuzz-long` / `verify-fuzz-targets` | 每个 PR 的模糊测试冒烟，`FUZZ_TARGETS` 每个目标跑 `FUZZ_TIME`（默认 10s）/ 给夜间任务的长跑（还没有任务调用），另加 `FUZZ_LONG_TARGETS`，每个跑 `FUZZ_LONG_TIME`（默认 2m）/ 每个 `func FuzzXxx` 都已登记、登记的都存在（`mk/race-fuzz.mk`，约定见 [hack/README.md](hack/README.md)） |
 | `make verify-agent-identities` / `verify-helm-sdk` / `test-components` | 成员集群内身份划分的静态门禁（`matr-installer` 的字面量只在允许的包里，处理请求的模块不依赖组件应用器，`hack/verify-agent-identities.sh`）/ 以本仓库的依赖版本编译并 vet Helm 4 SDK / 只跑组件引擎的单元测试与 envtest（`mk/components.mk`） |
 | `make verify-remotedialer-fork` | 核对 `third_party/remotedialer` 只在声明的文件上偏离上游 v0.6.2，并以 `-race` 跑它的测试（`mk/tunnel.mk`） |
 | `make deploy-observability-dev` / `undeploy-observability-dev` / `test-e2e-observability` | 在 kind 上部署或卸载可观测扩展（hub 侧后端与各集群的 vmagent，先 `make kind-up`）/ 可观测扩展的 kind e2e（夜间任务调用，`mk/observability.mk`） |

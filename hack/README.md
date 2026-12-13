@@ -81,7 +81,7 @@
 |---|---|
 | `mk/testtime.mk` | `verify-testtime`（`make ci-go`，见上文“测试时间构建”） |
 | `mk/rbac.mk` | `generate-rbac`（`make generate` 的一部分，运行 `tools/gen-rbac/`） |
-| `mk/race-fuzz.mk` | `test-race`、`verify-fuzz-targets`、`test-fuzz`（`make ci-go`）与夜间的 `test-fuzz-long`；共用的列表 `RACE_PKGS`、`FUZZ_TARGETS`、`FUZZ_LONG_TARGETS`（见下文）。还没有自己 mk 文件的子系统（集群生命周期、交付、组件与信任）也登记在这里 |
+| `mk/race-fuzz.mk` | `test-race`、`verify-fuzz-targets`、`test-fuzz`（`make ci-go`）与给夜间任务的长跑 `test-fuzz-long`（还没有任务调用）；共用的列表 `RACE_PKGS`、`FUZZ_TARGETS`、`FUZZ_LONG_TARGETS`（见下文）。还没有自己 mk 文件的子系统（集群生命周期、交付、组件与信任）也登记在这里 |
 | `mk/tunnel.mk` | `test-race-tunnel`（隧道的全部测试以 `-race -count=3` 运行）、`verify-remotedialer-fork`（`third_party/remotedialer` 只在声明的文件上偏离上游 v0.6.2），都进 `make ci-go` |
 | `mk/components.mk` | `verify-agent-identities`、`verify-helm-sdk`（`make ci-go`）与开发时的 `test-components` |
 | `mk/observability.mk` | `verify-observability-charts`（挂在 `make verify-charts` 上，随 `make ci-helm` 跑）；kind 上的 `deploy-observability-dev`、`undeploy-observability-dev`；夜间的 `test-e2e-observability`（计划 XK-41） |
@@ -93,8 +93,8 @@
 
 - 子系统在自己的 mk 文件里 `RACE_PKGS += <包>`、`FUZZ_TARGETS += <包>:<Fuzz 函数名>`；api module 的目标写作 `./api/<包>:<Fuzz 函数名>`。
 - `make test-fuzz`（`make ci-go` 的一步，每个 PR 都跑）：每个目标跑 `FUZZ_TIME`，默认 10s。四十多个目标按 30s 跑要二十多分钟，CI 的 Go job 只有 40 分钟，所以每个 PR 只做冒烟。
-- `make test-fuzz-long`（夜间任务调用）：`FUZZ_TARGETS` 加上单次执行太慢、只在夜间跑的 `FUZZ_LONG_TARGETS`（如主机 agent 日志的 `FuzzRecover`，每次都 fsync），每个跑 `FUZZ_LONG_TIME`，默认 2m（全部约一个半小时）。两个时长都可以在命令行覆盖，例如 `make test-fuzz-long FUZZ_LONG_TIME=10m`。
-- `make verify-fuzz-targets`（`make ci-go` 的一步）：根 module 与 api module 里每个 `func FuzzXxx` 都已登记，登记的每个目标都存在。写错的名字不会让 `go test -fuzz` 失败（它只打印 “no fuzz tests to fuzz” 后通过），所以要单独查。新写模糊测试时同时登记。
+- `make test-fuzz-long`（给夜间任务的长跑）：`FUZZ_TARGETS` 加上单次执行太慢、只在长跑里跑的 `FUZZ_LONG_TARGETS`（如主机 agent 日志的 `FuzzRecover`，每次都 fsync），每个跑 `FUZZ_LONG_TIME`，默认 2m（全部约一个半小时）。两个时长都可以在命令行覆盖，例如 `make test-fuzz-long FUZZ_LONG_TIME=10m`。**现在还没有任务调用它**：计划 XK-41 定下的夜间命令不含它，`.github/workflows` 里也没有定时任务。接上之前 `FUZZ_LONG_TARGETS` 只跑种子语料，其余目标每个 PR 只跑 `FUZZ_TIME`，要往远处找输入就在本地手动跑。
+- `make verify-fuzz-targets`（`make ci-go` 的一步）：根 module（`internal`、`providers`、`cmd`、`test`、`hack`；新加有 Go 代码的顶层目录时加进 `RACE_FUZZ_SCAN_DIRS`）与 api module 里每个 `func FuzzXxx` 都已登记，登记的每个目标都存在。写错的名字不会让 `go test -fuzz` 失败（它只打印 “no fuzz tests to fuzz” 后通过），所以要单独查。新写模糊测试时同时登记。
 - 模糊测试找到的失败输入由 `go test` 写进该包的 `testdata/fuzz/<Fuzz 函数名>/`；复现并修好之后连同它一起提交，成为种子语料。
 - 已经找到、一时修不好的缺陷：把目标从 `FUZZ_TARGETS` 移到 `mk/race-fuzz.mk` 的 `FUZZ_SEED_ONLY_TARGETS`，写明复现的输入与要修什么。它只跑种子语料（随 `make test`），`verify-fuzz-targets` 每次打印它、它同时出现在 `FUZZ_TARGETS` 里时失败；修好后移回去。不要为了让 CI 变绿删掉登记。
 

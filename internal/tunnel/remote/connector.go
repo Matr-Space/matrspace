@@ -62,7 +62,8 @@ type ConnectorOptions struct {
 	// Time 为 hub 时钟，多集群规格 MC-10）。必填。每次连接都克隆，并把 ALPN 改成只有 http/1.1：WebSocket
 	// 升级只能走 HTTP/1.1，而网关的监听同时通告 h2。
 	TLS *tls.Config
-	// InnerTLS 是内层 TLS 的服务端配置（inner.ServerConfig）。必填。
+	// InnerTLS 是内层 TLS 的服务端配置（inner.ServerConfig）。必填，且要有证书来源（Certificates、
+	// GetCertificate 或 GetConfigForClient）：没有时内层服务起不来，网关的每次拨号都要等到库的 1 分钟截止。
 	InnerTLS *tls.Config
 	// Proxy 是连到 hub 用的 HTTP 代理；为空时直连。
 	Proxy func(*http.Request) (*url.URL, error)
@@ -73,6 +74,15 @@ type ConnectorOptions struct {
 	// OnError 在每次连接失败或会话断开时调用（ctx 取消引起的除外），可以为空。连接被网关拒绝时 err 是
 	// *HandshakeError。
 	OnError func(error)
+	// Clock 是 hub 时钟（agent 的 hubclient 给出，多集群规格 MC-10），用于 ConnectedSince 与 OnConnect 的
+	// 时间：ClusterReport.status.tunnel.connectedSince 要与 hub 一侧的时间可比。为空时用 time.Now。会话保持
+	// 多久（退避归零的判定）仍用本机的单调时钟。
+	Clock func() time.Time
+	// OnConnect 在每次会话建立之后、开始处理会话上的消息之前调用（同一个协程），since 即 ConnectedSince。
+	// agent 据此在接受隧道请求之前刷新公钥集与信任包（RFC 0002 §9.7：此前隧道请求返回 503 加
+	// Retry-After）——在这里置位的门在第一个隧道请求到达之前已经生效。它运行期间会话不收发消息（包括
+	// ping），必须很快返回：要做的事放到别的协程里。可以为空。
+	OnConnect func(since time.Time)
 	// Metrics 是注册指标的地方；为空时不注册。
 	Metrics prometheus.Registerer
 	Log     logr.Logger
@@ -111,6 +121,7 @@ type Connector struct {
 
 	serving   atomic.Bool
 	connected atomic.Bool
+	since     atomic.Int64 // 当前会话建立的时间（hub 时钟，Unix 纳秒）；没有会话时为 0
 	connects  atomic.Int64
 
 	mu  sync.Mutex
@@ -134,6 +145,11 @@ func NewConnector(o ConnectorOptions) (*Connector, error) {
 		return nil, errors.New("tunnel: connector needs the outer TLS configuration")
 	case o.InnerTLS == nil:
 		return nil, errors.New("tunnel: connector needs the inner TLS server configuration")
+	case len(o.InnerTLS.Certificates) == 0 && o.InnerTLS.GetCertificate == nil && o.InnerTLS.GetConfigForClient == nil:
+		return nil, errors.New("tunnel: inner TLS server configuration has no certificate source")
+	}
+	if o.Clock == nil {
+		o.Clock = time.Now
 	}
 	if o.MinBackoff <= 0 {
 		o.MinBackoff = DefaultMinBackoff
@@ -157,6 +173,16 @@ func NewConnector(o ConnectorOptions) (*Connector, error) {
 // Connected 报告当前是否有会话。
 func (c *Connector) Connected() bool { return c.connected.Load() }
 
+// ConnectedSince 返回当前会话建立的时间（hub 时钟，ClusterReport.status.tunnel.connectedSince）；没有会话时
+// 为零值。重连之后它会变：agent 据此知道会话换过了。
+func (c *Connector) ConnectedSince() time.Time {
+	ns := c.since.Load()
+	if ns == 0 {
+		return time.Time{}
+	}
+	return time.Unix(0, ns)
+}
+
 // Disconnect 关闭当前会话的底层连接（故障注入、模拟网络断开）；之后照常退避重连。返回是否有连接被关闭。
 func (c *Connector) Disconnect() bool {
 	c.mu.Lock()
@@ -179,26 +205,42 @@ func (c *Connector) setCur(n net.Conn) {
 func authorize(proto, address string) bool { return proto == "tcp" && address == PseudoAddr }
 
 // Serve 实现 tunnel.Connector：建立并维持到 hub 的会话，经它拨入的流由 h 在内层 TLS 之上处理，直到 ctx
-// 取消（此时返回 nil）。会话断开、连接被拒都按退避重连。
-func (c *Connector) Serve(ctx context.Context, h http.Handler) error {
+// 取消（此时返回 nil）。会话断开、连接被拒都按退避重连。内层服务停了（ServeTLS 返回，例如 InnerTLS 配置
+// 有误）时关掉会话、返回它的错误：继续占着会话，网关的每次拨号都要在 PipeListener.Push 里等到库的 1 分钟
+// 拨号截止。
+func (c *Connector) Serve(parent context.Context, h http.Handler) error {
 	if !c.serving.CompareAndSwap(false, true) {
 		return ErrAlreadyServing
 	}
 	defer c.serving.Store(false)
 	quietLibrary()
 
+	// ctx 在 parent 取消或内层服务停了时取消；下面的会话、退避都只看它。
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
 	ln := inner.NewPipeListener()
 	srv := inner.NewServer(h, c.o.InnerTLS, c.o.Log)
 	srvDone := make(chan struct{})
+	var srvErr error // 在 close(srvDone) 之前写，收到 srvDone 之后读
 	go func() {
 		defer close(srvDone)
-		_ = srv.ServeTLS(ln, "", "")
+		srvErr = srv.ServeTLS(ln, "", "")
+		cancel()
 	}()
 	defer func() {
 		_ = srv.Close()
 		_ = ln.Close()
 		<-srvDone
 	}()
+	// exit 是 ctx 取消之后 Serve 的返回值：parent 取消是正常退出；否则是内层服务停了。
+	exit := func() error {
+		if parent.Err() != nil {
+			return nil
+		}
+		<-srvDone
+		c.o.Log.Error(srvErr, "Inner TLS server for tunnel requests stopped; closing the tunnel session")
+		return fmt.Errorf("tunnel: inner TLS server stopped: %w", srvErr)
+	}
 
 	// 本地拨号：不监听网络端口，返回进程内的连接；只放行固定伪地址（授权回调之外再挡一次）。
 	localDial := func(dctx context.Context, network, address string) (net.Conn, error) {
@@ -224,11 +266,11 @@ func (c *Connector) Serve(ctx context.Context, h http.Handler) error {
 	attempt := 0
 	for {
 		if ctx.Err() != nil {
-			return nil
+			return exit()
 		}
 		held, err := c.connectOnce(ctx, localDial)
 		if ctx.Err() != nil {
-			return nil
+			return exit()
 		}
 		if c.o.OnError != nil && err != nil {
 			c.o.OnError(err)
@@ -243,7 +285,7 @@ func (c *Connector) Serve(ctx context.Context, h http.Handler) error {
 			"heldFor", held.Round(time.Second), "reason", fmt.Sprint(err))
 		select {
 		case <-ctx.Done():
-			return nil
+			return exit()
 		case <-time.After(d):
 		}
 	}
@@ -300,13 +342,19 @@ func (c *Connector) connectOnce(ctx context.Context, localDial remotedialer.Dial
 	sess := remotedialer.NewClientSessionWithDialer(authorize, ws, localDial)
 	installHandlers(ws, nil)
 	start := time.Now()
+	since := c.o.Clock()
+	c.since.Store(since.UnixNano())
 	c.connects.Add(1)
 	c.connected.Store(true)
 	c.m.attempts.WithLabelValues("ok").Inc()
 	c.o.Log.Info("Tunnel session to hub established")
+	if c.o.OnConnect != nil {
+		c.o.OnConnect(since)
+	}
 
 	_, err = sess.Serve(ctx)
 	c.connected.Store(false)
+	c.since.Store(0)
 	// 先关底层连接，再在同一个协程里关会话（上游 #269；Session.Close 不会在半死的连接上逐条等写超时）。
 	_ = ws.Close()
 	sess.Close()

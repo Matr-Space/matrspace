@@ -33,7 +33,9 @@ limitations under the License.
 //   - peering（peer.go）：副本之间双向 TLS 的 WebSocket 链路，会话登记经链路订阅；v0.3.0 默认不启用。
 //
 // agent 一侧（Connector，实现 tunnel.Connector）：拨 WebSocket、只放行 PseudoAddr，拨入的流接到内层 TLS
-// 服务；断开后按退避重连（RFC 0002 §9.7）。
+// 服务；断开后按退避重连（RFC 0002 §9.7）。ConnectedSince（hub 时钟）供 ClusterReport.status.tunnel；
+// OnConnect 在每次会话开始处理消息之前调用，agent 在这里关上隧道请求的门、刷新信任包之后再打开（§9.7）。
+// 内层服务停了时 Serve 关掉会话并返回错误。
 //
 // 上游的三处数据竞争（总体设计 4.4 引用的 #269、#254，以及验证 3 发现的 ping/pong 处理函数写超时竞争）
 // 都在本包规避，回归用例（*_test.go）在 CI 里以 -race -count=3 运行（mk/tunnel.mk）；只用上游库与标准库的

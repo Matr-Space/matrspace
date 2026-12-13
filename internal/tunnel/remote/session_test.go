@@ -20,6 +20,7 @@ package remote
 // 60 秒无心跳让位、CloseSession、Shutdown、探测失败关闭会话；以及连接器的参数与退避。
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/tls"
@@ -145,6 +146,47 @@ func TestSessionLost(t *testing.T) {
 	}
 	if !f.srv.Connected(id) {
 		t.Fatal("一条流结束不应影响会话")
+	}
+}
+
+// TestSessionLostDuringPooledStream：经连接池的 HTTP/2 复用连接跟随 /watch 时会话断开（网关关闭会话、agent 一侧
+// 断开各一次），响应体的读报 tunnel.ErrSessionLost，而不是 io.EOF：调用方据此把它当作中断（网关返回 503、客户端
+// 重新 watch），而不是 watch 正常结束（RFC 0002 §9.1、§9.7）。升级之后的 HTTP/1.1 流见 inner 包的
+// TestSessionLostDuringUpgradedStream。
+func TestSessionLostDuringPooledStream(t *testing.T) {
+	f := newFixture(t)
+	id := clusterID(1)
+	c := f.connector(t, id)
+	run(t, c, agentHandler(id))
+	for name, drop := range map[string]func() bool{
+		"网关关闭会话":   func() bool { return f.srv.CloseSession(id) },
+		"agent 断开": c.Disconnect,
+	} {
+		waitFor(t, "会话", func() bool { return f.srv.Connected(id) && c.Connected() })
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		resp, err := get(ctx, f.pool.Transport(id), id, "/watch?interval=20ms")
+		if err != nil {
+			cancel()
+			t.Fatalf("%s：%v", name, err)
+		}
+		if resp.ProtoMajor != 2 {
+			t.Fatalf("%s：协议 %s，期望 HTTP/2（连接池的复用连接）", name, resp.Proto)
+		}
+		br := bufio.NewReader(resp.Body)
+		if _, err := br.ReadString('\n'); err != nil {
+			t.Fatalf("%s：第一条事件：%v", name, err)
+		}
+		if !drop() {
+			t.Fatalf("%s：没有关掉会话", name)
+		}
+		for err == nil {
+			_, err = br.ReadString('\n')
+		}
+		_ = resp.Body.Close()
+		cancel()
+		if !errors.Is(err, tunnel.ErrSessionLost) || errors.Is(err, io.EOF) || errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("%s：会话断开后读响应体：%v，期望 ErrSessionLost", name, err)
+		}
 	}
 }
 
@@ -349,19 +391,22 @@ func TestConnectorOuterALPN(t *testing.T) {
 	}
 }
 
+// TestConnectorOptionsAndServeOnce：参数检查（含内层 TLS 没有证书来源）与默认值；同一个连接器只能有一个 Serve。
 func TestConnectorOptionsAndServeOnce(t *testing.T) {
 	f := newFixture(t)
 	id := clusterID(1)
+	getCert := func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return nil, errors.New("unused") }
 	base := func() ConnectorOptions {
-		return ConnectorOptions{URL: f.url, TLS: &tls.Config{}, InnerTLS: &tls.Config{}}
+		return ConnectorOptions{URL: f.url, TLS: &tls.Config{}, InnerTLS: &tls.Config{GetCertificate: getCert}}
 	}
 	for name, mutate := range map[string]func(*ConnectorOptions){
-		"明文 URL":   func(o *ConnectorOptions) { o.URL = "ws://hub.example/agent/v1/tunnel" },
-		"https":    func(o *ConnectorOptions) { o.URL = "https://hub.example/agent/v1/tunnel" },
-		"没有主机":     func(o *ConnectorOptions) { o.URL = "wss:///agent/v1/tunnel" },
-		"URL 写错":   func(o *ConnectorOptions) { o.URL = "wss://hub example/%zz" },
-		"没有外层 TLS": func(o *ConnectorOptions) { o.TLS = nil },
-		"没有内层 TLS": func(o *ConnectorOptions) { o.InnerTLS = nil },
+		"明文 URL":        func(o *ConnectorOptions) { o.URL = "ws://hub.example/agent/v1/tunnel" },
+		"https":         func(o *ConnectorOptions) { o.URL = "https://hub.example/agent/v1/tunnel" },
+		"没有主机":          func(o *ConnectorOptions) { o.URL = "wss:///agent/v1/tunnel" },
+		"URL 写错":        func(o *ConnectorOptions) { o.URL = "wss://hub example/%zz" },
+		"没有外层 TLS":      func(o *ConnectorOptions) { o.TLS = nil },
+		"没有内层 TLS":      func(o *ConnectorOptions) { o.InnerTLS = nil },
+		"内层 TLS 没有证书来源": func(o *ConnectorOptions) { o.InnerTLS = &tls.Config{ClientAuth: tls.RequireAnyClientCert} },
 	} {
 		o := base()
 		mutate(&o)
@@ -369,12 +414,25 @@ func TestConnectorOptionsAndServeOnce(t *testing.T) {
 			t.Fatalf("%s：NewConnector 应报错", name)
 		}
 	}
+	for name, cfg := range map[string]*tls.Config{
+		"Certificates":       {Certificates: []tls.Certificate{*f.pki.agentCert(t, id)}},
+		"GetConfigForClient": {GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) { return nil, nil }},
+	} {
+		o := base()
+		o.InnerTLS = cfg
+		if _, err := NewConnector(o); err != nil {
+			t.Fatalf("内层 TLS 只有 %s：%v", name, err)
+		}
+	}
 	c, err := NewConnector(base())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.o.MinBackoff != DefaultMinBackoff || c.o.MaxBackoff != DefaultMaxBackoff || c.o.ResetAfter != DefaultResetAfter {
-		t.Fatalf("默认退避 %+v", c.o)
+	if c.o.MinBackoff != DefaultMinBackoff || c.o.MaxBackoff != DefaultMaxBackoff || c.o.ResetAfter != DefaultResetAfter || c.o.Clock == nil {
+		t.Fatalf("默认值 %+v", c.o)
+	}
+	if !c.ConnectedSince().IsZero() {
+		t.Fatalf("还没有会话时 ConnectedSince = %s", c.ConnectedSince())
 	}
 
 	c = f.connector(t, id)
@@ -386,6 +444,123 @@ func TestConnectorOptionsAndServeOnce(t *testing.T) {
 	if _, err := NewServer(Options{}); err == nil {
 		t.Fatal("没有 Authenticator 时 NewServer 应报错")
 	}
+}
+
+// TestConnectorConnectedSinceAndOnConnect：ConnectedSince 取 hub 时钟（ClusterReport.status.tunnel.connectedSince），
+// 断开时为零、重连之后是新会话的时间；OnConnect 在会话开始处理消息之前调用——它返回之前网关拨不进来，agent 在
+// 这里置位的门（RFC 0002 §9.7：先刷新信任包再接受隧道请求）在第一个隧道请求到达之前已经生效。
+func TestConnectorConnectedSinceAndOnConnect(t *testing.T) {
+	f := newFixture(t)
+	id := clusterID(1)
+	var mu sync.Mutex
+	hubNow := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	type connectEvent struct {
+		since, reported time.Time
+		connected       bool
+	}
+	connects := make(chan connectEvent, 4)
+	release := make(chan struct{})
+	var c *Connector
+	c = f.connector(t, id, func(o *ConnectorOptions) {
+		o.Clock = func() time.Time {
+			mu.Lock()
+			defer mu.Unlock()
+			return hubNow
+		}
+		o.OnConnect = func(since time.Time) {
+			connects <- connectEvent{since, c.ConnectedSince(), c.Connected()}
+			<-release
+		}
+	})
+	served := 0
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		served++
+		mu.Unlock()
+		agentHandler(id).ServeHTTP(w, r)
+	})
+	run(t, c, h)
+
+	expect := func(want time.Time) {
+		t.Helper()
+		select {
+		case ev := <-connects:
+			if !ev.since.Equal(want) || !ev.reported.Equal(want) || !ev.connected {
+				t.Fatalf("OnConnect 收到 %+v，期望 since=%s、ConnectedSince 相同、Connected 为真", ev, want)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("没有调用 OnConnect")
+		}
+	}
+	expect(hubNow)
+	waitFor(t, "网关看到会话", func() bool { return f.srv.Connected(id) })
+	// OnConnect 还没返回：会话不处理消息，网关的请求到不了处理器。
+	got := make(chan error, 1)
+	go func() {
+		_, err := f.healthz(t, id)
+		got <- err
+	}()
+	select {
+	case err := <-got:
+		t.Fatalf("OnConnect 返回之前请求就结束了：%v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	mu.Lock()
+	n := served
+	mu.Unlock()
+	if n != 0 {
+		t.Fatalf("OnConnect 返回之前处理了 %d 个请求", n)
+	}
+	close(release)
+	select {
+	case err := <-got:
+		if err != nil {
+			t.Fatalf("OnConnect 返回之后的请求：%v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("OnConnect 返回之后请求仍未完成")
+	}
+	if !c.ConnectedSince().Equal(hubNow) {
+		t.Fatalf("ConnectedSince = %s，期望 %s（hub 时钟）", c.ConnectedSince(), hubNow)
+	}
+
+	// 断开：ConnectedSince 归零；重连之后是新会话的时间。
+	mu.Lock()
+	first := hubNow
+	hubNow = hubNow.Add(time.Hour)
+	mu.Unlock()
+	if !c.Disconnect() {
+		t.Fatal("Disconnect 没有关掉连接")
+	}
+	waitFor(t, "断开", func() bool { return !c.ConnectedSince().Equal(first) })
+	expect(first.Add(time.Hour))
+	waitFor(t, "重连", func() bool { return c.Connected() && f.srv.Connected(id) })
+	if !c.ConnectedSince().Equal(first.Add(time.Hour)) {
+		t.Fatalf("重连之后 ConnectedSince = %s", c.ConnectedSince())
+	}
+}
+
+// TestConnectorServeStopsWhenInnerServerFails：内层服务起不来（ServeTLS 立即出错）时 Serve 关掉会话、返回该
+// 错误，而不是占着会话让网关的每次拨号等到库的 1 分钟截止。NewConnector 已拒绝没有证书来源的配置，这里绕过它。
+func TestConnectorServeStopsWhenInnerServerFails(t *testing.T) {
+	f := newFixture(t)
+	id := clusterID(2)
+	c := f.connector(t, id)
+	c.o.InnerTLS = &tls.Config{}
+	done := make(chan error, 1)
+	go func() { done <- c.Serve(context.Background(), agentHandler(id)) }()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "inner TLS server stopped") {
+			t.Fatalf("Serve 返回 %v，期望内层服务停了的错误", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("内层服务起不来时 Serve 没有返回")
+	}
+	if c.Connected() || !c.ConnectedSince().IsZero() {
+		t.Fatal("Serve 返回之后连接器仍报告有会话")
+	}
+	waitFor(t, "网关一侧会话结束", func() bool { return !f.srv.Connected(id) })
 }
 
 // TestBackoff：1 秒起翻倍、上限 60 秒；抖动落在 [d/2, d)（RFC 0002 §9.7）。
@@ -465,7 +640,7 @@ func TestMetricsRegistration(t *testing.T) {
 		if _, err := NewServer(Options{Authenticate: p.authenticate, Metrics: reg}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := NewConnector(ConnectorOptions{URL: "wss://hub/agent/v1/tunnel", TLS: &tls.Config{}, InnerTLS: &tls.Config{}, Metrics: reg}); err != nil {
+		if _, err := NewConnector(ConnectorOptions{URL: "wss://hub/agent/v1/tunnel", TLS: &tls.Config{}, InnerTLS: inner.ServerConfig(inner.ServerOptions{}), Metrics: reg}); err != nil {
 			t.Fatal(err)
 		}
 	}

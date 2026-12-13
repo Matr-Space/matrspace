@@ -256,22 +256,21 @@ func validProblemReason(s string) bool {
 	if s == "" || len(s) > BundleProblemReasonMaxLength {
 		return false
 	}
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		c := s[i]
-		alnum := 'A' <= c && c <= 'Z' || 'a' <= c && c <= 'z' || '0' <= c && c <= '9'
+		letter := 'A' <= c && c <= 'Z' || 'a' <= c && c <= 'z'
+		word := letter || '0' <= c && c <= '9' || c == '_'
+		var ok bool
 		switch {
 		case i == 0:
-			if !('A' <= c && c <= 'Z' || 'a' <= c && c <= 'z') {
-				return false
-			}
+			ok = letter
 		case i == len(s)-1:
-			if !alnum && c != '_' {
-				return false
-			}
+			ok = word
 		default:
-			if !alnum && c != '_' && c != ',' && c != ':' {
-				return false
-			}
+			ok = word || c == ',' || c == ':'
+		}
+		if !ok {
+			return false
 		}
 	}
 	return true

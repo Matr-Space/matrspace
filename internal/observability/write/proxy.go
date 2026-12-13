@@ -645,11 +645,15 @@ func (r *reservation) grow(ctx context.Context, n int64) error {
 }
 
 // shrinkTo 把预留降到 n 字节，归还多出的部分。
+//
+// 先减计数、再还给 semaphore（grow 反过来：先拿到、再加计数），计数（reserved）因此任何时候都不超过
+// semaphore 里实际占着的字节数，也就不超过预算。反过来的顺序下，还掉的字节可能先被别的请求拿走、
+// 加进计数，计数一时会多出这一份（-race 下 TestBudgetBoundsConcurrentRequests 偶尔量到超出预算）。
 func (r *reservation) shrinkTo(n int64) {
 	if d := r.n - n; d > 0 {
-		r.p.budget.Release(d)
-		r.n = n
 		r.p.noteReserved(-d)
+		r.n = n
+		r.p.budget.Release(d)
 	}
 }
 

@@ -334,7 +334,8 @@ type EnrollmentStatus struct {
 	Message string `json:"message,omitempty"`
 
 	// HostID 是 Host 主体批准时分配（或带原 ID 重新入网时保留）的主机 ID，证书按它签发；provider 据此
-	// 创建或更新主机对象（RFC 0002 §11.2 第 6 步）。Agent 主体不用。
+	// 创建或更新主机对象（RFC 0002 §11.2 第 6 步）。一经写入不能改也不能删（Enrollment 根上的规则）。
+	// Agent 主体不用。
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=63
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
@@ -342,8 +343,8 @@ type EnrollmentStatus struct {
 	HostID string `json:"hostID,omitempty"`
 
 	// HostName 是这个 Enrollment 所属的 Host 的名字，由注册控制器写（生命周期规格 §6.7、§7.2）：SSH
-	// 入网是令牌绑定的 Host，脚本入网是按上报的主机名新建的 Host。provider 据此关联（§8.4.5）。
-	// Agent 主体不用。
+	// 入网是令牌绑定的 Host，脚本入网是按上报的主机名新建的 Host。provider 据此关联（§8.4.5）。一经
+	// 写入不能改也不能删（Enrollment 根上的规则）。Agent 主体不用。
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=63
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
@@ -383,6 +384,12 @@ type EnrollmentStatus struct {
 //
 // 依据：总体设计 4.4、4.5；RFC 0002 §4.2、§4.4、§4.6、§11.2、§12.5、§15、附录 B.2。
 //
+// status.hostID 与 status.hostName 一经写入不能改也不能删，只出现在 Host 主体的请求上。provider 读
+// Issued 的主机 Enrollment，把一次写入的 spec.hostID 与 spec.identity 给 status.hostName 所指的 Host
+// （生命周期规格 §8.4.5）；签发之后改写其中任一个，一台机器已签出的身份就落到另一台还没入网的 Host
+// 上，无法撤回。规则写在根上而不在 EnrollmentStatus 上：经状态子资源去掉整段 status 时，类型上的
+// 转换规则不求值，根上的照样求值（状态子资源的更新也要过根上的规则）。谁能写这两个字段归准入策略。
+//
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Namespaced,shortName=enr
@@ -390,6 +397,9 @@ type EnrollmentStatus struct {
 // +kubebuilder:printcolumn:name="Phase",type="string",JSONPath=".status.phase"
 // +kubebuilder:printcolumn:name="Decision",type="string",JSONPath=".spec.decision"
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
+// +kubebuilder:validation:XValidation:rule="!has(oldSelf.status) || !has(oldSelf.status.hostID) || (has(self.status) && has(self.status.hostID) && self.status.hostID == oldSelf.status.hostID)",message="status.hostID is written once"
+// +kubebuilder:validation:XValidation:rule="!has(oldSelf.status) || !has(oldSelf.status.hostName) || (has(self.status) && has(self.status.hostName) && self.status.hostName == oldSelf.status.hostName)",message="status.hostName is written once"
+// +kubebuilder:validation:XValidation:rule="!has(self.status) || (!has(self.status.hostID) && !has(self.status.hostName)) || self.spec.subject.kind == 'Host'",message="only Host requests carry status.hostID and status.hostName"
 type Enrollment struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`

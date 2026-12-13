@@ -84,7 +84,7 @@ func TestValidateCSRRejects(t *testing.T) {
 			return input{c, p, agentURI}
 		},
 		"IP address": func() input {
-			c, p := withTemplate(func(r *x509.CertificateRequest) { r.IPAddresses = []net.IP{net.IPv4(10, 0, 0, 1)} })
+			c, p := withTemplate(func(r *x509.CertificateRequest) { r.IPAddresses = []net.IP{net.IPv4(192, 0, 2, 1)} })
 			return input{c, p, agentURI}
 		},
 		"email": func() input {

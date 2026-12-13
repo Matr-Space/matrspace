@@ -37,6 +37,13 @@ limitations under the License.
 //
 // 解析是严格的：未知字段、多余内容、格式不对的指纹都拒绝。这个文件决定 agent 信任谁，写错了宁可让
 // 全部组件报 SignatureInvalid、由管理员改正，也不按猜测的意思去用（实现规格 components §9.1）。
+//
+// kind 与 names 两项都是必填，缺了按格式不对处理，不取默认值：默认 names 为 ["*"] 会让漏写 names 的
+// 签名者悄悄签得了所有 Bundle。写这个文件的各处因此都要写全：
+//   - matrctl 与 agent 的安装渲染经 NewSigner 与 File.Marshal 写，不手拼 JSON；
+//   - agent chart 的 values 里 trust.signers 每项只有 {id, pem, fingerprint}（实现规格 components §9.1），
+//     trust-secret.yaml 渲染 trust.json 时必须给每个签名者补上 "kind": "publicKey" 与 "names": ["*"]
+//     （values 以后加了 names 就照抄）。按 toJson 渲染出的样子见本包测试的 TestParseChartTemplateShape。
 package trust
 
 import (

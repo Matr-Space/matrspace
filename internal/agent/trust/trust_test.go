@@ -326,6 +326,34 @@ func TestMaterial(t *testing.T) {
 	}
 }
 
+// agent chart 的 trust-secret.yaml 由 values 的 trust.signers（{id, pem, fingerprint}）渲染 trust.json：
+// 模板要为每个签名者补上 kind 与 names（包说明）。这里是 toJson 按键名排序渲染出的样子，模板照它写；
+// 只照抄 values、漏了两项的文件不接受。
+func TestParseChartTemplateShape(t *testing.T) {
+	k := p256(t)
+	pemText, fp := pubPEM(t, &k.PublicKey), fingerprint(t, &k.PublicKey)
+	render := func(extra string) []byte {
+		return fmt.Appendf(nil, `{"rootFingerprints":[],"signers":[{"fingerprint":%q,"id":"matrspace-release-2026",%s"pem":%q}],"version":1}`,
+			fp, extra, pemText)
+	}
+	f, err := trust.Parse(render(`"kind":"publicKey","names":["*"],`))
+	if err != nil {
+		t.Fatalf("template shape: %v", err)
+	}
+	if m, err := f.Material("e2e-probe"); err != nil || len(m.Keys) != 1 {
+		t.Fatalf("Material = %+v, %v", m, err)
+	}
+	for extra, match := range map[string]string{
+		``:                    `kind "" is not supported`,
+		`"kind":"publicKey",`: "names is empty",
+		`"names":["*"],`:      `kind "" is not supported`,
+	} {
+		if _, err := trust.Parse(render(extra)); !errors.Is(err, trust.ErrInvalid) || !strings.Contains(err.Error(), match) {
+			t.Errorf("values copied without kind/names (%s): %v, want ErrInvalid containing %q", extra, err, match)
+		}
+	}
+}
+
 func TestFingerprintsAndNewSigner(t *testing.T) {
 	a, b := signer(t, "a"), signer(t, "b")
 	f := &trust.File{Version: 1, Signers: []trust.Signer{a, b}}

@@ -197,7 +197,7 @@ func (e *Engine) Check(ctx context.Context, rec *Record, correct bool) (CheckRes
 			res, err := e.correct(ctx, rel, hopts, bd, rec.DeployedRecord)
 			if res.Action != "" {
 				// 纠正把同样的内容复制成新的一版：DeployedRecord 只在读回的最新一条仍是它时保留。
-				e.rebind(ctx, rel, hopts, bd, out.Record, "", 0)
+				e.rebind(ctx, rel, hopts, bd, out.Record, "", 0, res.Written)
 			}
 			switch r := helmx.ReasonOf(err); {
 			case r == helmx.ReasonReleaseRecordChanged || r == helmx.ReasonReleaseNotOwned:

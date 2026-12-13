@@ -205,7 +205,7 @@ type Record struct {
 	// HelmRevision 是集群里部署着的 Helm 版本号（status.helmRevision）。
 	HelmRevision int32 `json:"helmRevision"`
 	// ReleaseRecords 是本 engine 最后一次 Helm 动作（安装、升级、失败回滚、漂移纠正）之后 release 各条 Helm
-	// 记录内容的摘要（helmx.RecordDigests）。Helm 的记录是 release 命名空间里的 Secret，能在那里建 Secret 的
+	// 记录内容的摘要（helmx.RecordDigests），只含动作之前就可信的与动作里 Helm 写下的（见 Engine.rebind）。Helm 的记录是 release 命名空间里的 Secret，能在那里建 Secret 的
 	// 人（例如组件工作负载的 ServiceAccount）都能写；Helm 又按记录里的清单与钩子以 matr-installer 的身份
 	// 建对象、删对象。所以升级、漂移纠正与卸载之前都要求现有记录的内容都在这里，否则报
 	// ReleaseRecordChanged、不动手（复核修正）。为空表示还没有可核对的记录（没执行过 Helm，或动作之后没
@@ -498,7 +498,7 @@ func (e *Engine) apply(ctx context.Context, req Request, prev *Record, st *apply
 		if herr == nil {
 			produced = hres.Record
 		}
-		e.rebind(ctx, rel, hopts, req.Name, rec, produced, hres.Revision)
+		e.rebind(ctx, rel, hopts, req.Name, rec, produced, hres.Revision, hres.Written)
 	}
 	if herr != nil {
 		var he *helmx.Error
@@ -533,16 +533,26 @@ func (e *Engine) apply(ctx context.Context, req Request, prev *Record, st *apply
 //     DeployedRecord 时保留，否则清空。失败回滚恢复的是“上一个 deployed 的版本”，那一版若是别人复制成
 //     最新一版的更早内容，恢复出来的就不是平台最后部署的那一版，不能据此让输入不变的 Apply 跳过 Helm。
 //
+// ReleaseRecords 只认读回的记录里动作之前就可信的（原来的 rec.ReleaseRecords）与这次动作里 Helm 写下的
+// （written，helmx.Result.Written），复核 S13 的复核：动作进行中、以及动作结束到读回之间别人写进的记录
+// 若一并记下，下一次升级就会按它算要删的对象、失败回滚就会按它建对象。读回的记录里有别的内容时它们不在
+// ReleaseRecords 里，下一次动手之前的核对报 ReleaseRecordChanged，交给人清理。原来的 rec.ReleaseRecords 为空
+// （第一次安装，或上一次没读回来）时无从区分，照旧全部记下。
+//
 // 读不回来时两项都清空并记日志：下一次 Apply 只核对归属标签、照样升级一次并重新记下，漂移检查在那之前
 // 不纠正，不至于因为一次读失败把组件永远卡在 ReleaseRecordChanged 上。
-func (e *Engine) rebind(ctx context.Context, rel helmx.Release, o helmx.Options, bd string, rec *Record, produced string, revision int) {
+func (e *Engine) rebind(ctx context.Context, rel helmx.Release, o helmx.Options, bd string, rec *Record, produced string, revision int, written []string) {
 	recs, err := helmx.ReadRecords(context.WithoutCancel(ctx), rel, o)
 	if err != nil {
 		e.o.Log.Error(err, "read back release records after a Helm action; the next apply only checks the owner label and upgrades again", "bundleDeployment", bd)
 		rec.ReleaseRecords, rec.DeployedRecord = nil, ""
 		return
 	}
-	rec.ReleaseRecords = recs.Digests
+	rec.ReleaseRecords = trustedAfter(recs.Digests, rec.ReleaseRecords, written)
+	if len(rec.ReleaseRecords) < len(recs.Digests) {
+		e.o.Log.Info("Helm records written outside the platform during the action are not trusted; the next action stops until they are removed",
+			"bundleDeployment", bd, "release", rel.String(), "untrusted", len(recs.Digests)-len(rec.ReleaseRecords))
+	}
 	last := recs.Latest
 	switch {
 	case produced != "":
@@ -558,6 +568,27 @@ func (e *Engine) rebind(ctx context.Context, rel helmx.Release, o helmx.Options,
 	default:
 		rec.DeployedRecord = ""
 	}
+}
+
+// trustedAfter 返回一次 Helm 动作之后可信的记录摘要：读回的 digests 里属于 before（动作之前可信的）或
+// written（Helm 在动作里写下的）的那些，排序去重。before 为空时返回 digests（无从区分，见 rebind）。
+// 交集为空而读回的记录不为空时（别人删掉了平台的记录、只留下自己写的）返回 before 与 written 的并集：
+// ReleaseRecords 为空意味着“不核对”，这里必须失败在关闭的一侧。
+func trustedAfter(digests, before, written []string) []string {
+	if len(before) == 0 {
+		return digests
+	}
+	var kept []string
+	for _, d := range digests {
+		if slices.Contains(before, d) || slices.Contains(written, d) {
+			kept = append(kept, d)
+		}
+	}
+	if len(kept) == 0 && len(digests) > 0 {
+		kept = append(slices.Clone(before), written...)
+	}
+	slices.Sort(kept)
+	return slices.Compact(kept)
 }
 
 // noop 判断能否跳过 Helm：Record 的输入与 Request 相同，没有进行中的标记，release 的记录核对通过（见

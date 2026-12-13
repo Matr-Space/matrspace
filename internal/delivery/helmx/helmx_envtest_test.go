@@ -19,8 +19,10 @@ package helmx_test
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -528,4 +530,137 @@ func TestHelmxEnvtest(t *testing.T) {
 			t.Fatal("uninstall left objects behind")
 		}
 	})
+
+	// 复核 S13 的复核：checkRecords 只在动作开始之前核对一次。升级失败（或被取消）时 Helm 在等待之后才列历史、
+	// 按 Secret 名读回滚目标，再按它建对象。测试在 Helm 正要应用会失败的对象的那一刻（传输层里，确定地）塞进
+	// 一条版本号更大、状态 superseded 的记录，清单里带一个 smuggled 对象：Helm 的失败回滚会选它作目标。核对
+	// 记录时（TrustedRecords 非空）recordGuard 挡住这次读，动作报 ReleaseRecordChanged，smuggled 不出现，
+	// Result.Written 只有 Helm 自己写下的；不核对时（bootstrap 的路径）回滚照样按它建对象，说明这正是要挡的。
+	t.Run("records written during an action", func(t *testing.T) {
+		cs := kubernetes.NewForConfigOrDie(cfg)
+		good := &chart.Chart{
+			Metadata:  &chart.Metadata{APIVersion: chart.APIVersionV2, Name: "race", Version: "1.0.0"},
+			Templates: []*common.File{{Name: "templates/cm.yaml", Data: []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: race\n")}},
+		}
+		bad := &chart.Chart{
+			Metadata: &chart.Metadata{APIVersion: chart.APIVersionV2, Name: "race", Version: "1.0.1"},
+			Templates: []*common.File{
+				{Name: "templates/cm.yaml", Data: []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: race\n")},
+				// 数据键不合法，apiserver 拒绝：升级在应用这一步失败，随后回滚。
+				{Name: "templates/bad.yaml", Data: []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: race-bad\ndata:\n  bad/key: x\n")},
+			},
+		}
+		vals, err := helmx.WithPlatformValues(nil, helmx.PlatformValues("race", helmx.ClusterFacts{Type: helmx.ClusterTypeManaged}, "", false, ""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			ext   string
+			check bool
+		}{{"race", true}, {"race-unchecked", false}} {
+			r := helmx.Release{Extension: tc.ext, Name: tc.ext + "-cluster", Namespace: "matr-ext-" + tc.ext}
+			drv := driver.NewSecrets(cs.CoreV1().Secrets(r.Namespace))
+			var (
+				mu    sync.Mutex
+				plant func()
+			)
+			// Helm 以 server-side apply（PATCH）应用 race-bad 的那一刻执行 plant（只一次）：这时第 2 版（pending-upgrade）
+			// 已经写下（之前对 race-bad 的 GET 是写记录之前的冲突检查，不算）。
+			hooked := rest.CopyConfig(cfg)
+			hooked.Wrap(func(rt http.RoundTripper) http.RoundTripper {
+				return roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+					if req.Method == http.MethodPatch && strings.HasSuffix(req.URL.Path, "/configmaps/race-bad") {
+						mu.Lock()
+						f := plant
+						plant = nil
+						mu.Unlock()
+						if f != nil {
+							f()
+						}
+					}
+					return rt.RoundTrip(req)
+				})
+			})
+			o := helmx.Options{
+				Config:            func(context.Context) (*rest.Config, error) { return hooked, nil },
+				OwnerBD:           "component." + tc.ext,
+				RollbackOnFailure: true,
+				Timeout:           time.Minute,
+			}
+			if err := helmx.EnsureNamespace(ctx, c, r, nil); err != nil {
+				t.Fatal(err)
+			}
+			installed, err := helmx.InstallOrUpgrade(ctx, r, good, vals, o)
+			if err != nil {
+				t.Fatalf("%s: install = %v", tc.ext, err)
+			}
+			if tc.check {
+				o.TrustedRecords = []string{installed.Record}
+			}
+			st := storage.Init(drv)
+			rev1, err := st.Get(r.Name, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			evil := *rev1.(*release.Release)
+			evil.Version = 7
+			evil.Info = &release.Info{Status: rcommon.StatusSuperseded}
+			evil.Manifest += "---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: smuggled\n  namespace: " + r.Namespace + "\n"
+			planted := false
+			mu.Lock()
+			plant = func() {
+				if err := drv.Create(fmt.Sprintf("sh.helm.release.v1.%s.v7", r.Name), &evil); err != nil {
+					t.Errorf("%s: plant revision 7: %v", tc.ext, err)
+				}
+				planted = true
+			}
+			mu.Unlock()
+			res, err := helmx.InstallOrUpgrade(ctx, r, bad, vals, o)
+			if !planted {
+				t.Fatalf("%s: the upgrade never applied race-bad (%+v, %v): the test hook did not run", tc.ext, res, err)
+			}
+			smuggled := c.Get(ctx, types.NamespacedName{Namespace: r.Namespace, Name: "smuggled"}, &corev1.ConfigMap{})
+			if !tc.check {
+				// 不核对：Helm 的失败回滚以第 7 版为目标，按它建了 smuggled。
+				if smuggled != nil || helmx.ReasonOf(err) != helmx.ReasonRolledBack {
+					t.Fatalf("%s: without trusted records the rollback was expected to act on the planted record (smuggled: %v; upgrade: %v); "+
+						"if Helm no longer does, revisit recordGuard", tc.ext, smuggled, err)
+				}
+				continue
+			}
+			if helmx.ReasonOf(err) != helmx.ReasonReleaseRecordChanged || res.Action != helmx.ActionUpgrade {
+				t.Fatalf("%s: upgrade with a record planted mid-action = %+v, %v", tc.ext, res, err)
+			}
+			if !apierrors.IsNotFound(smuggled) {
+				t.Fatalf("%s: Helm's rollback acted on the planted record: smuggled %v", tc.ext, smuggled)
+			}
+			evilDigest, derr := helmx.RecordDigest(&evil)
+			if derr != nil {
+				t.Fatal(derr)
+			}
+			// Helm 写下的是失败的第 2 版，以及失败时按原样写回（改状态）的第 1 版。
+			rev2, gerr := st.Get(r.Name, 2)
+			if gerr != nil {
+				t.Fatal(gerr)
+			}
+			failed, derr := helmx.RecordDigest(rev2.(*release.Release))
+			if derr != nil {
+				t.Fatal(derr)
+			}
+			want := []string{failed, installed.Record}
+			slices.Sort(want)
+			if !slices.Equal(res.Written, want) || slices.Contains(res.Written, evilDigest) {
+				t.Fatalf("%s: written = %v, want what Helm wrote %v (never the planted %s)", tc.ext, res.Written, want, evilDigest)
+			}
+			// 下一次动作：被塞进的记录不在 TrustedRecords ∪ Written 里，动手之前就停下。
+			o.TrustedRecords = append(append([]string{}, o.TrustedRecords...), res.Written...)
+			if _, _, err := helmx.Plan(ctx, r, o); helmx.ReasonOf(err) != helmx.ReasonReleaseRecordChanged || !strings.Contains(err.Error(), "7") {
+				t.Fatalf("%s: plan after the planted record = %v", tc.ext, err)
+			}
+		}
+	})
 }
+
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }

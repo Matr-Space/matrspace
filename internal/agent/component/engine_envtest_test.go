@@ -1165,7 +1165,67 @@ func TestEngineAppliesOnlyTheDeployedRecord(t *testing.T) {
 	if got := message(); got != "current" {
 		t.Fatalf("the correction re-applied message %q, want current", got)
 	}
-	restored("after a record was copied right after a correction", cr.Record)
+	rec = restored("after a record was copied right after a correction", cr.Record)
+
+	// --- 11. 动作结束到读回之间有人塞进一条平台没写过的记录，清单里列着集群里别的对象 victim：rebind 曾把读回的
+	// 全部记录都记成可信，下一次升级就会把 victim 当作“旧版本里有、新版本里没有”的对象，以 matr-installer 的
+	// 身份删掉。现在 ReleaseRecords 只认动作之前可信的与 Helm 在动作里写下的（helmx.Result.Written），绑定清空；
+	// 之后漂移检查与 Apply 都在动手之前停下，victim 留着；删掉那条记录之后照常 ---
+	victim := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "victim"}}
+	if err := c.Create(ctx, victim); err != nil {
+		t.Fatal(err)
+	}
+	victimExists := func(when string) {
+		t.Helper()
+		if err := c.Get(ctx, client.ObjectKeyFromObject(victim), &corev1.ConfigMap{}); err != nil {
+			t.Fatalf("%s: victim: %v", when, err)
+		}
+	}
+	plantedVersion, plantedDigest := 0, ""
+	afterAction = func() {
+		last, err := st.Last(rel)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		cp := *last.(*release.Release)
+		cp.Version++
+		cp.Info = &release.Info{Status: rcommon.StatusDeployed, Description: "planted"}
+		cp.Manifest += "---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: victim\n  namespace: default\n"
+		if err := st.Create(&cp); err != nil {
+			t.Error(err)
+			return
+		}
+		plantedVersion = cp.Version
+		if plantedDigest, err = helmx.RecordDigest(&cp); err != nil {
+			t.Error(err)
+		}
+	}
+	next := req(v1Digest, map[string]any{"message": "next"})
+	res, err = member.Apply(ctx, next, rec)
+	if err != nil || afterAction != nil || plantedDigest == "" {
+		t.Fatalf("upgrade with a record planted before the read-back = %+v, %v (planted %v)", res.Conditions, err, plantedDigest != "")
+	}
+	if slices.Contains(res.Record.ReleaseRecords, plantedDigest) || res.Record.DeployedRecord != "" || len(res.Record.ReleaseRecords) == 0 {
+		t.Fatalf("record after a planted read-back = %+v, want the planted record untrusted and no deployed record", res.Record)
+	}
+	cr, err = member.Check(ctx, res.Record, true)
+	if d := engFind(cr.Conditions, deliveryv1alpha1.ConditionDrifted); err != nil || d == nil || d.Status != metav1.ConditionTrue ||
+		d.Reason != component.ReasonReleaseRecordChanged || !strings.Contains(d.Message, fmt.Sprintf("revision(s) %d", plantedVersion)) || cr.Corrected || !cr.NeedsApply {
+		t.Fatalf("check after a planted read-back = %+v, %v", cr.Conditions, err)
+	}
+	before = latestVersion()
+	for _, in := range []component.Request{next, cur} {
+		if res, err := member.Apply(ctx, in, cr.Record); component.ReasonFor(err) != component.ReasonReleaseRecordChanged || res.NoOp || latestVersion() != before {
+			t.Fatalf("apply after a planted read-back = noop %v, revision %d (latest was %d), %v", res.NoOp, latestVersion(), before, err)
+		}
+	}
+	victimExists("after the applies refused")
+	if _, err := st.Delete(rel, plantedVersion); err != nil {
+		t.Fatal(err)
+	}
+	restored("after the planted record was removed", cr.Record)
+	victimExists("after the planted record was removed")
 }
 
 // engHelmRollback 以 envtest 的管理员身份做一次 helm rollback（Helm SDK 的 Rollback，取 CLI 的默认值：

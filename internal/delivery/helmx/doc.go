@@ -32,7 +32,8 @@ limitations under the License.
 //   - InstallOrUpgrade、Uninstall、Reapply：Helm 动作，release 卡在 pending-* 时不自动解锁（决定 X3-D12）；
 //     动手之前核对 release 的 Helm 记录（BundleDeployment 驱动时要带它的标签，调用方记下的内容摘要
 //     RecordDigests 之外的记录一律不认，Secret 名与记录里的版本号也要一一对应：Helm 的回滚按名字读目标），
-//     因为能写 release 命名空间里 Secret 的人都能写这些记录；动作成功时 Result.Record 是 Helm 交回的那条记录
+//     因为能写 release 命名空间里 Secret 的人都能写这些记录；动作期间 Helm 自己的每次读都经 recordGuard 再
+//     核对一次，Result.Written 是 Helm 在动作里写下的记录；动作成功时 Result.Record 是 Helm 交回的那条记录
 //     的摘要，调用方据以确认部署着的正是自己写下的那一版（ReadRecords）。
 //
 // Helm 的 server-side apply 字段管理者是进程级的全局变量 kube.ManagedFieldsManager，本包的 init 把它

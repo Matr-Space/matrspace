@@ -96,10 +96,11 @@ type Options struct {
 	// 这已足够（Helm 据以删除、建对象的清单都是调用方写过的），漂移纠正与“输入不变就不动”还要另外核对
 	// 最新一条就是调用方最后一次成功动作写下的那条（Result.Record，复核修正 S13）。
 	//
-	// 做不到的部分：核对在动作开始之前读一次记录，Helm 随后自己再读；两次读之间、以及动作结束到调用方读回
-	// 记录之间各有一个窗口，窗口里写进的记录不在核对之内。Reapply 的窗口很短（核对之后紧接着交给 Helm，
-	// 见 checkTarget）；升级失败的回滚却在升级等待就绪（至多 Timeout）之后才按 Secret 名读目标，这个窗口
-	// 与等待一样长。
+	// 核对在动作开始之前读一次记录，Helm 随后自己再读（升级失败的回滚在等待就绪、至多 Timeout 之后才按
+	// Secret 名读目标）。所以动作期间存储驱动换成 recordGuard，在 Helm 每次读的那一刻按同样的规则再核对，
+	// 并记下 Helm 自己写下的记录（Result.Written）；调用方读回记录时只认 TrustedRecords 与 Written，动作结束到
+	// 读回之间别人写进的记录也不会变成可信。做不到的部分：TrustedRecords 为空时（bootstrap、第一次安装）什么
+	// 都不核对。
 	TrustedRecords []string
 	// ImageRegistry 是 values 里的 matrspace.imageRegistry，PostRenderer 按它检查镜像。
 	ImageRegistry string
@@ -161,6 +162,10 @@ type Result struct {
 	// 写进的一条（复核修正 S13，见 ReadRecords）。Reapply 取自动作之后读回的最新一条（Helm 的回滚动作不
 	// 交回记录），并且只在它等于调用方交来的 record 时才成功返回。
 	Record string
+	// Written 是这次动作里 Helm 写下的每条记录的内容摘要（排序去重），动作开始之后不论成败都有（升级失败时
+	// 包括失败的那一版与回滚写的那一版）。调用方读回记录时只认动作之前就可信的（TrustedRecords）与这些：
+	// 动作进行中、以及动作结束到读回之间别人写进的记录不会因此变成可信（复核 S13 的复核，见 recordGuard）。
+	Written []string
 }
 
 // configure 为一个动作建 Helm 的 Configuration：新的 RESTClientGetter、release 命名空间里的 secret 驱动。
@@ -637,6 +642,9 @@ func InstallOrUpgrade(ctx context.Context, r Release, ch *chart.Chart, vals map[
 	if prev != nil {
 		prevVersion = prev.Version
 	}
+	// 核对（plan 里的 checkRecords）读的是原来的驱动；之后 Helm 自己的每次读都经 recordGuard 再核对一次。
+	g := guardRecords(cfg, r, o)
+	what := fmt.Sprintf("%s of %s", act, r)
 	pr := &PostRenderer{Extension: r.Extension, Namespace: r.Namespace, ImageRegistry: o.ImageRegistry, Owner: o.OwnerBD}
 	ws := o.wait()
 	waitOpts := []kube.WaitOption{kube.WithWaitContext(ctx)}
@@ -662,9 +670,9 @@ func InstallOrUpgrade(ctx context.Context, r Release, ch *chart.Chart, vals map[
 		i.Labels = labels
 		rel, err := i.RunWithContext(ctx, ch, vals)
 		if err != nil {
-			return Result{Action: act}, classify(cfg, r, act, prevVersion, err, o.RollbackOnFailure)
+			return Result{Action: act, Written: g.writtenDigests()}, g.stopped(what, classify(cfg, r, act, prevVersion, err, o.RollbackOnFailure))
 		}
-		return resultOf(act, rel)
+		return resultOf(act, rel, g)
 	default:
 		u := action.NewUpgrade(cfg)
 		u.Namespace = r.Namespace
@@ -684,9 +692,9 @@ func InstallOrUpgrade(ctx context.Context, r Release, ch *chart.Chart, vals map[
 		u.Labels = labels
 		rel, err := u.RunWithContext(ctx, r.Name, ch, vals)
 		if err != nil {
-			return Result{Action: act}, classify(cfg, r, act, prevVersion, err, o.RollbackOnFailure)
+			return Result{Action: act, Written: g.writtenDigests()}, g.stopped(what, classify(cfg, r, act, prevVersion, err, o.RollbackOnFailure))
 		}
-		return resultOf(act, rel)
+		return resultOf(act, rel, g)
 	}
 }
 
@@ -750,6 +758,8 @@ func Reapply(ctx context.Context, r Release, record string, o Options) (Result, 
 	if err := checkTarget(cfg.Releases, r, last.Version, record); err != nil {
 		return Result{}, err
 	}
+	g := guardRecords(cfg, r, o)
+	what := fmt.Sprintf("re-apply of revision %d of %s", last.Version, r)
 	rb := action.NewRollback(cfg)
 	rb.Version = last.Version
 	rb.DisableHooks = true
@@ -761,23 +771,26 @@ func Reapply(ctx context.Context, r Release, record string, o Options) (Result, 
 	rb.MaxHistory = maxHistory
 	rb.Description = fmt.Sprintf("matrspace drift correction: re-applied revision %d", last.Version)
 	if err := rb.Run(r.Name); err != nil {
-		return Result{Action: ActionReapply}, newError(ReasonHelmFailed, "re-apply revision %d of %s: %v", last.Version, r, err)
+		return Result{Action: ActionReapply, Written: g.writtenDigests()}, g.stopped(what, newError(ReasonHelmFailed, "re-apply revision %d of %s: %v", last.Version, r, err))
 	}
+	// 读回同样经过 recordGuard：动作之后有人塞进的记录让读回失败，原因是 ReasonReleaseRecordChanged。
 	now, err := latest(cfg, r.Name)
 	if err != nil || now == nil {
-		return Result{Action: ActionReapply}, newError(ReasonHelmFailed, "re-applied revision %d of %s, but reading the new record failed: %v", last.Version, r, err)
+		return Result{Action: ActionReapply, Written: g.writtenDigests()}, g.stopped(what,
+			newError(ReasonHelmFailed, "re-applied revision %d of %s, but reading the new record failed: %v", last.Version, r, err))
 	}
+	written := g.writtenDigests()
 	nd, err := RecordDigest(now)
 	if err != nil {
-		return Result{Action: ActionReapply}, newError(ReasonHelmFailed, "re-applied revision %d of %s, but the new record cannot be digested: %v", last.Version, r, err)
+		return Result{Action: ActionReapply, Written: written}, newError(ReasonHelmFailed, "re-applied revision %d of %s, but the new record cannot be digested: %v", last.Version, r, err)
 	}
 	// Helm 把目标原样复制成第 last.Version+1 版（deployed）。读回的最新一条不是这样时，要么 Helm 再应用的不是
 	// record 那份内容，要么动作之后有人又写了记录：都不能当作纠正成功。
 	if nd != record || now.Version != last.Version+1 || now.Info == nil || now.Info.Status != rcommon.StatusDeployed {
-		return Result{Action: ActionReapply}, newError(ReasonReleaseRecordChanged, "re-applied revision %d of %s, but the latest Helm record afterwards (revision %d) "+
+		return Result{Action: ActionReapply, Written: written}, newError(ReasonReleaseRecordChanged, "re-applied revision %d of %s, but the latest Helm record afterwards (revision %d) "+
 			"is not a deployed copy of the content the platform deployed last; not treating it as corrected", last.Version, r, now.Version)
 	}
-	return Result{Action: ActionReapply, Revision: now.Version, Manifest: now.Manifest, Record: nd}, nil
+	return Result{Action: ActionReapply, Revision: now.Version, Manifest: now.Manifest, Record: nd, Written: written}, nil
 }
 
 // Uninstall 卸载 release（删除策略 Delete，实现规格 X3 §7.6）：不留历史，release 不存在时什么也不做，
@@ -803,6 +816,7 @@ func Uninstall(ctx context.Context, r Release, o Options) error {
 	if err := checkRecords(cfg.Releases, r, hist, o); err != nil {
 		return err
 	}
+	g := guardRecords(cfg, r, o)
 	un := action.NewUninstall(cfg)
 	un.KeepHistory = false
 	un.IgnoreNotFound = true
@@ -811,7 +825,7 @@ func Uninstall(ctx context.Context, r Release, o Options) error {
 	un.WaitOptions = []kube.WaitOption{kube.WithWaitContext(ctx)}
 	un.Timeout = timeout
 	if _, err := un.Run(r.Name); err != nil && !errors.Is(err, driver.ErrReleaseNotFound) {
-		return newError(ReasonHelmFailed, "uninstall %s: %v", r, err)
+		return g.stopped("uninstall of "+r.String(), newError(ReasonHelmFailed, "uninstall %s: %v", r, err))
 	}
 	return nil
 }
@@ -824,18 +838,22 @@ func releaseLabels(r Release, o Options) map[string]string {
 	return l
 }
 
-func resultOf(act Action, rel any) (Result, error) {
+// resultOf 把 Helm 成功交回的记录变成 Result。Helm 读记录时若有一次被 g 挡下而 Helm 自己吞掉了那个错误
+// （例如安装时查名字是否可用），动作仍按调用方的 chart 完成，照常返回成功；那些记录不在 Written 里，调用方
+// 下一次动手之前的核对会报告它们。
+func resultOf(act Action, rel any, g *recordGuard) (Result, error) {
+	written := g.writtenDigests()
 	r, ok := rel.(*release.Release)
 	if !ok || r == nil {
-		return Result{Action: act}, fmt.Errorf("helmx: unexpected release record %T", rel)
+		return Result{Action: act, Written: written}, fmt.Errorf("helmx: unexpected release record %T", rel)
 	}
 	d, err := producedDigest(r)
 	if err != nil {
 		// Helm 存记录时用的是同一个编码，存得下就编得出来；真出错时按失败报告，调用方不会把这一版当作自己
 		// 部署的。
-		return Result{Action: act, Revision: r.Version, Manifest: r.Manifest}, err
+		return Result{Action: act, Revision: r.Version, Manifest: r.Manifest, Written: written}, err
 	}
-	return Result{Action: act, Revision: r.Version, Manifest: r.Manifest, Record: d}, nil
+	return Result{Action: act, Revision: r.Version, Manifest: r.Manifest, Record: d, Written: written}, nil
 }
 
 // classify 把 Helm 动作的错误归类。PostRenderError 原样带出（调用方经 ReasonOf 得到 PostRenderRejected）；

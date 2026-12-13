@@ -160,8 +160,9 @@ fi
 expect 200 "扩缩到 2 个副本" PATCH "/clusters/host/apis/apps/v1/namespaces/${ENV_NS}/deployments/smoke/scale" \
   '{"spec":{"replicas":2}}' application/merge-patch+json
 grep -Eq '"replicas": *2' "${WORK}/body" && ok "scale 子资源返回 2 个副本" || bad "scale 返回：$(head -c 300 "${WORK}/body")"
+# 带会话 cookie 的升级请求必须带同源的 Origin（RFC 0001 §5.5 第 5 点，LC-W7），否则网关先回 403、走不到这里要断言的桩。
 code="$(curl "${curl_opts[@]}" --http1.1 -o /dev/null -w '%{http_code}' -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
-  "${URL}/clusters/host/api/v1/namespaces/${ENV_NS}/pods/x/exec?command=sh" || true)"
+  -H "Origin: ${URL}" "${URL}/clusters/host/api/v1/namespaces/${ENV_NS}/pods/x/exec?command=sh" || true)"
 [ "${code}" = 501 ] && ok "exec 在 alpha.1 明确返回 501" || bad "exec 得 ${code}"
 
 if [ "${KEEP}" = 0 ]; then

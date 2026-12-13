@@ -20,8 +20,8 @@
 #     forbidigo 管不到字符串字面量，字面量由 hack/verify-identity-headers.sh 检查。
 #   - depguard：包之间的依赖方向（hub 侧与成员集群侧互不引用，只经 internal/assertion、internal/tunnel、
 #     internal/requestinfo、internal/proxyhdr、internal/observability/relay 共用；agent 在 hub 侧的可观测、
-#     交付与供应链包里只引用列出的几个；内核不引用系统扩展，主机 agent 只例外引用主机 provider 的 API
-#     类型；测试工具不进产品代码）。
+#     交付与供应链包里只引用列出的几个（测试另可用签名包给测试制品签名）；内核不引用系统扩展，主机 agent
+#     只例外引用主机 provider 的 API 类型；测试工具不进产品代码）。
 version: "2"
 
 run:
@@ -65,15 +65,26 @@ linters:
               desc: 网关与 agent 只共用 internal/assertion、internal/tunnel、internal/requestinfo、internal/proxyhdr、internal/observability/relay
             - pkg: matrspace.com/matrspace/internal/controllers
               desc: 网关不引用控制器
-        # 成员集群侧不引用 hub 侧。可观测、交付与供应链三棵树里 hub 侧的包与两侧共用的库并存，agent 只能
-        # 引用其中列出的几个（决定 XK16，K-7 改为白名单）：可观测的中继、生成内容的编解码、Helm 安装引擎与
-        # 组件命名、制品的拉取与验签。其余（写入代理、查询、渲染、签名私钥、发布清单等）只在 hub 侧。
-        # depguard 的 lax 模式下 allow 比 deny 更长（更具体）时放行；同一列表里不要写互为前缀的项，
-        # depguard 只拿排序后紧挨在导入路径之前的那一项比前缀。
+        # 成员集群侧不引用 hub 侧（决定 K-7），测试文件同样适用。
         member-side:
           list-mode: lax
           files:
             - "**/internal/agent/**"
+          deny:
+            - pkg: matrspace.com/matrspace/internal/gateway
+              desc: agent 与网关只共用 internal/assertion、internal/tunnel、internal/requestinfo、internal/proxyhdr、internal/observability/relay
+            - pkg: matrspace.com/matrspace/internal/authserver
+              desc: agent 与网关只共用 internal/assertion、internal/tunnel、internal/requestinfo、internal/proxyhdr、internal/observability/relay
+        # 可观测、交付与供应链三棵树里 hub 侧的包与两侧共用的库并存，agent 只能引用其中列出的几个（决定
+        # XK16，K-7 改为白名单）：可观测的中继、生成内容的编解码、Helm 安装引擎与组件命名、制品的拉取与
+        # 验签。其余（写入代理、查询、渲染、签名私钥、发布清单等）只在 hub 侧。
+        # depguard 的 lax 模式下 allow 比 deny 更长（更具体）时放行；同一列表里不要写互为前缀的项，
+        # depguard 只拿排序后紧挨在导入路径之前的那一项比前缀。
+        member-side-libraries:
+          list-mode: lax
+          files:
+            - "**/internal/agent/**"
+            - "!$test"
           allow:
             - matrspace.com/matrspace/internal/observability/relay
             - matrspace.com/matrspace/internal/delivery/content
@@ -83,16 +94,35 @@ linters:
             - matrspace.com/matrspace/internal/supplychain/sigverify
             - matrspace.com/matrspace/internal/supplychain/trust
           deny:
-            - pkg: matrspace.com/matrspace/internal/gateway
-              desc: agent 与网关只共用 internal/assertion、internal/tunnel、internal/requestinfo、internal/proxyhdr、internal/observability/relay
-            - pkg: matrspace.com/matrspace/internal/authserver
-              desc: agent 与网关只共用 internal/assertion、internal/tunnel、internal/requestinfo、internal/proxyhdr、internal/observability/relay
             - pkg: matrspace.com/matrspace/internal/observability
               desc: agent 在可观测的包里只引用 internal/observability/relay（决定 XK16）
             - pkg: matrspace.com/matrspace/internal/delivery
               desc: agent 在交付的包里只引用 internal/delivery/{content,helmx,componentname}（决定 XK16）
             - pkg: matrspace.com/matrspace/internal/supplychain
               desc: agent 在供应链的包里只引用 internal/supplychain/{oci,sigverify,trust}（决定 XK16）
+        # agent 的测试与上面同一份白名单，只多一个 internal/supplychain/sign（末尾的 $ 表示只放行这个包本身，
+        # 不按前缀放行）：验签的测试用平台自己的签名代码给测试制品签名，对着的才是真实的签名格式。测试代码
+        # 不进 agent 的二进制，签名的代码不会因此到成员集群上。
+        member-side-libraries-test:
+          list-mode: lax
+          files:
+            - "**/internal/agent/**_test.go"
+          allow:
+            - matrspace.com/matrspace/internal/observability/relay
+            - matrspace.com/matrspace/internal/delivery/content
+            - matrspace.com/matrspace/internal/delivery/helmx
+            - matrspace.com/matrspace/internal/delivery/componentname
+            - matrspace.com/matrspace/internal/supplychain/oci
+            - matrspace.com/matrspace/internal/supplychain/sign$
+            - matrspace.com/matrspace/internal/supplychain/sigverify
+            - matrspace.com/matrspace/internal/supplychain/trust
+          deny:
+            - pkg: matrspace.com/matrspace/internal/observability
+              desc: agent 的测试在可观测的包里只引用 internal/observability/relay（决定 XK16）
+            - pkg: matrspace.com/matrspace/internal/delivery
+              desc: agent 的测试在交付的包里只引用 internal/delivery/{content,helmx,componentname}（决定 XK16）
+            - pkg: matrspace.com/matrspace/internal/supplychain
+              desc: agent 的测试在供应链的包里只引用 internal/supplychain/{oci,sign,sigverify,trust}（决定 XK16；sign 只用于给测试制品签名）
         # 网关与 agent 共用的请求解析与出站请求头（决定 K-7、K-8）：两侧都引用它们，所以它们不引用
         # 任何一侧，否则 agent 经它们间接带进网关的代码。
         shared-request:

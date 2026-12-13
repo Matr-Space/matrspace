@@ -55,6 +55,16 @@ const (
 	heartbeatReadyCheck = "revocation-heartbeat"
 )
 
+// RevocationRetentionGrace 是撤销条目在 spec.expiresAt（被撤销凭据的自然到期）之后还要留着的时长，与
+// revocation.RetentionGrace 相同（验证方对 exp 的宽限 1 分钟加节点间的时钟偏差 1 分钟；测试钉住两者相等，
+// 这里不引用那个包，免得 controller-manager 链入网关的代码）。
+//
+// 回收在 controller-manager 的时钟上判断到期，凭据却在网关的时钟上、按 exp 加验证方的宽限判断：时钟快
+// 几秒就提前删掉条目的话，登出的会话在网关认它过期之前失去撤销条目，被盗的 cookie 又能用到自然到期；
+// 一次性标记被提前删掉，凭据还能重放一次。授权码、PKCE 重用记录与授权记录不加：它们被提前删掉只会让
+// 对应的请求失败（找不到状态即拒绝），方向是关闭。
+const RevocationRetentionGrace = 2 * time.Minute
+
 // 回收只删不建（心跳除外）：四类身份状态的 list、watch 与 delete，加上心跳对象的 create 与 patch。都只在
 // matr-identity 里用到（缓存只含这一个命名空间，心跳也只写那里）。
 //
@@ -130,7 +140,8 @@ func stripAuthorizationCodeRequest(obj any) (any, error) {
 //   - 授权码：spec.expiresAt 已过，无论是否已用（已用的码留到到期，之后的重放才能按标签撤销族，H-6）；
 //   - PKCE 重用记录：spec.expiresAt 已过；
 //   - 授权记录（刷新令牌族的状态）：空闲到期或绝对到期已过；
-//   - 撤销条目：spec.expiresAt 已过，心跳对象除外（它的 spec.expiresAt 创建五分钟后就过了，靠注解跳动）。
+//   - 撤销条目：spec.expiresAt 加 RevocationRetentionGrace 已过，心跳对象除外（它的 spec.expiresAt 创建五
+//     分钟后就过了，靠注解跳动）。
 //
 // 只删不建。删除带 UID 与 resourceVersion 的前置条件：缓存里的对象可能已经被改过（授权记录轮换时顺延了
 // 空闲到期），冲突就跳过，下一轮按新的内容再判。它满足 manager.Runnable 与 LeaderElectionRunnable。
@@ -275,7 +286,7 @@ func (g *IdentityGC) Sweep(ctx context.Context) (Swept, error) {
 	} else {
 		for i := range revocations.Items {
 			o := &revocations.Items[i]
-			if o.Name != heartbeat.Name && o.Spec.ExpiresAt.Time.Before(now) {
+			if o.Name != heartbeat.Name && o.Spec.ExpiresAt.Time.Add(RevocationRetentionGrace).Before(now) {
 				s.Revocations += g.delete(ctx, gcKindRevocations, o, &errs)
 			}
 		}

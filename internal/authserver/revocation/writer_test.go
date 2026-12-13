@@ -103,10 +103,9 @@ func TestRevokeWritesNamedObjects(t *testing.T) {
 	if !ok || sess.Spec.Subject != "sid-1" || sess.Spec.Reason != iamv1alpha1.RevocationReasonLogout || len(sess.Labels) != 0 {
 		t.Fatalf("Session 条目 = %+v（%v）", sess, ok)
 	}
-	// 条目比凭据多留 RetentionGrace：controller-manager 的时钟快一些、验证方对 exp 有宽限时，条目也不会先于
-	// 凭据被回收。
-	if !sess.Spec.ExpiresAt.Time.Equal(exp.Add(RetentionGrace)) {
-		t.Fatalf("spec.expiresAt 应是凭据到期加 RetentionGrace（%v），得到 %v", exp.Add(RetentionGrace), sess.Spec.ExpiresAt)
+	// spec.expiresAt 是凭据的自然到期（CRD 字段的含义）；多留的 RetentionGrace 由回收控制器加。
+	if !sess.Spec.ExpiresAt.Time.Equal(exp) {
+		t.Fatalf("spec.expiresAt 应是凭据的自然到期 %v，得到 %v", exp, sess.Spec.ExpiresAt)
 	}
 	grant := got[iamv1alpha1.RevocationName(iamv1alpha1.RevocationGrant, "gid-1")]
 	if grant.Labels[iamv1alpha1.LabelOAuthUser] != iamv1alpha1.OAuthLabelValue("uid-1") {
@@ -121,15 +120,15 @@ func TestRevokeWritesNamedObjects(t *testing.T) {
 		t.Fatalf("应有 3 条，得到 %d", len(got))
 	}
 
-	// 刚过 exp、还在宽限内的凭据照写（别的副本、带宽限的验证方仍可能接受它），到期是 exp 加宽限；连同宽限
-	// 也过了的不写。
+	// 刚过 exp、还在宽限内的凭据照写（别的副本、带宽限的验证方仍可能接受它），到期仍写 exp；连同宽限也
+	// 过了的不写。
 	if err := w.Revoke(ctx, authserver.RevokeToken, "jti-just-expired", time.Time{}, c.Now().Add(-30*time.Second), ""); err != nil {
 		t.Fatal(err)
 	}
 	got = listRevocations(t, cl)
 	if r, ok := got[iamv1alpha1.RevocationName(iamv1alpha1.RevocationToken, "jti-just-expired")]; !ok ||
-		!r.Spec.ExpiresAt.Time.Equal(c.Now().Add(RetentionGrace-30*time.Second)) {
-		t.Fatalf("宽限内的凭据应写撤销条目，到期为 exp 加宽限：%+v（%v）", r.Spec, ok)
+		!r.Spec.ExpiresAt.Time.Equal(c.Now().Add(-30*time.Second)) {
+		t.Fatalf("宽限内的凭据应写撤销条目，到期为 exp：%+v（%v）", r.Spec, ok)
 	}
 	if err := w.Revoke(ctx, authserver.RevokeToken, "jti-old", time.Time{}, c.Now().Add(-RetentionGrace), ""); err != nil {
 		t.Fatal(err)
@@ -212,8 +211,8 @@ func TestSoftLimitEscalatesAndCompacts(t *testing.T) {
 	got := listRevocations(t, cl)
 	user, ok := got[iamv1alpha1.UserRevocationName("uid-1", c.Now())]
 	if !ok || user.Spec.Reason != iamv1alpha1.RevocationReasonLogout ||
-		!user.Spec.ExpiresAt.Time.Equal(c.Now().Add(DefaultUserTTL+RetentionGrace)) {
-		t.Fatalf("应写 uid-1 的 User 条目（notBefore 现在、到期 30 天加宽限）：%v", got)
+		!user.Spec.ExpiresAt.Time.Equal(c.Now().Add(DefaultUserTTL)) {
+		t.Fatalf("应写 uid-1 的 User 条目（notBefore 现在、到期 30 天）：%v", got)
 	}
 	for _, gone := range []string{
 		iamv1alpha1.RevocationName(iamv1alpha1.RevocationSession, "sid-1"),
@@ -298,7 +297,7 @@ func TestEscalationOntoExistingUserEntry(t *testing.T) {
 	revoke(Request{Type: iamv1alpha1.RevocationGrant, Subject: "gid-new", UserUID: "uid-1", ExpiresAt: now.Add(30 * day)})
 	got = listRevocations(t, cl)
 	u, ok := got[next]
-	if !ok || !u.Spec.NotBefore.Time.Equal(now.Add(time.Second)) || u.Spec.ExpiresAt.Time.Before(now.Add(30*day+RetentionGrace)) {
+	if !ok || !u.Spec.NotBefore.Time.Equal(now.Add(time.Second)) || u.Spec.ExpiresAt.Time.Before(now.Add(30*day)) {
 		t.Fatalf("应顺延到下一秒写 User 条目、到期覆盖 30 天的族：%v", got)
 	}
 	for _, gone := range []string{grantOld, admin, iamv1alpha1.RevocationName(iamv1alpha1.RevocationGrant, "gid-new")} {
@@ -324,7 +323,7 @@ func TestCompactKeepsEntriesWrittenDuringEscalation(t *testing.T) {
 					ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: iamv1alpha1.RevocationName(iamv1alpha1.RevocationSession, "sid-concurrent"),
 						Labels: map[string]string{iamv1alpha1.LabelOAuthUser: iamv1alpha1.OAuthLabelValue("uid-1")}},
 					Spec: iamv1alpha1.RevocationSpec{Type: iamv1alpha1.RevocationSession, Subject: "sid-concurrent",
-						ExpiresAt: metav1.NewTime(c.Now().Add(time.Hour + RetentionGrace))},
+						ExpiresAt: metav1.NewTime(c.Now().Add(time.Hour))},
 				})
 			}
 			return nil
@@ -361,7 +360,7 @@ func TestCoveredBy(t *testing.T) {
 		return &iamv1alpha1.Revocation{Spec: iamv1alpha1.RevocationSpec{Type: iamv1alpha1.RevocationUser, Subject: subject,
 			NotBefore: &metav1.Time{Time: notBefore}, ExpiresAt: metav1.NewTime(nb.Add(exp))}}
 	}
-	skewed := time.Second + maxClockSkew
+	skewed := time.Second + MaxClockSkew
 	for _, tc := range []struct {
 		name string
 		r, u *iamv1alpha1.Revocation
@@ -541,6 +540,73 @@ func TestListFullSelfHeals(t *testing.T) {
 	if err := w2.IssuanceAllowed(); err != nil {
 		t.Fatalf("退避期过后应放行，由下一次写入重新探测：%v", err)
 	}
+
+	// 有 Count，但写不进时它给的是 0（索引还没同步）：比不出“少了 1%”，同样按 fullRetry 退避，不会一直
+	// 拒绝签发。
+	zero := 0
+	w3 := &Writer{Client: cl, Now: c.Now, Registerer: prometheus.NewRegistry(), Count: func() int { return zero }}
+	if err := w3.RevokeRequest(ctx, Request{Type: iamv1alpha1.RevocationSession, Subject: "sid-y", ExpiresAt: exp}); !errors.Is(err, ErrListFull) {
+		t.Fatal(err)
+	}
+	if w3.IssuanceAllowed() == nil {
+		t.Fatal("刚写不进时应拒绝签发")
+	}
+	c.Advance(fullRetry)
+	if err := w3.IssuanceAllowed(); err != nil {
+		t.Fatalf("写不进时条目数为 0，退避期过后应放行：%v", err)
+	}
+}
+
+// 直接写的 User 撤销（管理员强制下线、改密码）撞上同一秒里同一用户已有的 User 条目：已有的到期不早于这次
+// 要求的就沿用（重试、重复的请求不多占配额）；更早到期就顺延到下一秒另写一条——不能当成功，否则已有那条
+// 到期之后，这次要撤的凭据又有效了。
+func TestUserRevocationOntoExistingEntry(t *testing.T) {
+	c := newClock()
+	cl := fake.NewClientBuilder().WithScheme(newScheme(t)).Build()
+	w := &Writer{Client: cl, Now: c.Now, Registerer: prometheus.NewRegistry()}
+	ctx := t.Context()
+	now := c.Now()
+	day := 24 * time.Hour
+	this := iamv1alpha1.UserRevocationName("uid-1", now)
+	next := iamv1alpha1.UserRevocationName("uid-1", now.Add(time.Second))
+	revokeUser := func(exp time.Duration) {
+		t.Helper()
+		if err := w.Revoke(ctx, authserver.RevokeUser, "uid-1", now, now.Add(exp), iamv1alpha1.RevocationReasonAdminRevoke); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	revokeUser(12 * time.Hour)
+	revokeUser(12 * time.Hour) // 重复的请求
+	revokeUser(time.Hour)      // 已有的那条更晚到期，覆盖得了
+	got := listRevocations(t, cl)
+	if len(got) != 1 || !got[this].Spec.ExpiresAt.Time.Equal(now.Add(12*time.Hour)) {
+		t.Fatalf("已有的条目覆盖得了时不应另写：%v", got)
+	}
+
+	revokeUser(30 * day) // 已有的那条只到 12 小时之后
+	got = listRevocations(t, cl)
+	u, ok := got[next]
+	if !ok || !u.Spec.NotBefore.Time.Equal(now.Add(time.Second)) || !u.Spec.ExpiresAt.Time.Equal(now.Add(30*day)) {
+		t.Fatalf("应顺延到下一秒写一条到期 30 天的 User 条目：%v", got)
+	}
+	if _, ok := got[this]; !ok {
+		t.Fatal("已有的条目不该被动")
+	}
+
+	// 第三个名字还空着：写进去。之后再要更长的，试过的名字都被覆盖不了的条目占着，报错而不当成功。
+	revokeUser(60 * day)
+	if u, ok := listRevocations(t, cl)[iamv1alpha1.UserRevocationName("uid-1", now.Add(2*time.Second))]; !ok ||
+		!u.Spec.ExpiresAt.Time.Equal(now.Add(60*day)) {
+		t.Fatal("应顺延两秒写进第三个名字")
+	}
+	err := w.Revoke(ctx, authserver.RevokeUser, "uid-1", now, now.Add(90*day), "")
+	if err == nil || errors.Is(err, ErrListFull) || !strings.Contains(err.Error(), "do not cover") {
+		t.Fatalf("名字都被覆盖不了的条目占了时应报错：%v", err)
+	}
+	if w.Full() {
+		t.Fatal("这不是列表满")
+	}
 }
 
 // 一次性标记（RFC 0001 §6.10、§8.3）：第一次创建成功，第二次 ErrAlreadyUsed；配额满时 ErrListFull，不升级；
@@ -568,8 +634,8 @@ func TestMarkUsed(t *testing.T) {
 	}
 	m := listRevocations(t, base)[iamv1alpha1.RevocationName(iamv1alpha1.RevocationToken, "jti-1")]
 	if m.Spec.Type != iamv1alpha1.RevocationToken || m.Spec.Reason != iamv1alpha1.RevocationReasonOneTimeUsed ||
-		!m.Spec.ExpiresAt.Time.Equal(exp.Add(RetentionGrace)) {
-		t.Fatalf("标记 = %+v（到期应是凭据到期加宽限，别的副本在宽限内仍接受这枚凭据时标记还在）", m.Spec)
+		!m.Spec.ExpiresAt.Time.Equal(exp) {
+		t.Fatalf("标记 = %+v（到期应是凭据的自然到期）", m.Spec)
 	}
 	if err := w.MarkUsed(ctx, "jti-2", c.Now()); !errors.Is(err, ErrExpired) {
 		t.Fatalf("已过期的凭据不应放行：%v", err)

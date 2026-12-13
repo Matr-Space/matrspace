@@ -52,19 +52,25 @@ const (
 	// MaxVerifierLeeway 是查撤销列表的验证方对凭据 exp 至多容忍的宽限（访问令牌、重新认证凭据等；
 	// internal/assertion/jws 的 ClockSkew 是 10 秒）。超过它的宽限会让撤销条目先于凭据被回收。
 	MaxVerifierLeeway = time.Minute
-	// maxClockSkew 是容忍的节点间时钟偏差：网关各副本、controller-manager 与 hub apiserver 的时钟。
-	maxClockSkew = time.Minute
-	// RetentionGrace 是撤销条目比被撤销的凭据多留的时长：条目的 spec.expiresAt 取凭据的自然到期（向上取整
-	// 到整秒）再加它。回收控制器在 controller-manager 的时钟上按 spec.expiresAt 删条目，凭据却在网关的时钟
-	// 上、按 exp 加验证方的宽限判断是否过期；两处时钟不必一致。没有这段余量，controller-manager 的时钟快几秒，
-	// 登出的会话在网关认它过期之前就失去撤销条目，被盗的 cookie 又能用到自然到期；一次性标记被提前删掉，
-	// 凭据还能重放一次。取验证方的宽限加时钟偏差。
-	RetentionGrace = MaxVerifierLeeway + maxClockSkew
-	// fullRetry 是没有 Count 时“列表已满”的退避：这么久之后重新放行签发，下一次写不进时再置上。有 Count
-	// 时按条目数判断（见 Full），不用它。
+	// MaxClockSkew 是容忍的节点间时钟偏差：网关各副本、controller-manager 与 hub apiserver 的时钟。
+	MaxClockSkew = time.Minute
+	// RetentionGrace 是撤销条目在 spec.expiresAt（被撤销凭据的自然到期）之后还要留着的时长：取验证方的宽限
+	// 加时钟偏差。spec.expiresAt 本身仍是凭据的自然到期（CRD 字段的含义），宽限由两处各自加上：
+	//   - 回收控制器在 controller-manager 的时钟上删条目，要 spec.expiresAt 加它也过了才删
+	//     （internal/controllers/iam 的 RevocationRetentionGrace，测试钉住两者相等；controller-manager 不引用
+	//     本包，免得链入网关的代码）；
+	//   - 写入方在网关的时钟上，凭据的 exp 加它也过了才不写（任何验证方都不会再接受它）。
+	//
+	// 凭据却在别的节点的时钟上、按 exp（加验证方的宽限）判断是否过期，几处时钟不必一致。没有这段余量，
+	// controller-manager 的时钟快几秒，登出的会话在网关认它过期之前就失去撤销条目，被盗的 cookie 又能用到
+	// 自然到期；一次性标记被提前删掉，凭据还能重放一次。回收按 spec.expiresAt 统一加宽限，不写入方的条目
+	// （例如本地管理员经 matrctl 写的）也一样受保护。
+	RetentionGrace = MaxVerifierLeeway + MaxClockSkew
+	// fullRetry 是条目数用不上时“列表已满”的退避：这么久之后重新放行签发，下一次写不进时再置上。条目数
+	// 用得上时按它判断（见 Full），不用退避。
 	fullRetry = time.Minute
-	// userEntryAttempts 是升级时写 User 条目最多试几个名字（同一秒的名字已被不覆盖这次撤销的条目占了时，
-	// 顺延到下一秒）。
+	// userEntryAttempts 是写 User 条目最多试几个名字（同一秒的名字已被不覆盖这次撤销的条目占了时，顺延到
+	// 下一秒）。
 	userEntryAttempts = 3
 )
 
@@ -92,8 +98,8 @@ type Request struct {
 	UserUID string
 	// NotBefore 只用于 User，必填：早于它签发的凭据一律无效。写入时向上取整到整秒（决定 K-104）。
 	NotBefore time.Time
-	// ExpiresAt 是被撤销对象的自然到期。条目的 spec.expiresAt 取它向上取整到整秒再加 RetentionGrace，到期
-	// 由控制器回收。加上 RetentionGrace 也已经过了的不写（任何验证方都不会再接受被撤销的凭据）。
+	// ExpiresAt 是被撤销对象的自然到期，写成条目的 spec.expiresAt（向上取整到整秒）；控制器在它加
+	// RetentionGrace 之后回收。加上 RetentionGrace 也已经过了的不写（任何验证方都不会再接受被撤销的凭据）。
 	ExpiresAt time.Time
 	// Reason 是原因，见 iamv1alpha1.RevocationReason*；至多 64 个字符。
 	Reason string
@@ -107,8 +113,8 @@ type Writer struct {
 	Client client.Client
 	// Namespace 是身份状态的命名空间；为空时取 matr-identity。
 	Namespace string
-	// Count 返回当前的条目数（通常是 Index.Len）。为空时只在撞上配额时升级，“列表已满”也只能按 fullRetry
-	// 退避后重试；接线时应当给。
+	// Count 返回当前的条目数（通常是 Index.Len）。为空时只在撞上配额时升级，“列表已满”也只能按退避重试
+	// （见 Full）；接线时应当给。
 	Count func() int
 	// SoftLimit 是升级的软线；为 0 时取 DefaultSoftLimit。
 	SoftLimit int
@@ -169,9 +175,9 @@ func (w *Writer) Revoke(ctx context.Context, kind authserver.RevocationKind, sub
 	})
 }
 
-// RevokeRequest 写一条撤销。同一主体已撤销（AlreadyExists）按成功处理。条目数达到软线、或撞上配额时，
-// 带了 UserUID 的单点撤销改写该用户的 User 条目（撤得比要求的多，但立即生效），再合并该用户已被它覆盖的
-// 条目；写不进时返回包着 ErrListFull 的错误。
+// RevokeRequest 写一条撤销。单点条目的同一主体已撤销（AlreadyExists）按成功处理；User 条目撞上同名的
+// 已有条目时见 writeUser。条目数达到软线、或撞上配额时，带了 UserUID 的单点撤销改写该用户的 User 条目
+// （撤得比要求的多，但立即生效），再合并该用户已被它覆盖的条目；写不进时返回包着 ErrListFull 的错误。
 func (w *Writer) RevokeRequest(ctx context.Context, req Request) error {
 	if err := validate(req); err != nil {
 		return err
@@ -186,7 +192,12 @@ func (w *Writer) RevokeRequest(ctx context.Context, req Request) error {
 	if escalatable && w.Count != nil && w.Count() >= w.softLimit() {
 		return w.escalate(ctx, req, "soft limit reached")
 	}
-	err := w.create(ctx, w.object(req))
+	var err error
+	if single {
+		err = w.create(ctx, w.object(req))
+	} else {
+		_, err = w.writeUser(ctx, req, req.ExpiresAt)
+	}
 	switch {
 	case err == nil:
 		w.clearFull()
@@ -205,8 +216,8 @@ func (w *Writer) RevokeRequest(ctx context.Context, req Request) error {
 // MarkUsed 标记一次性凭据已使用（RFC 0001 §6.10、§8.3）：以 id 的哈希为名直接创建 Token 条目，不经缓存，
 // 创建成功才算第一次使用。已存在返回 ErrAlreadyUsed（重放）；已过期返回 ErrExpired（不占配额；这里不加
 // 宽限：调用方本来就该拒绝过期的凭据）；配额满返回包着 ErrListFull 的错误——标记写不进时凭据不能放行，
-// 不升级（升级成 User 条目会把这次请求本身也撤掉）。标记的 spec.expiresAt 同样加 RetentionGrace，别的副本
-// 在宽限内仍接受这枚凭据时标记还在。
+// 不升级（升级成 User 条目会把这次请求本身也撤掉）。标记与别的条目一样在 spec.expiresAt 加 RetentionGrace
+// 之后才被回收，别的副本在宽限内仍接受这枚凭据时标记还在。
 func (w *Writer) MarkUsed(ctx context.Context, id string, expiresAt time.Time) error {
 	req := Request{Type: iamv1alpha1.RevocationToken, Subject: id, ExpiresAt: expiresAt, Reason: iamv1alpha1.RevocationReasonOneTimeUsed}
 	if err := validate(req); err != nil {
@@ -235,9 +246,10 @@ func (w *Writer) MarkUsed(ctx context.Context, id string, expiresAt time.Time) e
 // 腾出了地方。
 //
 // 这个状态会自己恢复，不必等一次无关的撤销写成功（安静的系统里可能很久都没有，签发就一直被拒）：
-//   - 有 Count 时，条目数比最近一次写不进时少了至少 1%（至少一条）即恢复：回收控制器删掉了到期的条目，
-//     配额里有了空位。留 1% 的回差，免得每删一条就在“满”与“不满”之间来回跳；
-//   - 没有 Count 时，最近一次写不进之后过了 fullRetry 即恢复，由下一次写入重新探测。
+//   - 有 Count、且写不进时它给出了条目数时，条目数比那时少了至少 1%（至少一条）即恢复：回收控制器删掉了
+//     到期的条目，配额里有了空位。留 1% 的回差，免得每删一条就在“满”与“不满”之间来回跳；
+//   - 没有 Count，或写不进时它给的是 0（索引还没同步）时，最近一次写不进之后过了 fullRetry 即恢复，由
+//     下一次写入重新探测。
 //
 // 恢复之后若列表其实仍满（例如运维把配额改小了），下一次写不进时再置上。
 func (w *Writer) Full() bool {
@@ -249,7 +261,7 @@ func (w *Writer) Full() bool {
 	}
 	var room bool
 	n := -1
-	if w.Count != nil {
+	if w.Count != nil && at > 0 {
 		// 在锁外调 Count：它要拿索引的锁。
 		n = w.Count()
 		room = n <= at-fullHysteresis(at)
@@ -282,9 +294,9 @@ func (w *Writer) IssuanceAllowed() error {
 // fullHysteresis 是“列表已满”恢复所需的回差：写不进时条目数的 1%，至少一条。
 func fullHysteresis(n int) int { return max(1, n/100) }
 
-// markFull 记一次写不进：置上“列表已满”，记下时刻与当时的条目数。
+// markFull 记一次写不进：置上“列表已满”，记下时刻与当时的条目数（没有 Count 时记 0）。
 func (w *Writer) markFull() {
-	n := -1
+	n := 0
 	if w.Count != nil {
 		n = w.Count()
 	}
@@ -317,10 +329,15 @@ func (w *Writer) setFullLocked(v bool) {
 	}
 }
 
-// escalate 把一次单点撤销改写成该用户的 User 条目（见 writeUserEntry），成功后合并该用户已被它覆盖的
-// 条目。
+// escalate 把一次单点撤销改写成该用户的 User 条目：notBefore 取现在（向上取整到整秒），到期取 UserTTL
+// 与 req 的到期中较晚的一个；同名条目已存在时见 writeUser（只要到期不早于 req 的就沿用）。成功后合并该
+// 用户已被实际起作用的那条 User 条目覆盖的条目。
 func (w *Writer) escalate(ctx context.Context, req Request, why string) error {
-	user, err := w.writeUserEntry(ctx, req)
+	now := w.now()
+	user, err := w.writeUser(ctx, Request{
+		Type: iamv1alpha1.RevocationUser, Subject: req.UserUID,
+		NotBefore: now, ExpiresAt: maxTime(now.Add(w.userTTL()), req.ExpiresAt), Reason: req.Reason,
+	}, req.ExpiresAt)
 	if err != nil {
 		if quotaExceeded(err) {
 			w.markFull()
@@ -338,20 +355,16 @@ func (w *Writer) escalate(ctx context.Context, req Request, why string) error {
 	return nil
 }
 
-// writeUserEntry 写撤掉 req 的 User 条目：notBefore 取现在（向上取整到整秒），到期取 UserTTL 与 req 的
-// 到期中较晚的一个，返回实际起作用的那个对象。
+// writeUser 写 User 条目 user，返回实际起作用的那个对象；need 是它至少要撤到的时刻（被撤销凭据里最晚的
+// 自然到期）。
 //
-// 同名对象已存在（同一秒里该用户已有一条 User 条目，例如管理员刚强制下线）时读出它：notBefore 相同，到期
-// 不早于 req 需要的，就用它；否则（到期更短、读不到或不是预期的内容）改用下一秒的名字再写——notBefore 晚
-// 一秒，多撤这一秒里签发的凭据，仍然覆盖 req。不能把已有的那条当成功：它比 req 先到期，到期后 req 撤的
-// 凭据就又有效了。配额满的错误原样返回（quotaExceeded 认得）。
-func (w *Writer) writeUserEntry(ctx context.Context, req Request) (*iamv1alpha1.Revocation, error) {
-	now := w.now()
-	user := Request{
-		Type: iamv1alpha1.RevocationUser, Subject: req.UserUID,
-		NotBefore: now, ExpiresAt: maxTime(now.Add(w.userTTL()), req.ExpiresAt), Reason: req.Reason,
-	}
-	need := ceilSecond(req.ExpiresAt).Add(RetentionGrace)
+// 名字由用户与 notBefore 的整秒算出，同一秒里该用户已有一条 User 条目（例如管理员刚强制下线，同时又有
+// 一次升级）时 Create 撞上 AlreadyExists。这时读出已有的那条：notBefore 不早于要写的、到期不早于 need，
+// 就用它；否则（到期更短、读不到或不是预期的内容）改用下一秒的名字再写——notBefore 晚一秒，多撤这一秒
+// 里签发的凭据，仍然覆盖要撤的。不能把已有的那条当成功：它比 need 先到期，到期后要撤的凭据就又有效了。
+// 配额满的错误原样返回（quotaExceeded 认得）。
+func (w *Writer) writeUser(ctx context.Context, user Request, need time.Time) (*iamv1alpha1.Revocation, error) {
+	need = ceilSecond(need)
 	var taken []string
 	for range userEntryAttempts {
 		obj := w.object(user)
@@ -366,7 +379,7 @@ func (w *Writer) writeUserEntry(ctx context.Context, req Request) (*iamv1alpha1.
 		}
 		var existing iamv1alpha1.Revocation
 		if err := w.Client.Get(ctx, client.ObjectKeyFromObject(obj), &existing); err == nil &&
-			existing.Spec.Type == iamv1alpha1.RevocationUser && existing.Spec.Subject == req.UserUID &&
+			existing.Spec.Type == iamv1alpha1.RevocationUser && existing.Spec.Subject == user.Subject &&
 			existing.Spec.NotBefore != nil && !existing.Spec.NotBefore.Time.Before(obj.Spec.NotBefore.Time) &&
 			!existing.Spec.ExpiresAt.Time.Before(need) {
 			return &existing, nil
@@ -424,7 +437,7 @@ func (w *Writer) compact(ctx context.Context, uid string, user *iamv1alpha1.Revo
 //     的 12 小时的 User 条目，覆盖不了 30 天的刷新令牌族）；
 //   - r 撤的凭据都签发于 u 的 notBefore 之前。单点条目不记凭据的签发时刻，但凭据一定签发于它被撤销、即 r
 //     被创建之前；creationTimestamp 只存到秒（向下截断），所以要 creationTimestamp + 1 秒 ≤ notBefore。
-//     creationTimestamp 是 hub apiserver 的时钟，notBefore 是网关的时钟，再留 maxClockSkew。不满足的（例如
+//     creationTimestamp 是 hub apiserver 的时钟，notBefore 是网关的时钟，再留 MaxClockSkew。不满足的（例如
 //     升级之后、合并列出之前才写的、撤的是 notBefore 之后签发的凭据的条目）不删，删了等于取消撤销。
 //     creationTimestamp 为零（不该发生）时不删。更早的 User 条目直接比 notBefore。
 func coveredBy(r, u *iamv1alpha1.Revocation) bool {
@@ -436,12 +449,12 @@ func coveredBy(r, u *iamv1alpha1.Revocation) bool {
 	case iamv1alpha1.RevocationUser:
 		return r.Spec.Subject == u.Spec.Subject && r.Spec.NotBefore != nil && !r.Spec.NotBefore.Time.After(nb)
 	case iamv1alpha1.RevocationSession, iamv1alpha1.RevocationGrant, iamv1alpha1.RevocationToken:
-		return !r.CreationTimestamp.IsZero() && !r.CreationTimestamp.Add(time.Second+maxClockSkew).After(nb)
+		return !r.CreationTimestamp.IsZero() && !r.CreationTimestamp.Add(time.Second+MaxClockSkew).After(nb)
 	}
 	return false
 }
 
-// create 新建对象；AlreadyExists 按成功处理（同一主体重复撤销，或同一秒里重复的 User 撤销）。
+// create 新建单点条目；AlreadyExists 按成功处理（同一主体重复撤销：名字由类型与主体算出，内容相同）。
 func (w *Writer) create(ctx context.Context, obj *iamv1alpha1.Revocation) error {
 	err := w.Client.Create(ctx, obj)
 	if err == nil || apierrors.IsAlreadyExists(err) {
@@ -453,14 +466,14 @@ func (w *Writer) create(ctx context.Context, obj *iamv1alpha1.Revocation) error 
 	return fmt.Errorf("create revocation %s: %w", obj.Name, err)
 }
 
-// object 是 req 对应的对象：名字由内容算出，spec.expiresAt 是凭据的自然到期向上取整再加 RetentionGrace，
+// object 是 req 对应的对象：名字由内容算出，spec.expiresAt 是凭据的自然到期（向上取整到整秒），
 // 带了用户 UID（User 条目的 subject）时打用户标签。
 func (w *Writer) object(req Request) *iamv1alpha1.Revocation {
 	obj := &iamv1alpha1.Revocation{
 		ObjectMeta: metav1.ObjectMeta{Namespace: w.namespace()},
 		Spec: iamv1alpha1.RevocationSpec{
 			Type: req.Type, Subject: req.Subject,
-			ExpiresAt: metav1.NewTime(ceilSecond(req.ExpiresAt).Add(RetentionGrace)),
+			ExpiresAt: metav1.NewTime(ceilSecond(req.ExpiresAt)),
 			Reason:    req.Reason,
 		},
 	}

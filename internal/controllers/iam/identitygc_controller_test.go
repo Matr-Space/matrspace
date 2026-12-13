@@ -92,9 +92,9 @@ func identityObjectsAt(namespace string, now time.Time) []client.Object {
 		grant("expired-grant-idle", -time.Second, 30*24*time.Hour),
 		grant("expired-grant-absolute", 7*24*time.Hour, -time.Second),
 		grant("live-grant", 7*24*time.Hour, 30*24*time.Hour),
-		rvk("expired-revocation", -time.Second),
+		rvk("expired-revocation", -RevocationRetentionGrace-time.Second), // 撤销条目过了到期还留 RevocationRetentionGrace
 		rvk("live-revocation", time.Minute),
-		rvk("live-revocation-boundary", 0), // 正好到期的这一刻还不删（“已过”是严格的）
+		rvk("live-revocation-boundary", -RevocationRetentionGrace), // 宽限正好用完的这一刻还不删（“已过”是严格的）
 		hb,
 	}
 }
@@ -175,10 +175,17 @@ func TestSweepDeletesExpiredIdentityState(t *testing.T) {
 	}
 }
 
-// 回收与网关的时钟不必一致（决定 K-40 的心跳也不依赖它）：写入方写的撤销条目比凭据多留
-// revocation.RetentionGrace，controller-manager 的时钟比网关快、或验证方对 exp 留了宽限时，凭据刚过 exp
-// 的那段时间里回收不删它的撤销条目（否则登出的会话、用过的一次性凭据又能用）；过了宽限才删。
+// 回收与网关的时钟不必一致（决定 K-40 的心跳也不依赖它）：撤销条目的 spec.expiresAt 是凭据的自然到期，
+// 回收再多留 RevocationRetentionGrace。controller-manager 的时钟比网关快、或验证方对 exp 留了宽限时，凭据
+// 刚过 exp 的那段时间里回收不删它的撤销条目（否则登出的会话、用过的一次性凭据又能用）；过了宽限才删。
+// 条目由网关的写入方写出（撤销与一次性标记），与线上一致。
 func TestSweepKeepsRevocationsForRetentionGrace(t *testing.T) {
+	if RevocationRetentionGrace != revocation.RetentionGrace {
+		t.Fatalf("回收的宽限 %v 应与写入方的 revocation.RetentionGrace %v 相同", RevocationRetentionGrace, revocation.RetentionGrace)
+	}
+	if RevocationRetentionGrace < revocation.MaxVerifierLeeway+revocation.MaxClockSkew {
+		t.Fatalf("宽限 %v 应不小于验证方的宽限加时钟偏差", RevocationRetentionGrace)
+	}
 	gc, c, _ := newFakeGC(t)
 	w := &revocation.Writer{Client: c, Now: func() time.Time { return gcNow }, Registerer: prometheus.NewRegistry()}
 	exp := gcNow.Add(10 * time.Minute) // 一枚访问令牌的自然到期
@@ -196,15 +203,19 @@ func TestSweepKeepsRevocationsForRetentionGrace(t *testing.T) {
 	}{
 		{"凭据刚到期", exp, true},
 		{"验证方的宽限之内", exp.Add(revocation.MaxVerifierLeeway), true},
-		{"宽限的最后一刻", exp.Add(revocation.RetentionGrace), true},
-		{"过了宽限", exp.Add(revocation.RetentionGrace + time.Second), false},
+		{"宽限的最后一刻", exp.Add(RevocationRetentionGrace), true},
+		{"过了宽限", exp.Add(RevocationRetentionGrace + time.Second), false},
 	} {
 		gc.Now = func() time.Time { return tc.at }
 		if _, err := gc.Sweep(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		if n := len(remaining(t, c, identityNS)); (n == 2) != tc.kept {
-			t.Fatalf("%s：剩 %d 条，期望保留 = %v", tc.name, n, tc.kept)
+		want := 0
+		if tc.kept {
+			want = 2
+		}
+		if got := remaining(t, c, identityNS); len(got) != want {
+			t.Fatalf("%s：剩 %v，期望 %d 条", tc.name, got, want)
 		}
 	}
 }

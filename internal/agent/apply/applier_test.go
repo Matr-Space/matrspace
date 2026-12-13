@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/go-logr/logr"
@@ -170,6 +171,60 @@ func TestConflictManagers(t *testing.T) {
 		}
 		if p := slices.ContainsFunc(got, platformManager); p != c.platform {
 			t.Errorf("case %d: platform = %v, want %v", i, p, c.platform)
+		}
+	}
+}
+
+// TestForeignObjects：租户类内容点名、集群里已有却不带本来源标记的对象（没有标记、别的来源的标记）是冲突，
+// 不进计划（S11）；命名空间归规则表管，不在此列；带本来源标记的对象照常。
+func TestForeignObjects(t *testing.T) {
+	const owner = testOwner
+	squat := rbU(t, "a", "squat", "matr:role:project:x", "g")
+	withOwner("", squat)
+	squat.SetManagedFields([]metav1.ManagedFieldsEntry{{Manager: "kubectl-create"}, {Manager: "kubectl-edit"}, {Manager: "kubectl-create"}})
+	other := rbU(t, "a", "other", "matr:role:project:x", "g")
+	withOwner("tenant.ws.someone-else", other)
+	mine := rbU(t, "a", "mine", "matr:role:project:x", "g")
+	ns := nsU(t, "a", nil, nil)
+	withOwner("", ns)
+	live := map[objKey]*unstructured.Unstructured{}
+	for _, u := range []*unstructured.Unstructured{squat, other, mine, ns} {
+		live[keyOf(u)] = u
+	}
+	desired := []*unstructured.Unstructured{
+		rbU(t, "a", "squat", "matr:role:project:x", "g"), rbU(t, "a", "other", "matr:role:project:x", "g"),
+		rbU(t, "a", "mine", "matr:role:project:x", "g"), rbU(t, "a", "new", "matr:role:project:x", "g"), nsU(t, "a", nil, nil),
+	}
+	got := foreignObjects(owner, desired, live)
+	if len(got) != 2 {
+		t.Fatalf("want the squatted and the other source's binding, got %+v", got)
+	}
+	if m := got[keyOf(squat)].Message; !strings.Contains(m, "without delivery.matrspace.com/owner="+owner) || !strings.Contains(m, "kubectl-create, kubectl-edit") {
+		t.Fatalf("squat message: %q", m)
+	}
+	if m := got[keyOf(other)].Message; !strings.Contains(m, "tenant.ws.someone-else") {
+		t.Fatalf("other source message: %q", m)
+	}
+}
+
+// TestRefused：只有 apiserver 对这个对象的确定拒绝（403、422）算对象级、只影响所在命名空间（S11）；暂时性错误
+// 与冲突不算。
+func TestRefused(t *testing.T) {
+	gr := schema.GroupResource{Group: "rbac.authorization.k8s.io", Resource: "rolebindings"}
+	for _, c := range []struct {
+		err  error
+		want bool
+	}{
+		{apierrors.NewForbidden(gr, "x", errors.New("denied by a policy")), true},
+		{apierrors.NewInvalid(schema.GroupKind{Group: gr.Group, Kind: "RoleBinding"}, "x", nil), true},
+		{fmt.Errorf("wrapped: %w", apierrors.NewForbidden(gr, "x", errors.New("rbac"))), true},
+		{apierrors.NewServiceUnavailable("flap"), false},
+		{apierrors.NewTimeoutError("slow", 1), false},
+		{apierrors.NewConflict(gr, "x", errors.New("modified")), false},
+		{errors.New("connection refused"), false},
+	} {
+		if got := refused(c.err); got != c.want {
+			t.Errorf("refused(%v) = %v, want %v", c.err, got, c.want)
 		}
 	}
 }

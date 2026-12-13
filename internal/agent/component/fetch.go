@@ -42,27 +42,27 @@ const (
 	MediaTypeHelmProvenance = "application/vnd.cncf.helm.chart.provenance.v1.prov"
 )
 
-// 取 chart 失败时 BD 的条件原因（实现规格 components §7.7）。
-const (
-	// ReasonChartFetchFailed：取不到（仓库不可达、认证失败、制品还没有推进来），之后重试可能好转
-	// （Applied=False）。
-	ReasonChartFetchFailed = "ChartFetchFailed"
-	// ReasonChartInvalid：取到的内容不是合规的 chart 制品，或与 digest 对不上，重试不会好转（Verified=False）。
-	ReasonChartInvalid = "ChartInvalid"
-)
-
+// 取 chart 的两类失败。BD 的条件原因（实现规格 components §7.7）由引擎的状态表（status.go）按这两个
+// 哨兵错误映射，本文件不另定义原因常量；错误文字里带上原因，日志里看得出归到了哪一类：
+//   - ErrChartFetch → ChartFetchFailed（Applied=False）：取不到（仓库不可达、认证失败、制品还没有推进来），
+//     之后重试可能好转；
+//   - ErrChartInvalid → ChartInvalid（Verified=False）：取到的内容不是合规的 chart 制品，或与 digest 对不上，
+//     重试不会好转。
 var (
 	// ErrChartFetch 包着取 chart 时的传输错误与“不存在”。
-	ErrChartFetch = errors.New("component: chart fetch failed (" + ReasonChartFetchFailed + ")")
+	ErrChartFetch = errors.New("component: chart fetch failed (ChartFetchFailed)")
 	// ErrChartInvalid 包着 chart 制品形状不对、内容与描述符不符的错误。
-	ErrChartInvalid = errors.New("component: chart artifact is invalid (" + ReasonChartInvalid + ")")
+	ErrChartInvalid = errors.New("component: chart artifact is invalid (ChartInvalid)")
 )
 
 var (
-	// repositoryRE 与 BD 的 spec.source.oci.repository 的 CRD 写法相同（实现规格 components §4.2）。
-	repositoryRE = regexp.MustCompile(`^[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*$`)
-	// chartDigestRE 与 spec.source.oci.digest 的 CRD 写法相同：只认 sha256。
-	chartDigestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	// fetchRepositoryRE 是 OCI distribution 规范的仓库名，与 BD 的 spec.source.oci.repository 的 CRD 写法
+	// （api/delivery/v1alpha1 的 OCISource）以及 oras-go 的 ValidateRepository 相同：分隔符除 . _ - 外还有
+	// __ 与连续的 -。比 CRD 窄的话，hub 收下的 Bundle（名字里带 -- 的 DNS 标签）会在每个成员上报
+	// ChartInvalid。
+	fetchRepositoryRE = regexp.MustCompile(`^[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*(/[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*)*$`)
+	// fetchDigestRE 与 spec.source.oci.digest 的 CRD 写法相同：只认 sha256。
+	fetchDigestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 )
 
 // ChartRef 是 BD 的 spec.source.oci 里取 chart 要用的两项。仓库是相对于本集群仓库端点（含前缀）的路径，
@@ -74,10 +74,10 @@ type ChartRef struct {
 
 // Validate 按 CRD 的写法再核对一遍：BD 来自 hub，agent 不依赖 hub 一侧的校验。
 func (r ChartRef) Validate() error {
-	if len(r.Repository) > 255 || !repositoryRE.MatchString(r.Repository) {
+	if len(r.Repository) > 255 || !fetchRepositoryRE.MatchString(r.Repository) {
 		return fmt.Errorf("%w: repository %q is not a relative OCI repository path", ErrChartInvalid, r.Repository)
 	}
-	if !chartDigestRE.MatchString(r.Digest) {
+	if !fetchDigestRE.MatchString(r.Digest) {
 		return fmt.Errorf("%w: digest %q is not sha256:<64 hex>", ErrChartInvalid, r.Digest)
 	}
 	return nil
@@ -166,21 +166,38 @@ func FetchChart(ctx context.Context, ep oci.Endpoint, ref ChartRef) (*ChartArtif
 	return a, b, nil
 }
 
+// chartManifest 是 chart manifest 的解码目标。Manifests 只用来认出 image index：image manifest 没有这一项，
+// 文档带着它就不是 manifest。
+type chartManifest struct {
+	ocispec.Manifest
+	Manifests json.RawMessage `json:"manifests,omitempty"`
+}
+
 // parseChartManifest 核对 chart manifest 的形状（实现规格 components §7.3 第 3 步），内容来自仓库、不受信：
-//   - OCI image manifest，schemaVersion 2；artifactType 为空（Helm 推送时不写）或就是 Helm config 的类型；
+//   - OCI image manifest，schemaVersion 2；文档里的 mediaType 要么是 image manifest，要么不写；
+//     artifactType 为空或就是 Helm config 的类型；
 //   - config 是 Helm 的 config；
 //   - 恰好一层 chart 内容、不超过 MaxChartBytes；至多一层 provenance；别的层一律不认；
 //   - 层不带 urls：只从本集群的仓库取，不跟着 manifest 去别处。
+//
+// mediaType 与 artifactType 可以不写，是因为 Helm 4 的 helm push（pkg/registry 的 tagManifest）两项都不写，
+// 只在推送时以应答头的 Content-Type 声明 image manifest；OCI image-spec 1.1 对文档里的 mediaType 也只是
+// SHOULD。调用方（ResolveChart）已按仓库给出的描述符核对过类型是 image manifest；文档里不写 mediaType 时，
+// 带 manifests 的一律拒绝，免得把 image index 当成 manifest 读（image-spec 对两者混淆的告诫）。
 func parseChartManifest(b []byte) (config, chart ocispec.Descriptor, prov *ocispec.Descriptor, err error) {
-	var m ocispec.Manifest
-	if err := json.Unmarshal(b, &m); err != nil {
+	var cm chartManifest
+	if err := json.Unmarshal(b, &cm); err != nil {
 		return config, chart, nil, fmt.Errorf("decode manifest: %w", err)
 	}
+	m := cm.Manifest
 	if m.SchemaVersion != 2 {
 		return config, chart, nil, fmt.Errorf("schemaVersion %d, want 2", m.SchemaVersion)
 	}
-	if m.MediaType != ocispec.MediaTypeImageManifest {
-		return config, chart, nil, fmt.Errorf("manifest mediaType %q, want %s", m.MediaType, ocispec.MediaTypeImageManifest)
+	if m.MediaType != "" && m.MediaType != ocispec.MediaTypeImageManifest {
+		return config, chart, nil, fmt.Errorf("manifest mediaType %q, want %s (or absent)", m.MediaType, ocispec.MediaTypeImageManifest)
+	}
+	if cm.Manifests != nil {
+		return config, chart, nil, errors.New("document has a manifests field: it is an image index, not a chart manifest")
 	}
 	if m.ArtifactType != "" && m.ArtifactType != oci.MediaTypeHelmConfig {
 		return config, chart, nil, fmt.Errorf("artifactType %q is not a Helm chart", m.ArtifactType)

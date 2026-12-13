@@ -29,6 +29,7 @@ import (
 	"testing"
 
 	"github.com/opencontainers/go-digest"
+	specs "github.com/opencontainers/image-spec/specs-go"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
 	"matrspace.com/matrspace/internal/supplychain/oci"
@@ -128,6 +129,52 @@ func TestFetchChart(t *testing.T) {
 				t.Fatalf("manifest descriptor %+v, want %+v", a.Manifest, desc)
 			}
 			if a.Chart.MediaType != oci.MediaTypeHelmChart || a.Config.MediaType != oci.MediaTypeHelmConfig || a.Provenance != nil {
+				t.Fatalf("artifact %+v", a)
+			}
+		})
+	}
+}
+
+// Helm 4 的 helm push（pkg/registry 的 tagManifest）写的 manifest 不带 mediaType 与 artifactType，只在推送
+// 时以 Content-Type 声明 image manifest。这样的 chart 也要取得到，远端仓库与 layout 都一样。
+func TestFetchChartHelmPushShape(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		name string
+		ep   func(t *testing.T) oci.Endpoint
+	}{
+		{"layout", func(t *testing.T) oci.Endpoint { return ocitest.NewLayout(t) }},
+		{"registry", func(t *testing.T) oci.Endpoint { return ocitest.NewRegistry(t, true).Endpoint(t, "matrspace") }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ep := c.ep(t)
+			tgt, err := ep.Repo(testChartRepo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := newChartParts(t, ctx, tgt, "0.1.0")
+			// 与 tagManifest 相同：只填 schemaVersion、config、layers 与 annotations。
+			b, err := json.Marshal(ocispec.Manifest{
+				Versioned:   specs.Versioned{SchemaVersion: 2},
+				Config:      p.m.Config,
+				Layers:      p.m.Layers,
+				Annotations: p.m.Annotations,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Contains(b, []byte(`"mediaType":"`+ocispec.MediaTypeImageManifest)) || bytes.Contains(b, []byte("artifactType")) {
+				t.Fatalf("precondition: the Helm-shaped manifest must not carry mediaType or artifactType: %s", b)
+			}
+			desc, err := oci.PushBlob(ctx, tgt, ocispec.MediaTypeImageManifest, b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a, archive, err := FetchChart(ctx, ep, refOf(desc))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(archive, p.tgz) || a.Manifest.MediaType != ocispec.MediaTypeImageManifest || a.Manifest.Digest != desc.Digest {
 				t.Fatalf("artifact %+v", a)
 			}
 		})
@@ -284,6 +331,12 @@ func TestFetchChartRejectsManifestLevel(t *testing.T) {
 		{"index instead of manifest", idx, "has media type \"application/vnd.oci.image.index.v1+json\""},
 		{"schema version 1", raw(func(m map[string]any) { m["schemaVersion"] = 1 }), "schemaVersion 1"},
 		{"manifest mediaType field", raw(func(m map[string]any) { m["mediaType"] = "application/vnd.docker.distribution.manifest.v2+json" }), "manifest mediaType"},
+		// 文档里不写 mediaType 时，带 manifests 的是 image index，不当作 manifest 读。
+		{"index body without mediaType", raw(func(m map[string]any) {
+			delete(m, "mediaType")
+			m["manifests"] = []any{}
+		}), "it is an image index"},
+		{"manifests next to the manifest mediaType", raw(func(m map[string]any) { m["manifests"] = nil }), "it is an image index"},
 		{"manifest over the limit", raw(func(m map[string]any) {
 			m["annotations"] = map[string]string{"padding": strings.Repeat("x", MaxChartManifestBytes)}
 		}), "limit 65536"},
@@ -303,8 +356,19 @@ func TestChartRefValidate(t *testing.T) {
 	if err := good.Validate(); err != nil {
 		t.Fatal(err)
 	}
+	// 仓库名按 OCI distribution 的写法，与 BD 的 CRD 相同：分隔符还有 __ 与连续的 -。
+	for _, repo := range []string{"charts/a--b", "charts/a__b", "charts/a---b", "charts/a.b_c-d", "a", "team/charts/e2e-probe"} {
+		if err := (ChartRef{Repository: repo, Digest: good.Digest}).Validate(); err != nil {
+			t.Errorf("Validate(%q) = %v, want accepted", repo, err)
+		}
+	}
 	for _, r := range []ChartRef{
 		{Repository: "", Digest: good.Digest},
+		{Repository: "charts/a___b", Digest: good.Digest},
+		{Repository: "charts/a._b", Digest: good.Digest},
+		{Repository: "charts/a-", Digest: good.Digest},
+		{Repository: "charts/-a", Digest: good.Digest},
+		{Repository: "charts/", Digest: good.Digest},
 		{Repository: "Charts/e2e", Digest: good.Digest},
 		{Repository: "/charts/e2e", Digest: good.Digest},
 		{Repository: "charts/e2e:tag", Digest: good.Digest},
@@ -441,6 +505,14 @@ func FuzzParseChartManifest(f *testing.F) {
 	}
 	f.Add(withProv)
 	f.Add([]byte(`{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","layers":null}`))
+	// helm push 的形状：不写 mediaType。
+	p.m.MediaType = ""
+	helmShaped, err := json.Marshal(p.m)
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(helmShaped)
+	f.Add([]byte(`{"schemaVersion":2,"manifests":[]}`))
 	f.Add([]byte(`{}`))
 	f.Add([]byte(`null`))
 	f.Fuzz(func(t *testing.T, b []byte) {
@@ -452,8 +524,14 @@ func FuzzParseChartManifest(f *testing.F) {
 		if err := json.Unmarshal(b, &m); err != nil {
 			t.Fatalf("accepted bytes that do not decode: %v", err)
 		}
-		if m.SchemaVersion != 2 || m.MediaType != ocispec.MediaTypeImageManifest || cfg.MediaType != oci.MediaTypeHelmConfig {
+		if m.SchemaVersion != 2 || (m.MediaType != "" && m.MediaType != ocispec.MediaTypeImageManifest) || cfg.MediaType != oci.MediaTypeHelmConfig {
 			t.Fatalf("accepted manifest %+v", m)
+		}
+		var idx struct {
+			Manifests json.RawMessage `json:"manifests"`
+		}
+		if err := json.Unmarshal(b, &idx); err != nil || idx.Manifests != nil {
+			t.Fatalf("accepted a document with a manifests field: %s", idx.Manifests)
 		}
 		if chart.MediaType != oci.MediaTypeHelmChart || chart.Size <= 0 || chart.Size > MaxChartBytes || chart.Digest.Algorithm() != digest.SHA256 || len(chart.URLs) != 0 {
 			t.Fatalf("accepted chart layer %+v", chart)

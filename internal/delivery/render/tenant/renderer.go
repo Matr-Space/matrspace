@@ -97,7 +97,9 @@ type WorkspaceShard struct {
 	// Bucket 是桶号，见 Bucket。v0.3.0 每个企业空间只有桶 0（多集群规格 MC-09）。
 	Bucket int
 	// Objects 是这个桶里的环境命名空间与其中的 RoleBinding（以及以后的 ResourceQuota、LimitRange、
-	// NetworkPolicy）。
+	// NetworkPolicy）。每个对象都要带归属标签 delivery.matrspace.com/owner=Owner()，由实现盖上：应用器
+	// （internal/agent/apply.ValidateContent）只能从内容里拿到企业空间 UID（BundleDeployment 名里只有企业空间名），
+	// 不带或不一致的分片整个不应用。其余租户类来源的归属标签等于 BundleDeployment 名，由应用器盖上。
 	Objects []*unstructured.Unstructured
 }
 
@@ -201,7 +203,8 @@ func IsReservedNamespace(ns string) bool {
 //   - AdminObjects：见 ValidateAdminObjects；Hub 档必须为空；同一个 ClusterRole 或 ClusterRoleBinding 不能既在
 //     Roles、ClusterBindings 里又在 AdminObjects 里：两个 BundleDeployment 由两个应用身份写同一个对象，系统
 //     应用器强制接管、租户应用器撞上 SSA 冲突，任一方的清单回收还会删掉另一方的对象；
-//   - Workspaces：分片名不重复；对象只有 Namespace、RoleBinding、ResourceQuota、LimitRange、NetworkPolicy；
+//   - Workspaces：分片名不重复；对象只有 Namespace、RoleBinding、ResourceQuota、LimitRange、NetworkPolicy，
+//     都带分片的归属标签 delivery.matrspace.com/owner=tenant.ws.<企业空间 UID>（见 WorkspaceShard.Objects）；
 //     命名空间带归属标签、Pod 安全的 enforce 标签与企业空间、项目标签（企业空间标签等于分片的企业空间），
 //     不是保留命名空间，不出现在两个分片里；命名空间级对象落在本分片的命名空间里；
 //     RoleBinding 引用 Roles 里同级同名的角色，主体是本企业空间的组：企业空间级绑定另可有平台级的组
@@ -383,8 +386,22 @@ func (o *Output) validateWorkspaces(roles map[string]names.Level) (map[string]st
 				return nil, fmt.Errorf("%s: %w", name, err)
 			}
 		}
+		// 归属标签最后查，形状上的错误先报。
+		for _, u := range s.Objects {
+			if got := u.GetLabels()[deliveryv1alpha1.LabelOwner]; got != s.Owner() {
+				return nil, fmt.Errorf("%s: %s %s carries %s=%q, want %q", name, u.GetKind(), refName(u), deliveryv1alpha1.LabelOwner, got, s.Owner())
+			}
+		}
 	}
 	return owned, nil
+}
+
+// refName 返回对象的 <命名空间>/<名字>，集群级对象只有名字。
+func refName(u *unstructured.Unstructured) string {
+	if ns := u.GetNamespace(); ns != "" {
+		return ns + "/" + u.GetName()
+	}
+	return u.GetName()
 }
 
 // validateShardBinding 检查企业空间 workspace 的分片里、项目 project 的命名空间里的一个 RoleBinding。成员集群

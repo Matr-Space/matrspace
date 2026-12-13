@@ -29,6 +29,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 
 	clusterv1alpha1 "matrspace.com/matrspace/api/cluster/v1alpha1"
+	deliveryv1alpha1 "matrspace.com/matrspace/api/delivery/v1alpha1"
 	tenantv1alpha1 "matrspace.com/matrspace/api/tenant/v1alpha1"
 	"matrspace.com/matrspace/internal/rbac/builtin"
 	"matrspace.com/matrspace/internal/rbac/names"
@@ -183,14 +184,18 @@ func fixture(t testing.TB, p Profile) (Input, *Output) {
 		}
 	}
 	const ns = "shop-web-prod"
-	out.Workspaces = []WorkspaceShard{{
+	shard := WorkspaceShard{
 		Workspace: "shop", WorkspaceUID: "5f0e4b8a-9d6c-4f1e-8a3b-2c7d9e0f1a2b",
 		Objects: []*unstructured.Unstructured{
 			envNamespace(t, ns, "shop", "web"),
 			rb(t, ns, "matr:workspace:admin", "matr:role:workspace:admin", group(names.WorkspaceGroup("shop", "admin")), group(names.GlobalGroup("platform-admin"))),
 			rb(t, ns, "matr:project:developer", "matr:role:project:developer", group(names.ProjectGroup("shop", "web", "developer"))),
 		},
-	}}
+	}
+	for _, u := range shard.Objects {
+		setLabel(u, deliveryv1alpha1.LabelOwner, shard.Owner())
+	}
+	out.Workspaces = []WorkspaceShard{shard}
 	out.ImpersonationGroups = map[string][]string{
 		names.ShardPlatform:             {names.Authenticated, names.GlobalGroup("platform-admin"), names.GlobalGroup("platform-viewer"), names.ClusterGroup("prod", "admin")},
 		names.WorkspaceShard("shop", 0): {names.WorkspaceGroup("shop", "admin"), names.ProjectGroup("shop", "web", "developer")},
@@ -199,6 +204,16 @@ func fixture(t testing.TB, p Profile) (Input, *Output) {
 		out.HubEnvironmentNamespaces = []string{ns}
 	}
 	return Input{Cluster: cluster, Profile: p}, out
+}
+
+// setLabel 给对象加一个标签。
+func setLabel(u *unstructured.Unstructured, key, value string) {
+	labels := u.GetLabels()
+	if labels == nil {
+		labels = map[string]string{}
+	}
+	labels[key] = value
+	u.SetLabels(labels)
 }
 
 func TestValidateFixture(t *testing.T) {
@@ -303,6 +318,20 @@ func TestValidateRejects(t *testing.T) {
 		}, tenantv1alpha1.LabelProject},
 		{"duplicate shard", ProfileFull, func(t testing.TB, o *Output) { o.Workspaces = append(o.Workspaces, o.Workspaces[0]) }, "twice"},
 		{"shard without uid", ProfileFull, func(t testing.TB, o *Output) { o.Workspaces[0].WorkspaceUID = "" }, "owner label"},
+		{"shard object without the owner label", ProfileFull, func(t testing.TB, o *Output) {
+			// 应用器只能从内容里拿到企业空间 UID：不带归属标签的分片在成员集群上整个不应用。
+			labels := o.Workspaces[0].Objects[1].GetLabels()
+			delete(labels, deliveryv1alpha1.LabelOwner)
+			o.Workspaces[0].Objects[1].SetLabels(labels)
+		}, `carries delivery.matrspace.com/owner=""`},
+		{"shard object owned by another workspace", ProfileFull, func(t testing.TB, o *Output) {
+			setLabel(o.Workspaces[0].Objects[0], deliveryv1alpha1.LabelOwner, names.TenantWorkspaceOwner("another-uid"))
+		}, "want \"tenant.ws.5f0e4b8a"},
+		{"shard objects owned by the bundle deployment name", ProfileFull, func(t testing.TB, o *Output) {
+			for _, u := range o.Workspaces[0].Objects {
+				setLabel(u, deliveryv1alpha1.LabelOwner, o.Workspaces[0].Name())
+			}
+		}, "want \"tenant.ws.5f0e4b8a"},
 		{"shard binding to another workspace's group", ProfileFull, func(t testing.TB, o *Output) {
 			o.Workspaces[0].Objects = append(o.Workspaces[0].Objects, rb(t, "shop-web-prod", "matr:workspace:viewer", "matr:role:workspace:viewer", group(names.WorkspaceGroup("other", "viewer"))))
 		}, "workspace shop"},

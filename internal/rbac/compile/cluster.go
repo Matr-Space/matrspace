@@ -47,8 +47,10 @@ var ErrRestrictedProfile = errors.New("the Restricted profile is not available i
 
 // ClusterProducts 是一个集群成员一侧的编译产物（tenancy 规格 §6.5；RFC 0002 §6.5、§7.1、§13.3）。各列表已排序。
 //
-// 归属标签 delivery.matrspace.com/owner 不在这里加：它由应用器按来源统一加在每个应用的对象上（RFC 0002 §6.5，
-// 决定 K-22）。
+// 归属标签 delivery.matrspace.com/owner 不在这里加（RFC 0002 §6.5，决定 K-22）：tenant.roles、tenant.cluster 与
+// system.* 的值是 BundleDeployment 名，由应用器盖上；企业空间分片的值是 tenant.ws.<WorkspaceUID>，应用器从
+// BundleDeployment 名里拿不到 UID，由租户渲染器的实现盖在分片的每个对象上（render/tenant.WorkspaceShard.Objects，
+// Output.Validate 核对）。
 type ClusterProducts struct {
 	Cluster string
 	Profile Profile

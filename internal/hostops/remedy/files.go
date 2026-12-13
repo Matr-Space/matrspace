@@ -27,26 +27,23 @@ import (
 )
 
 // writeFile 原子地写文件：同目录的临时文件、fsync、rename、fsync 目录。内容没变时不写（幂等，也不改
-// mtime）。文件已存在时沿用它的权限；目标是符号链接时写它指向的文件（/etc/hosts 在有的系统上是链接），
-// 但链接目标必须仍在 root 之下。返回是否写了。
+// mtime）。文件已存在时沿用它的权限、属主与 SELinux 标签（见 keepAttrs）；目标是符号链接时写它指向的文件
+// （/etc/hosts 在有的系统上是链接），但链接目标必须仍在 root 之下。返回是否写了。
 func writeFile(root, hostPath string, data []byte, perm fs.FileMode) (bool, error) {
-	p := filepath.Join(root, filepath.FromSlash(hostPath))
-	if resolved, err := filepath.EvalSymlinks(p); err == nil {
-		rootResolved, err := filepath.EvalSymlinks(root)
-		if err != nil {
-			return false, err
-		}
-		if !strings.HasPrefix(resolved, rootResolved+string(filepath.Separator)) {
-			return false, fmt.Errorf("%s resolves outside the host root", hostPath)
-		}
-		p = resolved
+	p, err := resolveTarget(root, hostPath)
+	if err != nil {
+		return false, err
 	}
 	if old, err := os.ReadFile(p); err == nil && bytes.Equal(old, data) {
 		return false, nil
 	}
-	if st, err := os.Stat(p); err == nil {
+	st, err := os.Stat(p)
+	switch {
+	case err == nil:
 		perm = st.Mode().Perm()
-	} else if !errors.Is(err, fs.ErrNotExist) {
+	case errors.Is(err, fs.ErrNotExist):
+		st = nil
+	default:
 		return false, err
 	}
 	dir := filepath.Dir(p)
@@ -67,6 +64,12 @@ func writeFile(root, hostPath string, data []byte, perm fs.FileMode) (bool, erro
 		_ = tmp.Close()
 		return false, err
 	}
+	if st != nil {
+		if err := keepAttrs(p, st, tmp); err != nil {
+			_ = tmp.Close()
+			return false, err
+		}
+	}
 	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
 		return false, err
@@ -83,6 +86,55 @@ func writeFile(root, hostPath string, data []byte, perm fs.FileMode) (bool, erro
 	}
 	defer func() { _ = d.Close() }()
 	return true, d.Sync()
+}
+
+// resolveTarget 返回 hostPath 在 root 下要写的真实路径。目标存在时解析掉符号链接，解析结果必须在 root 之下；
+// 目标还不存在（或是悬空的链接，rename 会替换链接本身）时，它最近的已存在的上级目录解析之后必须是 root 或在
+// root 之下：缺的目录由 MkdirAll 新建，不会经过别的链接走出去。
+func resolveTarget(root, hostPath string) (string, error) {
+	rootResolved, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
+	p := filepath.Join(root, filepath.FromSlash(hostPath))
+	if !under(filepath.Clean(root), p) {
+		return "", fmt.Errorf("%s is not a path under the host root", hostPath)
+	}
+	resolved, err := filepath.EvalSymlinks(p)
+	switch {
+	case err == nil:
+		if !under(rootResolved, resolved) {
+			return "", fmt.Errorf("%s resolves outside the host root", hostPath)
+		}
+		return resolved, nil
+	case !errors.Is(err, fs.ErrNotExist):
+		return "", err
+	}
+	dir, rest := filepath.Dir(p), filepath.Base(p)
+	for {
+		rd, err := filepath.EvalSymlinks(dir)
+		if err == nil {
+			if rd != rootResolved && !under(rootResolved, rd) {
+				return "", fmt.Errorf("the directory of %s resolves outside the host root", hostPath)
+			}
+			return filepath.Join(rd, rest), nil
+		}
+		parent := filepath.Dir(dir)
+		if !errors.Is(err, fs.ErrNotExist) || parent == dir {
+			return "", err
+		}
+		dir, rest = parent, filepath.Join(filepath.Base(dir), rest)
+	}
+}
+
+// under 报告 p 是否严格位于 root 之下（两者都是干净的绝对路径）。用 filepath.Rel 而不是前缀比较：root 是
+// "/"（生产的取值）时，“root 加分隔符”的前缀写法要求 "//" 开头，任何已存在的文件都会被判为在根之外。
+func under(root, p string) bool {
+	rel, err := filepath.Rel(root, p)
+	if err != nil || filepath.IsAbs(rel) {
+		return false
+	}
+	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // 受管段的标记（RFC 0004 §6.4；lifecycle §9.5）。

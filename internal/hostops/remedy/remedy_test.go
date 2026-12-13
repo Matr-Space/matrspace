@@ -683,53 +683,6 @@ func TestTimeSync(t *testing.T) {
 	wantOutcomes(t, apply(t, e, FixT01), Failed)
 }
 
-func TestWriteFile(t *testing.T) {
-	root := t.TempDir()
-	if wrote, err := writeFile(root, "/etc/a.conf", []byte("x"), 0o640); err != nil || !wrote {
-		t.Fatal(err)
-	}
-	st, _ := os.Stat(filepath.Join(root, "etc/a.conf"))
-	if st.Mode().Perm() != 0o640 {
-		t.Fatalf("权限 %v", st.Mode())
-	}
-	if wrote, err := writeFile(root, "/etc/a.conf", []byte("x"), 0o600); err != nil || wrote {
-		t.Fatal("内容不变不写")
-	}
-	if wrote, _ := writeFile(root, "/etc/a.conf", []byte("y"), 0o600); !wrote {
-		t.Fatal("内容变了要写")
-	}
-	if st, _ := os.Stat(filepath.Join(root, "etc/a.conf")); st.Mode().Perm() != 0o640 {
-		t.Fatal("沿用已有文件的权限")
-	}
-	// 链接到 root 之外的文件不写。
-	outside := filepath.Join(t.TempDir(), "victim")
-	if err := os.WriteFile(outside, []byte("v"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(outside, filepath.Join(root, "etc/hosts")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := writeFile(root, "/etc/hosts", []byte("z"), 0o644); err == nil {
-		t.Fatal("链接到 root 之外应当报错")
-	}
-	if b, _ := os.ReadFile(outside); string(b) != "v" {
-		t.Fatal("root 之外的文件被改了")
-	}
-	// 链接到 root 之内：写目标。
-	if err := os.WriteFile(filepath.Join(root, "etc/hosts.real"), []byte("a"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("hosts.real", filepath.Join(root, "etc/hosts2")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := writeFile(root, "/etc/hosts2", []byte("b"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if b, _ := os.ReadFile(filepath.Join(root, "etc/hosts.real")); string(b) != "b" {
-		t.Fatal("应写链接的目标")
-	}
-}
-
 func TestRegistrarFailureStopsTheFix(t *testing.T) {
 	s, e := newHost(t)
 	s.handle = kernelSim

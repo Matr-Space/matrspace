@@ -17,14 +17,183 @@ limitations under the License.
 package registration
 
 import (
+	"fmt"
+	"os"
+	"sync"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/selection"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	"matrspace.com/matrspace/internal/controllers"
+	"matrspace.com/matrspace/internal/pki"
+	"matrspace.com/matrspace/internal/rbac/names"
+	"matrspace.com/matrspace/internal/registration/token"
 )
 
-// 本包的控制器在这里登记到 matr-controller-manager 的登记表（internal/controllers/registry.go）。
+// Options 是注册控制器的配置。
+type Options struct {
+	// PlatformNamespace 是内核命名空间（matr-pki-public 所在的命名空间）。
+	PlatformNamespace string
+	// AgentCertificateValidity 是平台级的 agent 证书有效期，7–90 天，默认 30 天（RFC 0002 §4.4）。
+	AgentCertificateValidity time.Duration
+	// MaxConcurrentReconciles 是 Enrollment 控制器的工作协程数。
+	MaxConcurrentReconciles int
+	// PublishInterval 是 matr-pki-public 的轮询间隔。
+	PublishInterval time.Duration
+	// GatewayCertCheckInterval 是隧道客户端证书两次检查之间的最长间隔。
+	GatewayCertCheckInterval time.Duration
+	// KubeSystemUIDs 读自建集群的 kube-system UID；为空时自建集群不自动批准。
+	KubeSystemUIDs KubeSystemUIDReader
+}
+
+// DefaultOptions 返回默认配置。内核命名空间取环境变量 POD_NAMESPACE（chart 注入），没有时用 matr-platform。
+//
+// 平台级有效期还没有命令行参数：matr-controller-manager 的参数在 internal/controllers.Options（不归本包），
+// --agent-certificate-validity 随 chart 集成项接上之前取默认的 30 天，集群可经 spec.agent.certificateValidity 缩短。
+func DefaultOptions() Options {
+	ns := os.Getenv("POD_NAMESPACE")
+	if ns == "" {
+		ns = names.PlatformNamespace
+	}
+	return Options{
+		PlatformNamespace:        ns,
+		AgentCertificateValidity: pki.DefaultAgentValidity,
+		MaxConcurrentReconciles:  4,
+		PublishInterval:          30 * time.Second,
+		GatewayCertCheckInterval: time.Hour,
+	}
+}
+
+// Validate 核对配置。
+func (o Options) Validate() error {
+	switch {
+	case o.PlatformNamespace == "":
+		return fmt.Errorf("platform namespace is empty")
+	case o.AgentCertificateValidity < pki.MinAgentValidity || o.AgentCertificateValidity > pki.MaxAgentValidity:
+		return fmt.Errorf("agent certificate validity %s is outside [%s, %s]", o.AgentCertificateValidity, pki.MinAgentValidity, pki.MaxAgentValidity)
+	case o.MaxConcurrentReconciles < 0:
+		return fmt.Errorf("max concurrent reconciles must not be negative")
+	}
+	return nil
+}
+
+// KubeSystemUIDSource 由 Manager 构造 KubeSystemUIDReader（自建集群经连接 (1) 读 kube-system UID，计划 P3.3）。
+type KubeSystemUIDSource func(mgr ctrl.Manager) (KubeSystemUIDReader, error)
+
+var (
+	uidSourceMu sync.Mutex
+	uidSource   KubeSystemUIDSource
+)
+
+// RegisterKubeSystemUIDSource 登记自建集群的 kube-system UID 读取方，只在 init() 里调用、至多一次（重复登记是编程
+// 错误，panic）。实现放在自建集群的包里（多集群规格 MC-14），本包不引用它，加它不用改这里的文件。
+func RegisterKubeSystemUIDSource(s KubeSystemUIDSource) {
+	uidSourceMu.Lock()
+	defer uidSourceMu.Unlock()
+	if s == nil || uidSource != nil {
+		panic("registration: RegisterKubeSystemUIDSource called with nil or twice")
+	}
+	uidSource = s
+}
+
+// 本包的控制器与任务在这里登记到 matr-controller-manager 的登记表（internal/controllers/registry.go）。
 func init() {
 	controllers.Register(ControllerName, func(mgr ctrl.Manager, _ controllers.Options) error {
-		return (&EnrollmentReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr)
+		o, err := options(mgr)
+		if err != nil {
+			return err
+		}
+		return SetupEnrollmentReconciler(mgr, o)
 	})
+	controllers.Register(TokenControllerName, func(mgr ctrl.Manager, _ controllers.Options) error {
+		return SetupTokenReconciler(mgr)
+	})
+	controllers.Register(PKIPublisherName, func(mgr ctrl.Manager, _ controllers.Options) error {
+		o, err := options(mgr)
+		if err != nil {
+			return err
+		}
+		return mgr.Add(&PKIPublisher{
+			Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(),
+			Namespace: o.PlatformNamespace, Interval: o.PublishInterval,
+		})
+	})
+	controllers.Register(GatewayCertRotatorName, func(mgr ctrl.Manager, _ controllers.Options) error {
+		o, err := options(mgr)
+		if err != nil {
+			return err
+		}
+		return mgr.Add(&GatewayCertRotator{
+			Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(),
+			Recorder: mgr.GetEventRecorder(FieldManager), Interval: o.GatewayCertCheckInterval,
+		})
+	})
+}
+
+// options 返回登记表里的 SetupFunc 用的配置：默认配置，加上登记过的 kube-system UID 读取方。
+func options(mgr ctrl.Manager) (Options, error) {
+	o := DefaultOptions()
+	uidSourceMu.Lock()
+	s := uidSource
+	uidSourceMu.Unlock()
+	if s != nil {
+		r, err := s(mgr)
+		if err != nil {
+			return Options{}, fmt.Errorf("kube-system UID reader: %w", err)
+		}
+		o.KubeSystemUIDs = r
+	}
+	return o, o.Validate()
+}
+
+// SetupEnrollmentReconciler 把 Enrollment 控制器注册到 mgr。
+func SetupEnrollmentReconciler(mgr ctrl.Manager, o Options) error {
+	if err := o.Validate(); err != nil {
+		return err
+	}
+	return (&EnrollmentReconciler{
+		Client:                   mgr.GetClient(),
+		APIReader:                mgr.GetAPIReader(),
+		Recorder:                 mgr.GetEventRecorder(FieldManager),
+		AgentCertificateValidity: o.AgentCertificateValidity,
+		KubeSystemUIDs:           o.KubeSystemUIDs,
+		MaxConcurrentReconciles:  o.MaxConcurrentReconciles,
+	}).SetupWithManager(mgr)
+}
+
+// SetupTokenReconciler 把令牌控制器注册到 mgr。令牌 Secret 经一个只缓存 matr-registration、只看 join 与恢复令牌的
+// informer 读：注册控制器在这个命名空间里有 Secret 的 list/watch，在别处没有；Manager 的默认缓存按对象类型建全集群的
+// informer，用它 watch Secret 会因权限不足而起不来，也会把别处的 Secret 读进内存。
+func SetupTokenReconciler(mgr ctrl.Manager) error {
+	kinds, err := labels.NewRequirement(token.LabelKind, selection.In, []string{string(token.KindJoin), string(token.KindRecovery)})
+	if err != nil {
+		return err
+	}
+	tokens, err := cache.New(mgr.GetConfig(), cache.Options{
+		HTTPClient:        mgr.GetHTTPClient(),
+		Scheme:            mgr.GetScheme(),
+		Mapper:            mgr.GetRESTMapper(),
+		DefaultNamespaces: map[string]cache.Config{names.RegistrationNamespace: {}},
+		ByObject: map[client.Object]cache.ByObject{
+			&corev1.Secret{}: {Label: labels.NewSelector().Add(*kinds)},
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("token cache: %w", err)
+	}
+	if err := mgr.Add(tokens); err != nil {
+		return err
+	}
+	r := &TokenReconciler{Client: mgr.GetClient(), Tokens: tokens, APIReader: mgr.GetAPIReader()}
+	return ctrl.NewControllerManagedBy(mgr).
+		Named(TokenControllerName).
+		WatchesRawSource(source.Kind(tokens, &corev1.Secret{}, &handler.TypedEnqueueRequestForObject[*corev1.Secret]{})).
+		Complete(r)
 }

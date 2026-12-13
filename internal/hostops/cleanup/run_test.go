@@ -394,14 +394,25 @@ func TestRunKubeletVolumeUnmountHangs(t *testing.T) {
 	release := make(chan struct{})
 	h.hang[bind] = release
 	t.Cleanup(func() { close(release) })
-	done := make(chan *Report, 1)
+	p := mustPlan(t, nodeOptions(t, Reentry))
+	env := h.env()
+	env.CommandTimeout = time.Second
+	type result struct {
+		rep *Report
+		err error
+	}
+	done := make(chan result, 1)
 	go func() {
-		rep, _ := runPlan(t, h, mustPlan(t, nodeOptions(t, Reentry)), func(e *Env) { e.CommandTimeout = 100 * time.Millisecond })
-		done <- rep
+		rep, err := Run(context.Background(), env, p)
+		done <- result{rep, err}
 	}()
 	var rep *Report
 	select {
-	case rep = <-done:
+	case res := <-done:
+		if res.err != nil {
+			t.Fatalf("Run: %v", res.err)
+		}
+		rep = res.rep
 	case <-time.After(10 * time.Second):
 		t.Fatal("Run hangs on an unmount that never returns")
 	}

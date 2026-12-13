@@ -49,6 +49,11 @@ const (
 // ErrPoolClosed 表示连接池已经关闭。
 var ErrPoolClosed = errors.New("inner: pool is closed")
 
+// ErrLocalCredentials 表示网关自己的隧道客户端证书或信任材料取不到（Secret、ConfigMap 在网关启动时还没加载，
+// 或轮换途中出错），还没有拨号。它与 tunnel.ErrDialFailed 一起包进错误：调用方照旧按 ErrDialFailed 归类，探测
+// （Prober）据它不把网关自己的问题算到 agent 头上。
+var ErrLocalCredentials = errors.New("inner: gateway tunnel credentials are not available")
+
 // PoolOptions 是网关一侧连接池的参数。
 type PoolOptions struct {
 	// Dialer 经隧道按集群 ID 拨到 agent 端点（远端隧道的 remote.Server）。必填。
@@ -210,7 +215,8 @@ func (p *Pool) newPooledTransport(id tunnel.ClusterID) *http.Transport {
 
 // dialTLS 经隧道拨到集群 id 并做内层 TLS 握手。错误分类（RFC 0002 §9.1）：没有会话、会话中途断开由拨号器
 // 给出（tunnel.ErrNoSession、tunnel.ErrSessionLost）；握手失败（含对端证书不是 matr:agent:<id>）归为
-// tunnel.ErrDialFailed；调用方取消时返回包装了 ctx.Err() 的错误。
+// tunnel.ErrDialFailed；网关自己的证书或信任材料取不到时同样归为 tunnel.ErrDialFailed，另带
+// ErrLocalCredentials（此时没有拨号）；调用方取消时返回包装了 ctx.Err() 的错误。
 //
 // 握手途中连接被对端关掉时重拨一次。remotedialer 两端的会话每 60 秒互送一次“活着的流”清单，收到的一方
 // 关掉清单里没有的流；网关刚拨出、agent 还没收到 Connect 的那条流，会被 agent 在此之前发出的清单误关
@@ -220,11 +226,11 @@ func (p *Pool) dialTLS(ctx context.Context, id tunnel.ClusterID, protos []string
 	// 先取本端证书与信任材料，取不到就不占用隧道流。
 	cert, err := certificate(p.o.Certificate)
 	if err != nil {
-		return nil, fmt.Errorf("%w: cluster %s: %w", tunnel.ErrDialFailed, id, err)
+		return nil, fmt.Errorf("%w: %w: cluster %s: %w", tunnel.ErrDialFailed, ErrLocalCredentials, id, err)
 	}
 	tr, err := trust(p.o.Trust)
 	if err != nil {
-		return nil, fmt.Errorf("%w: cluster %s: %w", tunnel.ErrDialFailed, id, err)
+		return nil, fmt.Errorf("%w: %w: cluster %s: %w", tunnel.ErrDialFailed, ErrLocalCredentials, id, err)
 	}
 	c, retry, err := p.dialTLSOnce(ctx, id, protos, cert, tr)
 	if retry {

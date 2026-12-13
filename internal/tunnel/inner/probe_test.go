@@ -18,6 +18,8 @@ package inner
 
 import (
 	"context"
+	"crypto/tls"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -185,5 +187,95 @@ func TestProbeTracker(t *testing.T) {
 	}
 	if NewProbeTracker(nil).clock == nil {
 		t.Fatal("clock 为空时应取 time.Now")
+	}
+}
+
+// TestProberSkipsLocalCredentialFailures：网关自己的隧道证书或信任材料取不到时（启动时 Secret 还没加载、轮换
+// 途中出错），没有复用连接的会话的探测不拨号、不算 agent 的失败，多少轮都不关会话；之前的失败计数也不清零。
+// 已有复用连接的会话照常探测成功。证书恢复之后照常拨号、计数。
+func TestProberSkipsLocalCredentialFailures(t *testing.T) {
+	p := newTestPKI(t)
+	tun := tunneltest.New()
+	agent := startAgent(t, tun, "cl-a", p.agentOptions(t, "cl-a"))
+	gw := p.gatewayCert(t)
+	var certErr, trustErr atomic.Bool
+	pool, err := NewPool(PoolOptions{
+		Dialer: tun, Sessions: tun,
+		Certificate: func() (*tls.Certificate, error) {
+			if certErr.Load() {
+				return nil, errors.New("gateway tunnel certificate not loaded yet")
+			}
+			return gw, nil
+		},
+		Trust: func() (Trust, error) {
+			if trustErr.Load() {
+				return Trust{}, errors.New("platform trust bundle not loaded yet")
+			}
+			return p.agentTrust(), nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	t0 := time.Now()
+	// cl-gone 没有隧道会话：证书取得到时真的失败，照常计数。
+	fs := &fakeSessions{sessions: map[tunnel.ClusterID]time.Time{"cl-a": t0, "cl-gone": t0}}
+	var local atomic.Int64
+	pr := NewProber(pool, fs, ProberOptions{Timeout: 2 * time.Second, OnResult: func(_ tunnel.ClusterID, err error) {
+		if errors.Is(err, ErrLocalCredentials) {
+			if !errors.Is(err, tunnel.ErrDialFailed) {
+				t.Errorf("本端证书取不到的错误也应归为 ErrDialFailed：%v", err)
+			}
+			local.Add(1)
+		}
+	}})
+	ctx := context.Background()
+	rounds := func(n int) {
+		t.Helper()
+		for range n {
+			if got := pr.ProbeOnce(ctx); len(got) != 0 {
+				t.Fatalf("关闭了 %v", got)
+			}
+		}
+	}
+	check := func(wantLocal, wantHits int64) {
+		t.Helper()
+		if local.Load() != wantLocal {
+			t.Fatalf("ErrLocalCredentials 的探测 %d 次，期望 %d", local.Load(), wantLocal)
+		}
+		if agent.hits.Load() != wantHits {
+			t.Fatalf("cl-a 收到 %d 次探测，期望 %d", agent.hits.Load(), wantHits)
+		}
+	}
+
+	// 网关刚启动、证书与信任材料先后取不到：两个会话都还没有复用连接，探测都不拨号、都不计失败。
+	for _, broken := range []*atomic.Bool{&certErr, &trustErr} {
+		broken.Store(true)
+		rounds(5)
+		broken.Store(false)
+	}
+	check(2*5*2, 0)
+	if len(pr.failures) != 0 {
+		t.Fatalf("本端证书取不到时记了失败：%v", pr.failures)
+	}
+
+	// 证书恢复：cl-a 成功（建起复用连接），cl-gone 第 1 次失败。
+	rounds(1)
+	check(20, 1)
+
+	// 轮换途中证书又取不到：cl-a 走复用连接照常成功；cl-gone 要新拨号，不拨、不计，也不清零。
+	certErr.Store(true)
+	rounds(3)
+	certErr.Store(false)
+	check(20+3, 4)
+
+	// cl-gone 的计数没有被清零：再失败两次即连续第 3 次。
+	rounds(1)
+	if got := pr.ProbeOnce(ctx); len(got) != 1 || got[0] != "cl-gone" {
+		t.Fatalf("本轮关闭 %v，期望 [cl-gone]", got)
+	}
+	if len(fs.closed) != 1 {
+		t.Fatalf("关闭的会话 %v", fs.closed)
 	}
 }

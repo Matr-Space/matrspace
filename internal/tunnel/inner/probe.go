@@ -58,7 +58,8 @@ type ProberOptions struct {
 	MaxFailures int
 	// Concurrency 是一轮里同时进行的探测数；为 0 时取 16。
 	Concurrency int
-	// OnResult 在每次探测之后调用（err 为 nil 表示成功），用于指标；可以为空。
+	// OnResult 在每次探测之后调用（err 为 nil 表示成功），用于指标；可以为空。网关自己的隧道证书或信任材料
+	// 取不到时 err 匹配 ErrLocalCredentials：这一次不算 agent 的失败，宜单列指标。
 	OnResult func(id tunnel.ClusterID, err error)
 	Log      logr.Logger
 }
@@ -66,6 +67,10 @@ type ProberOptions struct {
 // Prober 经内层 TLS 探测本副本上每个会话的 /healthz（RFC 0002 §9.7）：连续 MaxFailures 次失败（出错或
 // 状态码不是 200）就关闭该会话，agent 随之重连。探测走 Pool 的复用连接，所以它同时验证了隧道、内层 TLS
 // 与 agent 端点三层。
+//
+// 网关自己的隧道证书或信任材料取不到（ErrLocalCredentials：启动时 Secret 还没加载、轮换途中出错）时，探测
+// 根本没有拨号，结果既不计失败也不清零：否则每 90 秒就把所有还没有复用连接的会话关掉一遍，agent 重连、再被
+// 关掉，而它们本来是好的。
 type Prober struct {
 	pool     *Pool
 	sessions LocalSessions
@@ -145,6 +150,8 @@ func (p *Prober) ProbeOnce(ctx context.Context) []tunnel.ClusterID {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	seen := make(map[sessionKey]bool, len(sessions))
+	localErrs := 0
+	var localErr error
 	for r := range results {
 		seen[r.key] = true
 		if r.err == nil {
@@ -153,6 +160,11 @@ func (p *Prober) ProbeOnce(ctx context.Context) []tunnel.ClusterID {
 		}
 		if ctx.Err() != nil {
 			continue // 网关自己在退出，不算 agent 的失败
+		}
+		if errors.Is(r.err, ErrLocalCredentials) {
+			localErrs++
+			localErr = r.err
+			continue // 网关自己的证书或信任材料取不到，不算 agent 的失败（见类型注释）
 		}
 		n := p.failures[r.key] + 1
 		p.failures[r.key] = n
@@ -170,6 +182,10 @@ func (p *Prober) ProbeOnce(ctx context.Context) []tunnel.ClusterID {
 		if !seen[k] {
 			delete(p.failures, k)
 		}
+	}
+	if localErrs > 0 {
+		p.o.Log.Info("Skipped tunnel health probes: the gateway tunnel credentials are not available",
+			"sessions", localErrs, "reason", localErr.Error())
 	}
 	return closed
 }

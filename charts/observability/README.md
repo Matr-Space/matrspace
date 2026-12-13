@@ -56,7 +56,7 @@ VictoriaMetrics 单节点社区版 v1.158.0，作为将来的一方扩展 `obser
 | `auth.existingSecret` / `adminKeysSecret` | `observability-backend-auth` / `observability-admin-keys` | 见“安装前提” |
 | `gateway.namespace` / `podLabels` / `serviceAccount` | `matr-platform` / `{app.kubernetes.io/name: matr-apiserver}` / `matr-apiserver` | 唯一的客户端；`podLabels` 不能为空 |
 | `search.*` | `30s`、8、100000、600 | 后端的查询上限 |
-| `cardinality.maxHourlySeries` / `maxDailySeries` | 200000 / 600000 | 后端最近一小时、最近一天里能写进来的不同序列数，所有集群合计的兜底（S15），不能关掉，每天的不小于每小时的。默认值按 1Gi 内存上限估，未压测；调大内存时按比例调大，网关的 `--observability-write-max-tracked-series` 不小于 `maxHourlySeries`。网关的写入代理另按集群限（每集群每小时默认 50000 条）并只留固定查询所用的指标 |
+| `cardinality.maxHourlySeries` / `maxDailySeries` | 200000 / 300000 | 后端最近一小时、最近一天里能写进来的不同序列数，所有集群合计的兜底（S15），不能关掉，每天的不小于每小时的。默认值按 1Gi 内存与 20Gi 卷估，未压测：`maxDailySeries` × 1 KiB（网关给每条序列标签部分定的上限）× 约 3（索引里写的遍数）× 保留天数不超过 `storage.size` 的三分之二（约 12.9 GiB），调大 `maxDailySeries` 或 `retentionPeriod` 时按这个式子调大卷；调大内存时 `maxHourlySeries` 按比例调大；网关的 `--observability-write-max-tracked-series`（默认 1000000）不小于两者之和。网关的写入代理另按集群限（每集群每小时、每天默认 50000、75000 条，各是这里的四分之一）并只留固定查询所用的指标；按集群的预算记在每个网关副本里，内核的 `apiserver.replicas` 为 N 时一个集群能写 N 倍，多副本时网关的这几个标志要按副本数除 |
 
 ## 待补
 

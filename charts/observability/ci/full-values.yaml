@@ -46,8 +46,8 @@ search:
   maxUniqueTimeseries: 50000
   maxPointsPerTimeseries: 1000
 cardinality:
-  maxHourlySeries: 400000
-  maxDailySeries: 1200000
+  maxHourlySeries: 250000
+  maxDailySeries: 300000
 maxInsertRequestSize: 33554432
 resources:
   requests:

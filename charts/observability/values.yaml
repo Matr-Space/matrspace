@@ -75,18 +75,25 @@ search:
 # 序列基数的上限（S15）：VictoriaMetrics 的 -storage.maxHourlySeries 与 -storage.maxDailySeries，最近一小时、最近一天
 # 里能写进来的不同序列数，超出的新序列丢掉（后端记一条 WARNING 日志）。后端是所有集群共用的一份：没有这两个上限，一个
 # 集群不停地造新序列就能撑满它的内存与磁盘，索引里的序列要到保留期满才清掉，重启也恢复不了，所有集群的写入与查询
-# 一起失败。网关的写入代理另有两层（internal/observability/write）：只留固定查询所用的指标，每个集群每小时至多
-# --observability-write-cluster-max-series-per-hour（默认 50000，这里每小时上限的四分之一）条不同序列，一个集群
-# 占不满这里的上限；这两个是所有集群合计的兜底。不能关掉（模板拒绝 0 与负数）。
+# 一起失败。这两个是所有集群合计的兜底，不能关掉（模板拒绝 0 与负数）。网关的写入代理另有三层
+# （internal/observability/write）：只留固定查询所用的指标；每条序列的标签部分至多 1 KiB（write.MaxSeriesLabelBytes，
+# 不记状态）；每个集群每小时、每天至多 --observability-write-cluster-max-series-per-hour、-per-day（默认 50000、
+# 75000，各是这里的四分之一）条不同序列，一个集群占不满这里的上限。注意网关的按集群预算记在每个网关副本的内存里：
+# 内核 chart 的 apiserver.replicas 为 N 时一个集群实际能写 N 倍，“四分之一”只在单副本时成立，多副本时网关的这两个
+# 标志（与 --observability-write-max-tracked-series）要按副本数除。
 #
-# 默认值按 resources 的 1Gi 内存上限估，未压测：VictoriaMetrics 建议留一半内存空闲；按每条活跃序列约 1 KiB 内存估算
-# （估计值），20 万条约 200 MiB，在另一半之内。两个上限自己的过滤器每条序列 2 字节，轮换时翻倍（VictoriaMetrics 的
-# 文档），合计约 3 MiB。每天的上限取每小时的 3 倍，留给 Pod 换代带来的新序列（每个新 Pod 两条）。磁盘（storage.size
-# 与 retentionPeriod）是否够用随压测一起确认。调大内存时两个上限按比例调大，网关的
-# --observability-write-max-tracked-series（默认 400000）要不小于 maxHourlySeries。
+# 默认值按 resources 的 1Gi 内存上限与 storage.size 的 20Gi（决定 OB-11）估，未压测：
+# - 内存：VictoriaMetrics 建议留一半内存空闲；按每条活跃序列约 1 KiB 内存估算（估计值），20 万条约 200 MiB，在另一半
+#   之内。两个上限自己的过滤器每条序列 2 字节，轮换时翻倍（VictoriaMetrics 的文档），合计约 2 MiB。
+# - 磁盘：每天的上限决定索引最坏时一天里新增多少。maxDailySeries × 1 KiB（每条序列标签部分的上限）× 约 3（每个标签对
+#   在索引里写的遍数，估计值）× 保留天数，不超过 storage.size 的三分之二，余下的留给样本：30 万 × 1 KiB × 3 × 15 天约
+#   12.9 GiB。每天的上限因此取每小时的 1.5 倍（旧值 3 倍在最坏时约 25.7 GiB，超过整个卷），多出的半个小时上限留给
+#   Pod 换代带来的新序列（每个新 Pod 两条）。internal/observability/write 的 chart_test.go 按默认值核对这条规则。
+# 调大任何一项都要一起调：调大内存时 maxHourlySeries 按比例调大；调大 maxDailySeries 或 retentionPeriod 时按上面的
+# 式子调大 storage.size；网关的 --observability-write-max-tracked-series（默认 1000000）不小于两个上限之和。
 cardinality:
   maxHourlySeries: 200000
-  maxDailySeries: 600000
+  maxDailySeries: 300000
 
 # 单个写入请求的上限（字节），与网关写入代理的解压后上限（--observability-write-max-decoded-bytes，32 MiB）一致。
 maxInsertRequestSize: 33554432

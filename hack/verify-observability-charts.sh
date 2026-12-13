@@ -630,8 +630,8 @@ cluster_args() {
     -httpAuth.password=file:///etc/vmagent-auth/password -loggerFormat=json
 }
 # values.yaml 的默认值与 ci/full-values.yaml 里的取值。
-HUB_ARGS_DEFAULT="$(hub_args 15d 30s 8 100000 600 33554432 200000 600000)"
-HUB_ARGS_FULL="$(hub_args 30d 45s 4 50000 1000 33554432 400000 1200000)"
+HUB_ARGS_DEFAULT="$(hub_args 15d 30s 8 100000 600 33554432 200000 300000)"
+HUB_ARGS_FULL="$(hub_args 30d 45s 4 50000 1000 33554432 250000 300000)"
 CLUSTER_RW_DEFAULT="10s 2MiB 512MB"
 CLUSTER_RW_FULL="5s 1MiB 256MB"
 

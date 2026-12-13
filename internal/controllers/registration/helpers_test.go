@@ -107,8 +107,8 @@ func testCluster(approval clusterv1alpha1.RegistrationApproval) *clusterv1alpha1
 func identitySecret(namespace string) *corev1.Secret {
 	return &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: clusterv1alpha1.AgentIdentitySecret},
-		Type:       IdentitySecretType,
-		Data:       map[string][]byte{IdentityRecordsKey: []byte("[]")},
+		Type:       clusterv1alpha1.AgentIdentitySecretType,
+		Data:       map[string][]byte{clusterv1alpha1.AgentIdentityRecordsKey: []byte("[]")},
 	}
 }
 

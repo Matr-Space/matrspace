@@ -81,14 +81,14 @@ func loadIdentity(ctx context.Context, r client.Reader, namespace string) (*iden
 	case err != nil:
 		return nil, fmt.Errorf("get identity secret: %w", err)
 	}
-	if s.Type != IdentitySecretType {
-		return nil, fmt.Errorf("identity secret %s/%s has type %q, want %q", namespace, s.Name, s.Type, IdentitySecretType)
+	if s.Type != clusterv1alpha1.AgentIdentitySecretType {
+		return nil, fmt.Errorf("identity secret %s/%s has type %q, want %q", namespace, s.Name, s.Type, clusterv1alpha1.AgentIdentitySecretType)
 	}
-	records, err := parseRecords(s.Data[IdentityRecordsKey])
+	records, err := parseRecords(s.Data[clusterv1alpha1.AgentIdentityRecordsKey])
 	if err != nil {
 		return nil, err
 	}
-	return &identity{secret: &s, records: records, kubeSystemUID: string(s.Data[IdentityKubeSystemUIDKey])}, nil
+	return &identity{secret: &s, records: records, kubeSystemUID: string(s.Data[clusterv1alpha1.AgentIdentityKubeSystemUIDKey])}, nil
 }
 
 // parseRecords 解析签发记录。空值与空数组都是“还没签过”；格式不对或缺字段的记录是错误：签发会改写记录，记录坏了
@@ -99,7 +99,7 @@ func parseRecords(data []byte) ([]identityRecord, error) {
 	}
 	var rs []identityRecord
 	if err := json.Unmarshal(data, &rs); err != nil {
-		return nil, fmt.Errorf("%s is not a JSON array of records: %w", IdentityRecordsKey, err)
+		return nil, fmt.Errorf("%s is not a JSON array of records: %w", clusterv1alpha1.AgentIdentityRecordsKey, err)
 	}
 	for i, r := range rs {
 		switch {
@@ -239,9 +239,9 @@ func (id *identity) save(ctx context.Context, c client.Client) error {
 	if s.Data == nil {
 		s.Data = map[string][]byte{}
 	}
-	s.Data[IdentityRecordsKey] = data
+	s.Data[clusterv1alpha1.AgentIdentityRecordsKey] = data
 	if id.kubeSystemUID != "" {
-		s.Data[IdentityKubeSystemUIDKey] = []byte(id.kubeSystemUID)
+		s.Data[clusterv1alpha1.AgentIdentityKubeSystemUIDKey] = []byte(id.kubeSystemUID)
 	}
 	if err := c.Update(ctx, s, client.FieldOwner(FieldManager)); err != nil {
 		return fmt.Errorf("update identity secret: %w", err)

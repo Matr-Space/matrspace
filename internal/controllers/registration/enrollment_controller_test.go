@@ -521,7 +521,7 @@ func TestHolds(t *testing.T) {
 	t.Run("corrupted identity records", func(t *testing.T) {
 		c := testCluster(clusterv1alpha1.ApprovalAutomatic)
 		bad := identitySecret(testNamespace)
-		bad.Data[IdentityRecordsKey] = []byte("{not json")
+		bad.Data[clusterv1alpha1.AgentIdentityRecordsKey] = []byte("{not json")
 		f := newFixture(t, c)
 		if err := f.c.Update(f.ctx, bad); err != nil {
 			t.Fatal(err)
@@ -937,7 +937,7 @@ func TestForgedStatusCertificateIsIgnored(t *testing.T) {
 				f.now = f.now.Add(30 * time.Minute)
 				revokedAt := f.now
 				f.setCluster(func(c *clusterv1alpha1.Cluster) { c.Spec.Agent.CertificatesNotBefore = &metav1.Time{Time: revokedAt} })
-				before := f.identity().secret.Data[IdentityRecordsKey]
+				before := f.identity().secret.Data[clusterv1alpha1.AgentIdentityRecordsKey]
 				if recreate {
 					f.now = f.now.Add(EnrollmentRetention)
 					if got := f.reconcile(e); got != nil {
@@ -956,7 +956,7 @@ func TestForgedStatusCertificateIsIgnored(t *testing.T) {
 					st.Phase, st.Certificate, st.CompletionTime = clusterv1alpha1.EnrollmentPhaseIssued, forged, nil
 				})
 				f.reconcile(e)
-				if after := f.identity().secret.Data[IdentityRecordsKey]; !bytes.Equal(before, after) {
+				if after := f.identity().secret.Data[clusterv1alpha1.AgentIdentityRecordsKey]; !bytes.Equal(before, after) {
 					t.Fatalf("a forged status rewrote the identity records:\nbefore %s\nafter  %s", before, after)
 				}
 				expectEvent(t, f.events, EventUntrustedCertificate)

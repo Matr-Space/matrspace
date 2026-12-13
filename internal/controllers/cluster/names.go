@@ -41,14 +41,17 @@ const (
 	// names.RoleControllerManagerClusterNS 授予 matr-controller-manager（多集群规格 MC-03）。
 	ControllerManagerBinding = "matr:controller-manager"
 
-	// IdentitySecretType 是身份 Secret（clusterv1alpha1.AgentIdentitySecret）的类型。
-	IdentitySecretType = "matrspace.com/agent-identity"
-	// IdentityRecordsKey 是身份 Secret 里签发记录的键：JSON 数组，只由注册控制器写，保留最近两条
-	// （多集群规格 MC-05 第 8 步）。集群控制器只建空数组并读它。
-	IdentityRecordsKey = "records.json"
+	// IdentitySecretType 是身份 Secret（clusterv1alpha1.AgentIdentitySecret）的类型，IdentityRecordsKey 是其中签发
+	// 记录的键（JSON 数组，只由注册控制器写，保留最近两条，多集群规格 MC-05 第 8 步）；集群控制器只建空数组并读它。
+	// 两者只是 API 包里同一取值的别名：定义只有一处（clusterv1alpha1.AgentIdentitySecretType、AgentIdentityRecordsKey），
+	// 注册控制器与网关用的是同一份。
+	IdentitySecretType = clusterv1alpha1.AgentIdentitySecretType
+	IdentityRecordsKey = clusterv1alpha1.AgentIdentityRecordsKey
 
 	// ResourceQuotaName 是集群命名空间里对象数配额的名字（RFC 0002 §5.5）。
 	ResourceQuotaName = "matr-cluster-objects"
+	// EnrollmentQuotaResource 是配额里 Enrollment 的对象计数项；上限是 clusterv1alpha1.MaxEnrollmentsPerCluster。
+	EnrollmentQuotaResource = "count/enrollments.cluster.matrspace.com"
 
 	// HeartbeatLeaseDurationSeconds 是心跳 Lease 的 leaseDurationSeconds 初值。
 	HeartbeatLeaseDurationSeconds = 90

@@ -18,8 +18,6 @@ package registration
 
 import (
 	"time"
-
-	corev1 "k8s.io/api/core/v1"
 )
 
 // 注册控制器写的对象与读的对象上的名字（多集群规格 MC-05）。API 包、internal/pki 与 internal/registration/token
@@ -28,15 +26,9 @@ const (
 	// FieldManager 是注册控制器写对象时的字段管理者，也是它写的事件的 reportingController。
 	FieldManager = "matr-registration-controller"
 
-	// IdentitySecretType 是集群命名空间里身份 Secret（clusterv1alpha1.AgentIdentitySecret）的类型。Secret 由集群
-	// 控制器建（脚手架），内容只由注册控制器写（RFC 0002 §4.2 第 9 步；多集群规格 C11）。
-	IdentitySecretType corev1.SecretType = "matrspace.com/agent-identity"
-	// IdentityRecordsKey 是签发记录：JSON 数组，按签发时刻升序，至多 MaxIdentityRecords 条（identityRecord）。
-	// 集群控制器读它判断 Registered 与证书到期，网关按它为 M1 令牌绑定对象。
-	IdentityRecordsKey = "records.json"
-	// IdentityKubeSystemUIDKey 是首次入网时上报的成员集群 kube-system 命名空间 UID。签发记录只留最近两条，
-	// 首次入网的事实因此单独存放，恢复时拿它核对（多集群规格 MC-05 第 8 步）。
-	IdentityKubeSystemUIDKey = "kubeSystemUID"
+	// 身份 Secret 的类型与键在 API 包里（clusterv1alpha1.AgentIdentitySecretType、AgentIdentityRecordsKey、
+	// AgentIdentityKubeSystemUIDKey），与集群控制器、网关共用一份。
+
 	// MaxIdentityRecords 是身份 Secret 保留的签发记录数：当前证书与上一张。续期证明在最后一张从未被网关见到时
 	// 也接受上一张的公钥（RFC 0002 §4.4 第 6 步）。
 	MaxIdentityRecords = 2

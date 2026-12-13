@@ -57,8 +57,8 @@ type Options struct {
 
 // DefaultOptions 返回默认配置。内核命名空间取环境变量 POD_NAMESPACE（chart 注入），没有时用 matr-platform。
 //
-// 平台级有效期还没有命令行参数：matr-controller-manager 的参数在 internal/controllers.Options（不归本包），
-// --agent-certificate-validity 随 chart 集成项接上之前取默认的 30 天，集群可经 spec.agent.certificateValidity 缩短。
+// 平台级有效期的默认值是 30 天；matr-controller-manager 经参数 --agent-certificate-validity
+// （internal/controllers.Options.AgentCertificateValidity）改它，登记表里的 SetupFunc 把参数的值带进来（options）。
 func DefaultOptions() Options {
 	ns := os.Getenv("POD_NAMESPACE")
 	if ns == "" {
@@ -108,8 +108,8 @@ func RegisterKubeSystemUIDSource(s KubeSystemUIDSource) {
 // 本包在登记表（internal/controllers/registry.go）里只占一个名字：Enrollment 控制器、令牌控制器、公开 PKI 的发布与
 // 隧道客户端证书的轮换同属注册控制器，一起注册（与集群控制器连带注册 hub 纪元的初始化同一做法）。
 func init() {
-	controllers.Register(ControllerName, func(mgr ctrl.Manager, _ controllers.Options) error {
-		o, err := options(mgr)
+	controllers.Register(ControllerName, func(mgr ctrl.Manager, co controllers.Options) error {
+		o, err := options(mgr, co)
 		if err != nil {
 			return err
 		}
@@ -137,9 +137,12 @@ func Setup(mgr ctrl.Manager, o Options) error {
 	})
 }
 
-// options 返回登记表里的 SetupFunc 用的配置：默认配置，加上登记过的 kube-system UID 读取方。
-func options(mgr ctrl.Manager) (Options, error) {
+// options 返回登记表里的 SetupFunc 用的配置：默认配置，加上 matr-controller-manager 的参数里归注册控制器的部分
+// （平台级的 agent 证书有效期）与登记过的 kube-system UID 读取方。有效期越界时 Validate 报错，Manager 起不来：
+// 参数写错不该悄悄退回默认值。
+func options(mgr ctrl.Manager, co controllers.Options) (Options, error) {
 	o := DefaultOptions()
+	o.AgentCertificateValidity = co.AgentCertificateValidity
 	uidSourceMu.Lock()
 	s := uidSource
 	uidSourceMu.Unlock()
@@ -155,17 +158,26 @@ func options(mgr ctrl.Manager) (Options, error) {
 
 // SetupEnrollmentReconciler 把 Enrollment 控制器注册到 mgr。
 func SetupEnrollmentReconciler(mgr ctrl.Manager, o Options) error {
-	if err := o.Validate(); err != nil {
+	r, err := newEnrollmentReconciler(mgr, o)
+	if err != nil {
 		return err
 	}
-	return (&EnrollmentReconciler{
+	return r.SetupWithManager(mgr)
+}
+
+// newEnrollmentReconciler 按 o 构造 Enrollment 控制器（核对过 o）。
+func newEnrollmentReconciler(mgr ctrl.Manager, o Options) (*EnrollmentReconciler, error) {
+	if err := o.Validate(); err != nil {
+		return nil, err
+	}
+	return &EnrollmentReconciler{
 		Client:                   mgr.GetClient(),
 		APIReader:                mgr.GetAPIReader(),
 		Recorder:                 mgr.GetEventRecorder(FieldManager),
 		AgentCertificateValidity: o.AgentCertificateValidity,
 		KubeSystemUIDs:           o.KubeSystemUIDs,
 		MaxConcurrentReconciles:  o.MaxConcurrentReconciles,
-	}).SetupWithManager(mgr)
+	}, nil
 }
 
 // SetupTokenReconciler 把令牌控制器注册到 mgr。令牌 Secret 经一个只缓存 matr-registration、只看 join 与恢复令牌的

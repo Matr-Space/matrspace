@@ -19,6 +19,7 @@ package controllers
 import (
 	"flag"
 	"fmt"
+	"time"
 
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -28,6 +29,7 @@ import (
 
 	clusterv1alpha1 "matrspace.com/matrspace/api/cluster/v1alpha1"
 	"matrspace.com/matrspace/internal/health"
+	"matrspace.com/matrspace/internal/pki"
 	"matrspace.com/matrspace/internal/scheme"
 )
 
@@ -60,6 +62,10 @@ type Options struct {
 	HubImpersonationMode string
 	// AgentNamespace 是成员角色的身份所在的命名空间（RFC 0002 §13.2）。
 	AgentNamespace string
+
+	// AgentCertificateValidity 是平台级的 agent 证书有效期（RFC 0002 §4.4）：7–90 天，默认 30 天；集群可经
+	// spec.agent.certificateValidity 再缩短。注册控制器在启动时核对范围，越界时 Manager 起不来，不悄悄夹紧。
+	AgentCertificateValidity time.Duration
 }
 
 // DefaultOptions 返回默认配置。
@@ -71,6 +77,8 @@ func DefaultOptions() Options {
 		HubClusterName:         clusterv1alpha1.HubClusterName,
 		HubImpersonationMode:   string(clusterv1alpha1.ImpersonationConstrained),
 		AgentNamespace:         "matr-system",
+
+		AgentCertificateValidity: pki.DefaultAgentValidity,
 	}
 }
 
@@ -92,6 +100,8 @@ func (o *Options) BindFlags(fs *flag.FlagSet) {
 		"首次注册 hub 时 spec.impersonation.mode 的初值：Constrained 或 HubLegacyScoped（RFC 0001 §9.3）")
 	fs.StringVar(&o.AgentNamespace, "agent-namespace", o.AgentNamespace,
 		"成员角色的身份所在的命名空间（RFC 0002 §13.2）")
+	fs.DurationVar(&o.AgentCertificateValidity, "agent-certificate-validity", o.AgentCertificateValidity,
+		"平台级的 agent 证书有效期，168h–2160h（7–90 天）；集群可经 spec.agent.certificateValidity 再缩短（RFC 0002 §4.4）")
 }
 
 // 指标端点经 TokenReview 认证、SubjectAccessReview 授权（controller-runtime 的 metrics filters）。

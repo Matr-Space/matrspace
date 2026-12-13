@@ -18,14 +18,20 @@ package registration
 
 import (
 	"errors"
+	"flag"
 	"slices"
 	"testing"
 	"time"
 
+	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
+	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
+	clusterv1alpha1 "matrspace.com/matrspace/api/cluster/v1alpha1"
 	"matrspace.com/matrspace/internal/controllers"
 	"matrspace.com/matrspace/internal/rbac/names"
+	"matrspace.com/matrspace/internal/registration/token"
+	"matrspace.com/matrspace/internal/scheme"
 )
 
 func TestDefaultOptions(t *testing.T) {
@@ -75,12 +81,12 @@ func TestKubeSystemUIDSource(t *testing.T) {
 	t.Cleanup(func() { uidSource = saved })
 	uidSource = nil
 
-	o, err := options(nil)
+	o, err := options(nil, controllers.DefaultOptions())
 	if err != nil || o.KubeSystemUIDs != nil {
 		t.Fatalf("without a source: %+v, %v", o.KubeSystemUIDs, err)
 	}
 	RegisterKubeSystemUIDSource(func(ctrl.Manager) (KubeSystemUIDReader, error) { return staticUID("x"), nil })
-	if o, err := options(nil); err != nil || o.KubeSystemUIDs == nil {
+	if o, err := options(nil, controllers.DefaultOptions()); err != nil || o.KubeSystemUIDs == nil {
 		t.Fatalf("with a source: %+v, %v", o.KubeSystemUIDs, err)
 	}
 	func() {
@@ -92,7 +98,70 @@ func TestKubeSystemUIDSource(t *testing.T) {
 		RegisterKubeSystemUIDSource(func(ctrl.Manager) (KubeSystemUIDReader, error) { return nil, nil })
 	}()
 	uidSource = func(ctrl.Manager) (KubeSystemUIDReader, error) { return nil, errors.New("no kubeconfig") }
-	if _, err := options(nil); err == nil {
+	if _, err := options(nil, controllers.DefaultOptions()); err == nil {
 		t.Error("a failing source did not fail the setup")
+	}
+}
+
+// --agent-certificate-validity（matr-controller-manager 的参数，internal/controllers.Options）经登记表的 SetupFunc
+// 一直带到 Enrollment 控制器，签出的证书按它定有效期；越界的值让 Manager 起不来，不悄悄退回默认值（批次 1 的
+// P1.1b 跟进）。
+func TestAgentCertificateValidityFlag(t *testing.T) {
+	saved := uidSource
+	t.Cleanup(func() { uidSource = saved })
+	uidSource = nil
+
+	parse := func(args ...string) controllers.Options {
+		t.Helper()
+		co := controllers.DefaultOptions()
+		fs := flag.NewFlagSet("matr-controller-manager", flag.ContinueOnError)
+		co.BindFlags(fs)
+		if err := fs.Parse(args); err != nil {
+			t.Fatal(err)
+		}
+		return co
+	}
+	if o, err := options(nil, parse()); err != nil || o.AgentCertificateValidity != 30*24*time.Hour {
+		t.Fatalf("without the flag: validity %s, %v; want the 30-day default", o.AgentCertificateValidity, err)
+	}
+	for _, bad := range []string{"144h", "2184h"} {
+		if _, err := options(nil, parse("--agent-certificate-validity="+bad)); err == nil {
+			t.Errorf("--agent-certificate-validity=%s was accepted", bad)
+		}
+	}
+
+	o, err := options(nil, parse("--agent-certificate-validity=168h"))
+	if err != nil || o.AgentCertificateValidity != 7*24*time.Hour {
+		t.Fatalf("--agent-certificate-validity=168h: validity %s, %v", o.AgentCertificateValidity, err)
+	}
+	// 构造 Manager 不连 apiserver（REST 映射是惰性的），只为拿到登记表里的 SetupFunc 用的那个构造函数。
+	s, err := scheme.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := ctrl.NewManager(&rest.Config{Host: "https://127.0.0.1:1"}, ctrl.Options{
+		Scheme: s, Metrics: metricsserver.Options{BindAddress: "0"}, HealthProbeBindAddress: "0",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := newEnrollmentReconciler(mgr, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.AgentCertificateValidity != 7*24*time.Hour {
+		t.Fatalf("the reconciler got validity %s, want 168h", r.AgentCertificateValidity)
+	}
+
+	// 签出的证书按这个有效期：集群没有更短的 certificateValidity 时 NotAfter = 现在 + 7 天。
+	c := testCluster(clusterv1alpha1.ApprovalAutomatic)
+	f := newFixture(t, c)
+	f.r.AgentCertificateValidity = r.AgentCertificateValidity
+	tok, ts := issueToken(t, token.KindJoin, c, f.now.Add(-time.Minute), token.DefaultTTL)
+	key := newKey(t)
+	e := tokenEnrollment(t, tok, clusterv1alpha1.EnrollmentInitial, requestID(1), key, clusterv1alpha1.PrivilegeProfileFull)
+	f.create(ts, e)
+	if leaf := verifyIssued(t, f, f.reconcile(e), key); !leaf.NotAfter.Equal(f.now.Add(7 * 24 * time.Hour)) {
+		t.Fatalf("NotAfter %s, want now + 7d", leaf.NotAfter)
 	}
 }

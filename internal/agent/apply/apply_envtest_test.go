@@ -32,6 +32,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -457,9 +458,12 @@ func TestEnvtestGuardDenialDoesNotResurrect(t *testing.T) {
 	}
 }
 
-// TestEnvtestForceAndConflict：系统类强制接管别人写的字段；租户类不强制，报告冲突、不改对象。
+// TestEnvtestForceAndConflict：系统类强制接管别人写的字段；租户类不接管：别的来源的对象、命名空间里的用户抢先
+// 建的同名对象一律报冲突、不改；本来源的对象上被平台之外的管理者改掉的字段是漂移，写回。装着完整档的
+// system.guards（S11：修复之前，抢注的对象被强制写、护栏 1 拒绝，那次拒绝按失败算，挡住整个来源的第二步）。
 func TestEnvtestForceAndConflict(t *testing.T) {
 	f := newFixture(t)
+	applytest.InstallGuards(t, f.env, applytest.SystemGuards(t))
 	ctx := t.Context()
 	intruder := func(manager string, u *unstructured.Unstructured) {
 		t.Helper()
@@ -485,42 +489,71 @@ func TestEnvtestForceAndConflict(t *testing.T) {
 
 	// 租户类。
 	const owner = "tenant.ws.t4-ws-uid"
-	ns := nsU(t, "t4-a", nil, nil)
-	if r := f.mustApply(bundle("t4-shard", "tenant.ws.t4.0", deliveryv1alpha1.BundleClassTenant, 1, withOwner(owner, ns.DeepCopy())...)); !r.Applied {
+	ns := nsU(t, "t4-a", map[string]string{labelPSAEnforce: "baseline"}, nil)
+	quota := func(pods string) *unstructured.Unstructured {
+		return rqU(t, "t4-a", "matr-quota", corev1.ResourceList{"pods": resource.MustParse(pods)})
+	}
+	if r := f.mustApply(bundle("t4-shard", "tenant.ws.t4.0", deliveryv1alpha1.BundleClassTenant, 1, withOwner(owner, ns.DeepCopy(), quota("10"))...)); !r.Complete {
 		t.Fatalf("%+v", r)
 	}
-	// 另一个来源（别的企业空间）占着字段：报冲突，不强写。
-	intruder(names.AgentFieldManager("tenant.ws.other-uid"), rbU(t, "t4-a", "matr:project:t4", "matr:role:project:x", "t4-intruder"))
 	content := func(gen int64) Bundle {
 		return bundle("t4-shard", "tenant.ws.t4.0", deliveryv1alpha1.BundleClassTenant, gen,
-			withOwner(owner, ns.DeepCopy(), rbU(t, "t4-a", "matr:project:t4", "matr:role:project:x", "t4-g"))...)
+			withOwner(owner, ns.DeepCopy(), quota("10"), rbU(t, "t4-a", "matr:project:t4", "matr:role:project:x", "matr:t4:g"))...)
 	}
-	r = f.mustApply(content(2))
-	if len(r.Conflicts) != 1 || !strings.Contains(r.Conflicts[0].Object, "matr:project:t4") || !strings.Contains(r.Conflicts[0].Message, "tenant.ws.other-uid") {
-		t.Fatalf("tenant apply must report one conflict naming the other source: %+v", r)
-	}
-	var rb rbacv1.RoleBinding
-	if err := f.env.Admin.Get(ctx, client.ObjectKey{Namespace: "t4-a", Name: "matr:project:t4"}, &rb); err != nil {
-		t.Fatal(err)
-	}
-	if len(rb.Subjects) != 1 || rb.Subjects[0].Name != "t4-intruder" {
-		t.Fatalf("tenant content must not force over another source: %+v", rb.Subjects)
+	binding := func() rbacv1.RoleBinding {
+		t.Helper()
+		var rb rbacv1.RoleBinding
+		if err := f.env.Admin.Get(ctx, client.ObjectKey{Namespace: "t4-a", Name: "matr:project:t4"}, &rb); err != nil {
+			t.Fatal(err)
+		}
+		return rb
 	}
 
-	// 平台之外的管理者（kubectl edit）占着字段：那是漂移，写回。
-	if err := f.env.Admin.Delete(ctx, &rb); err != nil {
+	// 另一个来源（别的企业空间）的对象：报冲突，不强写。
+	other := withOwner("tenant.ws.other-uid", rbU(t, "t4-a", "matr:project:t4", "matr:role:project:x", "matr:t4:intruder"))[0]
+	if err := f.env.Tenant.Apply(ctx, client.ApplyConfigurationFromUnstructured(other), client.FieldOwner(names.AgentFieldManager("tenant.ws.other-uid"))); err != nil {
 		t.Fatal(err)
 	}
-	intruder("kubectl-edit", rbU(t, "t4-a", "matr:project:t4", "matr:role:project:x", "t4-intruder"))
+	r = f.mustApply(content(2))
+	if !r.Applied || len(r.Failures) != 0 || len(r.Conflicts) != 1 || !strings.Contains(r.Conflicts[0].Object, "matr:project:t4") ||
+		!strings.Contains(r.Conflicts[0].Message, "tenant.ws.other-uid") {
+		t.Fatalf("tenant apply must report one conflict naming the other source: %+v", r)
+	}
+	if rb := binding(); len(rb.Subjects) != 1 || rb.Subjects[0].Name != "matr:t4:intruder" || rb.Labels[deliveryv1alpha1.LabelOwner] != "tenant.ws.other-uid" {
+		t.Fatalf("tenant content must not force over another source: %+v", rb)
+	}
+
+	// 命名空间里的用户（平台之外的管理者）抢先建了同名的绑定，不带来源标记：不接管，报冲突；对象原样留着。
+	// 修复之前这里强制写，护栏 1 拒绝、按失败算，整个来源的第二步从此不做。
+	gone := rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Namespace: "t4-a", Name: "matr:project:t4"}}
+	if err := f.env.Tenant.Delete(ctx, &gone); err != nil {
+		t.Fatal(err)
+	}
+	intruder("kubectl-edit", rbU(t, "t4-a", "matr:project:t4", "matr:role:project:x", "matr:t4:squatter"))
 	r = f.mustApply(content(3))
-	if !r.Applied || len(r.Conflicts) != 0 {
-		t.Fatalf("drift by a non-platform manager must be corrected: %+v", r)
+	if !r.Applied || len(r.Failures) != 0 || len(r.Conflicts) != 1 || !strings.Contains(r.Conflicts[0].Message, "kubectl-edit") {
+		t.Fatalf("a squatted object must be one conflict, nothing else: %+v", r)
 	}
-	if err := f.env.Admin.Get(ctx, client.ObjectKey{Namespace: "t4-a", Name: "matr:project:t4"}, &rb); err != nil {
+	if rb := binding(); len(rb.Subjects) != 1 || rb.Subjects[0].Name != "matr:t4:squatter" || rb.Labels[deliveryv1alpha1.LabelOwner] != "" {
+		t.Fatalf("the squatted binding was taken over: %+v", rb)
+	}
+
+	// 本来源的对象被平台之外的管理者改宽（kubectl edit 改了配额）：那是漂移，写回。
+	widened := quota("100")
+	withOwner("", widened)
+	if err := f.env.Admin.Apply(ctx, client.ApplyConfigurationFromUnstructured(widened), client.FieldOwner("kubectl-edit"), client.ForceOwnership); err != nil {
 		t.Fatal(err)
 	}
-	if len(rb.Subjects) != 1 || rb.Subjects[0].Name != "t4-g" || rb.Labels[deliveryv1alpha1.LabelOwner] != owner {
-		t.Fatalf("binding not taken back: %+v", rb)
+	r = f.mustApply(content(4))
+	if !r.Applied || len(r.Conflicts) != 1 {
+		t.Fatalf("drift on an object of this source must be corrected (the squatted binding stays the only conflict): %+v", r)
+	}
+	var q corev1.ResourceQuota
+	if err := f.env.Admin.Get(ctx, client.ObjectKey{Namespace: "t4-a", Name: "matr-quota"}, &q); err != nil {
+		t.Fatal(err)
+	}
+	if got := q.Spec.Hard["pods"]; got.String() != "10" || q.Labels[deliveryv1alpha1.LabelOwner] != owner {
+		t.Fatalf("quota not taken back: %v %v", q.Spec.Hard, q.Labels)
 	}
 }
 

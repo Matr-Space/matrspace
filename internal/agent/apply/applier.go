@@ -126,7 +126,8 @@ type Result struct {
 	Objects, Failed int
 	// Failures 是冲突之外的失败，按对象排序。
 	Failures []Failure
-	// Conflicts 是冲突：server-side apply 的字段冲突（租户类不强制接管），以及 Admit 挡下的命名空间。
+	// Conflicts 是冲突：server-side apply 的字段冲突（租户类不强制接管）、租户类内容点名而集群里已有、不带本来源
+	// 标记的对象（不接管），以及 Admit 挡下的命名空间。
 	Conflicts []Failure
 	// NamespacesDeleting、NamespacesDeleted 是租户分片里显式删除的命名空间的进度，由 tenantsync 填写。
 	NamespacesDeleting, NamespacesDeleted []string
@@ -376,6 +377,21 @@ func (a *Applier) Sync(ctx context.Context, req Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	// 租户类不接管别人的对象：内容里点名、集群里已有、却不带本来源标记的对象（命名空间里的用户抢先建的同名
+	// 绑定、成员集群管理员去掉了标记的配额、别的企业空间的对象）各报一条冲突，这次不进计划——不在第一步对它
+	// 求交集收窄，也不在第二步强制写。护栏 1 本来就拒绝租户应用身份改不带 tenant.* 来源标签的对象；交给
+	// apiserver 去拒绝，403 会被当成失败（RFC 0002 §7.2 护栏 1 对应用器的要求：不接管，按冲突上报）。命名空间
+	// 不在此列：它们归命名空间规则表管（Request.Admit），看的是归属标签 matrspace.com/owner。
+	foreign := map[objKey]Failure{}
+	if b.Class == deliveryv1alpha1.BundleClassTenant {
+		foreign = foreignObjects(owner, desired, liveMap)
+		for k := range foreign {
+			delete(liveMap, k)
+		}
+		isForeign := func(u *unstructured.Unstructured) bool { _, ok := foreign[keyOf(u)]; return ok }
+		desired = slices.DeleteFunc(desired, isForeign)
+		previous = slices.DeleteFunc(previous, isForeign)
+	}
 	steps, err := Plan(PlanInput{Live: values(liveMap), Previous: previous, Desired: desired, FieldManager: src.FieldManager(), Orphaned: orphaned})
 	if err != nil {
 		return Result{}, err
@@ -400,7 +416,14 @@ func (a *Applier) Sync(ctx context.Context, req Request) (Result, error) {
 		return Result{}, err
 	}
 
-	st := newRunState(liveMap)
+	st := newRunState(liveMap, b.Class == deliveryv1alpha1.BundleClassTenant)
+	for k, f := range foreign {
+		st.unfinished[k] = true
+		if ns := k.scope(); ns != "" {
+			st.troubled[ns] = true
+		}
+		st.conflicts = append(st.conflicts, f)
+	}
 	if b.Class == deliveryv1alpha1.BundleClassTenant {
 		// Admit 读过命名空间之后、读现状之前，命名空间可能已被别人认领（两个分片在释放与重新认领时同时列着它）。
 		// 计划把已有命名空间里的配额等约束放在第一步、早于命名空间本身的写入，所以按现状再核对一次归属值：
@@ -426,6 +449,11 @@ func (a *Applier) Sync(ctx context.Context, req Request) (Result, error) {
 	}
 	ok := a.run(ctx, cl, src, force, steps.Narrow, st)
 	if ok && req.Mode == ModeNormal {
+		// 第一步在某个命名空间里有对象级的失败（只有租户类，见 run）：那个命名空间的第二步这次不做，其余命名空间
+		// 照做。一个命名空间里的收窄没做完，放宽同一命名空间里的绑定可能比新旧两版都宽；别的命名空间与它无关。
+		for ns := range st.local {
+			st.deferred[ns] = true
+		}
 		if a.afterNarrow != nil {
 			a.afterNarrow()
 		}
@@ -470,8 +498,9 @@ func (a *Applier) Sync(ctx context.Context, req Request) (Result, error) {
 	res := st.result(len(own))
 	// Failed 数的是没有写成的内容对象：一条命名空间冲突代表其中全部内容对象。
 	res.Failed += heldObjects - nsConflicts
-	res.Applied = ok
-	res.Complete = ok && req.Mode == ModeNormal
+	// 对象级的失败不挡住别的命名空间（ok 仍为真），但这一版仍算没做完。
+	res.Applied = ok && len(res.Failures) == 0
+	res.Complete = res.Applied && req.Mode == ModeNormal
 	if err := a.record(ctx, next, siblings, own, desired, held, st, res.Complete, req.Deleting); err != nil {
 		return res, err
 	}
@@ -680,15 +709,22 @@ type runState struct {
 	// troubled 是这次有对象没有处理成的命名空间：它不停用，其中其余对象也不从清单里放手，命名空间留着归属标签，
 	// 重试时还能在护栏 1 之内把剩下的绑定删掉。
 	troubled map[string]bool
+	// tenant 为真时（租户类）命名空间是隔离的单位：命名空间里一个对象被拒绝（准入策略、RBAC、校验），只影响
+	// 这个命名空间，见 run。local 是这样失败过的命名空间；deferred 是第二步因此不做的命名空间（第一步之后从
+	// local 抄来）。
+	tenant          bool
+	local, deferred map[string]bool
 
 	failures, conflicts []Failure
 }
 
-type blockedNamespace struct{ conflict bool }
+// blockedNamespace 记命名空间本身没有写成的原因：conflict 为冲突，local 为只影响这个命名空间的失败（见 run）。
+type blockedNamespace struct{ conflict, local bool }
 
-func newRunState(live map[objKey]*unstructured.Unstructured) *runState {
+func newRunState(live map[objKey]*unstructured.Unstructured, tenant bool) *runState {
 	return &runState{objects: live, done: map[objKey]bool{}, skip: map[objKey]bool{}, unfinished: map[objKey]bool{},
-		blocked: map[string]blockedNamespace{}, troubled: map[string]bool{}}
+		blocked: map[string]blockedNamespace{}, troubled: map[string]bool{}, tenant: tenant,
+		local: map[string]bool{}, deferred: map[string]bool{}}
 }
 
 func (s *runState) result(objects int) Result {
@@ -707,6 +743,12 @@ func (e *conflictError) Error() string { return e.msg }
 // 其余操作，一次应用能报告出全部失败。命名空间之间的依赖：Namespace 本身没有写成时，其中的对象不再处理；
 // 命名空间里有对象没有删成时，不停用这个命名空间（停用去掉归属标签之后，护栏 1 不再允许租户应用身份在其中
 // 删除，剩下的绑定就再也清不掉了）。
+//
+// 租户类里，命名空间里的一个对象被 apiserver 确定地拒绝（403：准入策略、RBAC；422：校验）是这个命名空间自己
+// 的事：记为失败，这个命名空间的第二步不做（Sync 据 st.local 设 st.deferred），但不返回 false，别的命名空间的
+// 第二步照做。这类拒绝每次重试都一样，按整个来源算，一个命名空间里的一个对象就让整个企业空间在这个集群上
+// 再也加不了新环境、新绑定。集群级对象（ClusterRole 的收窄、ClusterRoleBinding）与暂时性错误仍按整个来源算：
+// 前者别的命名空间里的绑定会引用到，后者重试就好。
 func (a *Applier) run(ctx context.Context, cl client.Client, src Source, force bool, ops []Op, st *runState) bool {
 	ok := true
 	for _, op := range ops {
@@ -715,19 +757,35 @@ func (a *Applier) run(ctx context.Context, cl client.Client, src Source, force b
 			continue
 		}
 		ns := k.scope()
+		if ns != "" && st.deferred[ns] {
+			st.skip[k], st.unfinished[k], st.troubled[ns] = true, true, true
+			st.failures = append(st.failures, Failure{Object: op.Ref.String(),
+				Message: fmt.Sprintf("skipped: step 1 did not finish in namespace %s, so nothing is widened in it in this attempt", ns)})
+			continue
+		}
 		if b, blocked := st.blocked[ns]; blocked && !k.isNamespace() {
 			st.skip[k], st.unfinished[k], st.troubled[ns] = true, true, true
 			f := Failure{Object: op.Ref.String(), Message: fmt.Sprintf("skipped: namespace %s was not written in this attempt", ns)}
-			if b.conflict {
+			switch {
+			case b.conflict:
 				st.conflicts = append(st.conflicts, f)
-			} else {
+			case b.local:
+				st.local[ns] = true
+				st.failures = append(st.failures, f)
+			default:
 				ok = false
 				st.failures = append(st.failures, f)
 			}
 			continue
 		}
 		if op.Action == ActionDisable && st.troubled[ns] {
-			ok = false
+			// 只关乎这个命名空间：它留着归属标签与剩下的对象，别的命名空间不受影响。原因若是整个来源的失败，
+			// ok 已经为假。
+			if st.tenant {
+				st.local[ns] = true
+			} else {
+				ok = false
+			}
 			st.skip[k], st.unfinished[k] = true, true
 			st.failures = append(st.failures, Failure{Object: op.Ref.String(),
 				Message: "not disabled: objects in it were not removed; it keeps its owner label so that a retry can still remove them"})
@@ -743,19 +801,62 @@ func (a *Applier) run(ctx context.Context, cl client.Client, src Source, force b
 		}
 		var ce *conflictError
 		conflict := errors.As(err, &ce) || (op.Action == ActionApply || op.Action == ActionDisable) && apierrors.IsConflict(err)
+		local := !conflict && st.tenant && ns != "" && refused(err)
 		if k.isNamespace() {
-			st.blocked[ns] = blockedNamespace{conflict: conflict}
+			st.blocked[ns] = blockedNamespace{conflict: conflict, local: local}
 		}
 		if conflict {
 			st.skip[k] = true
 			st.conflicts = append(st.conflicts, Failure{Object: op.Ref.String(), Message: truncate(err.Error())})
 			continue
 		}
-		ok = false
+		if local {
+			// 同一对象在第二步的操作（交集之后的新内容、roleRef 变了之后的重建）这次也不做，不再重复报告。
+			st.local[ns], st.skip[k] = true, true
+		} else {
+			ok = false
+		}
 		st.failures = append(st.failures, Failure{Object: op.Ref.String(), Message: truncate(fmt.Sprintf("%s: %v", op.Action, err))})
 		a.opts.Log.V(1).Info("apply operation failed", "source", src.Owner, "action", op.Action, "object", op.Ref.String(), "err", err.Error())
 	}
 	return ok
+}
+
+// refused 报告 err 是 apiserver 对这个对象的确定拒绝（重试也一样）：403（准入策略、RBAC、正在删除的命名空间）
+// 或 422（校验）。
+func refused(err error) bool {
+	return apierrors.IsForbidden(err) || apierrors.IsInvalid(err)
+}
+
+// foreignObjects 返回租户类内容 desired 里、集群里已有却不带本来源标记 owner 的对象（命名空间除外），值是要
+// 报告的冲突。
+func foreignObjects(owner string, desired []*unstructured.Unstructured, live map[objKey]*unstructured.Unstructured) map[objKey]Failure {
+	out := map[objKey]Failure{}
+	for _, d := range desired {
+		k := keyOf(d)
+		l := live[k]
+		if l == nil || k.isNamespace() || l.GetLabels()[deliveryv1alpha1.LabelOwner] == owner {
+			continue
+		}
+		out[k] = Failure{Object: RefOf(d).String(), Message: truncate(foreignMessage(l, owner))}
+	}
+	return out
+}
+
+// foreignMessage 说明 live 为什么不是本来源 owner 的对象：带着别的来源标记，或没有标记（列出写过它的字段管理者）。
+func foreignMessage(live *unstructured.Unstructured, owner string) string {
+	if v := live.GetLabels()[deliveryv1alpha1.LabelOwner]; v != "" {
+		return fmt.Sprintf("object exists labeled %s=%s, not %s; it is not taken over", deliveryv1alpha1.LabelOwner, v, owner)
+	}
+	var managers []string
+	for _, m := range live.GetManagedFields() {
+		if !slices.Contains(managers, m.Manager) {
+			managers = append(managers, m.Manager)
+		}
+	}
+	slices.Sort(managers)
+	return fmt.Sprintf("object exists without %s=%s (written by %s); it is not taken over",
+		deliveryv1alpha1.LabelOwner, owner, strings.Join(managers, ", "))
 }
 
 func (a *Applier) exec(ctx context.Context, cl client.Client, src Source, force bool, op Op, st *runState) error {
@@ -823,10 +924,12 @@ var claimField = ".metadata.labels." + names.LabelNamespaceOwner
 // ssa 以 src 的字段管理者 server-side apply obj。
 //
 // 租户类不强制接管（RFC 0002 §6.3）：两个来源（两个企业空间，或企业空间与 tenant.roles）写到同一个字段上时报冲突，
-// 不强写。占着字段的若全是平台应用器之外的管理者（成员集群管理员的 kubectl edit、命名空间里的用户先建了同名的
-// 绑定），那是漂移或抢注，不是来源之间的冲突：这时强制写回，漂移修正才修得回来（RFC 0002 §6.9“被人放宽的规则
-// 改回”），命名空间里的用户也不能靠先建同名对象让平台的绑定一直卡在冲突里。命名空间的归属标签例外：占着它的
-// 不论是谁，都说明命名空间在 Admit 读过之后被别人认领了（手工认领、导入工具），那是别人的命名空间，报冲突。
+// 不强写。占着字段的若全是平台应用器之外的管理者（成员集群管理员的 kubectl edit），而对象本身带着本来源的标记，
+// 那是漂移，不是来源之间的冲突：这时强制写回，漂移修正才修得回来（RFC 0002 §6.9“被人放宽的规则改回”）。对象
+// 不带本来源标记（命名空间里的用户抢先建的同名绑定）时不强写、报冲突：那不是平台的对象，护栏 1 也不许租户应用
+// 身份接管它（Sync 在计划之前就把这类对象剔除了，这里核对的是读现状之后才被人建出来的）。命名空间不看来源标记，
+// 但归属标签例外：占着它的不论是谁，都说明命名空间在 Admit 读过之后被别人认领了（手工认领、导入工具），那是
+// 别人的命名空间，报冲突。
 func (a *Applier) ssa(ctx context.Context, cl client.Client, src Source, force bool, obj *unstructured.Unstructured) error {
 	opts := []client.ApplyOption{client.FieldOwner(src.FieldManager())}
 	if force {
@@ -843,6 +946,16 @@ func (a *Applier) ssa(ctx context.Context, cl client.Client, src Source, force b
 	}
 	if slices.Contains(conflictFields(err), claimField) {
 		return &conflictError{fmt.Sprintf("namespace was claimed outside the platform (%s owns %s): %v", strings.Join(managers, ", "), names.LabelNamespaceOwner, err)}
+	}
+	if !keyOf(obj).isNamespace() {
+		cur := &unstructured.Unstructured{}
+		cur.SetGroupVersionKind(obj.GroupVersionKind())
+		if err := cl.Get(ctx, client.ObjectKeyFromObject(obj), cur); err != nil {
+			return fmt.Errorf("read %s before taking back its fields: %w", RefOf(obj), err)
+		}
+		if cur.GetLabels()[deliveryv1alpha1.LabelOwner] != src.Owner {
+			return &conflictError{foreignMessage(cur, src.Owner)}
+		}
 	}
 	a.opts.Log.Info("taking back fields written outside the platform", "source", src.Owner, "object", RefOf(obj).String(), "managers", managers)
 	return cl.Apply(ctx, client.ApplyConfigurationFromUnstructured(obj), client.FieldOwner(src.FieldManager()), client.ForceOwnership)

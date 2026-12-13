@@ -93,6 +93,21 @@ func Stop() {
 	}
 }
 
+// User 返回以客户端证书认证为 name（属于 groups）的客户端：测试里代替成员集群上的普通用户（例如有命名空间里
+// rolebindings 增删改权限的项目管理员），不经 impersonation。
+func (e *Env) User(t *testing.T, name string, groups ...string) client.Client {
+	t.Helper()
+	u, err := shared.env.AddUser(envtest.User{Name: name, Groups: groups}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := client.New(u.Config(), client.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
 // ServiceAccountUser 返回 ServiceAccount 的用户名 system:serviceaccount:<命名空间>:<名字>。
 func ServiceAccountUser(ns, name string) string { return "system:serviceaccount:" + ns + ":" + name }
 

@@ -44,18 +44,18 @@ func TestWriteFileKeepsSELinuxLabel(t *testing.T) {
 	if _, err := writeFile(root, "/etc/hosts", []byte("127.0.0.1 localhost\n192.0.2.1 hub.example.test\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got, err := lgetxattr(p, selinuxXattr)
+	got, err := selinuxLabel(p)
 	if err != nil || !bytes.Equal(got, label) {
 		t.Fatalf("标签 %q（%v），要 %q", got, err, label)
 	}
 }
 
-func TestLgetxattrWithoutAttribute(t *testing.T) {
+func TestSELinuxLabelWithoutAttribute(t *testing.T) {
 	p := writeAt(t, t.TempDir(), "plain", "x")
-	if v, err := lgetxattr(p, selinuxXattr); err != nil || v != nil {
+	if v, err := selinuxLabel(p); err != nil || v != nil {
 		t.Fatalf("没有标签时应返回 nil：%q %v", v, err)
 	}
-	if _, err := lgetxattr(filepath.Join(t.TempDir(), "missing"), selinuxXattr); err == nil {
+	if _, err := selinuxLabel(filepath.Join(t.TempDir(), "missing")); err == nil {
 		t.Fatal("文件不存在应当报错")
 	}
 }

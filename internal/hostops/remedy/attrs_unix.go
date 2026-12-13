@@ -49,7 +49,7 @@ func keepAttrs(src string, st fs.FileInfo, dst *os.File) error {
 			}
 		}
 	}
-	label, err := lgetxattr(src, selinuxXattr)
+	label, err := selinuxLabel(src)
 	if err != nil || label == nil {
 		return err
 	}
@@ -59,9 +59,11 @@ func keepAttrs(src string, st fs.FileInfo, dst *os.File) error {
 	return nil
 }
 
-// lgetxattr 读 p 的扩展属性 name（不跟随符号链接）；没有这个属性、或文件系统不支持扩展属性时返回 nil。先列出
-// 属性名再读：“没有这个属性”的错误码各平台不同（Linux 是 ENODATA，macOS 是 ENOATTR），列表不必区分。
-func lgetxattr(p, name string) ([]byte, error) {
+// selinuxLabel 读 p 的 SELinux 标签（扩展属性 security.selinux，不跟随符号链接）；没有这个属性、或文件系统
+// 不支持扩展属性时返回 nil。先列出属性名再读：“没有这个属性”的错误码各平台不同（Linux 是 ENODATA，macOS 是
+// ENOATTR），列表不必区分。
+func selinuxLabel(p string) ([]byte, error) {
+	const name = selinuxXattr
 	names, err := xattrCall(func(b []byte) (int, error) { return unix.Llistxattr(p, b) })
 	switch {
 	case errors.Is(err, unix.ENOTSUP), errors.Is(err, unix.EOPNOTSUPP):

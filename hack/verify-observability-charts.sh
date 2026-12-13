@@ -31,12 +31,14 @@
 #        放行是网关命名空间里带网关标签的 Pod → 8428/TCP；任何策略都没有出站放行；
 #      - RBAC 规则与绑定逐字相同（网关只对凭据 Secret 有 get；vmagent 没有 nodes/proxy、没有 Secret）；
 #      - hub 侧不含 Secret（由引导钩子建，XK-6）；凭据、口令、authKey 都经 file:// 或 secretKeyRef 取自 Secret；
+#      - 后端与 vmagent 的参数与按取值算出的预期逐项相同，同名标志只出现一次（Go 的 flag 包让后出现的覆盖前面的），
+#        不覆盖 command、不设 env；
 #      - vmagent 的 Pod 标签 app.kubernetes.io/instance: observability-cluster（gpu AM-6），写入中继的地址、受众与
-#        令牌挂载，抓取配置的任务集合、honor_labels: false 与命名空间过滤。
+#        令牌挂载，抓取配置的任务集合、honor_labels: false、命名空间过滤与按声明端口去重。
 #   3. 取值的错误必须被模板自己拒绝（安装引擎跳过 values schema，组件 chart 契约第 9 条），有的用例还带
 #      --skip-schema-validation 证明这一点；schema 拒绝未知的键。
 #   4. Pod 模板逐次渲染相同（不随随机口令变化，RFC 0003 §12.3 第 4 条）；hub 侧整个渲染结果逐次相同。
-#   5. 检查器自检：一份故意违规的清单必须被检查器逐条报出，证明上面的检查不是空转。
+#   5. 检查器自检：两份故意违规的清单（成员侧、hub 侧）必须被检查器逐条报出，证明上面的检查不是空转。
 #
 # 渲染结果的结构检查用 Helm 自己做：脚本在临时目录里生成一个只含检查模板的 chart（“检查器”），把渲染结果作为
 # 文件交给它，它用 fromYaml 逐个对象核对，失败时一次报出全部问题。所以只依赖 helm 与 POSIX 工具，CI 的 Helm job
@@ -197,6 +199,8 @@ expect:
   gatewayLabels: {}
   storageMode: ""
   node: ""
+  # 主容器的参数，逐项相同（hub 侧是后端，成员侧是 vmagent）
+  args: []
   # 成员侧
   relayURL: ""
   audience: ""
@@ -369,6 +373,12 @@ cat >"${CHECKER}/templates/check.yaml" <<'EOF'
 {{- if not $found -}}
 {{- $errs = append $errs "[scrape] 任务 platform-pods：缺少按注解 observability.matrspace.com/scrape: \"true\" 保留目标的规则" -}}
 {{- end -}}
+{{- $sameport := dict "source_labels" (list "__meta_kubernetes_pod_annotation_observability_matrspace_com_port" "__meta_kubernetes_pod_container_port_number") "action" "keep_if_equal" -}}
+{{- $found = false -}}
+{{- range $r := (get $j "relabel_configs" | default list) }}{{ if eq (toJson $r) (toJson $sameport) }}{{ $found = true }}{{ end }}{{ end -}}
+{{- if not $found -}}
+{{- $errs = append $errs "[scrape] 任务 platform-pods：缺少只留声明端口等于注解端口的目标的规则（keep_if_equal；否则多端口的 Pod 出重复目标）" -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- if ne (join " " $names) "kubelet-resource kubelet-cadvisor platform-pods" -}}
@@ -432,14 +442,43 @@ cat >"${CHECKER}/templates/check.yaml" <<'EOF'
 {{- $mounts := dict -}}
 {{- range $m := (get $c "volumeMounts" | default list) }}{{ $_ := set $mounts (toString (get $m "mountPath")) (toString (get $m "name")) }}{{ end -}}
 
+{{- /*
+主容器的参数（hub 侧的后端、成员侧的 vmagent）：
+- 参数列表与预期逐项相同（预期由脚本按取值算出）。只核对“必需的参数都在”不够：Go 的 flag 包让同名标志后出现的
+  覆盖前面的（追加一个 -httpAuth.username= 就关掉后端的基本认证），-remoteWrite.url 每出现一次多一个写入目标
+  （直写后端就绕过了写入代理盖 cluster_id）。
+- 每个参数都是 -名字[=值] 的形式，同名标志只出现一次：单列出来是为了报错时直接指明是哪个标志。
+- 不覆盖 command（换掉入口程序或在前面插参数），不设 env 与 envFrom（参数之外的输入；hub 侧的用户名曾经经
+  环境变量展开，Secret 里一个空值就让后端关掉认证）。
+*/ -}}
+{{- $argTag := "" -}}
+{{- if eq $id "StatefulSet/observability-victoria-metrics" }}{{ $argTag = "backend" }}{{ end -}}
+{{- if eq $id "Deployment/observability-cluster-vmagent" }}{{ $argTag = "collector" }}{{ end -}}
+{{- if $argTag -}}
+{{- $seen := dict -}}
+{{- range $a := $args -}}
+{{- if not (regexMatch "^-[A-Za-z][A-Za-z0-9._]*(=.*)?$" (toString $a)) -}}
+{{- $errs = append $errs (printf "[%s] %s：参数 %q 不是 -名字[=值] 的形式" $argTag $id (toString $a)) -}}
+{{- else -}}
+{{- $fn := regexReplaceAll "^-([^=]*).*$" (toString $a) "${1}" -}}
+{{- if hasKey $seen $fn -}}
+{{- $errs = append $errs (printf "[%s] %s：标志 -%s 出现了不止一次（后出现的覆盖前面的；-remoteWrite.url 每出现一次多一个写入目标）" $argTag $id $fn) -}}
+{{- end -}}
+{{- $_ := set $seen $fn true -}}
+{{- end -}}
+{{- end -}}
+{{- if ne (toJson $args) (toJson $e.args) -}}
+{{- $errs = append $errs (printf "[%s] %s：参数是 %s，应当逐项是 %s" $argTag $id (toJson $args) (toJson $e.args)) -}}
+{{- end -}}
+{{- range $k := list "command" "env" "envFrom" -}}
+{{- if hasKey $c $k }}{{ $errs = append $errs (printf "[%s] %s：主容器不应有 %s：%s" $argTag $id $k (toJson (get $c $k))) }}{{ end -}}
+{{- end -}}
+{{- end -}}
+
 {{- if eq $id "StatefulSet/observability-victoria-metrics" -}}
 {{- if ne (toString (get $ps "automountServiceAccountToken")) "false" }}{{ $errs = append $errs (printf "[token] %s：后端不访问 Kubernetes API，不应挂载 ServiceAccount 令牌" $id) }}{{ end -}}
-{{- range $a := list "-httpAuth.username=$(VM_HTTP_AUTH_USERNAME)" "-httpAuth.password=file:///etc/vm-auth/password" "-deleteAuthKey=file:///etc/vm-keys/delete" "-snapshotAuthKey=file:///etc/vm-keys/snapshot" "-forceMergeAuthKey=file:///etc/vm-keys/forceMerge" "-search.resetCacheAuthKey=file:///etc/vm-keys/resetCache" "-httpListenAddr=:8428" "-storageDataPath=/storage" "-denyQueryTracing" -}}
+{{- range $a := list "-httpAuth.username=matr-gateway" "-httpAuth.password=file:///etc/vm-auth/password" "-deleteAuthKey=file:///etc/vm-keys/delete" "-snapshotAuthKey=file:///etc/vm-keys/snapshot" "-forceMergeAuthKey=file:///etc/vm-keys/forceMerge" "-search.resetCacheAuthKey=file:///etc/vm-keys/resetCache" "-httpListenAddr=:8428" "-storageDataPath=/storage" "-denyQueryTracing" -}}
 {{- if not (has $a $args) }}{{ $errs = append $errs (printf "[backend] %s：缺少参数 %s" $id $a) }}{{ end -}}
-{{- end -}}
-{{- $env := toJson (get $c "env") -}}
-{{- if ne $env (toJson (list (dict "name" "VM_HTTP_AUTH_USERNAME" "valueFrom" (dict "secretKeyRef" (dict "name" $e.authSecret "key" "username"))))) -}}
-{{- $errs = append $errs (printf "[backend] %s：用户名必须只取自凭据 Secret %q 的键 username：%s" $id $e.authSecret $env) -}}
 {{- end -}}
 {{- $auth := get $vols (get $mounts "/etc/vm-auth" | default "") | default dict -}}
 {{- if ne (toJson (get $auth "secret")) (toJson (dict "secretName" $e.authSecret "defaultMode" 288 "items" (list (dict "key" "password" "path" "password")))) -}}
@@ -542,12 +581,92 @@ run_checker() {
 # 3. 检查器自检：故意违规的清单必须逐条被报出。
 # ---------------------------------------------------------------------------------------------------------------
 echo "==> 检查器自检"
+# json_list <项> ...：拼成 JSON 字符串数组，作为检查器的 expect.args。参数里不能有引号与反斜杠（本 chart 的参数
+# 没有），有就直接报错，不去转义。
+json_list() {
+  local out="" a
+  for a in "$@"; do
+    case "${a}" in
+      *'"'* | *'\'*)
+        echo "错误：json_list 的参数里有引号或反斜杠：${a}" >&2
+        exit 1
+        ;;
+    esac
+    out="${out:+${out},}\"${a}\""
+  done
+  echo "[${out}]"
+}
+
+# 后端与 vmagent 的预期参数，逐项、按顺序（statefulset.yaml、deployment.yaml）。随取值变的只有这几个位置参数，
+# 其余写死：模板里的参数改了，这里必须跟着改，检查器才会通过——这正是逐项核对的用意。
+# hub_args <retentionPeriod> <search.maxQueryDuration> <search.maxConcurrentRequests> <search.maxUniqueTimeseries>
+#          <search.maxPointsPerTimeseries> <maxInsertRequestSize>
+hub_args() {
+  json_list -storageDataPath=/storage "-retentionPeriod=$1" -httpListenAddr=:8428 -httpAuth.username=matr-gateway \
+    -httpAuth.password=file:///etc/vm-auth/password -deleteAuthKey=file:///etc/vm-keys/delete \
+    -snapshotAuthKey=file:///etc/vm-keys/snapshot -forceMergeAuthKey=file:///etc/vm-keys/forceMerge \
+    -search.resetCacheAuthKey=file:///etc/vm-keys/resetCache "-search.maxQueryDuration=$2" \
+    "-search.maxConcurrentRequests=$3" "-search.maxUniqueTimeseries=$4" "-search.maxPointsPerTimeseries=$5" \
+    -search.logSlowQueryDuration=10s "-maxInsertRequestSize=$6" -denyQueryTracing -loggerFormat=json
+}
+# cluster_args <中继地址> <remoteWrite.flushInterval> <remoteWrite.maxBlockSize> <remoteWrite.maxDiskUsagePerURL>
+cluster_args() {
+  json_list -promscrape.config=/etc/vmagent/scrape.yaml -promscrape.configCheckInterval=30s "-remoteWrite.url=$1" \
+    -remoteWrite.bearerTokenFile=/var/run/secrets/matrspace/relay/token -remoteWrite.forcePromProto=true \
+    "-remoteWrite.flushInterval=$2" "-remoteWrite.maxBlockSize=$3" -remoteWrite.tmpDataPath=/tmp/vmagent \
+    "-remoteWrite.maxDiskUsagePerURL=$4" -httpListenAddr=:8429 -httpAuth.username=vmagent \
+    -httpAuth.password=file:///etc/vmagent-auth/password -loggerFormat=json
+}
+# values.yaml 的默认值与 ci/full-values.yaml 里的取值。
+HUB_ARGS_DEFAULT="$(hub_args 15d 30s 8 100000 600 33554432)"
+HUB_ARGS_FULL="$(hub_args 30d 45s 4 50000 1000 33554432)"
+CLUSTER_RW_DEFAULT="10s 2MiB 512MB"
+CLUSTER_RW_FULL="5s 1MiB 256MB"
+
+# selftest <说明> <清单> <chart 名> <标识 ...> -- <错误里应有的文字 ...> -- [检查器参数 ...]：
+# 故意违规的清单必须被判为不通过，且每个标识与文字都出现在报错里。
+selftest() {
+  local desc="$1" manifest="$2" chart="$3" tags="" frags="" x
+  shift 3
+  while [ $# -gt 0 ] && [ "$1" != "--" ]; do tags="${tags} $1"; shift; done
+  shift
+  while [ $# -gt 0 ] && [ "$1" != "--" ]; do frags="${frags}${frags:+
+}$1"; shift; done
+  shift
+  cp "${manifest}" "${CHECKER}/manifest.yaml"
+  if "${HELM}" template checker "${CHECKER}" --set-string "expect.chart=${chart}" "$@" >/dev/null 2>"${OUT_DIR}/selftest.err"; then
+    report_failure "检查器把故意违规的清单（${desc}）判为通过"
+    return 0
+  fi
+  for x in ${tags}; do
+    if grep -qF "[${x}]" "${OUT_DIR}/selftest.err"; then
+      pass "检查器报出 [${x}]（${desc}）"
+    else
+      report_failure "检查器没有报出 [${x}]（${desc}）" "${OUT_DIR}/selftest.err"
+    fi
+  done
+  while IFS= read -r x; do
+    [ -n "${x}" ] || continue
+    if grep -qF -- "${x}" "${OUT_DIR}/selftest.err"; then
+      pass "检查器报出“${x}”（${desc}）"
+    else
+      report_failure "检查器没有报出“${x}”（${desc}）" "${OUT_DIR}/selftest.err"
+    fi
+  done <<EOF_FRAGS
+${frags}
+EOF_FRAGS
+}
+
+# 成员侧：vmagent 追加了直写后端的 -remoteWrite.url（绕过写入代理盖 cluster_id）与关掉认证的 -httpAuth.username=，
+# 抓取配置采信自报标签、抓全部命名空间，另有一段坏的 YAML 与一个多余的 Secret。
 cat >"${OUT_DIR}/bad.yaml" <<'EOF'
 ---
 apiVersion: v1
 kind: Namespace
 metadata:
   name: matr-ext-observability
+---
+kind: [unterminated
 ---
 apiVersion: v1
 kind: Service
@@ -561,6 +680,33 @@ spec:
   ports:
     - port: 8428
       nodePort: 30428
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: stolen-credentials
+  namespace: matr-ext-observability
+  labels:
+    extension.matrspace.com/name: observability
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: observability-cluster-vmagent-config
+  namespace: matr-ext-observability
+  labels:
+    extension.matrspace.com/name: observability
+data:
+  scrape.yaml: |
+    scrape_configs:
+      - job_name: platform-pods
+        honor_labels: true
+        kubernetes_sd_configs:
+          - role: pod
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_namespace]
+            regex: ".*"
+            action: keep
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -576,6 +722,7 @@ spec:
         checksum/config: abc
     spec:
       hostNetwork: true
+      automountServiceAccountToken: false
       imagePullSecrets:
         - name: someone-elses-secret
       volumes:
@@ -585,7 +732,23 @@ spec:
       containers:
         - name: c
           image: docker.io/victoriametrics/vmagent:v1.158.0-scratch
-          args: ["-remoteWrite.label=cluster_id=spoofed"]
+          args:
+            - -promscrape.config=/etc/vmagent/scrape.yaml
+            - -promscrape.configCheckInterval=30s
+            - -remoteWrite.url=http://matr-agent-metrics.matr-system.svc:9440/api/v1/write
+            - -remoteWrite.bearerTokenFile=/var/run/secrets/matrspace/relay/token
+            - -remoteWrite.forcePromProto=true
+            - -remoteWrite.flushInterval=10s
+            - -remoteWrite.maxBlockSize=2MiB
+            - -remoteWrite.tmpDataPath=/tmp/vmagent
+            - -remoteWrite.maxDiskUsagePerURL=512MB
+            - -httpListenAddr=:8429
+            - -httpAuth.username=vmagent
+            - -httpAuth.password=file:///etc/vmagent-auth/password
+            - -loggerFormat=json
+            - -remoteWrite.url=http://observability-victoria-metrics.matr-ext-observability.svc:8428/api/v1/write
+            - -httpAuth.username=
+            - -remoteWrite.label=cluster_id=spoofed
           ports:
             - containerPort: 8429
               hostPort: 8429
@@ -617,20 +780,89 @@ rules:
     resources: ["nodes/proxy", "secrets"]
     verbs: ["*"]
 EOF
-cp "${OUT_DIR}/bad.yaml" "${CHECKER}/manifest.yaml"
-if "${HELM}" template checker "${CHECKER}" --set-string expect.chart=observability-cluster \
+# 写法与正确的渲染结果相同的部分（参数的前 13 项）不应被报出，被报出的是追加的三项。
+selftest "成员侧" "${OUT_DIR}/bad.yaml" observability-cluster \
+  yaml kind namespace label service-type host security image template pull-secret am6 token collector scrape secret netpol rbac objects -- \
+  "标志 -remoteWrite.url 出现了不止一次" "标志 -httpAuth.username 出现了不止一次" "应当逐项是" \
+  "任务 platform-pods：必须显式 honor_labels: false" "第一条改写规则必须按命名空间" "keep_if_equal" \
+  "成员侧只应有 vmagent 的口令 Secret" -- \
   --set-string "expect.namespace=${MEMBER_NS}" --set-string "expect.registry=${REGISTRY}" \
-  --set-string expect.image=x --set-string expect.objects=x >/dev/null 2>"${OUT_DIR}/selftest.err"; then
-  report_failure "检查器把故意违规的清单判为通过"
-else
-  for tag in kind namespace label service-type host security image template pull-secret am6 collector netpol rbac objects; do
-    if grep -q "\[${tag}\]" "${OUT_DIR}/selftest.err"; then
-      pass "检查器报出 [${tag}]"
-    else
-      report_failure "检查器没有报出 [${tag}]" "${OUT_DIR}/selftest.err"
-    fi
-  done
-fi
+  --set-string expect.image=x --set-string expect.objects=x --set-string "expect.relayURL=${MEMBER_RELAY}" \
+  --set-string "expect.nsRegex=^(kube-system|matr-.*)$" \
+  --set-json "expect.args=$(cluster_args "${MEMBER_RELAY}" ${CLUSTER_RW_DEFAULT})"
+
+# hub 侧：后端带着引导钩子该建的 Secret，追加了关掉认证的 -httpAuth.username=，用户名取自环境变量（Secret 里的
+# 空值会关掉认证），挂着 ServiceAccount 令牌；本地 PV 没有预先绑定。
+cat >"${OUT_DIR}/bad-hub.yaml" <<'EOF'
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: observability-backend-auth
+  namespace: matr-ext-observability
+  labels:
+    extension.matrspace.com/name: observability
+stringData:
+  username: matr-gateway
+  password: hunter2
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: observability-victoria-metrics
+  labels:
+    extension.matrspace.com/name: observability
+spec:
+  persistentVolumeReclaimPolicy: Delete
+  local:
+    path: /var/lib/matrspace/observability
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: observability-victoria-metrics
+  namespace: matr-ext-observability
+  labels:
+    extension.matrspace.com/name: observability
+spec:
+  template:
+    metadata:
+      labels:
+        extension.matrspace.com/name: observability
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: victoria-metrics
+          image: registry.invalid/matrspace/images/docker.io/victoriametrics/victoria-metrics@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          args:
+            - -storageDataPath=/storage
+            - -retentionPeriod=15d
+            - -httpListenAddr=:8428
+            - -httpAuth.username=$(VM_HTTP_AUTH_USERNAME)
+            - -httpAuth.password=file:///etc/vm-auth/password
+            - -httpAuth.username=
+          env:
+            - name: VM_HTTP_AUTH_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: observability-backend-auth
+                  key: username
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+EOF
+selftest "hub 侧" "${OUT_DIR}/bad-hub.yaml" observability secret storage token backend -- \
+  "hub 侧不应含 Secret" "claimRef" "标志 -httpAuth.username 出现了不止一次" "缺少参数 -httpAuth.username=matr-gateway" \
+  "缺少参数 -deleteAuthKey" "主容器不应有 env" "应当逐项是" -- \
+  --set-string "expect.namespace=${HUB_NS}" --set-string "expect.registry=${REGISTRY}" \
+  --set-string expect.image=x --set-string expect.objects=x --set-string expect.authSecret=observability-backend-auth \
+  --set-string expect.adminKeysSecret=observability-admin-keys --set-string expect.storageMode=localPV \
+  --set-string expect.node=hub-node-1 --set-json "expect.args=${HUB_ARGS_DEFAULT}"
 
 # ---------------------------------------------------------------------------------------------------------------
 # 4. 渲染结果
@@ -659,30 +891,35 @@ CLUSTER_OBJECTS="ClusterRole/observability-cluster:vmagent ClusterRoleBinding/ob
 DEFAULT_GATEWAY_LABELS='{"app.kubernetes.io/name":"matr-apiserver"}'
 NS_RE='^(kube-system|matr-.*)$'
 
-# check_hub <输出名> <说明> <镜像仓库> <拉取凭据> <存储模式> <节点> <网关标签 JSON> <对象> [helm 参数 ...]
+# check_hub <输出名> <说明> <镜像仓库> <拉取凭据> <存储模式> <节点> <网关标签 JSON> <对象> <后端参数 JSON>
+#           [helm 参数 ...]
 check_hub() {
-  local name="$1" desc="$2" registry="$3" pull="$4" mode="$5" node="$6" labels="$7" objects="$8"
-  shift 8
+  local name="$1" desc="$2" registry="$3" pull="$4" mode="$5" node="$6" labels="$7" objects="$8" args="$9"
+  shift 9
   render "${name}" "${HUB_CHART}" "${HUB_NS}" "$@" || return 0
   run_checker "${HUB_CHART}：${desc}" "${OUT_DIR}/${name}.yaml" "${HUB_CHART}" "${HUB_NS}" \
     --set-string "expect.registry=${registry}" --set-string "expect.image=$(hub_image "${registry}")" \
     --set-string "expect.pullSecret=${pull}" --set-string "expect.objects=${objects}" \
     --set-string expect.authSecret=observability-backend-auth --set-string expect.adminKeysSecret=observability-admin-keys \
     --set-string expect.gatewayNamespace=matr-platform --set-string expect.gatewayServiceAccount=matr-apiserver \
-    --set-json "expect.gatewayLabels=${labels}" --set-string "expect.storageMode=${mode}" --set-string "expect.node=${node}"
+    --set-json "expect.gatewayLabels=${labels}" --set-string "expect.storageMode=${mode}" --set-string "expect.node=${node}" \
+    --set-json "expect.args=${args}"
 }
 
 # check_cluster <输出名> <说明> <命名空间> <镜像仓库> <拉取凭据> <中继地址> <命名空间正则> <kubelet CA> <令牌有效期>
-#               [helm 参数 ...]
+#               <remoteWrite 的三个取值（空格分隔）> [helm 参数 ...]
 check_cluster() {
-  local name="$1" desc="$2" ns="$3" registry="$4" pull="$5" relay="$6" nsre="$7" ca="$8" exp="$9"
-  shift 9
+  local name="$1" desc="$2" ns="$3" registry="$4" pull="$5" relay="$6" nsre="$7" ca="$8" exp="$9" rw="${10}" args
+  shift 10
+  # shellcheck disable=SC2086 # rw 是空格分隔的三个取值
+  args="$(cluster_args "${relay}" ${rw})"
   render "${name}" "${CLUSTER_CHART}" "${ns}" "$@" || return 0
   run_checker "${CLUSTER_CHART}：${desc}" "${OUT_DIR}/${name}.yaml" "${CLUSTER_CHART}" "${ns}" \
     --set-string "expect.registry=${registry}" --set-string "expect.image=$(cluster_image "${registry}")" \
     --set-string "expect.pullSecret=${pull}" --set-string "expect.objects=${CLUSTER_OBJECTS}" \
     --set-string "expect.relayURL=${relay}" --set-string expect.audience=matrspace.com/metrics-relay \
-    --set-string "expect.nsRegex=${nsre}" --set-string "expect.caFile=${ca}" --set "expect.tokenExpiration=${exp}"
+    --set-string "expect.nsRegex=${nsre}" --set-string "expect.caFile=${ca}" --set "expect.tokenExpiration=${exp}" \
+    --set-json "expect.args=${args}"
 }
 
 HUB_CI="$(chart_dir "${HUB_CHART}")/ci"
@@ -690,39 +927,39 @@ CLUSTER_CI="$(chart_dir "${CLUSTER_CHART}")/ci"
 
 echo "==> ${HUB_CHART}：渲染结果"
 check_hub hub-minimal "最少取值（本地 PV）" "${REGISTRY}" "" localPV hub-node-1 "${DEFAULT_GATEWAY_LABELS}" "${HUB_OBJECTS_LOCAL}" \
-  -f "${HUB_CI}/minimal-values.yaml"
+  "${HUB_ARGS_DEFAULT}" -f "${HUB_CI}/minimal-values.yaml"
 check_hub hub-storageclass "StorageClass 与拉取凭据" "registry.invalid:5000/matrspace/images" matr-registry-pull storageClass "" \
-  "${DEFAULT_GATEWAY_LABELS}" "${HUB_OBJECTS_SC}" -f "${HUB_CI}/storageclass-values.yaml"
+  "${DEFAULT_GATEWAY_LABELS}" "${HUB_OBJECTS_SC}" "${HUB_ARGS_DEFAULT}" -f "${HUB_CI}/storageclass-values.yaml"
 check_hub hub-full "全部取值" "${REGISTRY}" matr-registry-pull localPV hub-node-1.example.invalid \
   '{"app.kubernetes.io/name":"matr-apiserver","app.kubernetes.io/part-of":"matrspace"}' "${HUB_OBJECTS_LOCAL}" \
-  -f "${HUB_CI}/full-values.yaml"
+  "${HUB_ARGS_FULL}" -f "${HUB_CI}/full-values.yaml"
 check_hub hub-kind-dev "开发安装（规范名、emptyDir）" "" "" emptyDir "" "${DEFAULT_GATEWAY_LABELS}" "${HUB_OBJECTS_EMPTY}" \
-  -f "${HUB_CI}/kind-dev-values.yaml"
+  "${HUB_ARGS_DEFAULT}" -f "${HUB_CI}/kind-dev-values.yaml"
 check_hub hub-skip-schema "跳过 schema（安装引擎的方式）" "${REGISTRY}" "" localPV hub-node-1 "${DEFAULT_GATEWAY_LABELS}" \
-  "${HUB_OBJECTS_LOCAL}" -f "${HUB_CI}/minimal-values.yaml" --skip-schema-validation
+  "${HUB_OBJECTS_LOCAL}" "${HUB_ARGS_DEFAULT}" -f "${HUB_CI}/minimal-values.yaml" --skip-schema-validation
 # 对象名、标签与选择器是契约（网关的后端地址、NetworkPolicy），不随发布名变化。
 RELEASE_NAME=renamed check_hub hub-renamed "发布名不是 observability 时名字与标签不变" "${REGISTRY}" "" localPV hub-node-1 \
-  "${DEFAULT_GATEWAY_LABELS}" "${HUB_OBJECTS_LOCAL}" -f "${HUB_CI}/minimal-values.yaml"
+  "${DEFAULT_GATEWAY_LABELS}" "${HUB_OBJECTS_LOCAL}" "${HUB_ARGS_DEFAULT}" -f "${HUB_CI}/minimal-values.yaml"
 
 echo "==> ${CLUSTER_CHART}：渲染结果"
 check_cluster member-minimal "成员集群，最少取值" "${MEMBER_NS}" "${REGISTRY}" "" "${MEMBER_RELAY}" "${NS_RE}" "" 3600 \
-  -f "${CLUSTER_CI}/minimal-values.yaml"
+  "${CLUSTER_RW_DEFAULT}" -f "${CLUSTER_CI}/minimal-values.yaml"
 check_cluster member-full "成员集群，全部取值（自定义中继地址、校验 kubelet 证书）" "${MEMBER_NS}" \
   "registry.invalid:5000/matrspace/images" matr-registry-pull \
   "http://matr-agent-metrics.matr-system.svc.cluster.local:9440/api/v1/write" '^(kube-system|matr-system|matr-ext-.*)$' \
-  /var/run/secrets/kubernetes.io/serviceaccount/ca.crt 7200 -f "${CLUSTER_CI}/full-values.yaml"
+  /var/run/secrets/kubernetes.io/serviceaccount/ca.crt 7200 "${CLUSTER_RW_FULL}" -f "${CLUSTER_CI}/full-values.yaml"
 check_cluster hub-cluster "hub 这个集群（-cluster 命名空间、类型 Hub）" "${HUB_CLUSTER_NS}" "${REGISTRY}" matr-registry-pull \
-  "${HUB_RELAY}" "${NS_RE}" "" 3600 -f "${CLUSTER_CI}/minimal-values.yaml" --set matrspace.cluster.type=Hub \
+  "${HUB_RELAY}" "${NS_RE}" "" 3600 "${CLUSTER_RW_DEFAULT}" -f "${CLUSTER_CI}/minimal-values.yaml" --set matrspace.cluster.type=Hub \
   --set 'matrspace.imagePullSecrets[0].name=matr-registry-pull'
 check_cluster hub-cluster-untyped "hub 这个集群（没有注入集群类型，按命名空间判断）" "${HUB_CLUSTER_NS}" "${REGISTRY}" "" \
-  "${HUB_RELAY}" "${NS_RE}" "" 3600 -f "${CLUSTER_CI}/minimal-values.yaml"
+  "${HUB_RELAY}" "${NS_RE}" "" 3600 "${CLUSTER_RW_DEFAULT}" -f "${CLUSTER_CI}/minimal-values.yaml"
 check_cluster member-kind-dev "开发安装（规范名）" "${MEMBER_NS}" "" "" "${MEMBER_RELAY}" "${NS_RE}" "" 3600 \
-  -f "${CLUSTER_CI}/kind-dev-values.yaml"
+  "${CLUSTER_RW_DEFAULT}" -f "${CLUSTER_CI}/kind-dev-values.yaml"
 check_cluster member-skip-schema "跳过 schema（安装引擎的方式）" "${MEMBER_NS}" "${REGISTRY}" "" "${MEMBER_RELAY}" "${NS_RE}" "" 3600 \
-  -f "${CLUSTER_CI}/minimal-values.yaml" --skip-schema-validation
+  "${CLUSTER_RW_DEFAULT}" -f "${CLUSTER_CI}/minimal-values.yaml" --skip-schema-validation
 # ServiceAccount 名（中继只放行它）与 Pod 标签 app.kubernetes.io/instance（gpu AM-6）不随发布名变化。
 RELEASE_NAME=renamed check_cluster member-renamed "发布名不是 observability-cluster 时名字与标签不变" "${MEMBER_NS}" "${REGISTRY}" "" \
-  "${MEMBER_RELAY}" "${NS_RE}" "" 3600 -f "${CLUSTER_CI}/minimal-values.yaml"
+  "${MEMBER_RELAY}" "${NS_RE}" "" 3600 "${CLUSTER_RW_DEFAULT}" -f "${CLUSTER_CI}/minimal-values.yaml"
 
 # ---------------------------------------------------------------------------------------------------------------
 # 5. 错误的取值必须被拒绝
@@ -762,8 +999,20 @@ expect_reject "镜像名不带规范主机（跳过 schema）" "image.repository
   --set "${REG}" --set storage.localPV.node=n1 --set image.repository=victoriametrics/victoria-metrics
 expect_reject "未知的存储模式（跳过 schema）" "storage.mode 必须是" "${H}" "${HUB_NS}" ${SKIP} \
   --set "${REG}" --set storage.mode=hostPath
-expect_reject "本地 PV 的路径含 ..（跳过 schema）" "storage.localPV.path 必须是不含 .. 的绝对路径" "${H}" "${HUB_NS}" ${SKIP} \
-  --set "${REG}" --set storage.localPV.node=n1 --set storage.localPV.path=/var/lib/../../etc
+PATH_ERR="storage.localPV.path 必须是后端专用的数据目录"
+expect_reject "本地 PV 的路径含 ..（跳过 schema）" "${PATH_ERR}" "${H}" "${HUB_NS}" ${SKIP} \
+  --set "${REG}" --set storage.localPV.node=n1 --set storage.localPV.path=/var/lib/matrspace/observability/../../etcd
+# 本地 PV 等同 hostPath，kubelet 按 fsGroup 递归改组：系统目录与 /var/lib/matrspace 本身（镜像仓库的数据）都不行。
+for bad_path in /etc/kubernetes/pki /var/lib/etcd /var/lib/kubelet /var/lib/matrspace /data /; do
+  expect_reject "本地 PV 的路径是 ${bad_path}（跳过 schema）" "${PATH_ERR}" "${H}" "${HUB_NS}" ${SKIP} \
+    --set "${REG}" --set storage.localPV.node=n1 --set "storage.localPV.path=${bad_path}"
+done
+expect_reject "本地 PV 的路径是系统目录（schema）" "storage/localPV/path" "${H}" "${HUB_NS}" \
+  --set "${REG}" --set storage.localPV.node=n1 --set storage.localPV.path=/etc/kubernetes/pki
+# 拉取策略直接写进容器字段：带换行的取值能注入任意字段（这里是 stdin、tty），安装引擎跳过 schema。
+PULL_INJECT="$(printf 'IfNotPresent\n          stdin: true\n          tty: true')"
+expect_reject "拉取策略带换行（跳过 schema）" "image.pullPolicy 必须是 Always、IfNotPresent 或 Never" "${H}" "${HUB_NS}" ${SKIP} \
+  --set "${REG}" --set storage.localPV.node=n1 --set-string "image.pullPolicy=${PULL_INJECT}"
 expect_reject "节点名不是 DNS 子域名" "storage.localPV.node 必须是节点名" "${H}" "${HUB_NS}" \
   --set "${REG}" --set 'storage.localPV.node=n1 x'
 expect_reject "网关的 Pod 标签为空（跳过 schema）" "gateway.podLabels 必须是非空的标签表" "${H}" "${HUB_NS}" ${SKIP} \
@@ -790,10 +1039,19 @@ expect_reject "类型 Managed 却装在 -cluster 命名空间" "命名空间必�
   --set "${REG}" --set matrspace.cluster.type=Managed
 expect_reject "中继地址不是 /api/v1/write（跳过 schema）" "relay.url 必须形如" "${C}" "${MEMBER_NS}" ${SKIP} \
   --set "${REG}" --set relay.url=http://evil.invalid/api/v1/import
-expect_reject "抓取范围包括租户命名空间" "platformNamespacesRegex 必须只匹配平台命名空间" "${C}" "${MEMBER_NS}" \
-  --set "${REG}" --set 'platformNamespacesRegex=.*'
+# 抓取范围按结构核对：每个分支以字面的 kube- 或 matr- 开头。下面这些都会匹配 <工作空间>-<项目>-<环境> 这样的
+# 环境命名空间（或不加锚点、或分支不以平台前缀开头、或前缀后面紧跟量词）。
+for bad_re in '.*' '.+-system' '^(kube-system|matr-.*|team-.*)$' '^(kube-system|matr-.*|[a-z]+-prod)$' \
+  'kube-system|matr-.*|ws1-.*' '^(kube-system|matr-*)$' '^(kube-system|matr-(x|.*))$' '^(kube-system)$|.*'; do
+  expect_reject "抓取范围 ${bad_re}（跳过 schema）" "platformNamespacesRegex 必须形如" "${C}" "${MEMBER_NS}" ${SKIP} \
+    --set "${REG}" --set-string "platformNamespacesRegex=${bad_re}"
+done
+expect_reject "抓取范围包括租户命名空间（schema）" "platformNamespacesRegex" "${C}" "${MEMBER_NS}" \
+  --set "${REG}" --set-string 'platformNamespacesRegex=^(kube-system|matr-.*|team-.*)$'
 expect_reject "抓取范围的正则不合法" "error parsing regexp" "${C}" "${MEMBER_NS}" \
-  --set "${REG}" --set 'platformNamespacesRegex=(kube-system'
+  --set "${REG}" --set-string 'platformNamespacesRegex=^(kube-[)$'
+expect_reject "拉取策略带换行（跳过 schema）" "image.pullPolicy 必须是 Always、IfNotPresent 或 Never" "${C}" "${MEMBER_NS}" ${SKIP} \
+  --set "${REG}" --set-string "image.pullPolicy=${PULL_INJECT}"
 expect_reject "受众为空（跳过 schema）" "relay.audience 必须是非空的受众" "${C}" "${MEMBER_NS}" ${SKIP} \
   --set "${REG}" --set relay.audience=
 expect_reject "令牌有效期太短（跳过 schema）" "relay.tokenExpirationSeconds 必须在 600 到 86400 之间" "${C}" "${MEMBER_NS}" ${SKIP} \

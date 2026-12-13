@@ -152,7 +152,7 @@
     },
     "platformNamespacesRegex": {
       "type": "string",
-      "minLength": 1
+      "pattern": "^\\^\\((kube-|matr-)([^|()*+?{][^|()]*)?(\\|(kube-|matr-)([^|()*+?{][^|()]*)?)*\\)\\$$"
     },
     "kubelet": {
       "type": "object",

@@ -27,9 +27,9 @@ vmagent 不直连后端，也不自报集群身份：写入代理删掉客户端
 |---|---|---|
 | `kubelet-resource` | 每个节点 kubelet 的 `/metrics/resource` | 全部 |
 | `kubelet-cadvisor` | 每个节点 kubelet 的 `/metrics/cadvisor` | 只有 `machine_cpu_cores`、`machine_memory_bytes` |
-| `platform-pods` | `platformNamespacesRegex`（默认 `^(kube-system\|matr-.*)$`）里、Running、带注解 `observability.matrspace.com/scrape: "true"` 与 `observability.matrspace.com/port: "<端口>"` 的 Pod | 全部；`honor_labels: false`，Pod 自报的 `namespace`、`pod`、`node` 被改名为 `exported_*` |
+| `platform-pods` | `platformNamespacesRegex`（默认 `^(kube-system\|matr-.*)$`）里、Running、带注解 `observability.matrspace.com/scrape: "true"` 与 `observability.matrspace.com/port: "<端口>"`、且有容器声明了这个 TCP 端口的 Pod | 全部；`honor_labels: false`，Pod 自报的 `namespace`、`pod`、`node` 被改名为 `exported_*` |
 
-租户命名空间里的 Pod 一律不抓；`platformNamespacesRegex` 若匹配 `default` 这类租户命名空间，渲染失败。不装 node-exporter 与 kube-state-metrics。kubelet 的服务端证书默认不校验（kubeadm 默认自签）；kubelet 证书由集群 CA 签发时设 `kubelet.caFile=/var/run/secrets/kubernetes.io/serviceaccount/ca.crt`。
+租户命名空间里的 Pod 一律不抓：`platformNamespacesRegex` 必须形如 `^(kube-…|matr-…)$`，每个分支以字面的 `kube-` 或 `matr-` 开头（环境命名空间只排除这两个前缀），否则渲染失败。注解的端口必须是 Pod 里某个容器声明的 TCP `containerPort`（dcgm-exporter 声明了 9400）：服务发现按“容器 × 端口”各出一个目标，只留端口与注解相同的那一个，否则同一个 Pod 会出多个相同的目标，vmagent 反复记错误日志；没声明这个端口的 Pod 不抓。不装 node-exporter 与 kube-state-metrics。kubelet 的服务端证书默认不校验（kubeadm 默认自签）；kubelet 证书由集群 CA 签发时设 `kubelet.caFile=/var/run/secrets/kubernetes.io/serviceaccount/ca.crt`。
 
 GPU 扩展的 dcgm-exporter 在 `matr-ext-gpu` 里带这两个注解（计划 §12.2.6 第 3 条），它的 NetworkPolicy 按 vmagent 的 Pod 标签 `app.kubernetes.io/instance: observability-cluster` 放行抓取（gpu AM-6、GX-15）：**这个标签不能改**，gpu 的 chart 测试 C-7 渲染本 chart 核对。
 

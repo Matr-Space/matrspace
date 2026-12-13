@@ -20,7 +20,7 @@ VictoriaMetrics 单节点社区版 v1.158.0，作为将来的一方扩展 `obser
 | 前提 | 说明 |
 |---|---|
 | 命名空间 `matr-ext-observability` | 由安装引擎建：PSA `restricted`，标签 `extension.matrspace.com/name: observability`（XK-10）。本 chart 没有 `Namespace` 对象 |
-| Secret `observability-backend-auth` | 键 `username`（`matr-gateway`）与 `password`（随机，不含控制字符；用户名不含冒号）。后端的基本认证与网关读的是同一个 Secret（`internal/observability/backend`）。不用 `lookup` 跨升级保持随机口令（XK-6），由可观测扩展的引导钩子在不存在时建 |
+| Secret `observability-backend-auth` | 键 `username` 与 `password`，网关（`internal/observability/backend`）从这里读。**`username` 必须是 `matr-gateway`**：后端的 `-httpAuth.username` 写死为它（obs §5.1），不取自 Secret——VictoriaMetrics 在用户名为空时关掉整个基本认证，取自 Secret 时一个空值就会让后端对所有路径敞开；写死之后写错只会让网关得到 401。**`password` 必须非空**（随机，不含控制字符）：口令为空时“用户名加空口令”就能通过。不用 `lookup` 跨升级保持随机口令（XK-6），由可观测扩展的引导钩子在不存在时建，上面两条由它保证（X2.11） |
 | Secret `observability-admin-keys` | 键 `delete`、`snapshot`、`forceMerge`、`resetCache`，值随机、没人持有：四个会改数据或状态的管理端点因此对网关的凭据也是关的 |
 | 本地 PV 的数据目录 | `localPV` 模式：节点 `storage.localPV.node` 上的 `storage.localPV.path`，归 `65534:65534`、权限 `0700`（`lib/observability.sh`） |
 | CNI 执行 NetworkPolicy | 自举的 hub 上是 Cilium；在已有集群上用 Helm 装的 hub，这是安装前提（决定 OB-6） |
@@ -31,7 +31,7 @@ VictoriaMetrics 单节点社区版 v1.158.0，作为将来的一方扩展 `obser
 
 | 对象 | 说明 |
 |---|---|
-| StatefulSet `observability-victoria-metrics` | 1 个副本；`-httpAuth.*`（口令 `file://`，后端会重读）、四个 `*AuthKey`（`file://`）、`-retentionPeriod`、`-search.*`、`-maxInsertRequestSize`、`-denyQueryTracing`、`-loggerFormat=json`；restricted 安全上下文、只读根文件系统、不挂 ServiceAccount 令牌 |
+| StatefulSet `observability-victoria-metrics` | 1 个副本；`-httpAuth.username=matr-gateway`（写死）与 `-httpAuth.password`（`file://`，后端会重读）、四个 `*AuthKey`（`file://`）、`-retentionPeriod`、`-search.*`、`-maxInsertRequestSize`、`-denyQueryTracing`、`-loggerFormat=json`；restricted 安全上下文、只读根文件系统、不挂 ServiceAccount 令牌 |
 | Service `observability-victoria-metrics` | **ClusterIP，写死，没有取值可改**，端口 8428 |
 | ServiceAccount `observability-victoria-metrics` | `automountServiceAccountToken: false` |
 | Role 与 RoleBinding `observability:gateway-backend-auth` | 网关的 ServiceAccount 对凭据 Secret 的 `get`，`resourceNames` 只列它（计划 §12.2.3） |
@@ -52,7 +52,7 @@ VictoriaMetrics 单节点社区版 v1.158.0，作为将来的一方扩展 `obser
 | `image.digest` | linux/amd64 平台清单的 digest | 发版时由发版工具按 `images.lock` 重写（`valuesPath: image.digest`） |
 | `retentionPeriod` | `15d` | 与网关的 `--observability-retention` 一致（决定 OB-11） |
 | `storage.mode` | `localPV` | `localPV`、`storageClass` 或 `emptyDir` |
-| `storage.localPV.node` / `path` | 空（必填）/ `/var/lib/matrspace/observability` | 安装时传 `--set observability.storage.localPV.node=$(hostname)` |
+| `storage.localPV.node` / `path` | 空（必填）/ `/var/lib/matrspace/observability` | 安装时传 `--set observability.storage.localPV.node=$(hostname)`。`path` 只接受后端专用的目录：`/var/lib/matrspace/observability`（或其下级），或 `/data/<…>`、`/mnt/<…>`——本地 PV 等同 hostPath，kubelet 还按 fsGroup 递归改组，系统目录会被改权限 |
 | `auth.existingSecret` / `adminKeysSecret` | `observability-backend-auth` / `observability-admin-keys` | 见“安装前提” |
 | `gateway.namespace` / `podLabels` / `serviceAccount` | `matr-platform` / `{app.kubernetes.io/name: matr-apiserver}` / `matr-apiserver` | 唯一的客户端；`podLabels` 不能为空 |
 | `search.*` | `30s`、8、100000、600 | 后端的查询上限 |

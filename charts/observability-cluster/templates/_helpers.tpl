@@ -160,11 +160,16 @@ http://matr-agent-metrics.matr-system.svc:9440/api/v1/write
 取值校验。由 templates/validate.yaml 调用，不输出内容。
 - 镜像、中继地址与命名空间的一致性见上面的助手。
 - relay.audience：与中继约定的受众，空串会让令牌带上 apiserver 的默认受众，能拿去访问 Kubernetes API。
-- platformNamespacesRegex：抓取范围的边界（决定 OB-8），必须是合法的正则，且不能匹配全部命名空间。
+- image.pullPolicy：只有三个取值。它直接写进容器字段，不校验时带换行的取值能给容器注入任意字段（包括 command
+  与多余的 -remoteWrite.url）。
+- platformNamespacesRegex：抓取范围的边界（决定 OB-8），按结构核对（见下），不按几个样例名试。
 - 其余是 vmagent 的命令行参数，写错时 vmagent 起不来。
 */}}
 {{- define "observability-cluster.validate" -}}
 {{- $_ := include "observability-cluster.image" . -}}
+{{- if not (has (toString .Values.image.pullPolicy) (list "Always" "IfNotPresent" "Never")) -}}
+{{- fail (printf "image.pullPolicy 必须是 Always、IfNotPresent 或 Never：%q" (toString .Values.image.pullPolicy)) -}}
+{{- end -}}
 {{- $_ := include "observability-cluster.relayURL" . -}}
 {{- if not (regexMatch "^[A-Za-z0-9]([A-Za-z0-9._/:-]*[A-Za-z0-9])?$" (toString .Values.relay.audience)) -}}
 {{- fail (printf "relay.audience 必须是非空的受众（与中继的 --metrics-relay-audience 一致）：%q" (toString .Values.relay.audience)) -}}
@@ -173,16 +178,19 @@ http://matr-agent-metrics.matr-system.svc:9440/api/v1/write
 {{- if or (lt $exp 600) (gt $exp 86400) -}}
 {{- fail "relay.tokenExpirationSeconds 必须在 600 到 86400 之间（Kubernetes 投射令牌的下限是 600 秒）" -}}
 {{- end -}}
+{{- /*
+抓取范围按结构核对：整个正则必须是 ^(甲|乙|…)$，每个分支都以字面的 kube- 或 matr- 开头，紧跟的字符不是量词
+（matr-* 会匹配 matrix-…），分支内没有 |、( 与 )（不能再嵌一层分支或标志）。环境命名空间默认是
+<工作空间>-<项目>-<环境>，只排除 matr-、kube- 两个前缀（平台的 ReservedNamespace，总体设计 4.3），所以只有
+这样的正则保证不抓租户的 Pod。按几个样例名试是不够的：^(kube-system|matr-.*|team-.*)$ 就能混过去。
+mustRegexMatch 另核对它能编译（例如方括号不配对）。
+*/ -}}
 {{- $re := toString .Values.platformNamespacesRegex -}}
-{{- if not $re -}}
-{{- fail "platformNamespacesRegex 必须给出（只抓取平台命名空间里的 Pod，决定 OB-8）" -}}
+{{- $branch := "(kube-|matr-)([^|()*+?{][^|()]*)?" -}}
+{{- if not (regexMatch (printf "^\\^\\(%s(\\|%s)*\\)\\$$" $branch $branch) $re) -}}
+{{- fail (printf "platformNamespacesRegex 必须形如 ^(kube-…|matr-…)$：每个分支以字面的 kube- 或 matr- 开头、紧跟的不是量词，分支内没有 |、( 与 )，这样才只匹配平台命名空间、不抓租户的 Pod（决定 OB-8）：%q" $re) -}}
 {{- end -}}
 {{- $_ := mustRegexMatch $re "kube-system" -}}
-{{- range $ns := list "default" "tenant-a" "project-x-dev" -}}
-{{- if regexMatch $re $ns -}}
-{{- fail (printf "platformNamespacesRegex 必须只匹配平台命名空间，不能匹配 %q 这样的租户命名空间（决定 OB-8）：%q" $ns $re) -}}
-{{- end -}}
-{{- end -}}
 {{- if not (regexMatch "^[1-9][0-9]*(ms|s|m|h)$" (toString .Values.scrapeInterval)) -}}
 {{- fail (printf "scrapeInterval 必须是时长，例如 30s：%q" (toString .Values.scrapeInterval)) -}}
 {{- end -}}

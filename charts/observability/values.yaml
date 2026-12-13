@@ -38,6 +38,9 @@ storage:
   storageClassName: ""
   localPV:
     # 节点上的数据目录，须事先建好并归 65534:65534 所有、权限 0700（安装胶水 lib/observability.sh 做，obs §9）。
+    # 必须是后端专用的目录：/var/lib/matrspace/observability（或其下级），或单独数据盘的 /data/<…>、/mnt/<…>。
+    # 本地 PV 等同 hostPath，kubelet 还会按 Pod 的 fsGroup 递归改组，写成系统目录会改掉主机上密钥与数据的权限，
+    # 所以模板拒绝别的路径。
     path: /var/lib/matrspace/observability
     # 数据目录所在节点的名字（kubernetes.io/hostname），localPV 模式下必填：安装时传
     # --set observability.storage.localPV.node=$(hostname)（计划 XI.5）。
@@ -45,6 +48,8 @@ storage:
 
 auth:
   # 后端基本认证的凭据 Secret，键 username 与 password；只有网关的 ServiceAccount 读得到（gateway-rbac.yaml）。
+  # 后端只从这里读 password；用户名在后端的参数里写死为 matr-gateway（用户名为空时 VictoriaMetrics 关掉基本认证，
+  # 所以不取自 Secret），Secret 的 username 必须等于它，password 必须非空。
   # 本 chart 不建它（不用 lookup 保持随机口令，XK-6）：由可观测扩展的引导钩子在不存在时建（计划 §12.2.1），
   # 开发时由 make deploy-observability-dev 先建。Secret 不在时 Pod 起不来，后端不会以无口令的状态运行。
   existingSecret: observability-backend-auth

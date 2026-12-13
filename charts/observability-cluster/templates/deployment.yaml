@@ -69,7 +69,7 @@ spec:
       containers:
         - name: vmagent
           image: {{ include "observability-cluster.image" . | quote }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          imagePullPolicy: {{ .Values.image.pullPolicy | quote }}
           args:
             - "-promscrape.config=/etc/vmagent/scrape.yaml"
             - "-promscrape.configCheckInterval=30s"

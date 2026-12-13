@@ -38,6 +38,8 @@ relay:
 scrapeInterval: 30s
 # 只抓取这些命名空间里带注解 observability.matrspace.com/scrape: "true" 的 Pod（决定 OB-8）：平台组件自报的数据，
 # 租户命名空间里的 Pod 一律不抓。GPU 扩展的 dcgm-exporter 在 matr-ext-gpu 里（计划 §12.2.6 第 3 条）。
+# 必须形如 ^(kube-…|matr-…)$：每个分支以字面的 kube- 或 matr- 开头（环境命名空间只排除这两个前缀），模板按结构
+# 核对，不合要求时渲染失败。注解的端口必须是某个容器声明的 TCP containerPort。
 platformNamespacesRegex: "^(kube-system|matr-.*)$"
 
 kubelet:

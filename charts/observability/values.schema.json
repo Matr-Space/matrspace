@@ -153,7 +153,7 @@
           "properties": {
             "path": {
               "type": "string",
-              "pattern": "^/"
+              "pattern": "^(/var/lib/matrspace/observability(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*|/(data|mnt)(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+)$"
             },
             "node": {
               "type": "string"

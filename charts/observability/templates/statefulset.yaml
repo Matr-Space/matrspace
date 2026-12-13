@@ -17,9 +17,11 @@ limitations under the License.
 VictoriaMetrics 单节点（obs §5.1；决定 OB-1、OB-11）：1 个副本，不降采样、不备份（社区版）。
 
 没有绕过网关的入口（决定 OB-6，出口第 7 条）：
-- 每个路径都要基本认证（/health 等健康检查除外），凭据只有网关读得到。用户名经环境变量展开进参数
-  （$(VM_HTTP_AUTH_USERNAME)，与 Secret 只有一处来源）；口令写成 file://，后端每次从文件重读，引导钩子换口令
-  不必重启。
+- 每个路径都要基本认证（/health 等健康检查除外），凭据只有网关读得到。用户名写死为 matr-gateway（obs §5.1），
+  不取自 Secret：VictoriaMetrics 在 -httpAuth.username 为空时整个关掉基本认证，而 Kubernetes 把取值为空的
+  环境变量展开成空串，Secret 里的 username 一旦是空值，后端就对所有路径敞开，且没有任何报错。写死之后，Secret
+  的 username 写错只会让网关得到 401（出错时关着）。口令写成 file://，后端每次从文件重读，引导钩子换口令不必
+  重启；口令必须非空（空口令时“用户名加空口令”就能通过），这由建 Secret 的引导钩子保证（README 的安装前提）。
 - 四个会改数据或状态的管理端点各要一个 authKey，值随机且没人持有；设了 authKey 的端点不再接受基本认证，
   网关的凭据泄露也删不了数据。
 - 不挂 ServiceAccount 令牌，不用主机网络与主机端口；入站只有网关、出站全拒（networkpolicy.yaml）。
@@ -71,12 +73,12 @@ spec:
       containers:
         - name: victoria-metrics
           image: {{ include "observability.image" . | quote }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          imagePullPolicy: {{ .Values.image.pullPolicy | quote }}
           args:
             - "-storageDataPath=/storage"
             - {{ printf "-retentionPeriod=%s" (toString .Values.retentionPeriod) | quote }}
             - "-httpListenAddr=:8428"
-            - "-httpAuth.username=$(VM_HTTP_AUTH_USERNAME)"
+            - "-httpAuth.username=matr-gateway"
             - "-httpAuth.password=file:///etc/vm-auth/password"
             - "-deleteAuthKey=file:///etc/vm-keys/delete"
             - "-snapshotAuthKey=file:///etc/vm-keys/snapshot"
@@ -90,12 +92,6 @@ spec:
             - {{ printf "-maxInsertRequestSize=%d" (int64 .Values.maxInsertRequestSize) | quote }}
             - "-denyQueryTracing"
             - "-loggerFormat=json"
-          env:
-            - name: VM_HTTP_AUTH_USERNAME
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.auth.existingSecret | quote }}
-                  key: username
           ports:
             - name: http
               containerPort: 8428

@@ -33,8 +33,9 @@ limitations under the License.
 {{- end }}
 
 前提：
-  - Secret {{ .Values.auth.existingSecret }}（键 username、password）与 {{ .Values.auth.adminKeysSecret }}（键 delete、snapshot、
-    forceMerge、resetCache）在本命名空间里；由可观测扩展的引导钩子建，缺了 Pod 起不来。
+  - Secret {{ .Values.auth.existingSecret }}（键 username 必须是 matr-gateway，与后端写死的用户名一致；password 必须
+    非空）与 {{ .Values.auth.adminKeysSecret }}（键 delete、snapshot、forceMerge、resetCache）在本命名空间里；由可观测
+    扩展的引导钩子建，缺了 Pod 起不来。
   - 集群的 CNI 执行 NetworkPolicy（自举的 hub 上是 Cilium）。不执行时后端只剩基本认证这一道。
 {{- if eq .Values.storage.mode "localPV" }}
   - 节点 {{ .Values.storage.localPV.node }} 上有目录 {{ .Values.storage.localPV.path }}，归 65534:65534 所有、权限 0700。

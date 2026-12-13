@@ -127,13 +127,17 @@ imagePullSecrets:
 
 {{/*
 取值校验。由 templates/validate.yaml 调用，不输出内容。校验的是会影响安全与正确性的取值：
-- storage：模式只有三种；localPV 必须给节点名与绝对路径；容量是合法的数量。
+- image.pullPolicy：只有三个取值。它直接写进容器字段，不校验时带换行的取值能给容器注入任意字段。
+- storage：模式只有三种；localPV 必须给节点名与后端专用的数据目录（见下）；容量是合法的数量。
 - auth：两个 Secret 名必须给出，否则 Pod 起不来而且看不出原因。
 - gateway：NetworkPolicy 的放行只能落在内核命名空间里带标签的 Pod 上，空的标签选择器会放行整个命名空间。
 - retentionPeriod 与 search.*：后端的命令行参数，写错时后端起不来。
 */}}
 {{- define "observability.validate" -}}
 {{- $_ := include "observability.image" . -}}
+{{- if not (has (toString .Values.image.pullPolicy) (list "Always" "IfNotPresent" "Never")) -}}
+{{- fail (printf "image.pullPolicy 必须是 Always、IfNotPresent 或 Never：%q" (toString .Values.image.pullPolicy)) -}}
+{{- end -}}
 {{- $dns1123 := "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" -}}
 {{- $subdomain := "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" -}}
 {{- $quantity := "^[0-9]+(\\.[0-9]+)?(Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E)?$" -}}
@@ -151,8 +155,17 @@ imagePullSecrets:
 {{- if not (regexMatch $subdomain (toString $st.localPV.node)) -}}
 {{- fail (printf "storage.localPV.node 必须是节点名（小写的 DNS 子域名）：%q" (toString $st.localPV.node)) -}}
 {{- end -}}
-{{- if or (not (regexMatch "^/[A-Za-z0-9._/-]*$" (toString $st.localPV.path))) (regexMatch "(^|/)\\.\\.(/|$)" (toString $st.localPV.path)) (eq (toString $st.localPV.path) "/") -}}
-{{- fail (printf "storage.localPV.path 必须是不含 .. 的绝对路径，且不能是 /：%q" (toString $st.localPV.path)) -}}
+{{- /*
+本地 PV 等同 hostPath，不受命名空间的 PSA restricted 约束；kubelet 挂载时还按 Pod 的 fsGroup（65534）把整个目录
+递归改组并加上组的读写权限。路径写成 /etc/kubernetes/pki、/var/lib/etcd 之类，主机上的密钥与数据就会被改权限、
+交给后端进程读。所以只接受后端专用的数据目录：默认的 /var/lib/matrspace/observability（及其下级；
+/var/lib/matrspace 下另有镜像仓库的数据与防降级的状态文件，不能整个交出去），或单独的数据盘 /data/、/mnt/ 之下
+至少一级。每段不以点开头（因此没有 . 与 ..），不以斜杠结尾。
+*/ -}}
+{{- $path := toString $st.localPV.path -}}
+{{- $seg := "/[A-Za-z0-9_-][A-Za-z0-9._-]*" -}}
+{{- if not (regexMatch (printf "^(/var/lib/matrspace/observability(%s)*|/(data|mnt)(%s)+)$" $seg $seg) $path) -}}
+{{- fail (printf "storage.localPV.path 必须是后端专用的数据目录：/var/lib/matrspace/observability（或其下级），或 /data/、/mnt/ 之下至少一级；每段不以点开头：%q" $path) -}}
 {{- end -}}
 {{- end -}}
 {{- if and (eq $st.mode "storageClass") $st.storageClassName (not (regexMatch $subdomain (toString $st.storageClassName))) -}}

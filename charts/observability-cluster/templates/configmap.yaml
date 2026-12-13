@@ -32,7 +32,10 @@ kubelet 的地址用服务发现的默认值（节点地址加 status.daemonEndp
 TokenReview 认证、按 nodes/metrics 授权，所以抓 kubelet 不需要 nodes/proxy。
 
 Pod 的地址：IPv4 与 IPv6 各一条改写规则（IPv6 要加方括号）。只抓 Running 的 Pod，不抓 init 容器；没有端口注解的
-Pod 不抓，不去猜它在哪个端口上提供指标。
+Pod 不抓，不去猜它在哪个端口上提供指标。role: pod 的服务发现按“容器 × 声明的端口”各出一个目标（没声明端口的
+容器也出一个），改写成 <Pod IP>:<注解端口> 之后彼此相同，vmagent 每次服务发现更新都会为每个重复的目标记一条
+错误日志。所以只留声明的 TCP containerPort 等于注解端口的那一个（vmagent 的 keep_if_equal）：注解的端口必须是
+某个容器声明的 containerPort（dcgm-exporter 声明了 9400）。
 
 配置改了不重启 vmagent：-promscrape.configCheckInterval 让它定期重读（deployment.yaml），Pod 模板不带配置的校验和。
 */ -}}
@@ -100,6 +103,11 @@ data:
           - source_labels: [__meta_kubernetes_pod_container_init]
             regex: "true"
             action: drop
+          - source_labels: [__meta_kubernetes_pod_container_port_protocol]
+            regex: "TCP"
+            action: keep
+          - source_labels: [__meta_kubernetes_pod_annotation_observability_matrspace_com_port, __meta_kubernetes_pod_container_port_number]
+            action: keep_if_equal
           - source_labels: [__meta_kubernetes_pod_ip, __meta_kubernetes_pod_annotation_observability_matrspace_com_port]
             regex: "([0-9.]+);([0-9]+)"
             replacement: "$1:$2"

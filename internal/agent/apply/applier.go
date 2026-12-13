@@ -168,7 +168,15 @@ func New(o Options) (*Applier, error) {
 // Inventory 返回本地清单（只读用途：拉取模块据此判断代数倒退与孤儿）。
 func (a *Applier) Inventory() *Inventory { return a.opts.Inventory }
 
-// Init 读回本地清单，并从集群里已应用的 system.impersonation 算出各通道的组清单。在第一次应用之前调用一次。
+// Init 读回本地清单（Inventory.Load，会 fence、接手清单），并从集群里已应用的 system.impersonation 算出各通道
+// 的组清单。拿到主身份之后、第一次应用之前调用；Init 成功之前什么都不应用（先写意图时清单返回 ErrNotLoaded，
+// Sync 不写集群）。
+//
+// Init 失败时在进程内带退避重试，不要退出进程：读清单遇到暂时性错误（apiserver 抖动、503、超时）时装载按设计
+// 失败（把完好的记录当成读不回来，它记着的待清理对象就没有人管了，S9），退出进程只会把一次抖动变成崩溃循环。
+// 只在持有主身份时调用（包括重试）：Init 换掉清单的写入者，另一个仍在工作的 agent 由此被接手。Sync 返回
+// ErrFenced 时本实例已被接手（新选出的 agent 在它之后 Init 过），应当停下（交出主身份或退出进程），不要再 Init
+// 抢回来。
 func (a *Applier) Init(ctx context.Context) error {
 	if err := a.opts.Inventory.Load(ctx); err != nil {
 		return err
@@ -261,7 +269,7 @@ func (a *Applier) clientFor(class deliveryv1alpha1.BundleClass) (client.Client, 
 
 // Sync 做一次应用：核对内容，合并同一来源的分片，读现状，Admit，计划，先把要写的对象记进清单，第一步，
 // 第二步，最后更新清单。返回的错误只表示这次没能开始或没能记账（租户类没有带 Admit、内容不合契约、读不到现状、
-// 写不了清单、记录读不回来）；对象级的失败在 Result 里。
+// 写不了清单、记录读不回来、清单已被接手 ErrFenced）；对象级的失败在 Result 里。
 func (a *Applier) Sync(ctx context.Context, req Request) (Result, error) {
 	b := req.Bundle
 	if b.Class == deliveryv1alpha1.BundleClassTenant && req.Admit == nil {

@@ -263,6 +263,12 @@ func (r *EnrollmentReconciler) reconcileWithToken(ctx context.Context, e *cluste
 		}
 		return r.denyTokenRequest(ctx, e, tok, now, d)
 	}
+	if tok.by == consumedHere && token.OutcomeOf(tok.secret) == token.OutcomeDenied {
+		// 拒绝已经记在令牌上，Enrollment 的终态 status 却没写成（写失败后重排），导致拒绝的条件此后又变了（例如吊销
+		// 时刻被改回）：照旧拒绝，不批准、不签发。
+		return r.denyTokenRequest(ctx, e, tok, now, deny(clusterv1alpha1.EnrollmentReasonTokenAlreadyUsed,
+			"this request has already been denied"))
+	}
 	if e.Spec.Decision != clusterv1alpha1.DecisionApproved {
 		if reason, msg := r.approvalHold(e, c, id, tok); reason != "" {
 			return r.hold(ctx, e, reason, msg, 0, clusterv1alpha1.EnrollmentPhaseAwaitingApproval)

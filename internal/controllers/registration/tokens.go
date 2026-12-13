@@ -174,11 +174,8 @@ func (r *EnrollmentReconciler) checkToken(ctx context.Context, e *clusterv1alpha
 
 	switch tc.by {
 	case consumedHere:
-		if token.OutcomeOf(&s) == token.OutcomeDenied {
-			// 拒绝已经记在令牌上、Enrollment 的终态 status 还没写成（写 status 失败后重排）：照旧拒绝，哪怕导致拒绝
-			// 的条件（例如吊销时刻）此后变了。
-			return tc, deny(clusterv1alpha1.EnrollmentReasonTokenAlreadyUsed, "this request has already been denied"), nil
-		}
+		// 令牌上已记着 Denied（上次写终态 status 失败）的，照常往下走：导致拒绝的条件没变时重新得出同一个拒绝与原因，
+		// 变了的话 reconcileWithToken 在批准之前照旧拒绝（拒绝是终局）。
 		return tc, nil, nil
 	case consumedEarlier:
 		if d, err := r.recreatedRequest(ctx, e, c, tc, now); err != nil || d != nil {

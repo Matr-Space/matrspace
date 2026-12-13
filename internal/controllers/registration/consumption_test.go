@@ -280,6 +280,28 @@ func TestConsumptionRecord(t *testing.T) {
 	}
 }
 
+// 拒绝先记在令牌上、再写 Enrollment 的终态 status；status 没写成、导致拒绝的条件随后又变了（这里用管理员之后写的
+// Approved 模拟“条件不再拒绝”）时照旧拒绝，不签发。
+func TestRecordedDenialIsFinal(t *testing.T) {
+	c := testCluster(clusterv1alpha1.ApprovalManual)
+	f := newFixture(t, c)
+	tok, ts := issueToken(t, token.KindJoin, c, f.now.Add(-time.Hour), token.DefaultTTL)
+	key := newKey(t)
+	e := tokenEnrollment(t, tok, clusterv1alpha1.EnrollmentInitial, requestID(1), key, clusterv1alpha1.PrivilegeProfileFull)
+	f.create(ts, e)
+	expectPhase(t, f.reconcile(e), clusterv1alpha1.EnrollmentPhaseAwaitingApproval, ReasonManualApproval)
+	s := f.tokenSecret(tok)
+	s.Annotations[token.AnnotationOutcome] = string(token.OutcomeDenied)
+	if err := f.c.Update(f.ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	f.setDecision(e, clusterv1alpha1.DecisionApproved)
+	expectPhase(t, f.reconcile(e), clusterv1alpha1.EnrollmentPhaseDenied, clusterv1alpha1.EnrollmentReasonTokenAlreadyUsed)
+	if f.recordsWithKey(key) != 0 {
+		t.Fatal("a request whose denial was recorded on the token was issued")
+	}
+}
+
 // S2：Automatic 下拿着泄漏令牌的第一次请求因 kube-system UID 不同停在待批准，平台管理员拒绝；回收之后，同一令牌、
 // 请求 ID 与私钥、改报记录里的 UID 重建请求。以前重建的对象从 decision Pending 起步、自动批准并签发；现在令牌上
 // 记着这次消费以 Denied 告终，重建的请求一律 TokenAlreadyUsed。S3：待批准的说明里没有记录里的 UID。

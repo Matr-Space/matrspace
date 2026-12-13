@@ -25,6 +25,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -158,42 +159,29 @@ type zotOptions struct {
 	purpose string
 	// GCDelay、GCInterval、RetentionDelay 交给 registry.ZotConfig；零值取生产默认值（1h、24h、24h）。
 	gcDelay, gcInterval, retentionDelay time.Duration
-	// mutate 在渲染结果上改配置（对照组去掉保留策略）；nil 时除 ensureDockerCompat 之外原样使用
-	// registry.RenderZotConfig 的输出。
+	// mutate 在渲染结果上改配置（对照组去掉保留策略）；nil 时原样使用 registry.RenderZotConfig 的输出。
 	mutate func(t testing.TB, cfg map[string]any)
-	// noDockerCompat 为真时不补 http.compat（TestZotDockerSchema2Compat 用它给出不补时的结果）。
+	// noDockerCompat 为真时去掉 http.compat 里的 docker2s2（TestZotDockerSchema2Compat 用它给出“不带就拒收”的对照）。
 	noDockerCompat bool
 }
 
 // dockerCompat 是 zot 接受 docker schema 2 manifest 与 manifest list 的开关（zot v2.1.24 pkg/compat，
-// examples/config-docker-compat.json）。不写时 zot 对 application/vnd.docker.distribution.manifest.v2+json 的
-// PUT 回 415 MANIFEST_INVALID。
+// examples/config-docker-compat.json）。registry.RenderZotConfig 总是写它（决定 K-108）；不写时 zot 对
+// application/vnd.docker.distribution.manifest.v2+json 的 PUT 回 415 MANIFEST_INVALID。
 const dockerCompat = "docker2s2"
 
-// ensureDockerCompat 在渲染出的配置缺 http.compat ["docker2s2"] 时补上，返回是否补了。
-//
-// 这是本测试第一次运行发现的产品缺陷（跟进项，归 internal/hostops/registry/zot.go 的负责人）：版本里的上游镜像原样
-// 保留（决定 K-100），linux/amd64 平台 manifest 可能是 docker schema 2（manifest.MediaTypeDockerManifest，夹具里的
-// coredns 就是），按实现规格 §12.2 渲染的配置没有 compat，install.sh 第 5 步的 mirror push 因此在第一个这样的镜像上
-// 失败，版本清单不会推进去。zot.go 改好之后渲染结果自带这一项，这里不再改动任何东西；TestZotDockerSchema2Compat
-// 固定“不补就拒收”的行为，说明这一项为什么必须有。
-func ensureDockerCompat(t testing.TB, cfg map[string]any) bool {
+// hasDockerCompat 判断配置的 http.compat 里有没有 docker2s2。
+func hasDockerCompat(t testing.TB, cfg map[string]any) bool {
 	t.Helper()
 	httpCfg, ok := cfg["http"].(map[string]any)
 	if !ok {
 		t.Fatalf("rendered zot config has no http object: %v", cfg)
 	}
 	list, _ := httpCfg["compat"].([]any)
-	for _, v := range list {
-		if v == dockerCompat {
-			return false
-		}
-	}
-	httpCfg["compat"] = append(list, dockerCompat)
-	return true
+	return slices.Contains(list, any(dockerCompat))
 }
 
-// stripDockerCompat 去掉 http.compat 里的 docker2s2（zot.go 补上之后，对照仍要得到“不带它”的配置）。
+// stripDockerCompat 去掉 http.compat 里的 docker2s2，给对照组“不带它”的配置；其余项原样保留。
 func stripDockerCompat(t testing.TB, cfg map[string]any) {
 	t.Helper()
 	httpCfg, ok := cfg["http"].(map[string]any)
@@ -214,7 +202,9 @@ func stripDockerCompat(t testing.TB, cfg map[string]any) {
 	httpCfg["compat"] = keep
 }
 
-// startZot 按实现规格 §12.2 渲染配置（registry.RenderZotConfig），以 TLS 与 htpasswd 启动 zot v2.1.24。
+// startZot 按实现规格 §12.2 渲染配置（registry.RenderZotConfig），以 TLS 与 htpasswd 启动 zot v2.1.24。配置除
+// o.mutate、o.noDockerCompat 明写的改动之外与生产逐字相同：测试不替产品补任何一项，渲染结果有缺陷时用例就失败，
+// 而不是被测试悄悄修好（检查点 1 的教训：http.compat 缺失曾被这里补上，CI 绿着、生产的 mirror push 却失败）。
 func startZot(t testing.TB, o zotOptions) *testRegistry {
 	t.Helper()
 	requireDocker(t)
@@ -225,22 +215,21 @@ func startZot(t testing.TB, o zotOptions) *testRegistry {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var m map[string]any
-	if err := json.Unmarshal(cfg, &m); err != nil {
-		t.Fatal(err)
-	}
-	if o.noDockerCompat {
-		stripDockerCompat(t, m)
-	} else if ensureDockerCompat(t, m) {
-		t.Logf("FOLLOW-UP: registry.RenderZotConfig does not set http.compat [%q]; zot v2.1.24 then rejects docker schema 2 "+
-			"manifests (upstream images kept as-is, decision K-100) with 415, so mirror push to the built-in registry fails. "+
-			"The test adds it until internal/hostops/registry/zot.go does.", dockerCompat)
-	}
-	if o.mutate != nil {
-		o.mutate(t, m)
-	}
-	if cfg, err = json.MarshalIndent(m, "", "  "); err != nil {
-		t.Fatal(err)
+	// 没有要改的就把渲染出的字节原样写进去（install 写到 hub 上的也是这些字节）；要改时才解码、改、再编码。
+	if o.noDockerCompat || o.mutate != nil {
+		var m map[string]any
+		if err := json.Unmarshal(cfg, &m); err != nil {
+			t.Fatal(err)
+		}
+		if o.noDockerCompat {
+			stripDockerCompat(t, m)
+		}
+		if o.mutate != nil {
+			o.mutate(t, m)
+		}
+		if cfg, err = json.MarshalIndent(m, "", "  "); err != nil {
+			t.Fatal(err)
+		}
 	}
 	// 宿主机上按容器里的布局摆好 /etc/matrspace/registry/…，整个目录 docker cp 进去。
 	stage := filepath.Join(dir, "etc-matrspace")

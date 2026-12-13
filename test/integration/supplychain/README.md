@@ -47,7 +47,7 @@ docker rm -f -v $(docker ps -aq --filter label=com.matrspace.test=supplychain-in
 | `TestCosignInterop` | 双向互通（§6，决定 K-94），zot 与 distribution 各一遍，三种 subject（OCI 镜像、OCI index、docker schema 2 镜像）：Go 签名器签 → `cosign verify` 通过、换钥匙失败；`cosign sign` → `sigverify` 通过（谓词类型、来源）、换钥匙为 SignatureInvalid；钥匙格式两个方向（`sign.GenerateKey` 的加密私钥给 cosign 用，`cosign generate-key-pair` 的私钥给 `sign.LoadKey` 用）；`SHA256SUMS` 的 bundle 与 DER 签名（`cosign verify-blob`、`cosign sign-blob` → `sigverify.VerifyBlob`、`openssl dgst`） |
 | `TestZotRetentionGC` | 渲染的配置只把 `gcDelay`、`gcInterval`、`retention.delay` 缩到 1 分钟。推送后至少 4 分钟、且 zot 日志表明每个仓库都在最后一次写入满 1 分钟之后被回收处理过：版本里的每个 manifest、index 子项、referrer 与 blob（回收前走图得到的完整清单）都还在，深度核对通过；未打标签的 manifest、被抢走标签的 index 与它的子项也还在。对照组（同样的配置去掉保留策略）里后面这些被回收；两边无引用的 blob 都被回收，证明回收确实在跑 |
 | `TestZotRenderedConfig` | 渲染的配置在 zot 上的认证与访问控制：匿名与错误口令 401（Basic 质询），`matr-reader` 只读、`matr-import` 读写 `matrspace/**`，两者都不能删除、碰不到前缀之外 |
-| `TestZotDockerSchema2Compat` | 不带 `http.compat ["docker2s2"]` 时 zot 对 docker schema 2 manifest 回 415（见下） |
+| `TestZotDockerSchema2Compat` | 决定 K-108 的两面：未经改动的渲染结果带 `http.compat ["docker2s2"]`，`matr-import` 推得进 docker schema 2 manifest，`matr-reader` 读回的媒体类型、digest 与字节不变；去掉这一项时 zot 回 415（见下） |
 
 ## cosign 的确切写法（v3.1.6，离线）
 
@@ -67,13 +67,19 @@ openssl dgst -sha256 -verify root.pub -signature SHA256SUMS.sig SHA256SUMS
 
 仓库凭据经 `DOCKER_CONFIG` 下的 `config.json` 给出，不用 `--registry-password`（口令不进进程参数）。
 
+## 配置不改动
+
+`startZot` 把 `registry.RenderZotConfig` 的输出原样写进容器：只有用例明写的改动（回收用例的对照组去掉保留策略，
+`TestZotDockerSchema2Compat` 的对照去掉 `http.compat`）才会改配置，测试不替产品补任何一项。渲染结果有缺陷时用例失败，
+而不是被测试悄悄修好、CI 绿着生产却出错。
+
 ## 发现的问题
 
-- `registry.RenderZotConfig`（`internal/hostops/registry/zot.go`）没有写 `http.compat ["docker2s2"]`。zot v2.1.24 不带
-  它时对 `application/vnd.docker.distribution.manifest.v2+json` 的 PUT 回 415；版本里的上游镜像原样保留（决定 K-100），
-  linux/amd64 平台 manifest 可能是 docker schema 2，install.sh 第 5 步的 `mirror push` 因此会失败、版本清单推不进去。
-  `zot.go` 改好之前，`startZot` 在渲染结果缺这一项时补上并打印 `FOLLOW-UP` 一行；改好之后它不再改动配置，
-  `TestZotDockerSchema2Compat` 仍固定“不带就拒收”。
+- 本套测试第一次运行时发现 `registry.RenderZotConfig`（`internal/hostops/registry/zot.go`）没有写
+  `http.compat ["docker2s2"]`：zot v2.1.24 不带它时对 docker schema 2 manifest 与 docker manifest list 的 PUT 回 415。
+  版本里的上游镜像原样保留（决定 K-100），`hack/release/images.lock` 里的 coredns、etcd 就是 docker manifest list、
+  子项是 docker schema 2，install.sh 第 5 步的 `mirror push` 因此会失败。已按决定 K-108 改正：渲染结果总是带这一项，
+  `registry` 的金样与单元测试固定它，`TestZotDockerSchema2Compat` 在真实的 zot 上核对有它能推、没它被拒。
 
 ## 没做的
 

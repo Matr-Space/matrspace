@@ -31,8 +31,10 @@ import (
 	"time"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/registry/remote/errcode"
 
+	"matrspace.com/matrspace/internal/hostops/registry"
 	"matrspace.com/matrspace/internal/supplychain/manifest"
 	"matrspace.com/matrspace/internal/supplychain/oci"
 )
@@ -60,6 +62,8 @@ func httpsClient(t testing.TB, caFile string) *http.Client {
 //   - 匿名一律 401（就绪检查依赖这一点，registry.WaitReady 把匿名 200 当作配置错误），错误口令同样 401；
 //   - matr-reader 只能读 matrspace/**，matr-import 能读写 matrspace/**；两个用户都不能删除（“已发布的公共制品不删除”），
 //     也碰不到 matrspace/** 之外的路径（defaultPolicy 为空）。
+//
+// 配置原样取渲染结果，不做任何改动；种子里的 docker schema 2 manifest（pushSubjects）因此也核对了决定 K-108。
 func TestZotRenderedConfig(t *testing.T) {
 	t.Parallel()
 	requireDocker(t)
@@ -120,23 +124,63 @@ func TestZotRenderedConfig(t *testing.T) {
 	}
 }
 
-// TestZotDockerSchema2Compat 固定 ensureDockerCompat 背后的事实：zot v2.1.24 的配置里没有 http.compat ["docker2s2"] 时，
-// docker schema 2 的 manifest 推不进去（415），OCI 的照样能推；加上之后（TestMirrorPushVerify 等用例的配置）docker
-// schema 2 的上游镜像与它的签名都能推进去并核对通过。版本里的上游镜像原样保留（决定 K-100），所以 hub 内置仓库的
-// 配置必须带这一项——internal/hostops/registry/zot.go 补上之前，install.sh 的 mirror push 会在这样的镜像上失败。
+// TestZotDockerSchema2Compat：决定 K-108 在真实的 zot v2.1.24 上的两面。
+//   - rendered：未经改动的渲染结果（registry.RenderZotConfig）带 http.compat ["docker2s2"]，matr-import 推得进 docker
+//     schema 2 manifest，matr-reader 读回的媒体类型、digest 与字节都不变（原样存放，决定 K-100）。zot.go 去掉这一项时
+//     这里失败——生产上 install.sh 第 5 步的 mirror push 同样会在 coredns、etcd 这类镜像上失败；
+//   - without：同一份配置去掉这一项，docker schema 2 manifest 被拒（415），同一仓库里 OCI 的照样能推：说明这一项为什么
+//     必须有。zot 改了缺省（不带也收）时这里失败，提醒复核 K-108。
 func TestZotDockerSchema2Compat(t *testing.T) {
 	t.Parallel()
 	requireDocker(t)
-	zot := startZot(t, zotOptions{purpose: "nocompat-zot", noDockerCompat: true})
-	ep := zot.endpoint(t, zot.importer)
-	_, err := pushSubjectsErr(t, ep, "compat/docker")
-	var er *errcode.ErrorResponse
-	if !errors.As(err, &er) || er.StatusCode != http.StatusUnsupportedMediaType {
-		t.Fatalf("pushing a docker schema 2 manifest without http.compat: %v, want 415 (zot changed its default; revisit ensureDockerCompat)", err)
-	}
-	if !strings.Contains(err.Error(), manifest.MediaTypeDockerManifest) {
-		t.Fatalf("415 is not about the docker manifest media type: %v", err)
-	}
+	t.Run("rendered", func(t *testing.T) {
+		t.Parallel()
+		ctx := context.Background()
+		raw, err := registry.RenderZotConfig(registry.ZotConfig{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cfg map[string]any
+		if err := json.Unmarshal(raw, &cfg); err != nil {
+			t.Fatal(err)
+		}
+		if !hasDockerCompat(t, cfg) {
+			// 不就此停下：下面在 zot 上推一次，把 415 也一并报出来。
+			t.Errorf("registry.RenderZotConfig does not write http.compat [%q] (decision K-108)", dockerCompat)
+		}
+		zot := startZot(t, zotOptions{purpose: "compat-zot"})
+		desc, err := pushSubjectsErr(t, zot.endpoint(t, zot.importer), "compat/docker")
+		if err != nil {
+			t.Fatalf("pushing a docker schema 2 manifest as matr-import with the rendered config: %v", err)
+		}
+		r, err := zot.endpoint(t, zot.reader).Repo("compat/docker")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := r.Resolve(ctx, desc.Digest.String())
+		if err != nil {
+			t.Fatalf("resolving the docker schema 2 manifest as matr-reader: %v", err)
+		}
+		if got.MediaType != manifest.MediaTypeDockerManifest || got.Digest != desc.Digest || got.Size != desc.Size {
+			t.Fatalf("zot serves %s %s (%d bytes), want %s %s (%d bytes): it must store docker manifests as-is",
+				got.MediaType, got.Digest, got.Size, desc.MediaType, desc.Digest, desc.Size)
+		}
+		if _, err := content.FetchAll(ctx, r, desc); err != nil {
+			t.Fatalf("fetching the docker schema 2 manifest as matr-reader: %v", err)
+		}
+	})
+	t.Run("without", func(t *testing.T) {
+		t.Parallel()
+		zot := startZot(t, zotOptions{purpose: "nocompat-zot", noDockerCompat: true})
+		_, err := pushSubjectsErr(t, zot.endpoint(t, zot.importer), "compat/docker")
+		var er *errcode.ErrorResponse
+		if !errors.As(err, &er) || er.StatusCode != http.StatusUnsupportedMediaType {
+			t.Fatalf("pushing a docker schema 2 manifest without http.compat: %v, want 415 (zot changed its default; revisit decision K-108)", err)
+		}
+		if !strings.Contains(err.Error(), manifest.MediaTypeDockerManifest) {
+			t.Fatalf("415 is not about the docker manifest media type: %v", err)
+		}
+	})
 }
 
 // pushSubjectsErr 推一个 OCI 镜像（必须成功）与一个 docker schema 2 镜像，返回后者的错误。

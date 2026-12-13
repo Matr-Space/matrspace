@@ -309,7 +309,8 @@ func TestZotRetentionGC(t *testing.T) {
 		return zotOptions{purpose: purpose, gcDelay: gcDelay, gcInterval: gcDelay, retentionDelay: gcDelay, mutate: mutate}
 	}
 	ours := startZot(t, gc("gc-ours", func(t testing.TB, cfg map[string]any) {
-		// 平台的配置只改了三个时间参数：其余与生产完全相同。
+		// 平台的配置只经 registry.ZotConfig 改了三个时间参数，这里只核对、不改动：其余（含 http.compat，决定 K-108）
+		// 与生产的渲染结果完全相同，startZot 也不替产品补任何一项。
 		st := cfg["storage"].(map[string]any)
 		if st["gc"] != true || st["gcDelay"] != "1m" || st["gcInterval"] != "1m" || st["retention"].(map[string]any)["delay"] != "1m" {
 			t.Fatalf("rendered storage config: %v", st)

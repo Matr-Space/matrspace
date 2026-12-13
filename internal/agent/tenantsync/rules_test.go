@@ -113,6 +113,9 @@ func TestDecide(t *testing.T) {
 			wantHold: true, wantReason: ReasonUnowned},
 		{name: "released alpha.1 namespace is not adopted again", live: liveNS("", map[string]string{tenantv1alpha1.LabelProjectEnvironment: "true", names.LabelNamespaceState: names.NamespaceStateDisabled}, pUID),
 			desired: contentNS("c-1", "p-1"), adopt: true, wantHold: true, wantReason: ReasonUnowned},
+		{name: "alpha.1 namespace with any state label is not adopted (same condition as the hub guard 1)",
+			live:    liveNS("", map[string]string{tenantv1alpha1.LabelProjectEnvironment: "true", names.LabelNamespaceState: "something-else"}, pUID),
+			desired: contentNS("c-1", "p-1"), adopt: true, wantHold: true, wantReason: ReasonUnowned},
 		{name: "released namespace claimed elsewhere", live: liveNS("c-2", disabled, nil), desired: contentNS("c-1", ""),
 			wantHold: true, wantReason: ReasonOwnedElsewhere},
 

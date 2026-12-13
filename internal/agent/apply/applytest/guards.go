@@ -92,6 +92,13 @@ func SystemGuards(t *testing.T) []*unstructured.Unstructured {
 	return goldenGuards(t, "full.golden.yaml", deliveryv1alpha1.SystemGuards)
 }
 
+// HubGuards 返回 hub chart 静态安装、由 render/system 定义的护栏 1（hub 写法，带 tenancy §8.6 alpha.1 的接管
+// 条款；system.HubTenantNamespacesGuard，附在 Hub 档黄金文件的末尾一节）。
+func HubGuards(t *testing.T) []*unstructured.Unstructured {
+	t.Helper()
+	return goldenGuards(t, "hub.golden.yaml", "hub chart: "+guardTenantNamespaces)
+}
+
 // guardProbe 是一个只会被某条护栏拒绝的试探写入（dry run）。
 type guardProbe struct {
 	policy string

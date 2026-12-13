@@ -185,3 +185,147 @@ subjects:
   namespace: matr-system
 # ---- system.registration (sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945)
 # (no objects)
+# ---- hub chart: matr-guard-tenant-namespaces (installed statically by the hub chart, K-27; not delivered)
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: matr-guard-tenant-namespaces
+spec:
+  failurePolicy: Fail
+  matchConditions:
+  - expression: (has(request.userInfo.username) && request.userInfo.username == 'system:serviceaccount:matr-system:matr-applier-tenant')
+    name: tenant-applier
+  matchConstraints:
+    resourceRules:
+    - apiGroups:
+      - '*'
+      apiVersions:
+      - '*'
+      operations:
+      - CREATE
+      - UPDATE
+      - DELETE
+      - CONNECT
+      resources:
+      - '*/*'
+  validations:
+  - expression: '!variables.isSubresource && ((request.resource.group == '''' && request.resource.resource
+      in [''namespaces'', ''resourcequotas'', ''limitranges'']) || (request.resource.group
+      == ''rbac.authorization.k8s.io'' && request.resource.resource in [''rolebindings'',
+      ''clusterroles'', ''clusterrolebindings'']) || (request.resource.group == ''networking.k8s.io''
+      && request.resource.resource == ''networkpolicies''))'
+    message: matr-applier-tenant may only write namespaces, role bindings, cluster
+      roles, cluster role bindings, resource quotas, limit ranges and network policies
+      (RFC 0002 §7.2 guard 1)
+    reason: Forbidden
+  - expression: variables.isNamespace || variables.isSubresource || ((object == null
+      || variables.newSource.startsWith('tenant.')) && (oldObject == null || variables.oldSource.startsWith('tenant.')))
+    message: matr-applier-tenant may only write objects labeled delivery.matrspace.com/owner=tenant.*
+      (RFC 0002 §7.2 guard 1)
+    reason: Forbidden
+  - expression: '!has(request.namespace) || request.namespace == '''' || variables.isNamespace
+      || (namespaceObject != null && has(namespaceObject.metadata.labels) && ''matrspace.com/owner''
+      in namespaceObject.metadata.labels && namespaceObject.metadata.labels[''matrspace.com/owner'']
+      != '''')'
+    message: matr-applier-tenant may only write in namespaces that carry matrspace.com/owner
+      (RFC 0002 §7.2 guard 1)
+    reason: Forbidden
+  - expression: '!variables.isNamespace || request.operation != ''CREATE'' || variables.newOwner
+      != '''''
+    message: a namespace created by matr-applier-tenant must carry matrspace.com/owner
+      (RFC 0002 §7.2 guard 1)
+    reason: Forbidden
+  - expression: '!variables.isNamespace || request.operation != ''UPDATE'' || (variables.oldOwner
+      != '''' && (variables.newOwner == '''' || variables.newOwner == variables.oldOwner))
+      || variables.alpha1Adoption'
+    message: matr-applier-tenant may only update namespaces it owns, and may not change
+      their owner; on the hub it may also adopt an alpha.1 environment namespace of
+      the same project (tenancy §8.6) (RFC 0002 §7.2 guard 1)
+    reason: Forbidden
+  - expression: '!variables.isNamespace || request.operation == ''DELETE'' || variables.newOwner
+      == '''' || (variables.nsName != '''' && !variables.reserved)'
+    message: a reserved namespace never carries matrspace.com/owner, and an owned
+      namespace has a fixed name (RFC 0002 §7.2 guard 1)
+    reason: Forbidden
+  - expression: '!variables.isNamespace || request.operation == ''DELETE'' || variables.oldAllowPrivileged
+      == ''true'' || variables.enforce in [''baseline'', ''restricted'']'
+    message: 'pod-security.kubernetes.io/enforce must be baseline or restricted unless
+      the member cluster administrator annotated the namespace with matrspace.com/allow-privileged:
+      "true" (RFC 0002 §7.2 guard 1)'
+    reason: Forbidden
+  - expression: '!variables.isNamespace || request.operation == ''DELETE'' || variables.newAllowPrivileged
+      == variables.oldAllowPrivileged'
+    message: matr-applier-tenant may not change the annotation matrspace.com/allow-privileged
+      (RFC 0002 §7.2 guard 1)
+    reason: Forbidden
+  - expression: '!variables.isNamespace || request.operation != ''DELETE'' || (variables.oldOwner
+      != '''' && variables.deletionRequested)'
+    message: 'matr-applier-tenant may only delete namespaces it owns that are annotated
+      matrspace.com/deletion: Requested (RFC 0002 §7.2 guard 1)'
+    reason: Forbidden
+  variables:
+  - expression: request.resource.group == '' && request.resource.resource == 'namespaces'
+    name: isNamespace
+  - expression: has(request.subResource) && request.subResource != ''
+    name: isSubresource
+  - expression: '(object != null && has(object.metadata.labels) && ''delivery.matrspace.com/owner''
+      in object.metadata.labels ? object.metadata.labels[''delivery.matrspace.com/owner'']
+      : '''')'
+    name: newSource
+  - expression: '(oldObject != null && has(oldObject.metadata.labels) && ''delivery.matrspace.com/owner''
+      in oldObject.metadata.labels ? oldObject.metadata.labels[''delivery.matrspace.com/owner'']
+      : '''')'
+    name: oldSource
+  - expression: '(oldObject != null && has(oldObject.metadata.labels) && ''matrspace.com/owner''
+      in oldObject.metadata.labels ? oldObject.metadata.labels[''matrspace.com/owner'']
+      : '''')'
+    name: oldOwner
+  - expression: '(object != null && has(object.metadata.labels) && ''matrspace.com/owner''
+      in object.metadata.labels ? object.metadata.labels[''matrspace.com/owner'']
+      : '''')'
+    name: newOwner
+  - expression: '(object != null && has(object.metadata.labels) && ''pod-security.kubernetes.io/enforce''
+      in object.metadata.labels ? object.metadata.labels[''pod-security.kubernetes.io/enforce'']
+      : '''')'
+    name: enforce
+  - expression: '(oldObject != null && has(oldObject.metadata.annotations) && ''matrspace.com/allow-privileged''
+      in oldObject.metadata.annotations ? oldObject.metadata.annotations[''matrspace.com/allow-privileged'']
+      : '''')'
+    name: oldAllowPrivileged
+  - expression: '(object != null && has(object.metadata.annotations) && ''matrspace.com/allow-privileged''
+      in object.metadata.annotations ? object.metadata.annotations[''matrspace.com/allow-privileged'']
+      : '''')'
+    name: newAllowPrivileged
+  - expression: '(oldObject != null && has(oldObject.metadata.annotations) && ''matrspace.com/deletion''
+      in oldObject.metadata.annotations ? oldObject.metadata.annotations[''matrspace.com/deletion'']
+      : '''') == ''Requested'''
+    name: deletionRequested
+  - expression: 'object != null && has(object.metadata.name) ? object.metadata.name
+      : '''''
+    name: nsName
+  - expression: variables.nsName in ['default', 'monitoring'] || ['cilium', 'kube-',
+      'matr-'].exists(p, variables.nsName.startsWith(p))
+    name: reserved
+  - expression: 'variables.oldOwner == '''' && variables.newOwner != '''' && (oldObject
+      != null && has(oldObject.metadata.labels) && ''matrspace.com/project-environment''
+      in oldObject.metadata.labels ? oldObject.metadata.labels[''matrspace.com/project-environment'']
+      : '''') == ''true'' && !(oldObject != null && has(oldObject.metadata.labels)
+      && ''matrspace.com/state'' in oldObject.metadata.labels) && (oldObject != null
+      && has(oldObject.metadata.annotations) && ''matrspace.com/project-uid'' in oldObject.metadata.annotations
+      ? oldObject.metadata.annotations[''matrspace.com/project-uid''] : '''') != ''''
+      && (oldObject != null && has(oldObject.metadata.annotations) && ''matrspace.com/project-uid''
+      in oldObject.metadata.annotations ? oldObject.metadata.annotations[''matrspace.com/project-uid'']
+      : '''') == (object != null && has(object.metadata.annotations) && ''matrspace.com/project-uid''
+      in object.metadata.annotations ? object.metadata.annotations[''matrspace.com/project-uid'']
+      : '''') && variables.newSource.startsWith(''tenant.ws.'')'
+    name: alpha1Adoption
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: matr-guard-tenant-namespaces
+spec:
+  policyName: matr-guard-tenant-namespaces
+  validationActions:
+  - Deny

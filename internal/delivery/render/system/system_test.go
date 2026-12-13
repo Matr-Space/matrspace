@@ -174,8 +174,35 @@ func goldenYAML(t testing.TB, out map[string][]*unstructured.Unstructured) []byt
 	return buf.Bytes()
 }
 
-// TestRenderGolden 比对两种档位的渲染结果与 testdata/ 下的黄金文件。改了渲染器之后用
-// go test ./internal/delivery/render/system/ -run TestRenderGolden -update 重写，并逐行看 diff。
+// hubChartSection 是 Hub 档黄金文件里 hub chart 护栏一节的节名（agent 的 envtest 按它取 hub 的护栏 1）。
+const hubChartSection = "hub chart: " + GuardTenantNamespaces
+
+// hubChartYAML 把 hub chart 静态安装、由本包定义的护栏（HubTenantNamespacesGuard）写成一节，附在 Hub 档的黄金
+// 文件末尾。它们不是 BundleDeployment 的内容，节名标明来源；保留命名空间的追加名单与完整档的夹具相同（chart 的
+// 默认值带 cilium 前缀，tenancy 13.3）。agent 的包不能引用本包（决定 XK16），它们的 envtest 从这一节取 hub 的
+// 护栏 1。
+func hubChartYAML(t testing.TB) []byte {
+	t.Helper()
+	objs, err := HubTenantNamespacesGuard(ReservedNamespaces{Names: []string{"monitoring"}, Prefixes: []string{"cilium"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	buf.WriteString("# ---- " + hubChartSection + " (installed statically by the hub chart, K-27; not delivered)\n")
+	for _, o := range objs {
+		b, err := yaml.Marshal(o.Object)
+		if err != nil {
+			t.Fatal(err)
+		}
+		buf.WriteString("---\n")
+		buf.Write(b)
+	}
+	return buf.Bytes()
+}
+
+// TestRenderGolden 比对两种档位的渲染结果与 testdata/ 下的黄金文件（Hub 档另附 hub chart 的护栏 1，见
+// hubChartYAML）。改了渲染器之后用 go test ./internal/delivery/render/system/ -run TestRenderGolden -update 重写，
+// 并逐行看 diff。
 func TestRenderGolden(t *testing.T) {
 	for _, p := range []tenant.Profile{tenant.ProfileFull, tenant.ProfileHub} {
 		t.Run(string(p), func(t *testing.T) {
@@ -184,6 +211,9 @@ func TestRenderGolden(t *testing.T) {
 				t.Fatal(err)
 			}
 			got := goldenYAML(t, out)
+			if p == tenant.ProfileHub {
+				got = append(got, hubChartYAML(t)...)
+			}
 			path := filepath.Join("testdata", strings.ToLower(string(p))+".golden.yaml")
 			if *update {
 				if err := os.WriteFile(path, got, 0o644); err != nil {

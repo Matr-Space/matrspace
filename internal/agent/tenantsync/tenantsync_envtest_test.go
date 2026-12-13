@@ -330,6 +330,76 @@ func TestEnvtestAlpha1Adoption(t *testing.T) {
 	}
 }
 
+// alpha1Labels 是 alpha.1 的项目控制器建环境命名空间时写的标签（v0.3.0-alpha.1 的 project_controller.go）。
+func alpha1Labels() map[string]string {
+	return map[string]string{
+		tenantv1alpha1.LabelProjectEnvironment: "true",
+		tenantv1alpha1.LabelWorkspace:          "ts",
+		tenantv1alpha1.LabelProject:            "p",
+		tenantv1alpha1.LabelEnvironment:        "dev",
+		"app.kubernetes.io/managed-by":         "matrspace",
+		"pod-security.kubernetes.io/enforce":   "baseline",
+		"pod-security.kubernetes.io/warn":      "restricted",
+	}
+}
+
+// TestEnvtestAlpha1AdoptionUnderHubGuard（S12）：装着 hub 的护栏 1（带 tenancy §8.6 的接管条款），alpha.1 的
+// 环境命名空间被接管，同一分片里的新环境照常建出。修复之前护栏 1 拒绝“给没有归属的命名空间加上归属”，接管
+// 按失败算，挡住整个分片的第二步：升级之后这个企业空间在 hub 上的旧环境没有授权、新环境也建不出来。
+func TestEnvtestAlpha1AdoptionUnderHubGuard(t *testing.T) {
+	f := newFixture(t, true)
+	applytest.InstallGuards(t, f.env, applytest.HubGuards(t))
+	const owner = "tenant.ws.ts10-uid"
+	f.precreate("ts10-alpha1", alpha1Labels(), map[string]string{tenantv1alpha1.AnnotationProjectUID: "p-10"})
+	// 没有 Pod 安全标签的写法：接管把强制级别从无改成 baseline，算变严，命名空间的写入落在第一步。
+	f.precreate("ts10-nopsa", map[string]string{tenantv1alpha1.LabelProjectEnvironment: "true"}, map[string]string{tenantv1alpha1.AnnotationProjectUID: "p-11"})
+	content := bundle("ts10", "tenant.ws.ts10.0", 1, shard(t, owner,
+		env{name: "ts10-alpha1", claim: "c-10", projectUID: "p-10", groups: []string{"matr:ts10:g"}},
+		env{name: "ts10-nopsa", claim: "c-11", projectUID: "p-11", groups: []string{"matr:ts10:g"}},
+		env{name: "ts10-new", claim: "c-12", projectUID: "p-12", groups: []string{"matr:ts10:g"}},
+	))
+	r := f.apply(content)
+	if !r.Complete || len(r.Failures) != 0 || len(r.Conflicts) != 0 {
+		t.Fatalf("adoption under the hub guard: %+v", r)
+	}
+	for ns, claim := range map[string]string{"ts10-alpha1": "c-10", "ts10-nopsa": "c-11", "ts10-new": "c-12"} {
+		n := f.ns(ns)
+		if n == nil || n.Labels[names.LabelNamespaceOwner] != claim || n.Labels[deliveryv1alpha1.LabelOwner] != owner || !f.has(rb(ns)) {
+			t.Fatalf("%s not adopted or created: %+v", ns, n)
+		}
+	}
+	if r := f.apply(content); !r.Complete || len(r.Failures) != 0 {
+		t.Fatalf("re-applying after the adoption: %+v", r)
+	}
+}
+
+// TestEnvtestRefusedAdoptionStaysLocal（S11、S12）：护栏拒绝一个命名空间的接管（这里装的是成员集群的护栏 1，
+// 没有接管条款）时，只有这个命名空间没做成：它与其中的绑定报失败，同一分片里别的命名空间照常建出。
+func TestEnvtestRefusedAdoptionStaysLocal(t *testing.T) {
+	f := newFixture(t, true)
+	applytest.InstallGuards(t, f.env, applytest.SystemGuards(t))
+	const owner = "tenant.ws.ts11-uid"
+	f.precreate("ts11-alpha1", map[string]string{tenantv1alpha1.LabelProjectEnvironment: "true"}, map[string]string{tenantv1alpha1.AnnotationProjectUID: "p-20"})
+	r := f.apply(bundle("ts11", "tenant.ws.ts11.0", 1, shard(t, owner,
+		env{name: "ts11-alpha1", claim: "c-20", projectUID: "p-20", groups: []string{"matr:ts11:g"}},
+		env{name: "ts11-new", claim: "c-21", projectUID: "p-21", groups: []string{"matr:ts11:g"}},
+	)))
+	failed := map[string]bool{}
+	for _, x := range r.Failures {
+		failed[x.Object] = true
+	}
+	if r.Applied || len(r.Conflicts) != 0 || len(failed) != 2 || !failed["core/Namespace ts11-alpha1"] ||
+		!failed["rbac.authorization.k8s.io/RoleBinding ts11-alpha1/matr:project:viewer"] {
+		t.Fatalf("want the refused namespace and its binding as the only failures, got %+v", r)
+	}
+	if n := f.ns("ts11-alpha1"); n.Labels[names.LabelNamespaceOwner] != "" || f.has(rb("ts11-alpha1")) {
+		t.Fatalf("the refused namespace was changed: %+v", n.Labels)
+	}
+	if n := f.ns("ts11-new"); n == nil || n.Labels[names.LabelNamespaceOwner] != "c-21" || !f.has(rb("ts11-new")) {
+		t.Fatalf("the refusal held back the other namespace: %+v", n)
+	}
+}
+
 // TestEnvtestDisableInsteadOfDelete：内容里删掉的命名空间不删除：平台的绑定与配额删掉、标为停用、清掉归属标签，
 // NetworkPolicy 与用户的标签留着；被别人认领了的不停用，每次都报冲突；整个分片删除时同样只停用，被别人认领
 // 了的命名空间不动，但其中本分片的绑定与配额删掉（留下的同名绑定会被以后同名的组继承）。

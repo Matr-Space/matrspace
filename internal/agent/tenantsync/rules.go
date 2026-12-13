@@ -64,10 +64,11 @@ type Decision struct {
 // 之前就先写成了新一版，上一次停用没做完（绑定删失败、进程崩溃）时，拿它来比会把自己的命名空间当成别人的，
 // 收回授权就永远做不完。
 //
-// alpha.1 的接管规则（租户规格 §8.6，只用于 hub，v0.6 去掉）：命名空间没有归属标签，没有被停用，带
-// matrspace.com/project-environment=true，且注解 matrspace.com/project-uid 等于内容里同一注解的值——alpha.1 的
-// 项目控制器在 hub 上建的环境命名空间就是这样。被停用过的不再接管：停用去不掉 alpha.1 控制器同样拥有的这两个
-// 标记（见 apply 的 disableConfig）。导入标记（NamespaceClaim 的导入，RFC 0001 §10.5 第 4 条）在 v0.3.0 不存在
+// alpha.1 的接管规则（租户规格 §8.6，只用于 hub，v0.6 去掉）：命名空间没有归属标签，没有 matrspace.com/state
+// （没有被停用过），带 matrspace.com/project-environment=true，且注解 matrspace.com/project-uid 等于内容里同一
+// 注解的值——alpha.1 的项目控制器在 hub 上建的环境命名空间就是这样。被停用过的不再接管：停用去不掉 alpha.1
+// 控制器同样拥有的这两个标记（见 apply 的 disableConfig）。hub 的护栏 1 有同样条件的接管条款
+// （render/system.HubTenantNamespacesGuard）；成员集群的护栏 1 没有，那里接管的写入会被拒绝。导入标记（NamespaceClaim 的导入，RFC 0001 §10.5 第 4 条）在 v0.3.0 不存在
 // （hub 准入策略拒绝带导入标记的认领），所以没有对应的一行。
 //
 // live 是集群里的命名空间（nil 表示不存在），要带 managedFields；src 是这次应用的来源。
@@ -108,6 +109,7 @@ func ownedBy(live *metav1.ObjectMeta, src apply.Source) bool {
 // alpha1Environment 报告 live 是 alpha.1 为内容里同一个项目建的环境命名空间。
 func alpha1Environment(live *metav1.ObjectMeta, desired *unstructured.Unstructured) bool {
 	uid := live.Annotations[tenantv1alpha1.AnnotationProjectUID]
-	return live.Labels[tenantv1alpha1.LabelProjectEnvironment] == "true" && uid != "" &&
+	_, stated := live.Labels[names.LabelNamespaceState]
+	return live.Labels[tenantv1alpha1.LabelProjectEnvironment] == "true" && !stated && uid != "" &&
 		uid == desired.GetAnnotations()[tenantv1alpha1.AnnotationProjectUID]
 }

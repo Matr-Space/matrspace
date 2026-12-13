@@ -27,6 +27,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	deliveryv1alpha1 "matrspace.com/matrspace/api/delivery/v1alpha1"
+	tenantv1alpha1 "matrspace.com/matrspace/api/tenant/v1alpha1"
 	"matrspace.com/matrspace/internal/assertion"
 	"matrspace.com/matrspace/internal/delivery/render/tenant"
 	"matrspace.com/matrspace/internal/rbac/ceiling"
@@ -93,7 +94,7 @@ func serviceAccountUser(ns, name string) string { return "system:serviceaccount:
 func renderGuards(r ReservedNamespaces) []*unstructured.Unstructured {
 	var out []*unstructured.Unstructured
 	for _, p := range []*admissionv1.ValidatingAdmissionPolicy{
-		guardTenantNamespaces(r),
+		guardTenantNamespaces(r, false),
 		guardTenantBindings(),
 		guardTenantRoles(),
 		guardManagedObjects(),
@@ -104,6 +105,24 @@ func renderGuards(r ReservedNamespaces) []*unstructured.Unstructured {
 			toUnstructured(binding(p.Name), admissionv1.SchemeGroupVersion.String(), "ValidatingAdmissionPolicyBinding"))
 	}
 	return out
+}
+
+// HubTenantNamespacesGuard 返回 hub 上的护栏 1（tenancy 13.6）及其绑定：与成员集群上的同名护栏相同，只多一条
+// alpha.1 的接管条款（见 guardTenantNamespaces）。hub 的护栏不经 system.guards 下发，由 hub chart 的
+// admission-tenancy.yaml 静态安装（K-27；hub 的应用器没有写准入策略的权限），这里给出它的定义，hub chart 照此
+// 安装（跟进项：由生成或比对保证两者一致）。r 是要编进 CEL 的追加保留命名空间，校验同 Render。
+//
+// 接管条款只在 hub 上：tenancy §8.6 的 alpha.1 迁移只发生在 hub（alpha.1 的项目控制器只在 hub 上建环境命名
+// 空间），成员集群上的租户应用身份没有理由给一个没有归属的命名空间加上归属，那里的护栏 1 照旧拒绝。
+func HubTenantNamespacesGuard(r ReservedNamespaces) ([]*unstructured.Unstructured, error) {
+	if err := validateReserved(r); err != nil {
+		return nil, err
+	}
+	p := guardTenantNamespaces(r, true)
+	return []*unstructured.Unstructured{
+		toUnstructured(p, admissionv1.SchemeGroupVersion.String(), "ValidatingAdmissionPolicy"),
+		toUnstructured(binding(p.Name), admissionv1.SchemeGroupVersion.String(), "ValidatingAdmissionPolicyBinding"),
+	}, nil
 }
 
 func binding(policy string) *admissionv1.ValidatingAdmissionPolicyBinding {
@@ -206,6 +225,12 @@ func userIs(user string) string {
 //     放行租户应用身份，靠的就是这一条把它限在自己的对象上；
 //   - 新建命名空间必须带归属标签；只能改自己拥有的（原来就带归属标签的）命名空间，归属值不能换成别的，可以
 //     去掉（停用，RFC 0002 §6.5），不能给没有归属的命名空间加上；保留命名空间一律不能带归属标签；
+//   - hub 写法（hub 为真，见 HubTenantNamespacesGuard）多一条 alpha.1 的接管（tenancy §8.6）：没有归属的命名空间
+//     可以加上归属，只要原来的对象带 matrspace.com/project-environment=true、没有 matrspace.com/state（停用过的
+//     不再接管，与 tenantsync.Decide 一致）、带非空的 matrspace.com/project-uid 注解且写入前后相同，写入后的
+//     来源标签是企业空间分片的 tenant.ws.*。项目 UID 绑定了“这是同一个项目的环境”：内容给出的注解值来自
+//     NamespaceClaim 所属的项目，alpha.1 的项目控制器写的是同一个值，写入时不能改成别的。这一条修改了
+//     tenancy 13.6 的“不能给没有归属的命名空间加上归属”，要记进决定记录；
 //   - pod-security.kubernetes.io/enforce 只能是 baseline 或 restricted，除非命名空间原来就带成员集群管理员加的
 //     注解 matrspace.com/allow-privileged: "true"；它自己不能加、改、删这条注解；
 //   - 删除命名空间只限自己拥有的、且原来就带 matrspace.com/deletion: Requested 的。
@@ -213,7 +238,7 @@ func userIs(user string) string {
 // 对应用器的要求（P1.5）：每个对象都带来源标签（MC-11），不接管、不回收没有 tenant.* 来源标签的对象（成员
 // 集群管理员去掉了标签的对象，写入与回收都会被拒绝，按冲突上报）；停用命名空间时先删掉其中的平台对象，再去掉
 // 归属标签；去掉归属标签的那次写入保留 Pod 安全标签。
-func guardTenantNamespaces(r ReservedNamespaces) *admissionv1.ValidatingAdmissionPolicy {
+func guardTenantNamespaces(r ReservedNamespaces, hub bool) *admissionv1.ValidatingAdmissionPolicy {
 	reservedNames := append(tenant.ReservedNamespaceNames(), r.Names...)
 	reservedPrefixes := append(tenant.ReservedNamespacePrefixes(), r.Prefixes...)
 	slices.Sort(reservedNames)
@@ -222,6 +247,21 @@ func guardTenantNamespaces(r ReservedNamespaces) *admissionv1.ValidatingAdmissio
 	reservedPrefixes = slices.Compact(reservedPrefixes)
 
 	owner := celString(names.LabelNamespaceOwner)
+	update := `!variables.isNamespace || request.operation != 'UPDATE' || ` +
+		`(variables.oldOwner != '' && (variables.newOwner == '' || variables.newOwner == variables.oldOwner))`
+	updateMessage := "matr-applier-tenant may only update namespaces it owns, and may not change their owner " + guard1
+	var extra []admissionv1.Variable
+	if hub {
+		uid := tenantv1alpha1.AnnotationProjectUID
+		extra = append(extra, admissionv1.Variable{Name: "alpha1Adoption", Expression: `variables.oldOwner == '' && variables.newOwner != '' && ` +
+			labelValue("oldObject", tenantv1alpha1.LabelProjectEnvironment) + ` == 'true' && ` +
+			`!` + hasLabelKey("oldObject", names.LabelNamespaceState) + ` && ` +
+			annotationValue("oldObject", uid) + ` != '' && ` + annotationValue("oldObject", uid) + ` == ` + annotationValue("object", uid) + ` && ` +
+			`variables.newSource.startsWith(` + celString(names.TenantWorkspaceOwner("")) + `)`})
+		update += ` || variables.alpha1Adoption`
+		updateMessage = "matr-applier-tenant may only update namespaces it owns, and may not change their owner; " +
+			"on the hub it may also adopt an alpha.1 environment namespace of the same project (tenancy §8.6) " + guard1
+	}
 	return policy(GuardTenantNamespaces, admissionv1.ValidatingAdmissionPolicySpec{
 		MatchConstraints: &admissionv1.MatchResources{ResourceRules: []admissionv1.NamedRuleWithOperations{
 			rules([]string{"*"}, []string{"*/*"}, ops(admissionv1.Create, admissionv1.Update, admissionv1.Delete, admissionv1.Connect)),
@@ -229,7 +269,7 @@ func guardTenantNamespaces(r ReservedNamespaces) *admissionv1.ValidatingAdmissio
 		MatchConditions: []admissionv1.MatchCondition{
 			{Name: "tenant-applier", Expression: userIs(userApplierTenant)},
 		},
-		Variables: []admissionv1.Variable{
+		Variables: append([]admissionv1.Variable{
 			{Name: "isNamespace", Expression: "request.resource.group == '' && request.resource.resource == 'namespaces'"},
 			{Name: "isSubresource", Expression: "has(request.subResource) && request.subResource != ''"},
 			{Name: "newSource", Expression: labelValue("object", deliveryv1alpha1.LabelOwner)},
@@ -243,7 +283,7 @@ func guardTenantNamespaces(r ReservedNamespaces) *admissionv1.ValidatingAdmissio
 			// 名字取对象上的：用 generateName 建的命名空间在准入时还没有名字，request.name 为空。
 			{Name: "nsName", Expression: "object != null && has(object.metadata.name) ? object.metadata.name : ''"},
 			{Name: "reserved", Expression: fmt.Sprintf("variables.nsName in %s || %s.exists(p, variables.nsName.startsWith(p))", celList(reservedNames), celList(reservedPrefixes))},
-		},
+		}, extra...),
 		Validations: []admissionv1.Validation{
 			forbidden(`!variables.isSubresource && (`+
 				`(request.resource.group == '' && request.resource.resource in ['namespaces', 'resourcequotas', 'limitranges']) || `+
@@ -261,9 +301,7 @@ func guardTenantNamespaces(r ReservedNamespaces) *admissionv1.ValidatingAdmissio
 				"matr-applier-tenant may only write in namespaces that carry "+names.LabelNamespaceOwner+" "+guard1),
 			forbidden(`!variables.isNamespace || request.operation != 'CREATE' || variables.newOwner != ''`,
 				"a namespace created by matr-applier-tenant must carry "+names.LabelNamespaceOwner+" "+guard1),
-			forbidden(`!variables.isNamespace || request.operation != 'UPDATE' || `+
-				`(variables.oldOwner != '' && (variables.newOwner == '' || variables.newOwner == variables.oldOwner))`,
-				"matr-applier-tenant may only update namespaces it owns, and may not change their owner "+guard1),
+			forbidden(update, updateMessage),
 			forbidden(`!variables.isNamespace || request.operation == 'DELETE' || variables.newOwner == '' || (variables.nsName != '' && !variables.reserved)`,
 				"a reserved namespace never carries "+names.LabelNamespaceOwner+", and an owned namespace has a fixed name "+guard1),
 			forbidden(`!variables.isNamespace || request.operation == 'DELETE' || variables.oldAllowPrivileged == 'true' || variables.enforce in ['baseline', 'restricted']`,

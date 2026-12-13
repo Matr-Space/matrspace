@@ -40,6 +40,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
 	deliveryv1alpha1 "matrspace.com/matrspace/api/delivery/v1alpha1"
+	tenantv1alpha1 "matrspace.com/matrspace/api/tenant/v1alpha1"
 	"matrspace.com/matrspace/internal/delivery/render/tenant"
 	"matrspace.com/matrspace/internal/envtestutil"
 	"matrspace.com/matrspace/internal/rbac/ceiling"
@@ -304,6 +305,9 @@ func TestGuardsEnvtest(t *testing.T) {
 		g.check("touch an unowned namespace", GuardTenantNamespaces, updateNS(g.tenant, "unowned", func(n *corev1.Namespace) {
 			n.Labels = map[string]string{"pod-security.kubernetes.io/enforce": "baseline", "x": "y"}
 		}))
+		// alpha.1 的接管只在 hub 上（HubTenantNamespacesGuard）：成员集群上带着 alpha.1 标记也不能加归属。
+		g.mustOK(nss(g.member)(alpha1Namespace("alpha1-on-member", "p-1")))
+		g.check("adopt an alpha.1 namespace on a member", GuardTenantNamespaces, updateNS(g.tenant, "alpha1-on-member", adopt("p-1", "tenant.ws.5f0e4b8a")))
 
 		g.check("role binding in an owned namespace", "", roleBinding(g.tenant, "shop-web-prod", "matr:project:viewer", tenantOwner))
 		g.check("role binding in an unowned namespace", GuardTenantNamespaces, roleBinding(g.tenant, "unowned", "matr:project:viewer", tenantOwner))
@@ -671,4 +675,140 @@ func TestGuardsEnvtest(t *testing.T) {
 			t.Fatalf("create ClusterProperty: %v", err)
 		}
 	})
+}
+
+// alpha1Namespace 是 alpha.1 的项目控制器在 hub 上建的环境命名空间：没有归属标签，带项目环境标记与项目 UID。
+func alpha1Namespace(name, projectUID string) *corev1.Namespace {
+	n := ns(name, map[string]string{tenantv1alpha1.LabelProjectEnvironment: "true", "pod-security.kubernetes.io/enforce": "baseline"})
+	if projectUID != "" {
+		n.Annotations = map[string]string{tenantv1alpha1.AnnotationProjectUID: projectUID}
+	}
+	return n
+}
+
+// adopt 是应用器接管时写的改动：加上归属标签、企业空间分片的来源标签与 Pod 安全标签，项目 UID 注解写成 projectUID。
+func adopt(projectUID, source string) func(*corev1.Namespace) {
+	return func(n *corev1.Namespace) {
+		if n.Labels == nil {
+			n.Labels = map[string]string{}
+		}
+		n.Labels[names.LabelNamespaceOwner] = "claim-alpha1"
+		n.Labels[deliveryv1alpha1.LabelOwner] = source
+		n.Labels["pod-security.kubernetes.io/enforce"] = "baseline"
+		if n.Annotations == nil {
+			n.Annotations = map[string]string{}
+		}
+		n.Annotations[tenantv1alpha1.AnnotationProjectUID] = projectUID
+	}
+}
+
+// patchNS 以 strategic merge patch 改命名空间（租户上限只有 namespaces 的 patch；应用器用 server-side apply，
+// 准入里同样是 UPDATE）。
+func patchNS(ctx context.Context, cs *kubernetes.Clientset, name string, mut func(*corev1.Namespace)) error {
+	n, err := cs.CoreV1().Namespaces().Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return err
+	}
+	before, err := json.Marshal(n)
+	if err != nil {
+		return err
+	}
+	mut(n)
+	after, err := json.Marshal(n)
+	if err != nil {
+		return err
+	}
+	patch, err := strategicpatch.CreateTwoWayMergePatch(before, after, corev1.Namespace{})
+	if err != nil {
+		return err
+	}
+	_, err = cs.CoreV1().Namespaces().Patch(ctx, name, types.StrategicMergePatchType, patch, metav1.PatchOptions{})
+	return err
+}
+
+// TestHubGuardTenantNamespacesEnvtest：hub 写法的护栏 1（S12）。alpha.1 的环境命名空间（带项目环境标记、没有
+// 停用过、项目 UID 不变、来源是企业空间分片）可以被租户应用身份加上归属；其余没有归属的命名空间照旧不能。
+func TestHubGuardTenantNamespacesEnvtest(t *testing.T) {
+	if testing.Short() {
+		t.Skip("-short：跳过 envtest")
+	}
+	env := &envtest.Environment{BinaryAssetsDirectory: envtestutil.Assets(t)}
+	cfg, err := env.Start()
+	if err != nil {
+		t.Fatalf("start envtest: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := env.Stop(); err != nil {
+			t.Logf("stop envtest: %v", err)
+		}
+	})
+	g := &guardEnv{t: t, ctx: t.Context(), admin: cfg}
+	admin := kubernetes.NewForConfigOrDie(cfg)
+	u, err := env.AddUser(envtest.User{Name: userApplierTenant}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.tenant = kubernetes.NewForConfigOrDie(u.Config())
+	g.mustOK(createClusterRole(g.ctx, admin, names.RoleTenantCeilingBuiltin, ceiling.TenantCeilingRules()))
+	g.mustOK(createCRB(g.ctx, admin, names.RoleTenantCeilingBuiltin, names.RoleTenantCeilingBuiltin,
+		rbacv1.Subject{APIGroup: rbacv1.GroupName, Kind: rbacv1.UserKind, Name: userApplierTenant}))
+	objs, err := HubTenantNamespacesGuard(ReservedNamespaces{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := client.New(cfg, client.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range objs {
+		g.mustOK(c.Create(g.ctx, o.DeepCopy()))
+	}
+	create := func(n *corev1.Namespace) error {
+		_, err := admin.CoreV1().Namespaces().Create(g.ctx, n, metav1.CreateOptions{})
+		return err
+	}
+	g.waitDenied("hub guard 1 active", GuardTenantNamespaces, func() error {
+		_, err := g.tenant.CoreV1().Namespaces().Create(g.ctx, ns("probe", map[string]string{"pod-security.kubernetes.io/enforce": "baseline"}),
+			metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}})
+		return err
+	})
+
+	const ws = "tenant.ws.5f0e4b8a"
+	g.mustOK(create(alpha1Namespace("alpha1", "p-1")))
+	g.check("adopt an alpha.1 environment namespace", "", patchNS(g.ctx, g.tenant, "alpha1", adopt("p-1", ws)))
+	g.check("update the adopted namespace", "", patchNS(g.ctx, g.tenant, "alpha1", func(n *corev1.Namespace) { n.Labels["pod-security.kubernetes.io/enforce"] = "restricted" }))
+	g.check("change the owner after adopting", GuardTenantNamespaces, patchNS(g.ctx, g.tenant, "alpha1", func(n *corev1.Namespace) { n.Labels[names.LabelNamespaceOwner] = "claim-2" }))
+
+	plain := ns("plain", map[string]string{"pod-security.kubernetes.io/enforce": "baseline"})
+	plain.Annotations = map[string]string{tenantv1alpha1.AnnotationProjectUID: "p-1"}
+	g.mustOK(create(plain))
+	g.check("without the project-environment label", GuardTenantNamespaces, patchNS(g.ctx, g.tenant, "plain", adopt("p-1", ws)))
+
+	notTrue := alpha1Namespace("not-true", "p-1")
+	notTrue.Labels[tenantv1alpha1.LabelProjectEnvironment] = "false"
+	g.mustOK(create(notTrue))
+	g.check("project-environment not true", GuardTenantNamespaces, patchNS(g.ctx, g.tenant, "not-true", adopt("p-1", ws)))
+
+	released := alpha1Namespace("released", "p-1")
+	released.Labels[names.LabelNamespaceState] = names.NamespaceStateDisabled
+	g.mustOK(create(released))
+	g.check("a released (disabled) namespace", GuardTenantNamespaces, patchNS(g.ctx, g.tenant, "released", adopt("p-1", ws)))
+
+	g.mustOK(create(alpha1Namespace("no-uid", "")))
+	g.check("without a project UID", GuardTenantNamespaces, patchNS(g.ctx, g.tenant, "no-uid", adopt("p-1", ws)))
+
+	g.mustOK(create(alpha1Namespace("other-project", "p-1")))
+	g.check("changing the project UID", GuardTenantNamespaces, patchNS(g.ctx, g.tenant, "other-project", adopt("p-2", ws)))
+	g.check("as a source other than a workspace shard", GuardTenantNamespaces, patchNS(g.ctx, g.tenant, "other-project", adopt("p-1", "tenant.roles")))
+	g.check("without the source label", GuardTenantNamespaces, patchNS(g.ctx, g.tenant, "other-project", func(n *corev1.Namespace) {
+		adopt("p-1", ws)(n)
+		delete(n.Labels, deliveryv1alpha1.LabelOwner)
+	}))
+	g.check("adopting into a privileged namespace", GuardTenantNamespaces, patchNS(g.ctx, g.tenant, "other-project", func(n *corev1.Namespace) {
+		adopt("p-1", ws)(n)
+		n.Labels["pod-security.kubernetes.io/enforce"] = "privileged"
+	}))
+	// 保留命名空间即使带着 alpha.1 标记也不能带归属标签。
+	g.mustOK(create(alpha1Namespace("matr-alpha1", "p-1")))
+	g.check("a reserved namespace", GuardTenantNamespaces, patchNS(g.ctx, g.tenant, "matr-alpha1", adopt("p-1", ws)))
 }

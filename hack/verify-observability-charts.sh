@@ -450,6 +450,8 @@ cat >"${CHECKER}/templates/check.yaml" <<'EOF'
 - 每个参数都是 -名字[=值] 的形式，同名标志只出现一次：单列出来是为了报错时直接指明是哪个标志。
 - 不覆盖 command（换掉入口程序或在前面插参数），不设 env 与 envFrom（参数之外的输入；hub 侧的用户名曾经经
   环境变量展开，Secret 里一个空值就让后端关掉认证）。
+- 只有这一个容器，没有 init 容器：同一镜像的第二个容器可以带任意参数（例如另一个 -remoteWrite.url），只核对
+  第一个容器就漏掉了。
 */ -}}
 {{- $argTag := "" -}}
 {{- if eq $id "StatefulSet/observability-victoria-metrics" }}{{ $argTag = "backend" }}{{ end -}}
@@ -472,6 +474,9 @@ cat >"${CHECKER}/templates/check.yaml" <<'EOF'
 {{- end -}}
 {{- range $k := list "command" "env" "envFrom" -}}
 {{- if hasKey $c $k }}{{ $errs = append $errs (printf "[%s] %s：主容器不应有 %s：%s" $argTag $id $k (toJson (get $c $k))) }}{{ end -}}
+{{- end -}}
+{{- if or (ne (len (get $ps "containers" | default list)) 1) (get $ps "initContainers") (get $ps "ephemeralContainers") -}}
+{{- $errs = append $errs (printf "[%s] %s：Pod 必须只有一个容器、没有 init 容器" $argTag $id) -}}
 {{- end -}}
 {{- end -}}
 
@@ -792,7 +797,7 @@ selftest "成员侧" "${OUT_DIR}/bad.yaml" observability-cluster \
   --set-json "expect.args=$(cluster_args "${MEMBER_RELAY}" ${CLUSTER_RW_DEFAULT})"
 
 # hub 侧：后端带着引导钩子该建的 Secret，追加了关掉认证的 -httpAuth.username=，用户名取自环境变量（Secret 里的
-# 空值会关掉认证），挂着 ServiceAccount 令牌；本地 PV 没有预先绑定。
+# 空值会关掉认证），挂着 ServiceAccount 令牌，另有一个同镜像的容器；本地 PV 没有预先绑定。
 cat >"${OUT_DIR}/bad-hub.yaml" <<'EOF'
 ---
 apiVersion: v1
@@ -802,9 +807,6 @@ metadata:
   namespace: matr-ext-observability
   labels:
     extension.matrspace.com/name: observability
-stringData:
-  username: matr-gateway
-  password: hunter2
 ---
 apiVersion: v1
 kind: PersistentVolume
@@ -855,10 +857,18 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
+        - name: sidecar
+          image: registry.invalid/matrspace/images/docker.io/victoriametrics/victoria-metrics@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          args: ["-httpListenAddr=:8429"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
 EOF
 selftest "hub 侧" "${OUT_DIR}/bad-hub.yaml" observability secret storage token backend -- \
   "hub 侧不应含 Secret" "claimRef" "标志 -httpAuth.username 出现了不止一次" "缺少参数 -httpAuth.username=matr-gateway" \
-  "缺少参数 -deleteAuthKey" "主容器不应有 env" "应当逐项是" -- \
+  "缺少参数 -deleteAuthKey" "主容器不应有 env" "应当逐项是" "Pod 必须只有一个容器" -- \
   --set-string "expect.namespace=${HUB_NS}" --set-string "expect.registry=${REGISTRY}" \
   --set-string expect.image=x --set-string expect.objects=x --set-string expect.authSecret=observability-backend-auth \
   --set-string expect.adminKeysSecret=observability-admin-keys --set-string expect.storageMode=localPV \

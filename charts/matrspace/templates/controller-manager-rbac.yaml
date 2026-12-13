@@ -26,12 +26,22 @@ limitations under the License.
   绑给本组件。标记里对它与另两个脚手架角色只有 bind（resourceNames 逐个列名），准入策略 matr-cluster-scaffold-bindings
   把这种绑定限在集群命名空间里（templates/admission-multicluster.yaml）。
 所以这里没有 Secret：matr-capi-* 里的管理员 kubeconfig、matr-keys 里网关的签名密钥不在本组件直接得到的权限里。
-标记里的 namespaces 与 rolebindings 是全集群的（集群控制器要建集群命名空间与其中的 RoleBinding），由同一模板里的准入
-策略限定写成什么样、写在哪里（matr-cluster-namespace-labels 等）。
+标记里的 namespaces 与 rolebindings 是全集群的（集群控制器要建集群命名空间与其中的 RoleBinding，工作空间控制器写命名
+空间，项目控制器写 RoleBinding）。admission-multicluster.yaml 里的准入策略对此只限定这几件事：
+- 集群 ID 标签只能加在名字是 matr-cluster-<名> 的命名空间上，对本组件也成立（matr-cluster-namespace-labels）；
+- 三个脚手架角色只能由本组件在集群命名空间里绑（matr-cluster-scaffold-bindings）；
+- 别的身份不能写 cluster.matrspace.com/ 前缀的命名空间标签、不能删集群命名空间（matr-cluster-namespace-labels），
+  不能写集群命名空间里的 Secret、RoleBinding 等（matr-cluster-namespace-guard，按决定 K-35 豁免两类写入）。
+本组件自己对别处命名空间与 RoleBinding 的其余写入，准入策略不限定。
+TODO(计划 P2.6，或下一个 chart 集成项)：本组件仍能删除任何不带集群 ID 标签的命名空间（matr-pki 连同其中的中间 CA、
+matr-keys、kube-system 都在内；matr-cluster-namespace-labels 的第三条校验对本组件放行），能改任何命名空间上
+cluster.matrspace.com/ 之外的标签（如 pod-security 标签），能删除任何命名空间里的 RoleBinding：集群控制器、工作空间
+控制器与项目控制器的标记在全集群给了这些动词。后续可在 admission-multicluster.yaml 加一条策略（P1.1 的后续项），只许
+本组件删除名为 matr-cluster-* 或带租户命名空间标签的命名空间；或在 P2.6 重写租户控制器之后收窄标记。
 TODO(租户规格 §7.4，计划 P2.6)：项目控制器的标记沿用 alpha.1 对内置 admin、view 的 bind，加上全集群的 rolebindings 写，
 本组件能在任意命名空间（含 matr-keys、matr-capi-*）建 RoleBinding 把 admin 绑给自己，间接得到那里的 Secret；准入策略
-也不挡（matr-cluster-scaffold-bindings 只管三个脚手架角色）。P2.6 重写项目控制器时去掉这项 bind，在那之前上面一段的
-隔离不完整。
+也不挡（matr-cluster-scaffold-bindings 只管三个脚手架角色）。P2.6 重写项目控制器时去掉这项 bind，在那之前上面“这里
+没有 Secret”一句说的隔离不完整。
 
 TODO(总体设计 4.6)：内核 CRD 由本组件安装与升级、自带存储版本迁移器（internal/controllers/crds），实现时在那里加
 apiextensions.k8s.io 的 +kubebuilder:rbac 标记；在那之前开发期手工装 CRD（make install-crds）。

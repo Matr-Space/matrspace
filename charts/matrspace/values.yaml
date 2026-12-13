@@ -33,7 +33,11 @@ admission:
   #
   # 默认为假，是决定 K-39 的退路：网关的重新认证（认证源的 /oauth/reauth 与质询，计划 P3.4）还没有实现，网关不会加这项
   # 附加信息，这时设为真会让上述操作经网关一律被拒。P3.4 落地后默认改为真；v0.6 插件运行时之前必须去掉这条退路。
-  # TODO(计划 P3.4、P3.C)：网关自有端点（签发 join 令牌与恢复令牌等）的重新认证也读这个取值，随 P3.4 传给网关。
+  #
+  # 这个取值管的是 hub 上的准入策略，不放宽网关自有的端点。签发 join 令牌与恢复令牌的两个处理器签出的令牌最终换来该
+  # 集群 ID 的机器证书，属凭据类：P3.4 落地后它们一律只收 session 加有效的 Matr-Reauth，不论这里取什么（决定 K-17）；
+  # P3.4 之前或延误时按 K-39 的退路，改用 5 分钟的新鲜登录窗口，仍只收 session（决定 K-39）。任何取值下都不免去核对。
+  # TODO(计划 P3.4、P3.C)：若把这个取值传给网关，为假只能为自有端点选上面的退路，不能跳过重新认证的核对。
   requireReauth: false
 
 # hub 自身的平台 Cluster 的名字（单集群模式，RFC 0002 §13.3）。controller-manager 启动时注册它，网关在进程内为它提供
@@ -152,11 +156,20 @@ apiserver:
 # - 只在 hub 所在集群的受限 impersonation 不可用时才需要给，例如用 Helm 装在低于 1.36 的已有集群上（总体设计 7.1）。
 # 集群控制器还没有实现。随它补上这个取值，以及把它传给 matr-controller-manager 的方式；在此之前本 chart 没有这个取值。
 
-# TODO(实现，RFC 0002 §4.4，多集群规格 MC-02 与 MC-05)：补一个取值，给平台级的 agent 证书有效期，传给
-# matr-controller-manager 的 --agent-certificate-validity：7 天到 90 天，默认 30 天；单个集群可经 Cluster 的
-# spec.agent.certificateValidity 再缩短，不能加长。最长可容忍离线时间是有效期的一半（§4.4），改它要一并核对那里列出的几项。
-# 注册控制器已按这个范围核对配置，但 matr-controller-manager 还没有这个参数（进程参数在 internal/controllers.Options，
-# 注册控制器还不从那里取值），二进制拒绝未知参数，所以接上之前本 chart 没有这个取值，平台值一律是默认的 30 天。
+# TODO(RFC 0002 §4.4，多集群规格 MC-02 与 MC-05；计划里还没有项认领。建议二进制侧作 P1.1b 的后续项，或给 P2.C 一次性
+# 授权改 internal/controllers/manager.go 与 internal/controllers/registration/setup.go；chart 侧随 P2.C)：补一个取值，
+# 给平台级的 agent 证书有效期，传给 matr-controller-manager 的 --agent-certificate-validity：7 天到 90 天，默认 30 天；
+# 单个集群可经 Cluster 的 spec.agent.certificateValidity 再缩短，不能加长。最长可容忍离线时间是有效期的一半（§4.4），
+# 改它要一并核对那里列出的几项。
+# 现状：注册控制器已按这个范围核对配置，但 matr-controller-manager 还没有这个参数（进程参数在
+# internal/controllers.Options，注册控制器的注册函数不读 Options，平台值写死为 pki.DefaultAgentValidity），二进制拒绝
+# 未知参数，所以接上之前本 chart 没有这个取值，平台值一律是默认的 30 天；没人接手的话 v0.3.0 就带着固定的 30 天发布。
+# 要做的：
+# - 二进制：Options 加 AgentCertificateValidity（默认 pki.DefaultAgentValidity），BindFlags 绑
+#   --agent-certificate-validity；注册控制器的注册函数取 controllers.Options，在 Validate() 之前把它填进注册控制器的
+#   配置（Validate 已核对 7–90 天）。
+# - chart：controllerManager.agentCertificateValidity: 720h，schema 只收形如 ^[0-9]+h$ 的字符串，在
+#   controller-manager-deployment.yaml 里加引号传参，ci/full-values.yaml 设一个非默认值；本段与那里的 TODO 换成落点项。
 
 controllerManager:
   # 多副本时靠选主只有一个副本在调谐。

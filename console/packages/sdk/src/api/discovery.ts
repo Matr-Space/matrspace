@@ -15,7 +15,7 @@ limitations under the License.
 */
 
 import type { HttpClient } from './http';
-import { gatewayPaths } from './paths';
+import { encodeSegment, gatewayPaths } from './paths';
 
 /*
  * API 发现（通用资源浏览器，长连接规格 W13）：经集群代理读成员集群的 /api 与 /apis，得到这个集群上
@@ -27,7 +27,8 @@ import { gatewayPaths } from './paths';
  * 两种格式都只取首选版本（v2 的 versions[0]，旧格式的 preferredVersion），跳过没有 list 动词的资源与
  * 子资源（旧格式里名字带 /，v2 里在 subresources 下，本来就不在资源列表里）。
  *
- * 响应来自成员集群，按不受信任的输入解析：形状不对的项跳过，整体不是认识的格式时抛 DiscoveryError。
+ * 响应来自成员集群，按不受信任的输入解析：形状不对的项跳过（组、版本、资源还要能放进路径，见 pathSegment），
+ * 整体不是认识的格式时抛 DiscoveryError。
  */
 
 /** 聚合发现的 Accept：v2 优先，旧格式兜底。 */
@@ -70,6 +71,15 @@ function nonEmptyString(value: unknown): string | undefined {
   return typeof value === 'string' && value !== '' ? value : undefined;
 }
 
+/**
+ * 要拼进请求路径的一段（组、版本、资源）：非空，且不是 . 或 ..。encodeURIComponent 不编码点，浏览器会把
+ * 这两段当成当前与上一级目录折叠掉，请求就出了 /clusters/<集群>/ 的前缀（kube-apiserver 同样不接受这两个名字）。
+ */
+function pathSegment(value: unknown): string | undefined {
+  const text = nonEmptyString(value);
+  return text === '.' || text === '..' ? undefined : text;
+}
+
 /** 能在浏览器里列出的资源：有 list 动词、不是子资源。 */
 function listable(resource: string, verbs: readonly string[]): boolean {
   return !resource.includes('/') && verbs.includes('list');
@@ -85,17 +95,19 @@ export function parseAggregatedDiscovery(document: unknown): ApiResource[] {
     if (!isRecord(item)) {
       continue;
     }
-    const group = isRecord(item.metadata) && typeof item.metadata.name === 'string' ? item.metadata.name : '';
+    // 核心组的名字为空（或缺省）；其余的组名同样要能放进路径。
+    const name = isRecord(item.metadata) ? item.metadata.name : undefined;
+    const group = name === undefined || name === '' ? '' : pathSegment(name);
     const preferred = Array.isArray(item.versions) ? item.versions.find(isRecord) : undefined;
-    const version = preferred === undefined ? undefined : nonEmptyString(preferred.version);
-    if (preferred === undefined || version === undefined || !Array.isArray(preferred.resources)) {
+    const version = preferred === undefined ? undefined : pathSegment(preferred.version);
+    if (group === undefined || preferred === undefined || version === undefined || !Array.isArray(preferred.resources)) {
       continue;
     }
     for (const r of preferred.resources) {
       if (!isRecord(r)) {
         continue;
       }
-      const resource = nonEmptyString(r.resource);
+      const resource = pathSegment(r.resource);
       const kind = isRecord(r.responseKind) ? nonEmptyString(r.responseKind.kind) : undefined;
       const verbs = strings(r.verbs);
       if (resource === undefined || kind === undefined || !listable(resource, verbs)) {
@@ -126,7 +138,7 @@ export function parseApiResourceList(document: unknown, group: string, version: 
     if (!isRecord(r)) {
       continue;
     }
-    const resource = nonEmptyString(r.name);
+    const resource = pathSegment(r.name);
     const kind = nonEmptyString(r.kind);
     const verbs = strings(r.verbs);
     if (resource === undefined || kind === undefined || !listable(resource, verbs)) {
@@ -149,7 +161,7 @@ export function parseApiResourceList(document: unknown, group: string, version: 
 /** 旧格式里要逐个读的组与版本：/api 的 APIVersions 取第一个版本，/apis 的 APIGroupList 取各组的首选版本。 */
 export function legacyGroupVersions(document: unknown): { group: string; version: string }[] {
   if (isRecord(document) && document.kind === 'APIVersions') {
-    const version = strings(document.versions)[0];
+    const version = Array.isArray(document.versions) ? pathSegment(document.versions[0]) : undefined;
     return version === undefined ? [] : [{ group: '', version }];
   }
   if (isRecord(document) && document.kind === 'APIGroupList' && Array.isArray(document.groups)) {
@@ -158,10 +170,10 @@ export function legacyGroupVersions(document: unknown): { group: string; version
       if (!isRecord(g)) {
         continue;
       }
-      const group = nonEmptyString(g.name);
-      const preferred = isRecord(g.preferredVersion) ? nonEmptyString(g.preferredVersion.version) : undefined;
+      const group = pathSegment(g.name);
+      const preferred = isRecord(g.preferredVersion) ? pathSegment(g.preferredVersion.version) : undefined;
       const first = Array.isArray(g.versions) ? g.versions.find(isRecord) : undefined;
-      const version = preferred ?? (first === undefined ? undefined : nonEmptyString(first.version));
+      const version = preferred ?? (first === undefined ? undefined : pathSegment(first.version));
       if (group !== undefined && version !== undefined) {
         result.push({ group, version });
       }
@@ -174,8 +186,8 @@ export function legacyGroupVersions(document: unknown): { group: string; version
 function groupVersionPath(cluster: string, group: string, version: string): string {
   const prefix = gatewayPaths.cluster(cluster);
   return group === ''
-    ? `${prefix}/api/${encodeURIComponent(version)}`
-    : `${prefix}/apis/${encodeURIComponent(group)}/${encodeURIComponent(version)}`;
+    ? `${prefix}/api/${encodeSegment(version)}`
+    : `${prefix}/apis/${encodeSegment(group)}/${encodeSegment(version)}`;
 }
 
 /** 一个发现文档（/api 或 /apis）里的资源：v2 直接解析，旧格式再逐个组读 APIResourceList。 */

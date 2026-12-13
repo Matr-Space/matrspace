@@ -20,7 +20,7 @@ import { describe, expect, it } from 'vitest';
 
 import { ApiClientProvider, createApiClient, objectPath, podsPath, resourcePath, useApiClient } from './client';
 import type { HttpClient, RequestOptions } from './http';
-import { gatewayPaths } from './paths';
+import { encodeSegment, gatewayPaths, PathSegmentError } from './paths';
 
 /** 记下每次请求的假传输层。 */
 function recordingHttp(rawBody = '') {
@@ -194,6 +194,23 @@ describe('网关路径', () => {
     expect(gatewayPaths.cluster('a/b')).toBe('/clusters/a%2Fb');
     expect(gatewayPaths.extension('gitops')).toBe('/ext/gitops');
     expect(gatewayPaths.plugin('gitops', 'sha256:abc')).toBe('/plugins/gitops/sha256%3Aabc/');
+  });
+
+  it('拒绝 . 与 ..：encodeURIComponent 不编码点，浏览器会折叠这两段，请求出了集群的前缀', () => {
+    // 成员集群的发现说组与版本都是 ..，名字是 x：原样拼出来是 /clusters/m/apis/../../x，折叠后是 /clusters/x。
+    expect(() => resourcePath({ cluster: 'm', group: '..', version: '..', resource: 'x' })).toThrow(PathSegmentError);
+    expect(() => objectPath({ cluster: 'm', group: '', version: 'v1', resource: 'pods', namespace: 'n', name: '.' })).toThrow(
+      PathSegmentError,
+    );
+    expect(() => objectPath({ cluster: 'm', group: '', version: 'v1', resource: 'pods', name: 'p' }, '..')).toThrow(PathSegmentError);
+    expect(() => gatewayPaths.cluster('..')).toThrow(PathSegmentError);
+    // 只有恰好是这两段才拒绝；带点的名字、编码过的点照常（%2e 编码成 %252e，不会被当成点）。
+    expect(encodeSegment('...')).toBe('...');
+    expect(encodeSegment('a..b')).toBe('a..b');
+    expect(encodeSegment('%2e%2e')).toBe('%252e%252e');
+    expect(objectPath({ cluster: 'm', group: 'example.com', version: 'v1', resource: 'widgets', name: 'w.1' })).toBe(
+      '/clusters/m/apis/example.com/v1/widgets/w.1',
+    );
   });
 
   it('控制台页面的前缀不与网关的其他路径重合', () => {

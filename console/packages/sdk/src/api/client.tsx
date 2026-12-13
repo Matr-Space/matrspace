@@ -20,7 +20,7 @@ import { selfSubjectAccessReview, type AccessReviewAttributes, type SelfSubjectA
 import { discoverResources, type ApiResource } from './discovery';
 import type { HttpClient } from './http';
 import { readLines } from './lines';
-import { gatewayPaths } from './paths';
+import { encodeSegment, gatewayPaths } from './paths';
 import { TABLE_ACCEPT, toResourceTable, type ResourceTable, type TableOptions } from './table';
 import type { KubeObject, ListOptions, ObjectList, PodList } from './types';
 
@@ -163,16 +163,16 @@ export function resourcePath(ref: ResourceRef): string {
   const prefix = ref.cluster === undefined ? '' : gatewayPaths.cluster(ref.cluster);
   const groupVersion =
     ref.group === ''
-      ? `/api/${encodeURIComponent(ref.version)}`
-      : `${gatewayPaths.apis}/${encodeURIComponent(ref.group)}/${encodeURIComponent(ref.version)}`;
-  const ns = ref.namespace === undefined ? '' : `/namespaces/${encodeURIComponent(ref.namespace)}`;
-  return `${prefix}${groupVersion}${ns}/${encodeURIComponent(ref.resource)}`;
+      ? `/api/${encodeSegment(ref.version)}`
+      : `${gatewayPaths.apis}/${encodeSegment(ref.group)}/${encodeSegment(ref.version)}`;
+  const ns = ref.namespace === undefined ? '' : `/namespaces/${encodeSegment(ref.namespace)}`;
+  return `${prefix}${groupVersion}${ns}/${encodeSegment(ref.resource)}`;
 }
 
 /** 单个对象的路径；subresource 例如 scale、log。 */
 export function objectPath(ref: ObjectRef, subresource?: string): string {
-  const sub = subresource === undefined ? '' : `/${encodeURIComponent(subresource)}`;
-  return `${resourcePath(ref)}/${encodeURIComponent(ref.name)}${sub}`;
+  const sub = subresource === undefined ? '' : `/${encodeSegment(subresource)}`;
+  return `${resourcePath(ref)}/${encodeSegment(ref.name)}${sub}`;
 }
 
 /** 成员集群里 Pod 列表的路径。 */

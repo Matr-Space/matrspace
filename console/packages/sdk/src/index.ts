@@ -96,7 +96,7 @@ export {
   type HttpClientOptions,
   type RequestOptions,
 } from './api/http';
-export { gatewayPaths } from './api/paths';
+export { encodeSegment, gatewayPaths, PathSegmentError } from './api/paths';
 // 只导出 Kubernetes 的通用类型与核心类型的最小子集；平台资源的类型由 CRD 的 OpenAPI 生成后再进入 SDK
 // （TODO(总体设计 4.1“契约”；RFC 0003 §9.3)，见 api/types.ts）。
 export type {

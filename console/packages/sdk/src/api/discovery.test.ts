@@ -16,7 +16,9 @@ limitations under the License.
 
 import { describe, expect, it } from 'vitest';
 
+import { fuzzer } from '../../test/fuzz';
 import {
+  type ApiResource,
   DISCOVERY_ACCEPT,
   DiscoveryError,
   discoverResources,
@@ -179,6 +181,136 @@ describe('旧格式', () => {
     ).toEqual([
       { group: 'apps', version: 'v1', resource: 'deployments', kind: 'Deployment', namespaced: true, verbs: ['get', 'list'], shortNames: ['deploy'], categories: [] },
     ]);
+  });
+});
+
+describe('要拼进路径的名字', () => {
+  it('组、版本或资源是 . 或 .. 时跳过（浏览器会折叠这两段，请求出了集群的前缀）', () => {
+    const resource = (name: string) => ({ resource: name, responseKind: { kind: 'X' }, scope: 'Cluster', verbs: ['list'] });
+    expect(
+      parseAggregatedDiscovery({
+        kind: 'APIGroupDiscoveryList',
+        items: [
+          { metadata: { name: '..' }, versions: [{ version: 'v1', resources: [resource('a')] }] },
+          { metadata: { name: 'ok.example.com' }, versions: [{ version: '..', resources: [resource('b')] }] },
+          { metadata: { name: 'ok.example.com' }, versions: [{ version: 'v1', resources: [resource('.'), resource('c')] }] },
+          // 组名不是字符串时不能当成核心组。
+          { metadata: { name: 5 }, versions: [{ version: 'v1', resources: [resource('d')] }] },
+        ],
+      }).map((r) => `${r.group}/${r.version}/${r.resource}`),
+    ).toEqual(['ok.example.com/v1/c']);
+    expect(legacyGroupVersions({ kind: 'APIVersions', versions: ['..', 'v1'] })).toEqual([]);
+    expect(legacyGroupVersions({ kind: 'APIGroupList', groups: [{ name: '..', preferredVersion: { version: 'v1' } }, { name: 'g', versions: [{ version: '.' }] }] })).toEqual([]);
+    expect(parseApiResourceList({ kind: 'APIResourceList', resources: [{ name: '..', kind: 'X', verbs: ['list'] }] }, 'g', 'v1')).toEqual([]);
+  });
+});
+
+/** 解析出的资源都能直接用：字段类型正确，组、版本、资源能放进路径，能 list、不是子资源。 */
+function expectUsable(resources: readonly ApiResource[]) {
+  for (const r of resources) {
+    for (const segment of [r.version, r.resource]) {
+      expect(typeof segment === 'string' && segment !== '' && segment !== '.' && segment !== '..', segment).toBe(true);
+    }
+    expect(typeof r.group === 'string' && r.group !== '.' && r.group !== '..').toBe(true);
+    expect(r.resource.includes('/')).toBe(false);
+    expect(typeof r.kind === 'string' && r.kind !== '').toBe(true);
+    expect(typeof r.namespaced).toBe('boolean');
+    for (const list of [r.verbs, r.shortNames, r.categories]) {
+      expect(Array.isArray(list) && list.every((v) => typeof v === 'string')).toBe(true);
+    }
+    expect(r.verbs).toContain('list');
+  }
+}
+
+describe('API 发现的模糊测试（成员集群的响应不受信任）', () => {
+  const strings = [
+    'APIGroupDiscoveryList',
+    'APIResourceList',
+    'APIVersions',
+    'APIGroupList',
+    'Namespaced',
+    'Cluster',
+    '',
+    '.',
+    '..',
+    'v1',
+    'apps',
+    'pods',
+    'pods/log',
+    'Pod',
+    'list',
+    'get',
+  ];
+  const keys = [
+    'kind',
+    'apiVersion',
+    'metadata',
+    'items',
+    'name',
+    'versions',
+    'version',
+    'resources',
+    'resource',
+    'responseKind',
+    'scope',
+    'verbs',
+    'shortNames',
+    'categories',
+    'namespaced',
+    'groups',
+    'preferredVersion',
+    'groupVersion',
+    '__proto__',
+  ];
+  const legacyResources = {
+    kind: 'APIResourceList',
+    groupVersion: 'apps/v1',
+    resources: [
+      { name: 'deployments', namespaced: true, kind: 'Deployment', verbs: ['get', 'list'], shortNames: ['deploy'], categories: ['all'] },
+      { name: 'deployments/scale', namespaced: true, kind: 'Scale', verbs: ['get', 'list'] },
+    ],
+  };
+  const groupList = {
+    kind: 'APIGroupList',
+    groups: [
+      { name: 'apps', versions: [{ groupVersion: 'apps/v1', version: 'v1' }], preferredVersion: { groupVersion: 'apps/v1', version: 'v1' } },
+      { name: 'autoscaling', versions: [{ version: 'v2' }, { version: 'v1' }] },
+    ],
+  };
+  const versions = { kind: 'APIVersions', versions: ['v1'] };
+
+  /** 只允许约定的 DiscoveryError；别的异常（TypeError 之类）会让发现整个失败、目录页出错。 */
+  function attempt<T>(input: unknown, parse: () => T): T | undefined {
+    try {
+      return parse();
+    } catch (error) {
+      expect(error, JSON.stringify(input)).toBeInstanceOf(DiscoveryError);
+      return undefined;
+    }
+  }
+
+  function check(input: unknown) {
+    expectUsable(attempt(input, () => parseAggregatedDiscovery(input)) ?? []);
+    expectUsable(attempt(input, () => parseApiResourceList(input, 'g', 'v1')) ?? []);
+    for (const gv of attempt(input, () => legacyGroupVersions(input)) ?? []) {
+      expect(typeof gv.group === 'string' && gv.group !== '.' && gv.group !== '..').toBe(true);
+      expect(typeof gv.version === 'string' && gv.version !== '' && gv.version !== '.' && gv.version !== '..').toBe(true);
+    }
+  }
+
+  it('任意 JSON 值：要么抛 DiscoveryError，要么给出能用的资源', () => {
+    const f = fuzzer(20261212, strings, keys);
+    for (let i = 0; i < 3000; i += 1) {
+      check(f.value(4));
+    }
+  });
+
+  it('合法文档（v2、APIResourceList、APIGroupList、APIVersions）的变体：同上', () => {
+    const f = fuzzer(7, strings, keys);
+    const seeds = [coreV2, groupsV2, legacyResources, groupList, versions];
+    for (let i = 0; i < 4000; i += 1) {
+      check(f.mutate(seeds[i % seeds.length]));
+    }
   });
 });
 

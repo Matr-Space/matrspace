@@ -108,6 +108,15 @@ func TestRunReentry(t *testing.T) {
 	if !slices.Equal(h.images, []string{"registry.k8s.io/pause:3.10.1", "registry.k8s.io/kube-apiserver:v1.36.8", "docker.io/library/site-tool:1"}) {
 		t.Errorf("images = %v; Reentry keeps images", h.images)
 	}
+	// 重入不碰镜像、租约与内容库，也不做垃圾回收（RFC 0004 §11.2 “containerd 的镜像：重入 保留”）。
+	if len(h.blobs) != 8 || h.gcRuns != 0 {
+		t.Errorf("blobs = %v, %d garbage collections; Reentry keeps the content store", h.blobs, h.gcRuns)
+	}
+	for _, c := range h.commands() {
+		if strings.Contains(c, " images ") || strings.Contains(c, " leases ") || strings.Contains(c, " content ") {
+			t.Errorf("Reentry ran %s", c)
+		}
+	}
 	if h.containerdRuns != 1 {
 		t.Errorf("containerd restarted %d times", h.containerdRuns)
 	}
@@ -214,8 +223,9 @@ func TestRunReentry(t *testing.T) {
 	}
 }
 
-// TestRunReclaim：回收另删登记的镜像、已落盘的制品与本地卷里的内容（目录本身与挂载留下）；没登记的
-// 镜像与制品、agent 的状态、白名单之外的文件照样留下。本地卷先经调用方的 D-04 再校验。
+// TestRunReclaim：回收另删 containerd k8s.io 名字空间里的全部镜像（登记的与没登记的都删，S16）并同步
+// 做垃圾回收、删登记的已落盘制品与本地卷里的内容（目录本身与挂载留下）；没登记的制品、agent 的状态、
+// 白名单之外的文件照样留下。本地卷先经调用方的 D-04 再校验。
 func TestRunReclaim(t *testing.T) {
 	h := ciliumNode(t)
 	rep, _ := runPlan(t, h, mustPlan(t, nodeOptions(t, Reclaim)))
@@ -248,8 +258,9 @@ func TestRunReclaim(t *testing.T) {
 	if got := h.read("/etc/hosts"); got != hostsFile {
 		t.Errorf("/etc/hosts changed (the managed block is a PreflightFix): %q", got)
 	}
-	if !slices.Equal(h.images, []string{"docker.io/library/site-tool:1"}) {
-		t.Errorf("images = %v", h.images)
+	if len(h.images) != 0 || len(h.blobs) != 0 || len(h.leases) != 0 || h.gcRuns != 1 {
+		t.Errorf("images %v, blobs %v, leases %v, %d garbage collections; Reclaim removes every image and collects garbage once",
+			h.images, h.blobs, h.leases, h.gcRuns)
 	}
 	if h.exists("/var/lib/matr-hostagent/artifacts/sha256-1111") {
 		t.Error("the registered staged artifact survived Reclaim")

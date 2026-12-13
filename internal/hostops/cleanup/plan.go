@@ -37,7 +37,8 @@ type Semantics string
 const (
 	// Reentry 是同机重入：保留本地卷、镜像、已落盘的制品与预检修复。
 	Reentry Semantics = "Reentry"
-	// Reclaim 是回收：另删镜像、已落盘的制品与声明的本地卷目录里的内容。
+	// Reclaim 是回收：另删 containerd 的 k8s.io 名字空间里的全部镜像（不只是登记的）、已落盘的制品与
+	// 声明的本地卷目录里的内容。
 	Reclaim Semantics = "Reclaim"
 )
 
@@ -136,7 +137,9 @@ type Plan struct {
 	NodeFiles []PathTarget `json:"nodeFiles,omitempty"`
 	// HostsBlock 表示 /etc/hosts 里平台管理的那一段登记在要删的类别里：删掉那一段，不动别的行。
 	HostsBlock bool `json:"hostsBlock,omitempty"`
-	// Images 是要删的镜像（只在回收时）。
+	// Images 是安装清单里登记的镜像（只在回收时；已暂存的平台镜像），Run 成功之后随 Removed 注销。
+	// 回收删的不只是它们：Images 一步删 containerd 的 k8s.io 名字空间里的全部镜像（RFC 0004 §11.2
+	// “containerd 的镜像：回收 删”，见 runner.images），kubelet 为租户的 Pod 拉下的镜像从不登记。
 	Images []string `json:"images,omitempty"`
 	// StagedArtifacts 是要删的已落盘制品（只在回收时）。
 	StagedArtifacts []PathTarget `json:"stagedArtifacts,omitempty"`

@@ -211,6 +211,14 @@ func ciliumNode(t *testing.T) *fakeHost {
 	h.containers = []string{"ctr-apiserver", "ctr-cilium-agent"}
 	h.ctrContainers = []string{"sandbox-kube-apiserver", "sandbox-etcd", "sandbox-cilium", "ctr-apiserver", "ctr-cilium-agent", "orphan-0001"}
 	h.images = []string{"registry.k8s.io/pause:3.10.1", "registry.k8s.io/kube-apiserver:v1.36.8", "docker.io/library/site-tool:1"}
+	// 内容库：每个镜像的清单、配置与层（两个镜像共用一层，像真的内容库那样去重）。
+	h.imageBlobs = map[string][]string{
+		"registry.k8s.io/pause:3.10.1":           {"sha256:pause-manifest", "sha256:pause-config", "sha256:layer-base"},
+		"registry.k8s.io/kube-apiserver:v1.36.8": {"sha256:apiserver-manifest", "sha256:apiserver-config", "sha256:layer-base", "sha256:apiserver-layer"},
+		"docker.io/library/site-tool:1":          {"sha256:site-manifest", "sha256:site-layer"},
+	}
+	h.blobs = []string{"sha256:pause-manifest", "sha256:pause-config", "sha256:layer-base", "sha256:apiserver-manifest",
+		"sha256:apiserver-config", "sha256:apiserver-layer", "sha256:site-manifest", "sha256:site-layer"}
 
 	h.netns = []string{"cni-1111", "cilium-health", "site-blue"}
 	h.links = []fakeLink{

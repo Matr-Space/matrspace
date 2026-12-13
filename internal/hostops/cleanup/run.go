@@ -67,6 +67,8 @@ const (
 	kubeletUnit      = "kubelet.service"
 	containerdUnit   = "containerd.service"
 	k8sNamespace     = "k8s.io"
+	// gcLease 是回收时为触发一次同步垃圾回收而建、随即带 --sync 删掉的租约（见 collectGarbage）。
+	gcLease = "matrspace-reset-gc"
 )
 
 // 默认的时限。
@@ -77,6 +79,9 @@ const (
 	DefaultKubeadmResetTimeout = 5 * time.Minute
 	// DefaultCommandTimeout 是其余每条命令的时限。
 	DefaultCommandTimeout = 30 * time.Second
+	// DefaultGCTimeout 是回收时同步垃圾回收的时限：containerd 要在返回之前删掉全部镜像层的 blob 与解开的
+	// 快照目录，镜像多、盘慢时远超一条普通命令的时限。
+	DefaultGCTimeout = 5 * time.Minute
 	// DefaultProbeRetryInterval 是残留扫描重试 CRI 查询的间隔：刚重启的 containerd 可能还没有接受 CRI
 	// 请求，查不到不能当成“有残留”，也不能当成“没有”。
 	DefaultProbeRetryInterval = 2 * time.Second
@@ -121,10 +126,11 @@ type Env struct {
 	// ErrInvalidPlan，什么都不做：本地卷的路径来自 hub（Host.spec.storage），本包的静态规则
 	// （checkLocalVolume）只是第二道防线，判断不了一个目录是不是挂载点或卷组。
 	VerifyLocalVolumes func(ctx context.Context, paths []string) error
-	// PodRemovalTimeout、KubeadmResetTimeout、CommandTimeout、ProbeRetryInterval 为零时取默认值。
+	// PodRemovalTimeout、KubeadmResetTimeout、CommandTimeout、GCTimeout、ProbeRetryInterval 为零时取默认值。
 	PodRemovalTimeout   time.Duration
 	KubeadmResetTimeout time.Duration
 	CommandTimeout      time.Duration
+	GCTimeout           time.Duration
 	ProbeRetryInterval  time.Duration
 }
 
@@ -206,8 +212,8 @@ func (r *Report) Summary() string {
 //	crictl rmp（60 s，尽力而为）→ kubeadm reset -f --cleanup-tmp-dir（尽力而为）→ 停 kubelet →
 //	再删一遍 Pod 与 k8s.io 名字空间里剩下的容器 → 网络命名空间 → tc 过滤器与 XDP 程序 → bpffs →
 //	卸载挂载点 → 策略路由规则与路由表 → 接口 → VIP 地址 → CNI 的文件 → iptables 链 →
-//	kubeadm 的目录树与登记的节点配置 →（回收）镜像、已落盘的制品、本地卷里的内容 → 重启 containerd →
-//	残留扫描。
+//	kubeadm 的目录树与登记的节点配置 →（回收）k8s.io 名字空间里的全部镜像与租约、同步垃圾回收、
+//	已落盘的制品、本地卷里的内容 → 重启 containerd → 残留扫描。
 //
 // 每一步都是幂等的（先列出再删存在的），失败的一步不阻止后面的步骤：清理要尽量把主机清干净，最后由
 // 残留扫描判定。第一遍 crictl rmp 与 kubeadm reset 是尽力而为的：它们没做完的事后面的步骤会做，失败
@@ -273,6 +279,9 @@ func newRunner(env Env, plan *Plan) (*runner, error) {
 	}
 	if env.CommandTimeout <= 0 {
 		env.CommandTimeout = DefaultCommandTimeout
+	}
+	if env.GCTimeout <= 0 {
+		env.GCTimeout = DefaultGCTimeout
 	}
 	if env.ProbeRetryInterval <= 0 {
 		env.ProbeRetryInterval = DefaultProbeRetryInterval
@@ -473,7 +482,7 @@ func (r *runner) removeContainers(ctx context.Context) error {
 		return errors.Join(append(errs, err)...)
 	}
 	for _, id := range strings.Fields(string(out.Stdout)) {
-		if !containerIDRE(id) {
+		if !identifierRE(id) {
 			errs = append(errs, fmt.Errorf("unexpected container ID %q from ctr", truncate(id, 80)))
 			continue
 		}
@@ -487,10 +496,10 @@ func (r *runner) removeContainers(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// containerIDRE 核对 containerd 的容器 ID（会作为参数交给 ctr）：CRI 用 64 位十六进制，别的客户端可以
-// 用别的写法，所以只要求是 containerd 允许的标识符字符（identifiers.Validate：字母数字开头，之后是字母
-// 数字与 . _ -，至多 76 个字符）。
-var containerIDRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,75}$`).MatchString
+// identifierRE 核对 containerd 的容器 ID 与租约 ID（会作为参数交给 ctr）：CRI 用 64 位十六进制，别的客户端
+// 可以用别的写法，所以只要求是 containerd 允许的标识符字符（identifiers.Validate：字母数字开头，之后是
+// 字母数字与 . _ -，至多 76 个字符）。
+var identifierRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,75}$`).MatchString
 
 // netNamespaces 删名字匹配的网络命名空间（cni-* 与 CNI 登记的 cilium-*）。
 func (r *runner) netNamespaces(ctx context.Context) error {
@@ -1072,30 +1081,112 @@ func (r *runner) removeHostsBlock() error {
 	return nil
 }
 
-// images 删登记的镜像（只在回收时）：先列出，只删存在的。
+// images 删 containerd 的 k8s.io 名字空间里的全部镜像（只在回收时），然后同步地做一次垃圾回收。
+//
+// 删全部，不只是安装清单里登记的（RFC 0004 §11.2 “containerd 的镜像：回收 删”；决定 L-28；lc §9.7.6
+// 写成“每个登记的 Image”是收窄，S16）：登记的只有 StageArtifacts 暂存的平台镜像，kubelet 为租户的 Pod
+// 拉下的镜像（私有仓库的、按 digest 引用的）从不登记。留下它们，主机回到池里再被另一个集群认领时，
+// 那个集群可以用 imagePullPolicy: IfNotPresent 或 Never 不带拉取凭据直接运行前一个租户的私有镜像
+// （kubelet 记的拉取凭据随 /var/lib/kubelet 删掉了，留下的镜像就像预装的一样），或者用特权 Pod 读出
+// 镜像层。暂存的平台镜像同样删掉，下一次认领之前重新 StageArtifacts（L-28）。
+//
+// 只删镜像记录不够：镜像层的 blob 与解开的快照要等 containerd 下一次垃圾回收才从磁盘上消失，什么时候
+// 回收不由我们定。所以删完镜像再删这个名字空间里的租约（中断的拉取或导入留下的租约让内容一直留着；
+// 这时 kubelet 已停、容器已删，没有进行中的拉取），最后经 collectGarbage 同步回收。残留扫描另核对这个
+// 名字空间里不再有镜像，也不再有内容（collect、Judge）。
+//
+// ctr 给出的名字原样作为一个参数（不经 shell，名字里可以有空格）；以 - 开头的会被 ctr 当成选项，不交给
+// 它，记为失败（CRI 起的名字不会这样，只能是别人放进来的）。containerd 在而 ctr 不在时删不了，算失败；
+// 两者都不在（StageArtifacts 之前）时没有可删的。
 func (r *runner) images(ctx context.Context) error {
-	if len(r.plan.Images) == 0 {
-		return nil
-	}
 	out, err := r.exec(ctx, 0, nil, ctrBinary, ctrArgs("images", "list", "--quiet")...)
 	if notFound(err) {
-		r.note("%s is not installed; no images to remove", ctrBinary)
-		return nil
+		return r.ctrMissing(err, "no images to remove")
 	}
 	if err != nil {
 		return err
 	}
-	present := strings.Fields(string(out.Stdout))
 	var errs []error
-	for _, ref := range r.plan.Images {
-		if !slices.Contains(present, ref) {
+	images := 0
+	for _, ref := range outputLines(out.Stdout) {
+		if strings.HasPrefix(ref, "-") {
+			errs = append(errs, fmt.Errorf("unexpected image name %q from ctr; not removed", truncate(ref, 200)))
 			continue
 		}
 		if _, err := r.exec(ctx, 0, nil, ctrBinary, ctrArgs("images", "delete", ref)...); err != nil {
 			errs = append(errs, err)
+			continue
+		}
+		images++
+	}
+	leases := 0
+	out, err = r.exec(ctx, 0, nil, ctrBinary, ctrArgs("leases", "list", "--quiet")...)
+	if err != nil {
+		errs = append(errs, err)
+	} else {
+		for _, id := range outputLines(out.Stdout) {
+			if !identifierRE(id) {
+				errs = append(errs, fmt.Errorf("unexpected lease ID %q from ctr; not removed", truncate(id, 80)))
+				continue
+			}
+			if _, err := r.exec(ctx, 0, nil, ctrBinary, ctrArgs("leases", "delete", id)...); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			leases++
 		}
 	}
+	if err := r.collectGarbage(ctx); err != nil {
+		errs = append(errs, err)
+	} else {
+		r.note("removed %d images and %d leases from the %s namespace; garbage collected", images, leases, k8sNamespace)
+	}
 	return errors.Join(errs...)
+}
+
+// collectGarbage 让 containerd 同步做一次垃圾回收：建一个租约，再带 --sync 删掉它。ctr 删租约时带 --sync，
+// 要等 containerd 回收完没有引用的内容与快照（连同磁盘上的 blob 与快照目录）才返回；ctr 没有单独触发
+// 回收的命令，删镜像的 --sync 又只在真删了一个镜像时才有，中断之后重跑（镜像已经删光）就没有了。
+// 前面已经删掉了这个名字空间里的全部租约，上一次中断留下的同名租约也在其中，所以这里建得出来。
+func (r *runner) collectGarbage(ctx context.Context) error {
+	if _, err := r.exec(ctx, 0, nil, ctrBinary, ctrArgs("leases", "create", "--id", gcLease)...); err != nil {
+		return fmt.Errorf("garbage collection not started: %w", err)
+	}
+	if _, err := r.exec(ctx, r.env.GCTimeout, nil, ctrBinary, ctrArgs("leases", "delete", "--sync", gcLease)...); err != nil {
+		return fmt.Errorf("garbage collection: %w", err)
+	}
+	return nil
+}
+
+// ctrMissing 处理 ctr 不存在：节点运行时（containerd 与 ctr 同属 StageArtifacts 装的运行时）也不在时没有
+// containerd 的数据，记说明；containerd 在而 ctr 不在时删不了、也核对不了，返回错误。
+func (r *runner) ctrMissing(err error, what string) error {
+	installed, ierr := r.containerdInstalled()
+	switch {
+	case ierr != nil:
+		return errors.Join(err, ierr)
+	case installed:
+		return fmt.Errorf("%s is installed but %s is not: %w", containerdBinary, ctrBinary, err)
+	}
+	r.note("%s is not installed; %s", ctrBinary, what)
+	return nil
+}
+
+// containerdInstalled 表示节点运行时装着（containerd 的程序在）。
+func (r *runner) containerdInstalled() (bool, error) {
+	fi, err := r.fs.lstat(containerdBinary)
+	return fi != nil, err
+}
+
+// outputLines 按行切开 ctr --quiet 的输出（每行一个名字），去掉空行。名字里可以有空格，所以不按空白切。
+func outputLines(b []byte) []string {
+	var out []string
+	for _, l := range strings.Split(string(b), "\n") {
+		if l != "" {
+			out = append(out, l)
+		}
+	}
+	return out
 }
 
 // stagedArtifacts 删登记的已落盘制品（只在回收时；之后的下一次认领之前会重新 StageArtifacts，决定 L-28）。

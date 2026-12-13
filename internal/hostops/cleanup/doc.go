@@ -19,12 +19,18 @@ limitations under the License.
 // 的移植，限定在白名单之内：
 //
 //   - 除 kubeadm reset 自己负责的东西（/etc/kubernetes、/var/lib/kubelet、/var/lib/etcd、/run/kubeadm、
-//     /run/cluster-api 与 kubelet 的两条 iptables 链）和容器运行时的 Pod（CRI 的沙箱与 cni-* 网络命名空间）
-//     之外，只删安装清单（internal/hostagent/inventory）里登记的项，不靠排除列表（总体设计 4.5）。
-//     Cilium 的名字由 kubeadm.Run 在 Bootstrap 时按 CNI 适配层登记（internal/hostops/cni）。
+//     /run/cluster-api 与 kubelet 的两条 iptables 链）、容器运行时的 Pod（CRI 的沙箱与 cni-* 网络命名空间）
+//     和回收时 containerd 的 k8s.io 名字空间里的全部镜像之外，只删安装清单（internal/hostagent/inventory）
+//     里登记的项，不靠排除列表（总体设计 4.5）。Cilium 的名字由 kubeadm.Run 在 Bootstrap 时按 CNI 适配层
+//     登记（internal/hostops/cni）。
 //   - 每个登记项的去留按它的类别（inventory.Category.Retention）：重入删 kubeadm 生成的文件、etcd 与
-//     kubelet 数据、CNI、平台写入的节点配置；回收另删镜像、已落盘的制品与声明的本地卷里的内容。预检修复、
+//     kubelet 数据、CNI、平台写入的节点配置；回收另删已落盘的制品与声明的本地卷里的内容。预检修复、
 //     宿主包、agent、身份、审计、节点运行时从不删。
+//   - 镜像（RFC 0004 §11.2 “containerd 的镜像”）：重入全部保留；回收删 k8s.io 名字空间里的全部镜像，不只
+//     是登记的（登记的只有暂存的平台镜像，kubelet 为租户拉下的镜像从不登记；lc §9.7.6 “每个登记的 Image”
+//     的写法收窄了 RFC，检查点 1 的 S16），再删这个名字空间里的租约、同步做一次垃圾回收，让镜像层的
+//     blob 与快照也从磁盘上消失；残留扫描核对不再有镜像与内容。暂存的平台镜像在下一次认领之前重新
+//     StageArtifacts（决定 L-28）。
 //   - 原型里整片删除的几处改成按名字删：iptables 不再对 filter/nat/mangle/raw 做 -F、-X，只删登记的链
 //     与跳到它们的规则（iptables-restore --noflush 一次提交）；/etc/cni/net.d 不再 rm -rf *，只删 Cilium
 //     写的配置与 .cilium_bak；tc 过滤器按优先级与句柄逐个删，XDP 只卸名字匹配的程序；VIP 取自状态文件，

@@ -62,6 +62,14 @@ type fakeHost struct {
 	ctrContainers    []string // containerd k8s.io 名字空间里的容器（含 CRI 之外的）
 	images           []string
 	containerdRuns   int
+	// containerd 的内容库（k8s.io 名字空间）：blobs 是在的 blob，imageBlobs、leaseBlobs 是镜像与租约引用的
+	// blob。删镜像、删租约只删记录；blob 只在垃圾回收（删租约时带 --sync）时按引用清掉，像真的 containerd
+	// 那样，所以清理漏了回收，残留扫描就会看到内容。
+	blobs      []string
+	imageBlobs map[string][]string
+	leases     []string
+	leaseBlobs map[string][]string
+	gcRuns     int
 
 	netns   []string
 	links   []fakeLink
@@ -102,6 +110,7 @@ func newFakeHost(t *testing.T) *fakeHost {
 		t: t, root: t.TempDir(),
 		missing: map[string]bool{}, failures: map[string]string{}, flaky: map[string]int{},
 		qdiscs: map[string]string{}, routes: map[string]int{}, tables: map[string]bool{},
+		imageBlobs: map[string][]string{}, leaseBlobs: map[string][]string{},
 		ipt:  map[string]map[string]*fakeTable{},
 		busy: map[string]bool{}, stuck: map[string]bool{}, hang: map[string]chan struct{}{},
 	}
@@ -419,15 +428,53 @@ func (h *fakeHost) ctr(args string) (Output, error) {
 		return ok("")
 	case args == "images list --quiet":
 		return ok(strings.Join(h.images, "\n"))
-	case len(f) == 3 && strings.Join(f[:2], " ") == "images delete":
-		if !slices.Contains(h.images, f[2]) {
-			return fail("ctr: image \"" + f[2] + "\": not found")
+	case strings.HasPrefix(args, "images delete "):
+		// 名字原样是一个参数（可以带空格），所以不按 f 切。
+		ref := strings.TrimPrefix(args, "images delete ")
+		if strings.HasPrefix(ref, "-") {
+			h.violation("ctr images delete with an option-like name %q", ref)
 		}
-		h.images = slices.DeleteFunc(h.images, func(i string) bool { return i == f[2] })
+		if !slices.Contains(h.images, ref) {
+			return fail("ctr: image \"" + ref + "\": not found")
+		}
+		h.images = slices.DeleteFunc(h.images, func(i string) bool { return i == ref })
+		return ok("")
+	case args == "content list --quiet":
+		return ok(strings.Join(h.blobs, "\n"))
+	case args == "leases list --quiet":
+		return ok(strings.Join(h.leases, "\n"))
+	case len(f) == 4 && strings.Join(f[:3], " ") == "leases create --id":
+		if slices.Contains(h.leases, f[3]) {
+			return fail("ctr: lease \"" + f[3] + "\": already exists")
+		}
+		h.leases = append(h.leases, f[3])
+		return ok(f[3] + "\n")
+	case (len(f) == 3 && strings.Join(f[:2], " ") == "leases delete") || (len(f) == 4 && strings.Join(f[:3], " ") == "leases delete --sync"):
+		id := f[len(f)-1]
+		if !slices.Contains(h.leases, id) {
+			return fail("ctr: lease \"" + id + "\": not found")
+		}
+		h.leases = slices.DeleteFunc(h.leases, func(l string) bool { return l == id })
+		if len(f) == 4 {
+			h.collectGarbage()
+		}
 		return ok("")
 	}
 	h.violation("unexpected ctr %s", args)
 	return fail("unknown")
+}
+
+// collectGarbage 是 containerd 的垃圾回收：没有镜像或租约引用的 blob 删掉。
+func (h *fakeHost) collectGarbage() {
+	h.gcRuns++
+	var refs []string
+	for _, i := range h.images {
+		refs = append(refs, h.imageBlobs[i]...)
+	}
+	for _, l := range h.leases {
+		refs = append(refs, h.leaseBlobs[l]...)
+	}
+	h.blobs = slices.DeleteFunc(h.blobs, func(b string) bool { return !slices.Contains(refs, b) })
 }
 
 func (h *fakeHost) ip(a []string) (Output, error) {

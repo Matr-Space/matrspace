@@ -61,6 +61,7 @@ func TestJudge(t *testing.T) {
 			{Check: "local-volume", Path: testLocalVol + "/pv-a"},
 		},
 		Images:      []string{"registry.k8s.io/pause:3.10.1", "docker.io/library/site-tool:1"},
+		Content:     []string{"sha256:site-layer"},
 		ProbeErrors: []string{"ip -json netns list: exit status 1"},
 	}
 	want := []Finding{
@@ -84,12 +85,14 @@ func TestJudge(t *testing.T) {
 		{"tree", "/var/lib/etcd/member"},
 		{"local-volume", testLocalVol + "/pv-a"},
 		{"image", "registry.k8s.io/pause:3.10.1"},
+		{"image", "docker.io/library/site-tool:1"}, // 没登记的镜像同样是残留（S16）
+		{"content", "sha256:site-layer"},
 	}
 	if got := Judge(p, s); !reflect.DeepEqual(got, want) {
 		t.Errorf("Judge =\n%v\nwant\n%v", got, want)
 	}
-	// 重入不核对镜像。
-	if got := Judge(mustPlan(t, nodeOptions(t, Reentry)), &Snapshot{Images: s.Images}); len(got) != 0 {
+	// 重入不核对镜像与内容。
+	if got := Judge(mustPlan(t, nodeOptions(t, Reentry)), &Snapshot{Images: s.Images, Content: s.Content}); len(got) != 0 {
 		t.Errorf("Reentry judged images: %v", got)
 	}
 	if got := Judge(p, &Snapshot{KubeletState: "inactive"}); len(got) != 0 {

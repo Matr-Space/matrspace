@@ -35,8 +35,8 @@ import (
 // Finding 是一项残留。
 type Finding struct {
 	// Check 是哪一类：kubelet、cri-container、cri-sandbox、netns、tc-filter、xdp-program、link、mount、
-	// ip-rule、route-table、vip、iptables-chain、path、tree、local-volume、image、probe（某项读不出，
-	// 核对不了也算残留）。
+	// ip-rule、route-table、vip、iptables-chain、path、tree、local-volume、image、content、probe（某项
+	// 读不出，核对不了也算残留）。
 	Check string `json:"check"`
 	// Name 是残留的东西。
 	Name string `json:"name"`
@@ -70,8 +70,10 @@ type Snapshot struct {
 	Chains []IPTablesChain `json:"chains,omitempty"`
 	// Paths 是计划里要删而仍在的路径（collect 已经按计划筛过）。
 	Paths []PathResidue `json:"paths,omitempty"`
-	// Images 是 containerd 的 k8s.io 名字空间里的镜像引用（只在回收时读）。
+	// Images 是 containerd 的 k8s.io 名字空间里的镜像名（只在回收时读）。
 	Images []string `json:"images,omitempty"`
+	// Content 是 containerd 的 k8s.io 名字空间里的内容（blob 的 digest；只在回收时读）。
+	Content []string `json:"content,omitempty"`
 	// ProbeErrors 是读不出的项。
 	ProbeErrors []string `json:"probeErrors,omitempty"`
 }
@@ -175,7 +177,10 @@ func Judge(p *Plan, s *Snapshot) []Finding {
 	}
 
 	if p.Semantics == Reclaim {
-		add("image", filterNames(s.Images, p.Images))
+		// 回收删 k8s.io 名字空间里的全部镜像，再同步做垃圾回收（runner.images；RFC 0004 §11.2，S16）：剩下的
+		// 每一个镜像都是残留，不只是登记过的那些；剩下的内容说明回收没有做完，镜像层还在磁盘上。
+		add("image", s.Images)
+		add("content", s.Content)
 	}
 	return out
 }
@@ -328,14 +333,29 @@ func (r *runner) collect(ctx context.Context) *Snapshot {
 
 	r.collectPaths(s, probeErr)
 
-	if r.plan.Semantics == Reclaim && len(r.plan.Images) > 0 {
-		out, err := r.exec(ctx, 0, nil, ctrBinary, ctrArgs("images", "list", "--quiet")...)
-		switch {
-		case notFound(err):
-		case err != nil:
-			probeErr(err)
-		default:
-			s.Images = strings.Fields(string(out.Stdout))
+	// 回收时核对 k8s.io 名字空间里不再有镜像与内容（不论安装清单里登记了没有）。containerd 刚重启，
+	// 可能还不接受请求，所以同 CRI 的查询一样重试。ctr 不在而 containerd 在时核对不了，算残留。
+	if r.plan.Semantics == Reclaim {
+		for _, q := range []struct {
+			args []string
+			dst  *[]string
+		}{
+			{ctrArgs("images", "list", "--quiet"), &s.Images},
+			{ctrArgs("content", "list", "--quiet"), &s.Content},
+		} {
+			out, err := r.retry(ctx, func() (Output, error) { return r.exec(ctx, 0, nil, ctrBinary, q.args...) })
+			switch {
+			case notFound(err):
+				if installed, ierr := r.containerdInstalled(); ierr != nil {
+					probeErr(ierr)
+				} else if installed {
+					probeErr(fmt.Errorf("%s is installed but %s is not: %w", containerdBinary, ctrBinary, err))
+				}
+			case err != nil:
+				probeErr(err)
+			default:
+				*q.dst = outputLines(out.Stdout)
+			}
 		}
 	}
 	return s

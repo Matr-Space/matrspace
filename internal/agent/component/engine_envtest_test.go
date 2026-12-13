@@ -817,6 +817,9 @@ func TestEngineAppliesOnlyTheDeployedRecord(t *testing.T) {
 	var vals engValues
 	fetcher := &engFetcher{ep: ep}
 	pullSecret := []byte(`{"auths":{"registry.matr.test:5000":{"auth":"bWF0ci1yZWFkZXI6eA=="}}}`)
+	// afterAction 非空时在下一次 Helm 动作结束、进行中标记清掉的那一刻执行一次：engine 在这之后才读回记录
+	// （rebind），测试借它在“动作结束到读回之间”写记录。
+	var afterAction func()
 	member, err := component.New(component.Options{
 		Side:      component.SideMember,
 		Installer: func(context.Context) (*rest.Config, error) { return rest.CopyConfig(cfg), nil },
@@ -824,6 +827,14 @@ func TestEngineAppliesOnlyTheDeployedRecord(t *testing.T) {
 		Fetch:     fetcher.fetch,
 		Verify:    func(context.Context, string, ocispec.Descriptor, string) error { return nil },
 		Values:    vals.get,
+		Progress: func(_ context.Context, _ string, p *component.InProgress) error {
+			if p == nil && afterAction != nil {
+				f := afterAction
+				afterAction = nil
+				f()
+			}
+			return nil
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -999,7 +1010,162 @@ func TestEngineAppliesOnlyTheDeployedRecord(t *testing.T) {
 		t.Fatalf("record revision %d, latest %d", rec.HelmRevision, overwritten.Version)
 	}
 	cr = refused("after the latest record was overwritten with older content", rec, fmt.Sprintf("revision %d", overwritten.Version))
-	restored("after the latest record was overwritten with older content", cr.Record)
+	rec = restored("after the latest record was overwritten with older content", cr.Record)
+
+	// --- 7–9. 复核 S13 的复核：Helm 的回滚按 Secret 名 sh.helm.release.v1.<release>.v<N> 读目标，按标签列出来的
+	// 历史却按记录里的版本号排序，两者之间没有约束。把部署着的第 N 版复制到 .vN-copy（解出来仍是第 N 版），
+	// 再把 .vN 改写成更早的 old-v1 内容（仍是平台写过的），然后删掉 probe-config 引出纠正。第 7 轮 .vN 解出来
+	// 是更早的那个版本号（与原来那条重复），第 8 轮另删掉原来那条（版本号不重复），第 9 轮 .vN 解出来也是第 N 版
+	// 但去掉了标签（不出现在历史里）。三轮里按标签列出来的最新一条都正是平台最后部署的那一版，复核时的复现里
+	// 漂移检查据此纠正、报 Corrected，Helm 再应用的却是 old-v1。现在漂移检查不纠正（probe-config 不能以 old-v1
+	// 回来）、不报 Corrected、置 NeedsApply，Apply 同样在动手之前停下；清理之后纠正与 Apply 照常 ---
+	drv := driver.NewSecrets(cs.CoreV1().Secrets(ns))
+	key := func(v int) string { return fmt.Sprintf("sh.helm.release.v1.%s.v%d", rel, v) }
+	byKey := func(v int) *release.Release {
+		t.Helper()
+		got, err := st.Get(rel, v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.(*release.Release)
+	}
+	oldDigest, err := helmx.RecordDigest(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// olderThan 返回第 n 版之前、内容是 old-v1 的最新一个版本号（它的摘要在 Record.ReleaseRecords 里）。
+	olderThan := func(n int, trusted []string) int {
+		t.Helper()
+		hist, err := st.History(rel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		best := 0
+		for _, h := range hist {
+			r := h.(*release.Release)
+			if d, err := helmx.RecordDigest(r); err == nil && d == oldDigest && r.Version < n && r.Version > best {
+				best = r.Version
+			}
+		}
+		if best == 0 || !slices.Contains(trusted, oldDigest) {
+			t.Fatalf("no trusted old-v1 record before revision %d is left in the history", n)
+		}
+		return best
+	}
+	unlabel := func(name string) {
+		t.Helper()
+		s, err := cs.CoreV1().Secrets(ns).Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Labels = nil
+		if _, err := cs.CoreV1().Secrets(ns).Update(ctx, s, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, variant := range []struct {
+		desc string
+		want string
+	}{
+		{"duplicate revision", "several Helm records claim"},
+		{"older record dropped", "does not hold the record listed"},
+		{"unlabeled", "does not hold the record listed"},
+	} {
+		when := "after the deployed record was renamed (" + variant.desc + ")"
+		n := int(rec.HelmRevision)
+		if latestVersion() != n {
+			t.Fatalf("%s: latest revision %d, record %d", when, latestVersion(), n)
+		}
+		m := olderThan(n, rec.ReleaseRecords)
+		deployed, older := byKey(n), byKey(m)
+		if err := drv.Create(key(n)+"-copy", deployed); err != nil {
+			t.Fatal(err)
+		}
+		switch variant.desc {
+		case "duplicate revision":
+			err = drv.Update(key(n), older)
+		case "older record dropped":
+			if err = drv.Update(key(n), older); err == nil {
+				_, err = drv.Delete(key(m))
+			}
+		case "unlabeled":
+			patched := *older
+			patched.Version = n
+			if err = drv.Update(key(n), &patched); err == nil {
+				unlabel(key(n))
+			}
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		// 前提：按标签列出来的最新一条仍是平台最后部署的那一版（只比它的检查挡不住）。
+		if last, err := st.Last(rel); err != nil {
+			t.Fatal(err)
+		} else if d, err := helmx.RecordDigest(last.(*release.Release)); err != nil || d != rec.DeployedRecord || last.(*release.Release).Version != n {
+			t.Fatalf("%s: the latest listed record is not the deployed one (%s, %v): the scenario does not reproduce the review", when, d, err)
+		}
+		if err := c.Delete(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "probe-config"}}); err != nil {
+			t.Fatal(err)
+		}
+		cr := refused(when, rec, variant.want)
+		if got := message(); got != "<missing>" {
+			t.Fatalf("%s: the check re-created probe-config: message %q", when, got)
+		}
+		before := latestVersion()
+		if res, err := member.Apply(ctx, cur, cr.Record); component.ReasonFor(err) != component.ReasonReleaseRecordChanged || res.NoOp || latestVersion() != before {
+			t.Fatalf("%s: apply = noop %v, revision %d (latest was %d), %v", when, res.NoOp, latestVersion(), before, err)
+		}
+		if got := message(); got != "<missing>" {
+			t.Fatalf("%s: the apply re-created probe-config: message %q", when, got)
+		}
+		// 清理：删掉复制出的记录，.vN 放回原样（驱动按记录补回标签），删掉的那条放回去。
+		if _, err := drv.Delete(key(n) + "-copy"); err != nil {
+			t.Fatal(err)
+		}
+		if err := drv.Update(key(n), deployed); err != nil {
+			t.Fatal(err)
+		}
+		if variant.desc == "older record dropped" {
+			if err := drv.Create(key(m), older); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cr, err := member.Check(ctx, cr.Record, true)
+		if d := engFind(cr.Conditions, deliveryv1alpha1.ConditionDrifted); err != nil || d == nil || d.Reason != component.ReasonCorrected || !cr.Corrected || cr.NeedsApply ||
+			int(cr.Record.HelmRevision) != n+1 || cr.Record.DeployedRecord != rec.DeployedRecord {
+			t.Fatalf("%s: check after the records were restored = %+v (corrected %v, revision %d), %v", when, cr.Conditions, cr.Corrected, cr.Record.HelmRevision, err)
+		}
+		if got := message(); got != "current" {
+			t.Fatalf("%s: the correction after the records were restored brought back message %q", when, got)
+		}
+		rec = cr.Record
+	}
+
+	// --- 10. 纵深防御：Reapply 成功返回之后、rebind 读回记录之前，有人把 old-v1 复制成 deployed 的最新一版。
+	// 纠正本身再应用的是部署着的那一版（probe-config 回到 current），但读回的最新一条不再是它：不报 Corrected
+	// 与新的 HelmRevision，报 ReleaseRecordChanged 并置 NeedsApply，绑定清空，Apply 随即升级回来 ---
+	if err := c.Delete(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "probe-config"}}); err != nil {
+		t.Fatal(err)
+	}
+	before := latestVersion()
+	afterAction = func() { copyAsLatest(old) }
+	cr, err = member.Check(ctx, rec, true)
+	if afterAction != nil {
+		t.Fatal("the drift check did not run a correction")
+	}
+	if d := engFind(cr.Conditions, deliveryv1alpha1.ConditionDrifted); err != nil || d == nil || d.Status != metav1.ConditionTrue ||
+		d.Reason != component.ReasonReleaseRecordChanged || !strings.Contains(d.Message, "could not be confirmed") ||
+		cr.Corrected || !cr.NeedsApply || cr.Record.HelmRevision != rec.HelmRevision || cr.Record.DeployedRecord != "" {
+		t.Fatalf("check with a record copied right after the correction = %+v (corrected %v, needsApply %v, revision %d, deployed %q), %v",
+			cr.Conditions, cr.Corrected, cr.NeedsApply, cr.Record.HelmRevision, cr.Record.DeployedRecord, err)
+	}
+	if latestVersion() != before+2 {
+		t.Fatalf("latest revision %d, want %d (the correction and the copy)", latestVersion(), before+2)
+	}
+	if got := message(); got != "current" {
+		t.Fatalf("the correction re-applied message %q, want current", got)
+	}
+	restored("after a record was copied right after a correction", cr.Record)
 }
 
 // engHelmRollback 以 envtest 的管理员身份做一次 helm rollback（Helm SDK 的 Rollback，取 CLI 的默认值：

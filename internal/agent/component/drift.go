@@ -92,6 +92,10 @@ type CheckResult struct {
 //
 // correct 由调用方按 CorrectionAllowed 决定（断连超过 T 后传假）。correct 为真时还按记录的 Pod 安全级别与
 // 当前的仓库配置对齐命名空间（refreshNamespace）。
+//
+// 纠正之后同样不轻信（复核 S13 的复核）：只有 Reapply 成功、它读回的新一条与 rebind 读回的最新一条都仍是
+// DeployedRecord 时才报 Drifted=False/Corrected 与新的 HelmRevision；否则报 Drifted=True/ReleaseRecordChanged
+// 并置 NeedsApply，HelmRevision 保持动作之前核对过的那一版。
 func (e *Engine) Check(ctx context.Context, rec *Record, correct bool) (CheckResult, error) {
 	if rec == nil || rec.Release == "" || rec.Bundle == "" {
 		return CheckResult{}, errors.New("component: no applied record to check")
@@ -197,12 +201,27 @@ func (e *Engine) Check(ctx context.Context, rec *Record, correct bool) (CheckRes
 			}
 			switch r := helmx.ReasonOf(err); {
 			case r == helmx.ReasonReleaseRecordChanged || r == helmx.ReasonReleaseNotOwned:
-				// 上面核对之后、Helm 动作之前记录又变了（helmx.Reapply 动手之前再核对一次）：同样不纠正，交给 Apply。
+				// 上面核对之后记录又变了（helmx.Reapply 在 Helm 动作之前按 Helm 读的方式再核对一次），或动作之后
+				// 读回的最新一条不是部署着的那份内容（res.Action 非空）：都不算纠正，交给 Apply 按当前的输入升级回来。
 				out.NeedsApply = true
-				drift = st.cond(deliveryv1alpha1.ConditionDrifted, metav1.ConditionTrue, r, msg+"; not correcting: "+err.Error())
+				how := "; not correcting: "
+				if res.Action != "" {
+					how = "; the re-apply ran, but its result is not the revision the platform deployed last: "
+				}
+				drift = st.cond(deliveryv1alpha1.ConditionDrifted, metav1.ConditionTrue, r, msg+how+err.Error())
 			case err != nil:
 				checkErr = errors.Join(checkErr, fmt.Errorf("re-apply %s: %w", rel, err))
 				drift = st.cond(deliveryv1alpha1.ConditionDrifted, metav1.ConditionTrue, ReasonObjectsMissing, msg+"; correction failed: "+err.Error())
+			case res.Record != rec.DeployedRecord || out.Record.DeployedRecord != rec.DeployedRecord:
+				// 纵深防御（复核 S13 的复核）：Reapply 成功返回时读回的最新一条应当就是部署着的那份内容，rebind 也
+				// 应当保留绑定。两者有一项不成立（例如 Helm 按 Secret 名读到的回滚目标与核对过的那条不是同一条，
+				// 或动作结束到 rebind 读回之间有人写了记录），就不能报 Corrected 与新的 HelmRevision：报
+				// ReleaseRecordChanged 并置 NeedsApply，HelmRevision 仍是动作之前核对过的那一版，Apply 随即
+				// 按当前的输入升级回来（rebind 已清空绑定，输入不变的 Apply 也不会跳过 Helm）。
+				out.NeedsApply = true
+				drift = st.cond(deliveryv1alpha1.ConditionDrifted, metav1.ConditionTrue, ReasonReleaseRecordChanged,
+					fmt.Sprintf("%s; the re-apply ran, but the latest Helm record of %s read back afterwards (revision %d) could not be confirmed as the revision the platform deployed last; "+
+						"not treating it as corrected, the next apply upgrades back to the current inputs", msg, rel, res.Revision))
 			default:
 				e.o.Metrics.observeDriftCorrection(rec.Bundle)
 				out.Corrected = true

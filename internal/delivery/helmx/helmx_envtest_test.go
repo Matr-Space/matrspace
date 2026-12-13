@@ -18,6 +18,7 @@ package helmx_test
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -414,6 +415,80 @@ func TestHelmxEnvtest(t *testing.T) {
 		}
 		if _, err := st.Delete(r.Name, 4); err != nil {
 			t.Fatal(err)
+		}
+
+		// 复核 S13 的复核：Helm 的回滚按 Secret 名读目标，名字与记录里的版本号之间没有约束。把部署着的第 3 版
+		// 复制到 .v3-copy（解出来仍是第 3 版），再把 .v3 改写成第 2 版（更早的内容），有一轮再删掉 .v2、让版本号
+		// 不重复：按标签列出来的最新一条仍是平台最后部署的那一版，每条都是平台写过的内容。Plan、InstallOrUpgrade、
+		// Reapply、Uninstall 都要在动手之前停下；没有 TrustedRecords 时 Reapply 也要停下（它交给 Helm 之前按
+		// Helm 读的方式再读一次回滚目标与当前一版）。
+		drv := driver.NewSecrets(cs.CoreV1().Secrets(r.Namespace))
+		key := func(v int) string { return fmt.Sprintf("sh.helm.release.v1.%s.v%d", r.Name, v) }
+		byKey := func(v int) *release.Release {
+			t.Helper()
+			got, err := st.Get(r.Name, v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return got.(*release.Release)
+		}
+		rev2, rev3 := byKey(2), byKey(3)
+		for _, dropOlder := range []bool{false, true} {
+			if err := drv.Create(key(3)+"-copy", rev3); err != nil {
+				t.Fatal(err)
+			}
+			if err := drv.Update(key(3), rev2); err != nil {
+				t.Fatal(err)
+			}
+			if dropOlder {
+				if _, err := drv.Delete(key(2)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if l, err := helmx.Latest(ctx, r, o); err != nil || l.Version != 3 {
+				t.Fatalf("dropOlder=%v: latest listed record = %+v, %v", dropOlder, l, err)
+			} else if d, err := helmx.RecordDigest(l); err != nil || d != upgraded.Record {
+				t.Fatalf("dropOlder=%v: the latest listed record is not the deployed content (%s, %v): the scenario does not reproduce the review", dropOlder, d, err)
+			}
+			if _, _, err := helmx.Plan(ctx, r, o); helmx.ReasonOf(err) != helmx.ReasonReleaseRecordChanged {
+				t.Fatalf("dropOlder=%v: plan with a renamed record = %v", dropOlder, err)
+			}
+			if res, err := helmx.InstallOrUpgrade(ctx, r, parent, vals2, o); helmx.ReasonOf(err) != helmx.ReasonReleaseRecordChanged || res.Action != "" {
+				t.Fatalf("dropOlder=%v: upgrade with a renamed record = %+v, %v", dropOlder, res, err)
+			}
+			if res, err := helmx.Reapply(ctx, r, upgraded.Record, o); helmx.ReasonOf(err) != helmx.ReasonReleaseRecordChanged || res.Action != "" {
+				t.Fatalf("dropOlder=%v: reapply with a renamed record = %+v, %v", dropOlder, res, err)
+			}
+			untrusted := o
+			untrusted.TrustedRecords = nil
+			if res, err := helmx.Reapply(ctx, r, upgraded.Record, untrusted); helmx.ReasonOf(err) != helmx.ReasonReleaseRecordChanged || res.Action != "" ||
+				!strings.Contains(err.Error(), "would roll back to") {
+				t.Fatalf("dropOlder=%v: reapply without trusted records over a renamed record = %+v, %v", dropOlder, res, err)
+			}
+			if err := helmx.Uninstall(ctx, r, o); helmx.ReasonOf(err) != helmx.ReasonReleaseRecordChanged {
+				t.Fatalf("dropOlder=%v: uninstall with a renamed record = %v", dropOlder, err)
+			}
+			if _, err := cs.CoreV1().Secrets(r.Namespace).Get(ctx, key(4), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+				t.Fatalf("dropOlder=%v: a renamed record let Helm write revision 4: %v", dropOlder, err)
+			}
+			if !exists("parent") || !exists("child") {
+				t.Fatalf("dropOlder=%v: a renamed record let Helm delete objects", dropOlder)
+			}
+			// 清理之后一切照常。
+			if _, err := drv.Delete(key(3) + "-copy"); err != nil {
+				t.Fatal(err)
+			}
+			if err := drv.Update(key(3), rev3); err != nil {
+				t.Fatal(err)
+			}
+			if dropOlder {
+				if err := drv.Create(key(2), rev2); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if act, _, err := helmx.Plan(ctx, r, o); err != nil || act != helmx.ActionUpgrade {
+				t.Fatalf("dropOlder=%v: plan after the records were restored = %s, %v", dropOlder, act, err)
+			}
 		}
 
 		// 有人改写了一条记录：Plan、InstallOrUpgrade、Reapply、Uninstall 都在动手之前停下。

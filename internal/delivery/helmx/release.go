@@ -35,6 +35,7 @@ import (
 	"helm.sh/helm/v4/pkg/kube"
 	rcommon "helm.sh/helm/v4/pkg/release/common"
 	release "helm.sh/helm/v4/pkg/release/v1"
+	"helm.sh/helm/v4/pkg/storage"
 	"helm.sh/helm/v4/pkg/storage/driver"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
@@ -86,13 +87,19 @@ type Options struct {
 	// 的 matr-installer，所以只能按调用方自己写下的记录动手。只核对最新一条不够：最新一条不是 deployed
 	// 时 Helm 用更早的记录，状态（不在摘要里）又谁都能改。为空时不核对（bootstrap；调用方还没有记录时）。
 	//
+	// 非空时还核对 Helm 按 Secret 名读到的记录与按标签列出来的是同一批（每个版本号只有一条，名为
+	// sh.helm.release.v1.<release>.v<N> 的 Secret 解出来正是第 N 版，见 checkKeys）：历史按标签列、按记录里的
+	// 版本号排序，回滚却按 Secret 名读目标，两者对不上时 Helm 恢复的不是列出来的那一条（复核 S13 的复核）。
+	//
 	// 这项核对只回答“每条记录都是调用方写过的内容”，不回答“最新一条是调用方最后部署的那一版”：把更早的
 	// 一版复制成版本号更大的 deployed 记录照样通过（摘要不含版本号与状态，见 RecordDigest）。对升级与卸载
 	// 这已足够（Helm 据以删除、建对象的清单都是调用方写过的），漂移纠正与“输入不变就不动”还要另外核对
 	// 最新一条就是调用方最后一次成功动作写下的那条（Result.Record，复核修正 S13）。
 	//
 	// 做不到的部分：核对在动作开始之前读一次记录，Helm 随后自己再读；两次读之间、以及动作结束到调用方读回
-	// 记录之间，各有一个很短的窗口，窗口里写进的记录不在核对之内。
+	// 记录之间各有一个窗口，窗口里写进的记录不在核对之内。Reapply 的窗口很短（核对之后紧接着交给 Helm，
+	// 见 checkTarget）；升级失败的回滚却在升级等待就绪（至多 Timeout）之后才按 Secret 名读目标，这个窗口
+	// 与等待一样长。
 	TrustedRecords []string
 	// ImageRegistry 是 values 里的 matrspace.imageRegistry，PostRenderer 按它检查镜像。
 	ImageRegistry string
@@ -152,7 +159,7 @@ type Result struct {
 	// 返回的那条记录本身（按存储驱动的编码规范化，与存进 Secret 再读出来的摘要相同），不是事后读回的：
 	// 调用方拿它与读回的最新一条比，就知道部署着的正是自己这次写下的内容，而不是动作结束到读回之间别人
 	// 写进的一条（复核修正 S13，见 ReadRecords）。Reapply 取自动作之后读回的最新一条（Helm 的回滚动作不
-	// 交回记录）。
+	// 交回记录），并且只在它等于调用方交来的 record 时才成功返回。
 	Record string
 }
 
@@ -236,7 +243,7 @@ func LatestChecked(ctx context.Context, r Release, o Options) (*release.Release,
 	if err != nil {
 		return nil, err
 	}
-	if err := checkRecords(r, hist, o); err != nil {
+	if err := checkRecords(cfg.Releases, r, hist, o); err != nil {
 		return nil, err
 	}
 	return lastOf(hist), nil
@@ -377,8 +384,9 @@ func ReadRecords(ctx context.Context, r Release, o Options) (Records, error) {
 }
 
 // checkRecords 按 o 核对 release 的现有记录：OwnerBD 非空时最新一条要带本 BundleDeployment 的标签，
-// TrustedRecords 非空时每一条的内容都要在其中（见 Options）。没有记录时总是通过。
-func checkRecords(r Release, hist []*release.Release, o Options) error {
+// TrustedRecords 非空时每一条的内容都要在其中，并且 Helm 按 Secret 名读到的记录与按标签列出来的是同一批
+// （checkKeys，见 Options）。没有记录时总是通过。st 是这次动作的 Helm 存储（cfg.Releases）。
+func checkRecords(st *storage.Storage, r Release, hist []*release.Release, o Options) error {
 	last := lastOf(hist)
 	if last == nil {
 		return nil
@@ -400,14 +408,146 @@ func checkRecords(r Release, hist []*release.Release, o Options) error {
 			changed = append(changed, strconv.Itoa(rel.Version))
 		}
 	}
-	if len(changed) == 0 {
+	if len(changed) > 0 {
+		return newError(ReasonReleaseRecordChanged, "release %s: Helm record revision(s) %s hold content the platform did not write "+
+			"(Secrets in %s were created or edited outside the platform); the platform does not upgrade, correct or uninstall from such records: "+
+			"check `helm history %s -n %s`, delete the records you do not recognize (Secret sh.helm.release.v1.%s.v<revision>) "+
+			"or run `helm uninstall %s -n %s`, then the next retry proceeds",
+			r, strings.Join(changed, ", "), r.Namespace, r.Name, r.Namespace, r.Name, r.Name, r.Namespace)
+	}
+	return checkKeys(st, r, hist)
+}
+
+// checkKeys 核对 Helm 按 Secret 名读到的记录与按标签列出来的历史是同一批（复核修正 S13 的补充）：每个版本号
+// 只有一条记录，名为 sh.helm.release.v1.<release>.v<N> 的 Secret 解出来正是历史里版本号为 N 的那条。
+//
+// 为什么要核对：history（以及 Helm 的 Last、Deployed）按标签列出 Secret、按解出来的版本号排序，回滚却按
+// Secret 名读目标（Releases.Get），而 Secret 名与里面记录的版本号之间没有任何约束。能写组件命名空间里
+// Secret 的人可以把部署着的那条复制到别的名字下（解出来仍是第 N 版、内容是平台最后部署的那一版），再把名为
+// .vN 的 Secret 改写成更早的内容（或去掉它的 owner=helm 标签、让它不出现在历史里）。这时每条列出来的记录都
+// 是平台写过的内容、最新一条也正是平台最后部署的那一版，Helm 回滚到第 N 版时读到的却是另一条：漂移纠正
+// 把组件退回旧版本还报 Corrected，升级失败的回滚同样会按这条恢复。核对不过时什么也不做，交给人清理。
+//
+// 代价是每条记录按名字多读一次 Secret（历史最多 maxHistory 条，另加别人塞进来的），只在 TrustedRecords 非空
+// 时做（bootstrap 不做）。
+func checkKeys(st *storage.Storage, r Release, hist []*release.Release) error {
+	byVersion := make(map[int]string, len(hist))
+	var dup []string
+	for _, rel := range hist {
+		d, err := RecordDigest(rel)
+		if err != nil {
+			return err
+		}
+		if _, ok := byVersion[rel.Version]; ok {
+			if v := strconv.Itoa(rel.Version); !slices.Contains(dup, v) {
+				dup = append(dup, v)
+			}
+			continue
+		}
+		byVersion[rel.Version] = d
+	}
+	if len(dup) > 0 {
+		// Helm 每个版本号只写一个 Secret（名字就是 .v<版本号>），同一个版本号的第二条只能是别人放在别的名字下的。
+		return newError(ReasonReleaseRecordChanged, "release %s: several Helm records claim revision(s) %s "+
+			"(a record was copied under another Secret name in %s); Helm picks one of them arbitrarily, so the platform does not upgrade, correct or uninstall from such records: "+
+			"list the Secrets labeled owner=helm,name=%s in %s and delete the ones not named sh.helm.release.v1.%s.v<revision of the record they hold>, then the next retry proceeds",
+			r, strings.Join(dup, ", "), r.Namespace, r.Name, r.Namespace, r.Name)
+	}
+	var mismatched []string
+	for _, rel := range hist {
+		same, err := keyHolds(st, r, rel.Version, byVersion[rel.Version])
+		if err != nil {
+			return err
+		}
+		if !same {
+			mismatched = append(mismatched, strconv.Itoa(rel.Version))
+		}
+	}
+	if len(mismatched) == 0 {
 		return nil
 	}
-	return newError(ReasonReleaseRecordChanged, "release %s: Helm record revision(s) %s hold content the platform did not write "+
-		"(Secrets in %s were created or edited outside the platform); the platform does not upgrade, correct or uninstall from such records: "+
-		"check `helm history %s -n %s`, delete the records you do not recognize (Secret sh.helm.release.v1.%s.v<revision>) "+
-		"or run `helm uninstall %s -n %s`, then the next retry proceeds",
-		r, strings.Join(changed, ", "), r.Namespace, r.Name, r.Namespace, r.Name, r.Name, r.Namespace)
+	return newError(ReasonReleaseRecordChanged, "release %s: the Secret named for Helm revision(s) %s (sh.helm.release.v1.%s.v<revision> in %s) "+
+		"does not hold the record listed under that revision (records were renamed, overwritten or unlabeled outside the platform); "+
+		"Helm reads rollback targets by that name, so the platform does not upgrade, correct or uninstall from such records: "+
+		"list the Secrets labeled owner=helm,name=%s, delete the ones whose name does not match the revision of the record they hold, then the next retry proceeds",
+		r, strings.Join(mismatched, ", "), r.Name, r.Namespace, r.Name)
+}
+
+// byKey 按 Helm 读回滚目标的方式（Releases.Get，Secret sh.helm.release.v1.<release>.v<version>）读第 version 版；
+// Secret 不存在时返回 (nil, nil)，读不出来时返回错误（调用方据此停下，不动手）。
+func byKey(st *storage.Storage, r Release, version int) (*release.Release, error) {
+	got, err := st.Get(r.Name, version)
+	if errors.Is(err, driver.ErrReleaseNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read Helm record %s revision %d by name: %w", r, version, err)
+	}
+	rel, ok := got.(*release.Release)
+	if !ok || rel == nil {
+		return nil, fmt.Errorf("release %s: unsupported release record %T", r, got)
+	}
+	return rel, nil
+}
+
+// holds 报告 rel 是不是 release r 的第 version 版、内容摘要等于 digest。
+func holds(r Release, rel *release.Release, version int, digest string) (bool, error) {
+	if rel == nil || rel.Version != version || rel.Name != r.Name {
+		return false, nil
+	}
+	d, err := RecordDigest(rel)
+	if err != nil {
+		return false, err
+	}
+	return d == digest, nil
+}
+
+// keyHolds 报告 Helm 按名字读第 version 版时读到的记录是不是第 version 版、属于这个 release、内容摘要等于
+// digest。Secret 不存在时为假。
+func keyHolds(st *storage.Storage, r Release, version int, digest string) (bool, error) {
+	rel, err := byKey(st, r, version)
+	if err != nil {
+		return false, err
+	}
+	return holds(r, rel, version, digest)
+}
+
+// checkTarget 在 Reapply 交给 Helm 之前，按 Helm 回滚读记录的方式再读一次（复核修正 S13 的补充）：
+// prepareRollback 用 Releases.Last 取当前一版（据以算新的版本号与要删的对象），用 Releases.Get 按 Secret 名
+// 读回滚目标。两者都必须是第 version 版、内容摘要等于 record，目标还必须是 deployed，否则返回
+// ReasonReleaseRecordChanged。与调用方之前读的历史分开再读一次，是为了不依赖 TrustedRecords 是否为空
+// （checkKeys 只在它非空时做），也把核对与 Helm 自己读之间的窗口压到最短。
+func checkTarget(st *storage.Storage, r Release, version int, record string) error {
+	changed := func(what string) error {
+		return newError(ReasonReleaseRecordChanged, "release %s: %s is not revision %d with the content the platform deployed last "+
+			"(Helm records were renamed, copied or overwritten outside the platform); not re-applying it", r, what, version)
+	}
+	target, err := byKey(st, r, version)
+	if err != nil {
+		return err
+	}
+	ok, err := holds(r, target, version, record)
+	if err != nil {
+		return err
+	}
+	// 状态不在摘要里，Helm 的回滚也不看目标的状态；这里仍要求它是 deployed，与调用方读到的历史一致。
+	if !ok || target.Info == nil || target.Info.Status != rcommon.StatusDeployed {
+		return changed(fmt.Sprintf("the record Helm would roll back to (Secret sh.helm.release.v1.%s.v%d)", r.Name, version))
+	}
+	cur, err := st.Last(r.Name)
+	if err != nil {
+		return fmt.Errorf("read the latest Helm record of %s: %w", r, err)
+	}
+	c, isRel := cur.(*release.Release)
+	if !isRel {
+		return fmt.Errorf("release %s: unsupported release record %T", r, cur)
+	}
+	if ok, err := holds(r, c, version, record); err != nil {
+		return err
+	} else if !ok {
+		return changed("the record Helm takes as the current revision")
+	}
+	return nil
 }
 
 // pendingError 判断最新记录是否卡在进行中的状态（决定 X3-D12）：pending-install、pending-upgrade、
@@ -450,7 +590,7 @@ func plan(cfg *action.Configuration, r Release, o Options) (Action, *release.Rel
 		return "", nil, err
 	}
 	last := lastOf(hist)
-	if err := checkRecords(r, hist, o); err != nil {
+	if err := checkRecords(cfg.Releases, r, hist, o); err != nil {
 		return "", last, err
 	}
 	if err := pendingError(r, last); err != nil {
@@ -566,6 +706,13 @@ func InstallOrUpgrade(ctx context.Context, r Release, ch *chart.Chart, vals map[
 // 调用方写过的；有人把更早的一版复制成最新一版、或集群管理员 helm rollback 到更早的一版时，原样再应用
 // 就是把组件退回旧版本，而且之后看起来像是纠正成功。调用方在决定纠正之前已经比过一次，这里在 Helm 动作
 // 之前再比一次，两次读之间写进的记录也不会被再应用。
+//
+// 只比按标签列出来的最新一条还不够（复核 S13 的复核）：Helm 的回滚按 Secret 名读目标，名字与记录里的版本号
+// 之间没有约束，把部署着的那条复制到别的名字下、再把名为 .vN 的 Secret 改写成更早的内容，列出来的最新一条
+// 仍等于 record，Helm 再应用的却是更早的内容。所以 checkRecords 另核对 Secret 名与版本号一一对应
+// （checkKeys），交给 Helm 之前再按 Helm 读的方式读一次回滚目标与当前一版（checkTarget）；动作之后读回的
+// 新一条也必须是这份内容（Helm 原样复制目标），不是时同样返回 ReasonReleaseRecordChanged（Result.Action
+// 非空：动作已经做了，调用方不能把它报成纠正成功）。
 func Reapply(ctx context.Context, r Release, record string, o Options) (Result, error) {
 	if record == "" {
 		return Result{}, errors.New("helmx: Reapply needs the digest of the record the caller deployed last")
@@ -582,7 +729,7 @@ func Reapply(ctx context.Context, r Release, record string, o Options) (Result, 
 	if err != nil {
 		return Result{}, err
 	}
-	if err := checkRecords(r, hist, o); err != nil {
+	if err := checkRecords(cfg.Releases, r, hist, o); err != nil {
 		return Result{}, err
 	}
 	last := lastOf(hist)
@@ -599,6 +746,9 @@ func Reapply(ctx context.Context, r Release, record string, o Options) (Result, 
 	if d != record {
 		return Result{}, newError(ReasonReleaseRecordChanged, "release %s: the latest Helm record (revision %d) is not the revision the platform deployed last "+
 			"(it holds other content the platform wrote earlier, e.g. after `helm rollback` or a copied record); not re-applying it", r, last.Version)
+	}
+	if err := checkTarget(cfg.Releases, r, last.Version, record); err != nil {
+		return Result{}, err
 	}
 	rb := action.NewRollback(cfg)
 	rb.Version = last.Version
@@ -620,6 +770,12 @@ func Reapply(ctx context.Context, r Release, record string, o Options) (Result, 
 	nd, err := RecordDigest(now)
 	if err != nil {
 		return Result{Action: ActionReapply}, newError(ReasonHelmFailed, "re-applied revision %d of %s, but the new record cannot be digested: %v", last.Version, r, err)
+	}
+	// Helm 把目标原样复制成第 last.Version+1 版（deployed）。读回的最新一条不是这样时，要么 Helm 再应用的不是
+	// record 那份内容，要么动作之后有人又写了记录：都不能当作纠正成功。
+	if nd != record || now.Version != last.Version+1 || now.Info == nil || now.Info.Status != rcommon.StatusDeployed {
+		return Result{Action: ActionReapply}, newError(ReasonReleaseRecordChanged, "re-applied revision %d of %s, but the latest Helm record afterwards (revision %d) "+
+			"is not a deployed copy of the content the platform deployed last; not treating it as corrected", last.Version, r, now.Version)
 	}
 	return Result{Action: ActionReapply, Revision: now.Version, Manifest: now.Manifest, Record: nd}, nil
 }
@@ -644,7 +800,7 @@ func Uninstall(ctx context.Context, r Release, o Options) error {
 	if len(hist) == 0 {
 		return nil
 	}
-	if err := checkRecords(r, hist, o); err != nil {
+	if err := checkRecords(cfg.Releases, r, hist, o); err != nil {
 		return err
 	}
 	un := action.NewUninstall(cfg)

@@ -281,11 +281,11 @@ func (r *EnrollmentReconciler) reconcileRenewal(ctx context.Context, e *clusterv
 	}
 	if !now.Before(matched.NotAfter) {
 		return r.deny(ctx, e, now, deny(ReasonCertificateExpired,
-			"certificate %s expired at %s; recover with a recovery token", matched.Serial, matched.NotAfter.Format(time.RFC3339)))
+			"certificate %s expired at %s; recover with a recovery token", matched.Serial, matched.NotAfter.UTC().Format(time.RFC3339)))
 	}
 	if cnb := certificatesNotBefore(c); cnb != nil && matched.NotBefore.Before(*cnb) {
 		return r.deny(ctx, e, now, deny(clusterv1alpha1.EnrollmentReasonCertificateRevoked,
-			"certificate %s was revoked (certificatesNotBefore %s)", matched.Serial, cnb.Format(time.RFC3339)))
+			"certificate %s was revoked (certificatesNotBefore %s)", matched.Serial, cnb.UTC().Format(time.RFC3339)))
 	}
 	if d := restricted(e, c); d != nil {
 		return r.deny(ctx, e, now, d)

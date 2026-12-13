@@ -128,14 +128,14 @@ func (r *EnrollmentReconciler) checkToken(ctx context.Context, e *clusterv1alpha
 			"the token has already been used by another request"), nil
 	}
 	if !now.Before(rec.ExpiresAt) {
-		return nil, deny(clusterv1alpha1.EnrollmentReasonTokenInvalid, "the token expired at %s", rec.ExpiresAt.Format(time.RFC3339)), nil
+		return nil, deny(clusterv1alpha1.EnrollmentReasonTokenInvalid, "the token expired at %s", rec.ExpiresAt.UTC().Format(time.RFC3339)), nil
 	}
 	if issuedBeforeRevocation(rec, c) {
 		// “吊销并要求重新入网”之后，之前签出的未用令牌一并作废（RFC 0002 §4.5）：吊销针对的是泄漏的怀疑，这时还
 		// 在外面的令牌同样可疑。
 		return nil, deny(clusterv1alpha1.EnrollmentReasonTokenInvalid,
 			"the token was issued at %s, before the cluster's certificates were revoked (certificatesNotBefore %s); issue a new token",
-			rec.IssuedAt.Format(time.RFC3339), certificatesNotBefore(c).Format(time.RFC3339)), nil
+			rec.IssuedAt.UTC().Format(time.RFC3339), certificatesNotBefore(c).UTC().Format(time.RFC3339)), nil
 	}
 	// 计数注解写坏了按已满处理：它只由控制器写，写坏了说明有人动过它。
 	failures, ferr := token.Failures(&s)

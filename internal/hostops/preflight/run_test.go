@@ -21,8 +21,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -353,5 +357,63 @@ func TestControlPlaneThresholdsNeedTheBaseProfile(t *testing.T) {
 	}
 	if _, err := RunChecks(ctx, f.env, []Check{c}, ProfileInstall, ProfileControlPlane); err == nil {
 		t.Fatal("Install 加 ControlPlane 应当报错，而不是按工作节点的阈值放行")
+	}
+}
+
+func TestLookHostPath(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	mk := func(p string, mode os.FileMode) {
+		t.Helper()
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk(filepath.Join(a, "tool"), 0o644) // a 里的不可执行，取 b 里的
+	mk(filepath.Join(b, "tool"), 0o755)
+	mk(filepath.Join(b, "real"), 0o755)
+	if err := os.Symlink(filepath.Join(b, "real"), filepath.Join(a, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(a, "dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	search := "relative:" + a + ":" + b
+	for _, tc := range []struct {
+		name, want string
+		ok         bool
+	}{
+		{"tool", filepath.Join(b, "tool"), true},
+		{"linked", filepath.Join(a, "linked"), true},
+		{"dir", "", false},
+		{"missing", "", false},
+		{"/usr/bin/env", "/usr/bin/env", true},
+		{"sub/tool", "", false},
+		{"", "", false},
+	} {
+		got, err := lookHostPath(tc.name, search)
+		if (err == nil) != tc.ok || got != tc.want {
+			t.Errorf("lookHostPath(%q) = %q, %v", tc.name, got, err)
+		}
+		if tc.name == "missing" && !errors.Is(err, exec.ErrNotFound) {
+			t.Errorf("找不到时应是 exec.ErrNotFound：%v", err)
+		}
+	}
+}
+
+// OSRunner 按 HostPath 找命令，与 agent 进程自己的 PATH 无关。
+func TestOSRunnerIgnoresProcessPath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("没有 /bin/sh")
+	}
+	t.Setenv("PATH", t.TempDir())
+	out, err := OSRunner{}.Run(context.Background(), "sh", "-c", "echo $PATH")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(out)) != HostPath {
+		t.Fatalf("子进程的 PATH %q", out)
+	}
+	if _, err := (OSRunner{}).Run(context.Background(), "matr-no-such-command"); !errors.Is(err, exec.ErrNotFound) {
+		t.Fatalf("不存在的命令：%v", err)
 	}
 }

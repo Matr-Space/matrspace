@@ -18,10 +18,25 @@ limitations under the License.
 （files/controller-manager-rules.yaml，由 make generate 从 config/rbac/controller-manager/role.yaml 复制，make verify-generate
 检查），不手写、不用通配：chart 与标记始终一致。
 
+这个 ClusterRole 经 ClusterRoleBinding 在全集群生效（make generate 只截取生成的 ClusterRole 的 rules），所以标记里只写
+在哪个命名空间都可以给的权限，不写 Secret。集群控制器与注册控制器（v0.3.0 计划 P1.1，多集群规格 MC-04、MC-05）在
+固定命名空间与集群命名空间里的权限在 templates/multicluster-rbac.yaml：
+- matr-pki、matr-registration、matr-gateway-certs 与本 release 命名空间里的 Role，resourceNames 能列名的逐个列名；
+- ClusterRole matr:controller-manager:cluster-ns，由集群控制器在每个集群命名空间 matr-cluster-<名> 里经 RoleBinding
+  绑给本组件。标记里对它与另两个脚手架角色只有 bind（resourceNames 逐个列名），准入策略 matr-cluster-scaffold-bindings
+  把这种绑定限在集群命名空间里（templates/admission-multicluster.yaml）。
+所以这里没有 Secret：matr-capi-* 里的管理员 kubeconfig、matr-keys 里网关的签名密钥不在本组件直接得到的权限里。
+标记里的 namespaces 与 rolebindings 是全集群的（集群控制器要建集群命名空间与其中的 RoleBinding），由同一模板里的准入
+策略限定写成什么样、写在哪里（matr-cluster-namespace-labels 等）。
+TODO(租户规格 §7.4，计划 P2.6)：项目控制器的标记沿用 alpha.1 对内置 admin、view 的 bind，加上全集群的 rolebindings 写，
+本组件能在任意命名空间（含 matr-keys、matr-capi-*）建 RoleBinding 把 admin 绑给自己，间接得到那里的 Secret；准入策略
+也不挡（matr-cluster-scaffold-bindings 只管三个脚手架角色）。P2.6 重写项目控制器时去掉这项 bind，在那之前上面一段的
+隔离不完整。
+
 TODO(总体设计 4.6)：内核 CRD 由本组件安装与升级、自带存储版本迁移器（internal/controllers/crds），实现时在那里加
 apiextensions.k8s.io 的 +kubebuilder:rbac 标记；在那之前开发期手工装 CRD（make install-crds）。
-TODO(RFC 0002 §5、§13.2；RFC 0003 §7.5)：注册控制器、delivery 控制器、扩展控制器各自的写权限与命名空间落点，按 RFC 定稿
-文本随实现以标记补齐。
+TODO(RFC 0002 §5、§13.2；RFC 0003 §7.5)：delivery 控制器、扩展控制器各自的写权限与命名空间落点，按 RFC 定稿文本随实现
+以标记补齐；命名空间内的权限照上面多集群的做法，放在各自的模板里。
 */ -}}
 {{- if .Values.rbac.create -}}
 apiVersion: rbac.authorization.k8s.io/v1

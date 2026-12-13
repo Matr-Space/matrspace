@@ -103,13 +103,15 @@ test-fuzz-long: ## 夜间的模糊测试长跑：FUZZ_TARGETS 与 FUZZ_LONG_TARG
 #   - 反过来，登记的每个目标都对得上一个存在的模糊测试。写错的名字不会让 go test -fuzz 失败（它只打印
 #     “no fuzz tests to fuzz” 后通过），所以要在这里查。
 #
-# 只看行首的 func Fuzz 与 _test.go 文件：模糊测试只能写在测试文件里。不扫 third_party/（上游代码，有自己的 CI）。
+# 只看 _test.go 文件里行首的 func FuzzXxx(（模糊测试只能写在测试文件里；与 go test 的规则相同，Fuzz 之后
+# 不能紧跟小写字母，Fuzzy 之类不算）。不扫 testdata/ 与 third_party/（上游代码，有自己的 CI）。
 RACE_FUZZ_SCAN_DIRS := internal providers cmd test $(API_DIR)
 
 .PHONY: verify-fuzz-targets
 verify-fuzz-targets: ## 每个 func FuzzXxx 都登记在 FUZZ_TARGETS 或 FUZZ_LONG_TARGETS 里，登记的目标也都存在
 	@set -e; \
-	found="$$(cd "$(ROOT_DIR)" && grep -rE -o --include='*_test.go' '^func Fuzz[A-Za-z0-9_]*\(' $(RACE_FUZZ_SCAN_DIRS) \
+	found="$$(cd "$(ROOT_DIR)" && grep -rE -o --include='*_test.go' --exclude-dir=testdata \
+			'^func Fuzz([A-Z0-9_][A-Za-z0-9_]*)?\(' $(RACE_FUZZ_SCAN_DIRS) \
 		| sed -E 's|^(.*)/[^/]*_test\.go:func (Fuzz[A-Za-z0-9_]*)\($$|./\1:\2|' | sort -u)"; \
 	registered="$(sort $(FUZZ_TARGETS) $(FUZZ_LONG_TARGETS))"; \
 	status=0; \

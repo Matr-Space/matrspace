@@ -18,10 +18,12 @@ limitations under the License.
 //
 //   - EnrollmentReconciler：集群命名空间 matr-cluster-<名> 里 agent 的 Enrollment——凭 join token 的首次入网
 //     （Initial）、凭恢复令牌的恢复（Recovery，RFC 0002 §4.6 路径二）与凭持有证明的续期（Renewal，§4.4）。令牌以
-//     常数时间比对、带 resourceVersion 前置条件原子地消费、失败计数；按 Cluster 的批准方式批准（Manual 停在
-//     AwaitingApproval 等平台管理员）；只取 CSR 的公钥按签发模板签发；在身份 Secret matr-agent-identity 里记签发
-//     记录（RFC 0002 §4.2 第 7–9 步）。受限档 v0.3.0 不提供，一律拒绝。
-//   - TokenReconciler：matr-registration 里令牌 Secret 的回收——到期、失败满 5 次、被新令牌取代、Cluster 已删除。
+//     常数时间比对、带 resourceVersion 前置条件原子地消费（消费绑定到请求 ID 与公钥）、失败计数，吊销之前签出的
+//     作废；按 Cluster 的批准方式批准（Manual 停在 AwaitingApproval 等平台管理员；吊销后的第一次重新入网一律人工）；
+//     只取 CSR 的公钥按签发模板签发；在身份 Secret matr-agent-identity 里记签发记录（RFC 0002 §4.2 第 7–9 步）。
+//     Enrollment 的 status 网关也能写，不当凭据：status 里的证书核对过才用来改正记录。受限档 v0.3.0 不提供，一律拒绝。
+//   - TokenReconciler：matr-registration 里令牌 Secret 的回收——到期、失败满 5 次、被新令牌取代、Cluster 已删除、
+//     吊销之前签出。
 //   - PKIPublisher：由 matr-pki 里的根与 agent、主机、网关中间 CA 派生公开的 matr-pki-public（信任包、中间 CA
 //     的证书、根证书），内容变了才升版本，版本单调递增（RFC 0002 §4.3）。
 //   - GatewayCertRotator：网关的隧道客户端证书 matr-gateway-certs/matr-gateway-tunnel-tls，网关中间 CA 签发，

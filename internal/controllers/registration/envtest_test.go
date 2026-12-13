@@ -19,6 +19,7 @@ package registration
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"errors"
 	"fmt"
 	"io"
@@ -332,6 +333,21 @@ func (h *envHarness) waitPhase(e *clusterv1alpha1.Enrollment, phase clusterv1alp
 	return got
 }
 
+// deleteAndWait 删除 e 并等它从 hub 上消失（Enrollment 没有 finalizer）。
+func (h *envHarness) deleteAndWait(e *clusterv1alpha1.Enrollment) {
+	h.t.Helper()
+	if err := h.admin.Delete(h.ctx, e.DeepCopy()); err != nil {
+		h.t.Fatal(err)
+	}
+	h.eventually("enrollment "+e.Name+" deleted", 30*time.Second, func() error {
+		var got clusterv1alpha1.Enrollment
+		if err := h.admin.Get(h.ctx, client.ObjectKeyFromObject(e), &got); !apierrors.IsNotFound(err) {
+			return fmt.Errorf("still exists (%w)", err)
+		}
+		return nil
+	})
+}
+
 func (h *envHarness) tokenSecret(tok token.Token) (*corev1.Secret, error) {
 	var s corev1.Secret
 	err := h.admin.Get(h.ctx, client.ObjectKey{Namespace: names.RegistrationNamespace, Name: tok.SecretName()}, &s)
@@ -403,8 +419,9 @@ func TestRegistrationEnvtest(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if token.ConsumedBy(s) != winner.Spec.RequestID {
-			t.Fatalf("token consumed by %q, the issued enrollment has request ID %q", token.ConsumedBy(s), winner.Spec.RequestID)
+		if token.ConsumedBy(s) != winner.Spec.RequestID || token.ConsumedByKey(s) != requestKeyFingerprint(winner) {
+			t.Fatalf("token consumed by %q (key %s), the issued enrollment has request ID %q (key %s)",
+				token.ConsumedBy(s), token.ConsumedByKey(s), winner.Spec.RequestID, requestKeyFingerprint(winner))
 		}
 		// 两个副本可能都签过一张，身份记录最终与 agent 拿到的（status 里的）那张一致，且只有一条。
 		h.eventually("identity record matches the issued certificate", 30*time.Second, func() error {
@@ -471,6 +488,69 @@ func TestRegistrationEnvtest(t *testing.T) {
 		}
 		if s, err := h.tokenSecret(tok); err != nil || token.ConsumedBy(s) != "" {
 			t.Fatalf("token after a Restricted denial: consumed %q, %v", token.ConsumedBy(s), err)
+		}
+	})
+
+	// 令牌的消费绑定到（请求 ID, 公钥）：消费它的 Enrollment 被回收之后（这里由测试删除，生产里完结 1 小时后由控制器
+	// 删除），网关按同一个确定的名字为同一请求 ID、另一把钥匙重建的 Enrollment 被拒；同一把钥匙的重试照常签发。
+	t.Run("consumed token replayed with another key", func(t *testing.T) {
+		h.t = t
+		c := h.addCluster("replayed", nil)
+		var cur clusterv1alpha1.Cluster
+		_ = h.admin.Get(h.ctx, client.ObjectKeyFromObject(c), &cur)
+		tok, ts := issueToken(t, token.KindJoin, &cur, time.Now(), token.DefaultTTL)
+		h.create(ts)
+		key := newKey(t)
+		submit := func(k *ecdsa.PrivateKey) *clusterv1alpha1.Enrollment {
+			e := tokenEnrollment(t, tok, clusterv1alpha1.EnrollmentInitial, requestID(1), k, clusterv1alpha1.PrivilegeProfileFull)
+			e.Spec.Subject.ClusterID = cur.Spec.ClusterID
+			h.create(e)
+			return e
+		}
+		first := submit(key)
+		h.waitPhase(first, clusterv1alpha1.EnrollmentPhaseIssued)
+		h.deleteAndWait(first)
+
+		replay := submit(newKey(t))
+		if got := h.waitPhase(replay, clusterv1alpha1.EnrollmentPhaseDenied); got.Status.Reason != clusterv1alpha1.EnrollmentReasonTokenAlreadyUsed {
+			t.Fatalf("replay denied with %s: %s", got.Status.Reason, got.Status.Message)
+		}
+		h.deleteAndWait(replay)
+
+		retry := submit(key)
+		if got := h.waitPhase(retry, clusterv1alpha1.EnrollmentPhaseIssued); got.Status.Certificate == "" {
+			t.Fatal("issued without a certificate")
+		}
+	})
+
+	// “吊销并要求重新入网”：令牌控制器经 Cluster 的 watch（spec 变化）及时删掉吊销之前签出的未用令牌，不等它到期；
+	// 之后签出的令牌留着。
+	t.Run("revocation deletes earlier tokens", func(t *testing.T) {
+		h.t = t
+		c := h.addCluster("revoked", nil)
+		var cur clusterv1alpha1.Cluster
+		_ = h.admin.Get(h.ctx, client.ObjectKeyFromObject(c), &cur)
+		early, ts := issueToken(t, token.KindRecovery, &cur, time.Now().Add(-time.Minute), token.DefaultTTL)
+		h.create(ts)
+		time.Sleep(500 * time.Millisecond) // 令牌控制器先处理一遍（未到期，留着）
+		if _, err := h.tokenSecret(early); err != nil {
+			t.Fatalf("token before the revocation: %v", err)
+		}
+		cur.Spec.Agent.CertificatesNotBefore = &metav1.Time{Time: time.Now()}
+		if err := h.admin.Update(h.ctx, &cur); err != nil {
+			t.Fatal(err)
+		}
+		h.eventually("token issued before the revocation deleted", 30*time.Second, func() error {
+			if _, err := h.tokenSecret(early); !apierrors.IsNotFound(err) {
+				return fmt.Errorf("token still exists (%w)", err)
+			}
+			return nil
+		})
+		later, ts2 := issueToken(t, token.KindRecovery, &cur, time.Now().Add(time.Second), token.DefaultTTL)
+		h.create(ts2)
+		time.Sleep(500 * time.Millisecond)
+		if _, err := h.tokenSecret(later); err != nil {
+			t.Fatalf("token issued after the revocation: %v", err)
 		}
 	})
 

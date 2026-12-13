@@ -17,10 +17,17 @@ limitations under the License.
 package registration
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
+	"crypto/rand"
 	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"errors"
+	"fmt"
+	"math/big"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -33,6 +40,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 
 	clusterv1alpha1 "matrspace.com/matrspace/api/cluster/v1alpha1"
 	"matrspace.com/matrspace/internal/pki"
@@ -212,8 +220,8 @@ func TestAutomaticInitialIssues(t *testing.T) {
 	if !leaf.NotAfter.Equal(f.now.Add(pki.DefaultAgentValidity)) {
 		t.Fatalf("NotAfter %s, want now + 30d", leaf.NotAfter)
 	}
-	if s := f.tokenSecret(tok); s == nil || token.ConsumedBy(s) != requestID(1) {
-		t.Fatalf("token not consumed by the request: %v", s)
+	if s := f.tokenSecret(tok); s == nil || token.ConsumedBy(s) != requestID(1) || token.ConsumedByKey(s) != requestKeyFingerprint(e) {
+		t.Fatalf("token not consumed by the request and its key: %v", s)
 	}
 	id := f.identity()
 	if id.kubeSystemUID != testKubeSystem || len(id.records) != 1 || id.records[0].Type != clusterv1alpha1.EnrollmentInitial {
@@ -334,6 +342,14 @@ func TestTokenEnrollmentDenials(t *testing.T) {
 				}
 			},
 			reason: clusterv1alpha1.EnrollmentReasonTokenAlreadyUsed,
+		},
+		"token issued before revocation": {
+			setup: func(v *env) {
+				v.f.setCluster(func(c *clusterv1alpha1.Cluster) {
+					c.Spec.Agent.CertificatesNotBefore = &metav1.Time{Time: v.f.now.Add(-30 * time.Minute)}
+				})
+			},
+			reason: clusterv1alpha1.EnrollmentReasonTokenInvalid,
 		},
 		"token invalidated after failures": {
 			setup: func(v *env) {
@@ -530,6 +546,32 @@ func TestAutomaticHolds(t *testing.T) {
 		// 平台管理员核对后批准。
 		f.setDecision(e, clusterv1alpha1.DecisionApproved)
 		verifyIssued(t, f, f.reconcile(e), key)
+	})
+	// 不报 kube-system UID 就什么都记不下、之后也比不了：不自动批准；管理员批准后照常签发，记录里不留 UID。
+	t.Run("kube-system UID not reported", func(t *testing.T) {
+		c := testCluster(clusterv1alpha1.ApprovalAutomatic)
+		f := newFixture(t, c)
+		tok, ts := issueToken(t, token.KindJoin, c, f.now.Add(-time.Hour), token.DefaultTTL)
+		key := newKey(t)
+		e := tokenEnrollment(t, tok, clusterv1alpha1.EnrollmentInitial, requestID(1), key, clusterv1alpha1.PrivilegeProfileFull)
+		e.Spec.Reported.KubeSystemUID = ""
+		f.create(ts, e)
+		expectPhase(t, f.reconcile(e), clusterv1alpha1.EnrollmentPhaseAwaitingApproval, ReasonKubeSystemUIDUnreported)
+		f.setDecision(e, clusterv1alpha1.DecisionApproved)
+		verifyIssued(t, f, f.reconcile(e), key)
+		if uid := f.identity().kubeSystemUID; uid != "" {
+			t.Fatalf("recorded kube-system UID %q from a request that reported none", uid)
+		}
+	})
+	t.Run("recovery without a kube-system UID", func(t *testing.T) {
+		c := testCluster(clusterv1alpha1.ApprovalAutomatic)
+		f := newFixture(t, c)
+		enroll(t, f, c, 1)
+		tok, ts := issueToken(t, token.KindRecovery, c, f.now, token.DefaultTTL)
+		e := tokenEnrollment(t, tok, clusterv1alpha1.EnrollmentRecovery, requestID(2), newKey(t), clusterv1alpha1.PrivilegeProfileFull)
+		e.Spec.Reported = nil
+		f.create(ts, e)
+		expectPhase(t, f.reconcile(e), clusterv1alpha1.EnrollmentPhaseAwaitingApproval, ReasonKubeSystemUIDUnreported)
 	})
 	t.Run("self-built without a UID reader", func(t *testing.T) {
 		c := testCluster(clusterv1alpha1.ApprovalAutomatic)
@@ -816,5 +858,264 @@ func TestIssuedValidityFollowsCluster(t *testing.T) {
 	_, e := enroll(t, f, c, 1)
 	if !e.Status.NotAfter.Time.Equal(f.now.Add(7 * 24 * time.Hour)) {
 		t.Fatalf("notAfter %s, want now + 7d", e.Status.NotAfter)
+	}
+}
+
+// forgeStatus 改写 Enrollment e 的 status，扮演对 enrollments/status 有写权限的网关（RFC 0002 §5.7 的失守网关）。
+func (f *fixture) forgeStatus(e *clusterv1alpha1.Enrollment, mut func(*clusterv1alpha1.EnrollmentStatus)) {
+	f.t.Helper()
+	var cur clusterv1alpha1.Enrollment
+	if err := f.c.Get(f.ctx, client.ObjectKeyFromObject(e), &cur); err != nil {
+		f.t.Fatal(err)
+	}
+	mut(&cur.Status)
+	if err := f.c.Status().Update(f.ctx, &cur); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// selfSignedPEM 用 key 自签一张带 agent URI 的证书（伪造的 status.certificate）。
+func selfSignedPEM(t *testing.T, key *ecdsa.PrivateKey, notBefore, notAfter time.Time) string {
+	t.Helper()
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(42), Subject: pkix.Name{CommonName: "matr:agent"},
+		NotBefore: notBefore, NotAfter: notAfter, URIs: []*url.URL{mustURL(t, agentURI)},
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+}
+
+// status 是不可信的输入：网关改写 Issued 的 Enrollment 的 status.certificate，或在 Enrollment 被回收后另建一个与记录
+// 同名的 Enrollment、把它的 status 写成 Issued，身份记录都不变，之后凭那把钥匙的续期被拒，吊销也绕不过（RFC 0002
+// §4.4 第 4 步、§5.7）。
+func TestForgedStatusCertificateIsIgnored(t *testing.T) {
+	far := 365 * 24 * time.Hour
+	for name, tc := range map[string]struct {
+		// forge 返回要写进 status.certificate 的证书链；revokedAt 是吊销时刻，伪造的有效期都在它之后。
+		forge func(f *fixture, agentKey, attacker *ecdsa.PrivateKey, revokedAt time.Time) string
+		// renewWithAgentKey 为真时续期证明用 agent 自己的私钥签（私钥泄漏之后），否则用攻击者的。
+		renewWithAgentKey bool
+		reason            string
+	}{
+		"self-signed with the attacker's key": {
+			forge: func(f *fixture, _, attacker *ecdsa.PrivateKey, at time.Time) string {
+				return selfSignedPEM(f.t, attacker, at.Add(time.Minute), at.Add(far))
+			},
+			reason: clusterv1alpha1.EnrollmentReasonProofInvalid,
+		},
+		"agent CA certificate for the attacker's key": {
+			forge: func(f *fixture, _, attacker *ecdsa.PrivateKey, at time.Time) string {
+				var c clusterv1alpha1.Cluster
+				if err := f.c.Get(f.ctx, client.ObjectKey{Name: testClusterName}, &c); err != nil {
+					f.t.Fatal(err)
+				}
+				leaf, err := issueAgentCertificate(f.pki.agent, &attacker.PublicKey, &c, pki.MaxAgentValidity, at.Add(time.Minute))
+				if err != nil {
+					f.t.Fatal(err)
+				}
+				return certificateChainPEM(leaf, f.pki.agent)
+			},
+			reason: clusterv1alpha1.EnrollmentReasonProofInvalid,
+		},
+		"the agent's key with a validity after the revocation": {
+			forge: func(f *fixture, agentKey, _ *ecdsa.PrivateKey, at time.Time) string {
+				return selfSignedPEM(f.t, agentKey, at.Add(time.Minute), at.Add(far))
+			},
+			renewWithAgentKey: true,
+			reason:            clusterv1alpha1.EnrollmentReasonCertificateRevoked,
+		},
+	} {
+		for _, recreate := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/recreated=%v", name, recreate), func(t *testing.T) {
+				c := testCluster(clusterv1alpha1.ApprovalAutomatic)
+				f := newFixture(t, c)
+				agentKey, e := enroll(t, f, c, 1)
+				f.now = f.now.Add(30 * time.Minute)
+				revokedAt := f.now
+				f.setCluster(func(c *clusterv1alpha1.Cluster) { c.Spec.Agent.CertificatesNotBefore = &metav1.Time{Time: revokedAt} })
+				before := f.identity().secret.Data[IdentityRecordsKey]
+				if recreate {
+					f.now = f.now.Add(EnrollmentRetention)
+					if got := f.reconcile(e); got != nil {
+						t.Fatalf("enrollment %s was not collected", got.Name)
+					}
+					again := &clusterv1alpha1.Enrollment{
+						ObjectMeta: metav1.ObjectMeta{Namespace: e.Namespace, Name: e.Name},
+						Spec:       *e.Spec.DeepCopy(),
+					}
+					f.create(again)
+					e = again
+				}
+				attacker := newKey(t)
+				forged := tc.forge(f, agentKey, attacker, revokedAt)
+				f.forgeStatus(e, func(st *clusterv1alpha1.EnrollmentStatus) {
+					st.Phase, st.Certificate, st.CompletionTime = clusterv1alpha1.EnrollmentPhaseIssued, forged, nil
+				})
+				f.reconcile(e)
+				if after := f.identity().secret.Data[IdentityRecordsKey]; !bytes.Equal(before, after) {
+					t.Fatalf("a forged status rewrote the identity records:\nbefore %s\nafter  %s", before, after)
+				}
+				expectEvent(t, f.events, EventUntrustedCertificate)
+
+				f.now = f.now.Add(2 * time.Minute)
+				prover := attacker
+				if tc.renewWithAgentKey {
+					prover = agentKey
+				}
+				r := renewalEnrollment(t, requestID(9), prover, newKey(t))
+				f.create(r)
+				expectPhase(t, f.reconcile(r), clusterv1alpha1.EnrollmentPhaseDenied, tc.reason)
+			})
+		}
+	}
+}
+
+// 合法的改正：另一个副本为同一个 CSR 签的那一张（当前 agent 中间 CA）留在了 status 里，记录照它改正序列号与有效期，
+// 公钥不变，续期照常。
+func TestSyncRecordFollowsTheOtherReplica(t *testing.T) {
+	c := testCluster(clusterv1alpha1.ApprovalAutomatic)
+	f := newFixture(t, c)
+	key, e := enroll(t, f, c, 1)
+	recorded, _ := f.identity().recordOf(e.Name)
+	twin, err := issueAgentCertificate(f.pki.agent, &key.PublicKey, c, pki.DefaultAgentValidity, f.now.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.forgeStatus(e, func(st *clusterv1alpha1.EnrollmentStatus) {
+		st.Certificate, st.SerialNumber = certificateChainPEM(twin, f.pki.agent), serialHex(twin)
+	})
+	f.reconcile(e)
+	got, ok := f.identity().recordOf(e.Name)
+	if !ok || got.Serial != serialHex(twin) || !got.NotBefore.Equal(twin.NotBefore) || !got.NotAfter.Equal(twin.NotAfter) {
+		t.Fatalf("record %+v was not corrected to the certificate in the status (serial %s)", got, serialHex(twin))
+	}
+	if got.PublicKeyPEM != recorded.PublicKeyPEM || got.PublicKeySHA256 != recorded.PublicKeySHA256 {
+		t.Fatal("the correction changed the recorded public key")
+	}
+	f.now = f.now.Add(16 * 24 * time.Hour)
+	next := newKey(t)
+	r := renewalEnrollment(t, requestID(2), key, next)
+	f.create(r)
+	verifyIssued(t, f, f.reconcile(r), next)
+}
+
+// 令牌的消费绑定到（请求 ID, 公钥）：消费它的 Enrollment 被回收之后，同一请求 ID 换一把钥匙重放被拒；合法的 agent
+// 用身份 Secret 里存着的同一把钥匙重试照常签发（RFC 0002 §4.2 第 7 步与第 5–10 步之后的重试说明）。
+func TestConsumedTokenReplay(t *testing.T) {
+	t.Run("after the consuming enrollment was collected", func(t *testing.T) {
+		c := testCluster(clusterv1alpha1.ApprovalAutomatic)
+		f := newFixture(t, c)
+		tok, ts := issueToken(t, token.KindJoin, c, f.now.Add(-time.Hour), token.DefaultTTL)
+		key := newKey(t)
+		e := tokenEnrollment(t, tok, clusterv1alpha1.EnrollmentInitial, requestID(1), key, clusterv1alpha1.PrivilegeProfileFull)
+		f.create(ts, e)
+		verifyIssued(t, f, f.reconcile(e), key)
+		f.now = f.now.Add(EnrollmentRetention + time.Second)
+		if got := f.reconcile(e); got != nil {
+			t.Fatal("the consuming enrollment was not collected")
+		}
+
+		replay := tokenEnrollment(t, tok, clusterv1alpha1.EnrollmentInitial, requestID(1), newKey(t), clusterv1alpha1.PrivilegeProfileFull)
+		f.create(replay)
+		expectPhase(t, f.reconcile(replay), clusterv1alpha1.EnrollmentPhaseDenied, clusterv1alpha1.EnrollmentReasonTokenAlreadyUsed)
+		expectEvent(t, f.events, EventTokenReplayed)
+		f.now = f.now.Add(EnrollmentRetention + time.Second)
+		if got := f.reconcile(replay); got != nil {
+			t.Fatal("the replayed enrollment was not collected")
+		}
+
+		retry := tokenEnrollment(t, tok, clusterv1alpha1.EnrollmentInitial, requestID(1), key, clusterv1alpha1.PrivilegeProfileFull)
+		f.create(retry)
+		verifyIssued(t, f, f.reconcile(retry), key)
+	})
+	// 失守的网关不必等回收：另建一个同请求 ID、另一把钥匙的 Enrollment。原来那个照常等批准。
+	t.Run("a second enrollment with the same request ID", func(t *testing.T) {
+		c := testCluster(clusterv1alpha1.ApprovalManual)
+		f := newFixture(t, c)
+		tok, ts := issueToken(t, token.KindJoin, c, f.now.Add(-time.Hour), token.DefaultTTL)
+		key := newKey(t)
+		e := tokenEnrollment(t, tok, clusterv1alpha1.EnrollmentInitial, requestID(1), key, clusterv1alpha1.PrivilegeProfileFull)
+		f.create(ts, e)
+		expectPhase(t, f.reconcile(e), clusterv1alpha1.EnrollmentPhaseAwaitingApproval, ReasonManualApproval)
+		dup := tokenEnrollment(t, tok, clusterv1alpha1.EnrollmentInitial, requestID(1), newKey(t), clusterv1alpha1.PrivilegeProfileFull)
+		dup.Name += "x"
+		f.create(dup)
+		expectPhase(t, f.reconcile(dup), clusterv1alpha1.EnrollmentPhaseDenied, clusterv1alpha1.EnrollmentReasonTokenAlreadyUsed)
+		f.setDecision(e, clusterv1alpha1.DecisionApproved)
+		verifyIssued(t, f, f.reconcile(e), key)
+	})
+}
+
+// “吊销并要求重新入网”之后：吊销之前签出的未用令牌作废；吊销之后签出的令牌入网，Automatic 也要人工批准；重新入网
+// 之后吊销不再成立，之后的请求照常（RFC 0002 §4.5、§4.6 路径二第 3 步）。
+func TestRevocationInvalidatesEarlierTokens(t *testing.T) {
+	c := testCluster(clusterv1alpha1.ApprovalAutomatic)
+	f := newFixture(t, c)
+	enroll(t, f, c, 1)
+	f.now = f.now.Add(time.Hour)
+	early, s1 := issueToken(t, token.KindJoin, c, f.now, token.DefaultTTL)
+	f.create(s1)
+	f.now = f.now.Add(time.Minute)
+	revokedAt := f.now
+	f.setCluster(func(c *clusterv1alpha1.Cluster) { c.Spec.Agent.CertificatesNotBefore = &metav1.Time{Time: revokedAt} })
+	f.now = f.now.Add(time.Minute)
+
+	leaked := tokenEnrollment(t, early, clusterv1alpha1.EnrollmentInitial, requestID(2), newKey(t), clusterv1alpha1.PrivilegeProfileFull)
+	f.create(leaked)
+	expectPhase(t, f.reconcile(leaked), clusterv1alpha1.EnrollmentPhaseDenied, clusterv1alpha1.EnrollmentReasonTokenInvalid)
+	if token.ConsumedBy(f.tokenSecret(early)) != "" {
+		t.Fatal("a token issued before the revocation was consumed")
+	}
+
+	fresh, s2 := issueToken(t, token.KindJoin, c, f.now, token.DefaultTTL)
+	f.create(s2)
+	key := newKey(t)
+	e := tokenEnrollment(t, fresh, clusterv1alpha1.EnrollmentInitial, requestID(3), key, clusterv1alpha1.PrivilegeProfileFull)
+	f.create(e)
+	expectPhase(t, f.reconcile(e), clusterv1alpha1.EnrollmentPhaseAwaitingApproval, ReasonClusterRevoked)
+	f.setDecision(e, clusterv1alpha1.DecisionApproved)
+	if leaf := verifyIssued(t, f, f.reconcile(e), key); leaf.NotBefore.Before(revokedAt) {
+		t.Fatalf("NotBefore %s precedes certificatesNotBefore %s", leaf.NotBefore, revokedAt)
+	}
+
+	f.now = f.now.Add(10 * time.Minute)
+	enroll(t, f, c, 4)
+}
+
+// Cluster 的 watch 只放行 spec 变化与进入删除：集群控制器随心跳改写 status 时不重排。
+func TestClusterChangedPredicate(t *testing.T) {
+	base := testCluster(clusterv1alpha1.ApprovalManual)
+	base.Generation = 3
+	statusOnly := base.DeepCopy()
+	meta.SetStatusCondition(&statusOnly.Status.Conditions, metav1.Condition{Type: clusterv1alpha1.ClusterAgentConnected,
+		Status: metav1.ConditionTrue, Reason: "LeaseRenewed"})
+	labeled := base.DeepCopy()
+	labeled.Labels = map[string]string{"team": "a"}
+	revoked := base.DeepCopy()
+	revoked.Generation = 4
+	revoked.Spec.Agent.CertificatesNotBefore = &metav1.Time{Time: time.Now()}
+	deleting := base.DeepCopy()
+	deleting.DeletionTimestamp = &metav1.Time{Time: time.Now()}
+	deleting.Finalizers = []string{"cluster.matrspace.com/cleanup"}
+	for name, tc := range map[string]struct {
+		obj  *clusterv1alpha1.Cluster
+		want bool
+	}{
+		"status only":    {statusOnly, false},
+		"labels only":    {labeled, false},
+		"spec changed":   {revoked, true},
+		"being deleted":  {deleting, true},
+		"nothing at all": {base.DeepCopy(), false},
+	} {
+		if got := clusterChanged.Update(event.UpdateEvent{ObjectOld: base, ObjectNew: tc.obj}); got != tc.want {
+			t.Errorf("%s: Update = %v, want %v", name, got, tc.want)
+		}
+	}
+	if !clusterChanged.Create(event.CreateEvent{Object: base}) || !clusterChanged.Delete(event.DeleteEvent{Object: base}) {
+		t.Error("creates and deletes must pass")
 	}
 }

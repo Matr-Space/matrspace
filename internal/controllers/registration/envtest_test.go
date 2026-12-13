@@ -500,7 +500,7 @@ func TestRegistrationEnvtest(t *testing.T) {
 		}
 		h.eventually("token deleted", 30*time.Second, func() error {
 			if _, err := h.tokenSecret(tok); !apierrors.IsNotFound(err) {
-				return fmt.Errorf("token still exists (%v)", err)
+				return fmt.Errorf("token still exists (%w)", err)
 			}
 			return nil
 		})
@@ -518,7 +518,7 @@ func TestRegistrationEnvtest(t *testing.T) {
 		h.create(s2)
 		h.eventually("older token deleted", 30*time.Second, func() error {
 			if _, err := h.tokenSecret(old); !apierrors.IsNotFound(err) {
-				return fmt.Errorf("older token still exists (%v)", err)
+				return fmt.Errorf("older token still exists (%w)", err)
 			}
 			return nil
 		})

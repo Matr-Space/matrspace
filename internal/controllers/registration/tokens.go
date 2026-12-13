@@ -99,7 +99,12 @@ func (r *EnrollmentReconciler) checkToken(ctx context.Context, e *clusterv1alpha
 	if !now.Before(rec.ExpiresAt) {
 		return nil, deny(clusterv1alpha1.EnrollmentReasonTokenInvalid, "the token expired at %s", rec.ExpiresAt.Format(time.RFC3339)), nil
 	}
-	if n, err := token.Failures(&s); err != nil || n >= token.MaxFailures {
+	// 计数注解写坏了按已满处理：它只由控制器写，写坏了说明有人动过它。
+	failures, ferr := token.Failures(&s)
+	if ferr != nil {
+		failures = token.MaxFailures
+	}
+	if failures >= token.MaxFailures {
 		return nil, deny(clusterv1alpha1.EnrollmentReasonTokenInvalid, "the token was invalidated after repeated mismatches"), nil
 	}
 	newer, err := r.newerToken(ctx, rec, &s)

@@ -230,17 +230,16 @@ func (r *EnrollmentReconciler) reconcileWithToken(ctx context.Context, e *cluste
 		}
 	}
 
+	if e.Spec.Decision == clusterv1alpha1.DecisionDenied {
+		return r.deny(ctx, e, now, deny(clusterv1alpha1.EnrollmentReasonRejected, "denied by a platform administrator"))
+	}
 	if d, err := r.checkKubeSystemUID(ctx, e, c); err != nil || d != nil {
 		if err != nil {
 			return ctrl.Result{}, err
 		}
 		return r.deny(ctx, e, now, d)
 	}
-	switch e.Spec.Decision {
-	case clusterv1alpha1.DecisionDenied:
-		return r.deny(ctx, e, now, deny(clusterv1alpha1.EnrollmentReasonRejected, "denied by a platform administrator"))
-	case clusterv1alpha1.DecisionApproved:
-	default:
+	if e.Spec.Decision != clusterv1alpha1.DecisionApproved {
 		if reason, msg := r.approvalHold(e, c, id); reason != "" {
 			return r.hold(ctx, e, reason, msg, 0, clusterv1alpha1.EnrollmentPhaseAwaitingApproval)
 		}

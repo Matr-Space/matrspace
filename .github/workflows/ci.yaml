@@ -17,11 +17,14 @@
 # 沿用同一组构建参数（-trimpath、SOURCE_DATE_EPOCH）。
 #
 # 检查清单只在 Makefile 里维护一份：每个 job 只装工具，再调用 make ci-go、ci-console、ci-helm 之一
-# （本地的 make verify 依次调用这三个）。
+# （本地的 make verify 依次调用这三个）；supplychain job 调用 make test-integration-supplychain（要 docker，
+# 不在 make verify 里）。
 #
 # 供应链（总体设计 4.10、10.2）：
 # - 第三方 action 一律钉到 40 位提交 SHA，注释里写对应的版本 tag；升级时到上游的 release 页面核对 SHA。
 # - golangci-lint 与 Helm 不经 action 安装：下载上游发布的压缩包，对照下面钉住的 sha256 校验后放进 bin/。
+# - supplychain job 的 cosign 由 make cosign 下载（sha256 钉在 mk/supplychain-integration.mk），zot 与 distribution 的
+#   镜像按 digest 钉在 test/integration/supplychain/registries_test.go。
 # - pnpm 的版本与完整性哈希取自 console/package.json 的 packageManager。
 # - 以后启用 Dependabot 时只开 github-actions 生态，不开 gomod：本项目的 module 路径不得被拿去查询
 #   （hack/README.md）。
@@ -63,6 +66,10 @@ jobs:
       GOLANGCI_LINT_VERSION: "2.15.0"
       # https://github.com/golangci/golangci-lint/releases/download/v2.15.0/golangci-lint-2.15.0-checksums.txt
       GOLANGCI_LINT_SHA256: 9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
+      # 与 helm job 同一个版本与 sha256。
+      HELM_VERSION: v4.2.3
+      # https://get.helm.sh/helm-v4.2.3-linux-amd64.tar.gz.sha256sum
+      HELM_SHA256: e9b88b4ee95b18c706839c28d3a0220e5bc470e9cd9262410c90793c45ff8b7c
       # envtest 资产找不到时失败而不是跳过（internal/envtestutil），保证 envtest 在 CI 里一定真跑。
       MATR_REQUIRE_ENVTEST: "1"
     steps:
@@ -88,6 +95,18 @@ jobs:
           mkdir -p bin
           tar -xzf "/tmp/${f}" -C bin --strip-components=1 "golangci-lint-${GOLANGCI_LINT_VERSION}-linux-amd64/golangci-lint"
           bin/golangci-lint version
+
+      # internal/controllers/cluster 的 TestChartTestdataUpToDate 用 bin/helm 重新渲染内核 chart 的两个多集群模板、与
+      # testdata 逐字比较；没有 helm 时它跳过，改了模板忘了重新渲染的 testdata 就只剩逐行的近似核对挡着。
+      - name: 安装 Helm（校验 sha256）
+        run: |
+          set -euo pipefail
+          f="helm-${HELM_VERSION}-linux-amd64.tar.gz"
+          curl -fsSLo "/tmp/${f}" "https://get.helm.sh/${f}"
+          echo "${HELM_SHA256}  /tmp/${f}" | sha256sum -c -
+          mkdir -p bin
+          tar -xzf "/tmp/${f}" -C bin --strip-components=1 linux-amd64/helm
+          bin/helm version
 
       - name: 下载 envtest 资产
         run: make envtest
@@ -170,6 +189,35 @@ jobs:
       # helm template，并检查没有 crds/ 目录、渲染结果里没有 CRD（Makefile 的 ci-helm，总体设计 4.6）。
       - name: make ci-helm
         run: make ci-helm HELM="${PWD}/bin/helm"
+
+  # 供应链集成测试（实现规格 supplychain §17.2；计划 v0.3.0 检查点 1 的 CI job supplychain）：真实的 zot v2.1.24（TLS、
+  # htpasswd 与访问控制按 §12.2 渲染）与 distribution 3.1.4 上的 mirror push 与深度 verify、ext mirror 往返，cosign
+  # v3.1.6 的双向互通，zot 的保留策略与回收（要等 4 分钟以上）。仓库以容器运行，runner 自带 docker。
+  supplychain:
+    name: Supplychain
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      # docker 或 cosign 不可用时失败而不是跳过，保证这些用例在 CI 里一定真跑。
+      MATR_REQUIRE_INTEGRATION: "1"
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: 安装 Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: "1.27.5"
+          cache-dependency-path: |
+            go.sum
+            api/go.sum
+
+      # make cosign（按 sha256 校验）之后 go test -tags integration ./test/integration/supplychain/...
+      # （mk/supplychain-integration.mk）。
+      - name: make test-integration-supplychain
+        run: make test-integration-supplychain GOFLAGS=-mod=readonly
 
   # TODO(总体设计 10.2、10.6)：依赖许可证扫描卡在 CI 里（Go 用 go-licenses，控制台读本地 node_modules 的许可证
   # 清单，对照 CNCF 的许可允许清单），工具与清单定下后加进 ci-go 与 ci-console，见 Makefile 的同名 TODO。

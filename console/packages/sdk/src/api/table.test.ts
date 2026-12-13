@@ -16,7 +16,8 @@ limitations under the License.
 
 import { describe, expect, it } from 'vitest';
 
-import { TABLE_ACCEPT, TableFormatError, toResourceTable } from './table';
+import { fuzzer } from '../../test/fuzz';
+import { TABLE_ACCEPT, TableFormatError, toResourceTable, type ResourceTable } from './table';
 
 /** kube-apiserver 对 replicasets 的 Table 响应的节选。 */
 const replicaSetTable = {
@@ -78,7 +79,146 @@ describe('Table', () => {
     expect(() => toResourceTable(document)).toThrow(TableFormatError);
   });
 
+  it('行里的元数据只留有类型的字段：namespace 是对象等类型不对的值丢掉，标签与注解要是字符串映射', () => {
+    const table = toResourceTable({
+      ...replicaSetTable,
+      rows: [
+        {
+          cells: ['a'],
+          object: {
+            metadata: {
+              name: 'a',
+              namespace: {},
+              uid: 7,
+              resourceVersion: '9',
+              creationTimestamp: ['x'],
+              labels: { app: 'web', bad: 1 },
+              annotations: { note: 'ok' },
+              managedFields: [{}],
+            },
+          },
+        },
+        { cells: ['b'], object: { metadata: { name: 3 } } },
+      ],
+    });
+    expect(table.rows[0]?.object?.metadata).toEqual({ name: 'a', resourceVersion: '9', annotations: { note: 'ok' } });
+    expect(table.rows[1]?.object).toBeUndefined();
+  });
+
+  it('形状不对的列定义换成不显示的占位，单元格仍按下标对应各列', () => {
+    const table = toResourceTable({
+      ...replicaSetTable,
+      columnDefinitions: [replicaSetTable.columnDefinitions[0], 'oops', null, replicaSetTable.columnDefinitions[3]],
+    });
+    expect(table.columnDefinitions.map((c) => [c.name, c.priority])).toEqual([
+      ['Name', 0],
+      ['', 1],
+      ['', 1],
+      ['Images', 1],
+    ]);
+    // 第 4 列 Images 对应第 4 个单元格。
+    expect(table.rows[0]?.cells[3]).toBe('nginx:1.29');
+  });
+
   it('Accept 要 Table，回落到 JSON', () => {
     expect(TABLE_ACCEPT).toBe('application/json;as=Table;v=v1;g=meta.k8s.io,application/json;q=0.9');
+  });
+});
+
+/** 解析结果的形状：界面只按这些类型使用（名字与命名空间进链接与行键，列定义按下标对应单元格）。 */
+function expectWellFormed(table: ResourceTable, input: unknown) {
+  expect(table.kind).toBe('Table');
+  expect(typeof table.apiVersion).toBe('string');
+  for (const value of [table.metadata.resourceVersion, table.metadata.continue]) {
+    expect(value === undefined || typeof value === 'string').toBe(true);
+  }
+  expect(table.metadata.remainingItemCount === undefined || typeof table.metadata.remainingItemCount === 'number').toBe(true);
+  for (const c of table.columnDefinitions) {
+    expect([typeof c.name, typeof c.type, typeof c.format, typeof c.description, typeof c.priority]).toEqual([
+      'string',
+      'string',
+      'string',
+      'string',
+      'number',
+    ]);
+  }
+  const document = input as { kind?: unknown; columnDefinitions?: unknown[] };
+  if (document.kind === 'Table') {
+    expect(table.columnDefinitions).toHaveLength(document.columnDefinitions?.length ?? -1);
+  }
+  for (const row of table.rows) {
+    expect(Array.isArray(row.cells)).toBe(true);
+    const metadata = row.object?.metadata;
+    if (metadata === undefined) {
+      continue;
+    }
+    expect(typeof metadata.name).toBe('string');
+    for (const value of [metadata.namespace, metadata.uid, metadata.resourceVersion, metadata.creationTimestamp]) {
+      expect(value === undefined || typeof value === 'string').toBe(true);
+    }
+    for (const map of [metadata.labels, metadata.annotations]) {
+      expect(map === undefined || Object.values(map).every((v) => typeof v === 'string')).toBe(true);
+    }
+  }
+}
+
+describe('Table 的模糊测试（成员集群的响应不受信任）', () => {
+  const strings = ['Table', 'List', 'PodList', '', 'name', 'date', 'integer', 'string', 'x', 'shop', 'next', '2026-12-01T00:00:00Z'];
+  const keys = [
+    'kind',
+    'apiVersion',
+    'metadata',
+    'columnDefinitions',
+    'rows',
+    'items',
+    'cells',
+    'object',
+    'name',
+    'namespace',
+    'uid',
+    'resourceVersion',
+    'creationTimestamp',
+    'labels',
+    'annotations',
+    'type',
+    'format',
+    'description',
+    'priority',
+    'continue',
+    'remainingItemCount',
+    '__proto__',
+    'constructor',
+  ];
+  const list = {
+    kind: 'WidgetList',
+    apiVersion: 'example.com/v1',
+    metadata: { continue: 'c', resourceVersion: '1' },
+    items: [{ metadata: { name: 'w1', namespace: 'n', creationTimestamp: '2026-12-01T00:00:00Z', labels: { a: 'b' } } }],
+  };
+
+  function check(input: unknown) {
+    let table: ResourceTable;
+    try {
+      table = toResourceTable(input);
+    } catch (error) {
+      // 只允许约定的错误：别的异常（TypeError 之类）会让页面整个出错。
+      expect(error, JSON.stringify(input)).toBeInstanceOf(TableFormatError);
+      return;
+    }
+    expectWellFormed(table, input);
+  }
+
+  it('任意 JSON 值：要么抛 TableFormatError，要么给出类型正确的表', () => {
+    const f = fuzzer(20261212, strings, keys);
+    for (let i = 0; i < 3000; i += 1) {
+      check(f.value(4));
+    }
+  });
+
+  it('合法 Table 与普通列表的变体：同上，且列定义的个数与输入相同', () => {
+    const f = fuzzer(42, strings, keys);
+    for (let i = 0; i < 3000; i += 1) {
+      check(f.mutate(f.random() < 0.7 ? replicaSetTable : list));
+    }
   });
 });

@@ -162,6 +162,54 @@ func TestAnnotations(t *testing.T) {
 	}
 }
 
+// 消费记录的其余几项与结果（检查点 1 的复核 S2、S5）：结果写坏了往拒绝的一边猜；上报事实的摘要只随内容变。
+func TestConsumptionAnnotations(t *testing.T) {
+	s := &corev1.Secret{}
+	if ConsumedByUID(s) != "" || ConsumedReported(s) != "" || ConsumedApproval(s) != "" || OutcomeOf(s) != "" {
+		t.Fatal("the consumption record of a fresh secret is not empty")
+	}
+	s.Annotations = map[string]string{
+		AnnotationConsumedByUID: "uid-1", AnnotationConsumedReported: "sha256:cd",
+		AnnotationConsumedApproval: string(clusterv1alpha1.ApprovalManual), AnnotationOutcome: "Issued",
+	}
+	if ConsumedByUID(s) != "uid-1" || ConsumedReported(s) != "sha256:cd" || ConsumedApproval(s) != clusterv1alpha1.ApprovalManual {
+		t.Fatal("ConsumedByUID, ConsumedReported or ConsumedApproval")
+	}
+	for v, want := range map[string]Outcome{"Issued": OutcomeIssued, "Denied": OutcomeDenied, "": "", "issued": OutcomeDenied, "x": OutcomeDenied} {
+		s.Annotations[AnnotationOutcome] = v
+		if got := OutcomeOf(s); got != want {
+			t.Errorf("OutcomeOf(%q) = %q, want %q", v, got, want)
+		}
+	}
+}
+
+func TestReportedDigest(t *testing.T) {
+	facts := &clusterv1alpha1.EnrollmentFacts{KubeSystemUID: "11111111-2222-4333-8444-555555555555", Nodes: 3,
+		PrivilegeProfile: clusterv1alpha1.PrivilegeProfileFull, SourceAddress: "192.0.2.10"}
+	d := ReportedDigest(facts)
+	if !ValidHash(d) {
+		t.Fatalf("ReportedDigest = %q, want sha256:<64 hex digits>", d)
+	}
+	if ReportedDigest(facts.DeepCopy()) != d {
+		t.Fatal("the digest of equal facts differs")
+	}
+	if ReportedDigest(nil) == d || !ValidHash(ReportedDigest(nil)) {
+		t.Fatal("the digest of no facts")
+	}
+	for name, mut := range map[string]func(*clusterv1alpha1.EnrollmentFacts){
+		"kube-system UID": func(f *clusterv1alpha1.EnrollmentFacts) { f.KubeSystemUID = "99999999-0000-4000-8000-000000000000" },
+		"profile":         func(f *clusterv1alpha1.EnrollmentFacts) { f.PrivilegeProfile = "" },
+		"nodes":           func(f *clusterv1alpha1.EnrollmentFacts) { f.Nodes = 4 },
+		"source address":  func(f *clusterv1alpha1.EnrollmentFacts) { f.SourceAddress = "192.0.2.11" },
+	} {
+		changed := facts.DeepCopy()
+		mut(changed)
+		if ReportedDigest(changed) == d {
+			t.Errorf("changing the %s does not change the digest", name)
+		}
+	}
+}
+
 func TestNewer(t *testing.T) {
 	t0 := time.Date(2026, 12, 12, 8, 0, 0, 0, time.UTC)
 	created := metav1.NewTime(t0)

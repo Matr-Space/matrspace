@@ -210,21 +210,57 @@ func TestTokenReconciler(t *testing.T) {
 			t.Fatal("token of a recreated cluster was kept")
 		}
 	})
-	// “吊销并要求重新入网”之后，之前签出的未用令牌一并作废；之后签出的照常保留；已消费的照常留到到期。
+	// “吊销并要求重新入网”之后，之前签出的令牌一并作废；之后签出的照常保留。已消费的也不等到期（检查点 1 的复核
+	// S1）：消费它的 Enrollment 完结或已被回收即删除，还在处理中的等它完结（Enrollment 控制器会因吊销拒绝它）。
 	t.Run("revocation", func(t *testing.T) {
 		revoked := c.DeepCopy()
 		revoked.Spec.Agent.CertificatesNotBefore = &metav1.Time{Time: now.Add(-30 * time.Minute)}
 		before, s1 := issueToken(t, token.KindRecovery, revoked, now.Add(-time.Hour), token.DefaultTTL)
 		after, s2 := issueToken(t, token.KindJoin, revoked, now.Add(-10*time.Minute), token.DefaultTTL)
-		used, s3 := issueToken(t, token.KindJoin, revoked, now.Add(-2*time.Hour), token.DefaultTTL)
-		f := newTokenFixture(t, revoked, s1, s2, annotate(s3, token.AnnotationConsumedBy, requestID(1)))
-		for _, name := range []string{before.SecretName(), after.SecretName(), used.SecretName()} {
+		used, s3 := issueToken(t, token.KindJoin, revoked, now.Add(-2*time.Hour), 7*24*time.Hour)
+		usedAfter, s4 := issueToken(t, token.KindRecovery, revoked, now.Add(-5*time.Minute), token.DefaultTTL)
+		f := newTokenFixture(t, revoked, s1, s2, annotate(s3, token.AnnotationConsumedBy, requestID(1)),
+			annotate(s4, token.AnnotationConsumedBy, requestID(2)))
+		for _, name := range []string{before.SecretName(), after.SecretName(), used.SecretName(), usedAfter.SecretName()} {
 			f.reconcile(name)
 		}
-		for name, want := range map[string]bool{before.SecretName(): false, after.SecretName(): true, used.SecretName(): true} {
+		for name, want := range map[string]bool{
+			before.SecretName(): false, after.SecretName(): true,
+			used.SecretName(): false, usedAfter.SecretName(): true,
+		} {
 			if f.exists(name) != want {
 				t.Errorf("%s exists = %v, want %v", name, !want, want)
 			}
+		}
+	})
+	t.Run("consumed token issued before the revocation waits for its enrollment", func(t *testing.T) {
+		revoked := c.DeepCopy()
+		revoked.Spec.Agent.CertificatesNotBefore = &metav1.Time{Time: now.Add(-30 * time.Minute)}
+		tok, s := issueToken(t, token.KindJoin, revoked, now.Add(-2*time.Hour), 7*24*time.Hour)
+		e := tokenEnrollment(t, tok, clusterv1alpha1.EnrollmentInitial, requestID(1), newKey(t), clusterv1alpha1.PrivilegeProfileFull)
+		e.Status.Phase = clusterv1alpha1.EnrollmentPhaseApproved
+		f := newTokenFixture(t, revoked, annotate(s, token.AnnotationConsumedBy, requestID(1),
+			token.AnnotationConsumedByKey, requestKeyFingerprint(e)), e)
+		if res := f.reconcile(tok.SecretName()); !f.exists(tok.SecretName()) || res.RequeueAfter != consumerRecheck {
+			t.Fatal("the token was deleted while its enrollment is still being processed")
+		}
+		var cur clusterv1alpha1.Enrollment
+		_ = f.c.Get(f.ctx, client.ObjectKeyFromObject(e), &cur)
+		cur.Status.Phase, cur.Status.Reason = clusterv1alpha1.EnrollmentPhaseDenied, clusterv1alpha1.EnrollmentReasonCertificateRevoked
+		if err := f.c.Status().Update(f.ctx, &cur); err != nil {
+			t.Fatal(err)
+		}
+		f.reconcile(tok.SecretName())
+		if f.exists(tok.SecretName()) {
+			t.Fatal("a consumed token issued before the revocation was kept after its enrollment completed")
+		}
+	})
+	t.Run("consumed token of a removed cluster", func(t *testing.T) {
+		tok, s := issueToken(t, token.KindJoin, c, now.Add(-time.Hour), token.DefaultTTL)
+		f := newTokenFixture(t, annotate(s, token.AnnotationConsumedBy, requestID(1)))
+		f.reconcile(tok.SecretName())
+		if f.exists(tok.SecretName()) {
+			t.Fatal("a consumed token of a missing cluster was kept until it expires")
 		}
 	})
 	t.Run("malformed token secret", func(t *testing.T) {

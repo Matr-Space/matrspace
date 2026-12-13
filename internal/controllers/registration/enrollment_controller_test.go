@@ -36,6 +36,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/uuid"
 	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -80,9 +81,20 @@ func newFixture(t *testing.T, cluster *clusterv1alpha1.Cluster, objs ...client.O
 	return f
 }
 
+// create 建对象。假客户端不像 apiserver 那样写 metadata.uid 与 creationTimestamp，Enrollment 的这两项这里补上
+// （creationTimestamp 按 apiserver 的写法截到秒）：控制器靠 UID 区分消费令牌的对象与回收后重建的同一请求，靠
+// creationTimestamp 判断请求是否早于吊销。
 func (f *fixture) create(objs ...client.Object) {
 	f.t.Helper()
 	for _, o := range objs {
+		if _, ok := o.(*clusterv1alpha1.Enrollment); ok {
+			if o.GetUID() == "" {
+				o.SetUID(uuid.NewUUID())
+			}
+			if ts := o.GetCreationTimestamp(); ts.IsZero() {
+				o.SetCreationTimestamp(metav1.NewTime(f.now.Truncate(time.Second)))
+			}
+		}
 		if err := f.c.Create(f.ctx, o); err != nil {
 			f.t.Fatalf("create %T %s: %v", o, o.GetName(), err)
 		}
@@ -390,7 +402,7 @@ func TestTokenEnrollmentDenials(t *testing.T) {
 			setup: func(v *env) {
 				v.f.setCluster(func(c *clusterv1alpha1.Cluster) { c.Spec.Type = clusterv1alpha1.ClusterTypeHub })
 			},
-			reason: clusterv1alpha1.EnrollmentReasonRejected,
+			reason: ReasonHubCluster,
 		},
 		"cluster removed": {
 			setup: func(v *env) {

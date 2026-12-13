@@ -64,6 +64,10 @@ limitations under the License.
 //   - 消费是带 resourceVersion 前置条件的更新，把注解 AnnotationConsumedBy 写成请求 ID、AnnotationConsumedByKey
 //     写成请求所提交公钥的指纹：并发的请求里恰好一个写得进去，与网关、控制器的副本数无关；之后只有同一请求 ID
 //     加同一把钥匙的重试算作“已被本请求消费”；
+//   - 同一次更新里还记下消费它的 Enrollment 对象的 UID、当时上报事实的摘要与 Cluster 的批准方式
+//     （AnnotationConsumedByUID、AnnotationConsumedReported、AnnotationConsumedApproval）；请求完结之前把结果写成
+//     AnnotationOutcome（Issued 或 Denied）。回收之后按同一个名字重建的请求，只在原请求已签发、上报的事实相同
+//     时才算 agent 的重试，被拒绝过的一律不再受理；
 //   - 比对失败把注解 AnnotationFailures 加一，到 MaxFailures 即作废。
 //
 // 这几个注解只由注册控制器写，hub 的准入策略 matr-registration-secrets 不许网关建带

@@ -36,6 +36,11 @@ const (
 	// EnrollmentRetention 是 Issued 或 Denied 的 Enrollment 在 completionTime 之后保留的时长；集群命名空间对
 	// Enrollment 有 10 个的配额（多集群规格 MC-05 第 9 步）。
 	EnrollmentRetention = time.Hour
+	// UnauthenticatedDenialRetention 是没通过凭据核对就被拒（deniedBeforeAuthentication）的 Enrollment 的保留时长：
+	// 两个长轮询周期（网关的 GET /agent/v1/enroll 每次至多等 30 秒，多集群规格 MC-06）。这类拒绝发生在网关建出
+	// Enrollment 之后的第一次处理，agent 此时正在轮询，状态一变轮询就返回；留 1 小时的话，不知道令牌的人能用它们
+	// 一直占满配额、挡住续期（检查点 1 的复核 S4/S7）。
+	UnauthenticatedDenialRetention = time.Minute
 )
 
 // Enrollment 的 status.reason 里 API 包没有列出的取值。
@@ -52,6 +57,9 @@ const (
 	// ReasonUnsupported：v0.3.0 不处理的请求：RecoveryWindow、Adoption 与凭持有证明的 Recovery（RFC 0002 §4.6
 	// 路径一、§12.5，v0.6）。
 	ReasonUnsupported = "Unsupported"
+	// ReasonHubCluster：请求落在 Hub 类型 Cluster 的命名空间里；hub 没有远程 agent，它的 agent 在网关进程里
+	// （RFC 0002 §13.3）。此前用的是 Rejected，与平台管理员的拒绝分不开，保留时长也就分不开（见 retention）。
+	ReasonHubCluster = "HubCluster"
 )
 
 // AwaitingApproval 的原因（等平台管理员在 spec.decision 上批准）：
@@ -72,6 +80,9 @@ const (
 	// ReasonKubeSystemUIDUnverified：自建集群，但注册控制器还读不到新集群的 kube-system UID（连接 (1) 的读取由
 	// 计划 P3.3 接上），不自动批准。
 	ReasonKubeSystemUIDUnverified = "KubeSystemUIDUnverified"
+	// ReasonRecreatedRequest：Automatic，但这是回收之后按同一个名字重建的请求，原请求签出过证书，这次上报的事实
+	// （spec.reported）与当初不同（检查点 1 的复核 S2）。
+	ReasonRecreatedRequest = "RecreatedRequest"
 )
 
 // 停在 Pending、稍后重试的原因：
@@ -97,7 +108,8 @@ const (
 	// EventUntrustedCertificate：Issued 的 Enrollment 的 status 里有一张不是注册控制器为这条记录签的证书（status
 	// 被网关或别人改过）；身份记录不照它改。
 	EventUntrustedCertificate = "UntrustedEnrollmentCertificate"
-	// EventTokenReplayed：已被消费的令牌又被同一个请求 ID 带着另一把钥匙拿来入网（令牌明文泄漏，或网关失守）。
+	// EventTokenReplayed：已被消费的令牌又被拿来入网，而且不是 agent 的重试：同一个请求 ID 带着另一把钥匙，或者
+	// 同一请求在被拒绝、未完结就被删除、或签出的证书已经用上之后又被重建（令牌明文与私钥泄漏，或网关失守）。
 	EventTokenReplayed = "EnrollmentTokenReplayed"
 )
 

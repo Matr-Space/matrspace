@@ -17,6 +17,9 @@ limitations under the License.
 package token
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -54,6 +57,22 @@ const (
 	// 请求 ID 换一把自己的钥匙就能再签一张（失守的网关更可以随时另建一个同请求 ID 的 Enrollment），一次性就
 	// 落空了（RFC 0002 §4.2 第 7 步）。合法的 agent 重试用的是身份 Secret 里存着的同一把钥匙，不受影响。
 	AnnotationConsumedByKey = "registration.matrspace.com/consumed-by-key"
+	// AnnotationConsumedByUID 是消费了这枚令牌的那个 Enrollment 对象的 metadata.uid；AnnotationConsumedReported 是
+	// 它当时的 spec.reported 的摘要（ReportedDigest）；AnnotationConsumedApproval 是消费时 Cluster 的批准方式
+	// （Manual 或 Automatic）。三者与 AnnotationConsumedBy、AnnotationConsumedByKey 在同一次更新里写入。
+	//
+	// 只凭（请求 ID, 公钥）认领“已被本请求消费”，分不清消费它的那个 Enrollment 与回收之后按同一个确定名字重建的
+	// 那个：重建的对象从 decision Pending 起步，平台管理员对原来那个写的 Denied 就落空了，换一份上报的事实还能
+	// 绕过 Automatic 下的拦截（检查点 1 的复核 S2）。记下 UID 与上报事实的摘要之后，重建的请求只在原请求已签发、
+	// 上报的事实也相同时才当作 agent 的重试（RFC 0002 §4.2 第 5–10 步之后的说明）。批准方式记在令牌上而不是只看
+	// Enrollment 的 status：网关对 enrollments/status 有写权限，令牌注解只有注册控制器能写；Manual 时到达的请求
+	// 之后把 Cluster 改成 Automatic 也不会被自动批准（S5）。
+	AnnotationConsumedByUID    = "registration.matrspace.com/consumed-by-uid"
+	AnnotationConsumedReported = "registration.matrspace.com/consumed-reported"
+	AnnotationConsumedApproval = "registration.matrspace.com/consumed-approval"
+	// AnnotationOutcome 是消费了这枚令牌的请求的结果（Outcome）：Issued 或 Denied；为空表示还没有结果。注册控制器
+	// 在把 Enrollment 写成终态之前写它（带 resourceVersion 前置条件），Denied 写入之后不再改：拒绝是终局。
+	AnnotationOutcome = "registration.matrspace.com/outcome"
 	// AnnotationFailures 是比对失败的次数（十进制）；只由注册控制器写。
 	AnnotationFailures = "registration.matrspace.com/failures"
 
@@ -201,6 +220,53 @@ func ConsumedBy(s *corev1.Secret) string { return s.Annotations[AnnotationConsum
 
 // ConsumedByKey 返回消费了令牌的请求所提交公钥的指纹（AnnotationConsumedByKey）；未消费时为空。
 func ConsumedByKey(s *corev1.Secret) string { return s.Annotations[AnnotationConsumedByKey] }
+
+// ConsumedByUID 返回消费了令牌的 Enrollment 对象的 UID（AnnotationConsumedByUID）；未消费时为空。
+func ConsumedByUID(s *corev1.Secret) string { return s.Annotations[AnnotationConsumedByUID] }
+
+// ConsumedReported 返回消费时 Enrollment 的 spec.reported 的摘要（AnnotationConsumedReported）；未消费时为空。
+func ConsumedReported(s *corev1.Secret) string { return s.Annotations[AnnotationConsumedReported] }
+
+// ConsumedApproval 返回消费时 Cluster 的批准方式（AnnotationConsumedApproval）；未消费时为空。
+func ConsumedApproval(s *corev1.Secret) clusterv1alpha1.RegistrationApproval {
+	return clusterv1alpha1.RegistrationApproval(s.Annotations[AnnotationConsumedApproval])
+}
+
+// Outcome 是消费了令牌的请求的结果（AnnotationOutcome）。
+type Outcome string
+
+const (
+	// OutcomeIssued：消费了令牌的请求签出了证书。
+	OutcomeIssued Outcome = "Issued"
+	// OutcomeDenied：消费了令牌的请求在消费之后被拒绝（平台管理员的 Denied、kube-system UID 不符、吊销等）。
+	OutcomeDenied Outcome = "Denied"
+)
+
+// OutcomeOf 返回令牌上记的结果；没有结果（含未消费）时为空。注解的值不是两者之一时按 Denied 处理：它只由注册
+// 控制器写，写坏了说明有人动过它，往拒绝的一边猜。
+func OutcomeOf(s *corev1.Secret) Outcome {
+	switch v, ok := s.Annotations[AnnotationOutcome]; {
+	case !ok || v == "":
+		return ""
+	case Outcome(v) == OutcomeIssued:
+		return OutcomeIssued
+	default:
+		return OutcomeDenied
+	}
+}
+
+// ReportedDigest 返回 Enrollment 的 spec.reported 的摘要："sha256:<64 位小写十六进制>"，对象是 f 的 JSON 编码
+// （encoding/json，按结构体字段的固定顺序；f 为空时编码为 null）。只用于比较同一请求前后两次上报的事实是否
+// 相同（AnnotationConsumedReported），不需要跨语言的规范化。
+func ReportedDigest(f *clusterv1alpha1.EnrollmentFacts) string {
+	data, err := json.Marshal(f)
+	if err != nil {
+		// EnrollmentFacts 只有字符串、整数与字符串切片，编码不会失败；万一失败，给一个与任何正常摘要都不同的值。
+		return hashPrefix + "unencodable"
+	}
+	sum := sha256.Sum256(data)
+	return hashPrefix + hex.EncodeToString(sum[:])
+}
 
 // Failures 返回比对失败的次数。注解不存在时为 0；值不是非负十进制整数时返回错误（调用方按已作废处理：
 // 这个注解只由控制器写，写坏了说明有人动过它）。

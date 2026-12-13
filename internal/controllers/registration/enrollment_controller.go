@@ -44,6 +44,7 @@ import (
 
 	clusterv1alpha1 "matrspace.com/matrspace/api/cluster/v1alpha1"
 	"matrspace.com/matrspace/internal/pki"
+	"matrspace.com/matrspace/internal/registration/token"
 )
 
 // ControllerName 是 Enrollment 控制器在 Manager 与登记表里的名字，也用于日志与指标。
@@ -77,6 +78,9 @@ type EnrollmentReconciler struct {
 	KubeSystemUIDs KubeSystemUIDReader
 	// MaxConcurrentReconciles 是并发的工作协程数；为 0 时取 controller-runtime 的默认值。
 	MaxConcurrentReconciles int
+	// UnauthenticatedDenialRetention 是没通过凭据核对就被拒的 Enrollment 的保留时长（见 retention）；为 0 时取
+	// 常量 UnauthenticatedDenialRetention。只有测试改它。
+	UnauthenticatedDenialRetention time.Duration
 	// Now 返回当前时刻；为空时用 time.Now。
 	Now func() time.Time
 }
@@ -153,7 +157,7 @@ func (r *EnrollmentReconciler) reconcile(ctx context.Context, req ctrl.Request) 
 	case !c.DeletionTimestamp.IsZero():
 		return r.deny(ctx, &e, now, deny(ReasonClusterRemoved, "cluster %s is being deleted", name))
 	case c.Spec.Type == clusterv1alpha1.ClusterTypeHub:
-		return r.deny(ctx, &e, now, deny(clusterv1alpha1.EnrollmentReasonRejected,
+		return r.deny(ctx, &e, now, deny(ReasonHubCluster,
 			"the hub cluster has no remote agent; its agent runs in the gateway process"))
 	case c.Spec.ClusterID == "":
 		return r.hold(ctx, &e, ReasonWaitingForClusterID, "the cluster controller has not assigned a cluster ID yet", holdRetry)
@@ -205,9 +209,10 @@ func clustersWithID(ctx context.Context, r client.Reader, c *clusterv1alpha1.Clu
 
 // reconcileWithToken 处理 Initial 与凭恢复令牌的 Recovery（多集群规格 MC-05 第 2–8 步）。
 //
-// 顺序：令牌核对（哈希、种类、集群、消费状态、有效期、新旧）→ CSR → 档位 → 消费 → 批准 → 签发。CSR 与档位放在
-// 消费之前：签发模板反正会拒的请求不该用掉一次性的令牌。消费放在批准之前：同一令牌的第二个请求 ID 不能也停在
-// AwaitingApproval 等人批准。
+// 顺序：令牌核对（哈希、种类、集群、消费状态、吊销、有效期、新旧）→ 吊销之前到达的请求 → 重建的请求 → CSR → 档位
+// → 消费 → 批准 → 签发。CSR 与档位放在消费之前：签发模板反正会拒的请求不该用掉一次性的令牌。消费放在批准之前：
+// 同一令牌的第二个请求 ID 不能也停在 AwaitingApproval 等人批准。消费之后的每个终态（签发或拒绝）先记在令牌上，
+// 再写 Enrollment 的 status（settle）。
 func (r *EnrollmentReconciler) reconcileWithToken(ctx context.Context, e *clusterv1alpha1.Enrollment, c *clusterv1alpha1.Cluster, now time.Time) (ctrl.Result, error) {
 	id, res, err := r.identityOrHold(ctx, e)
 	if id == nil {
@@ -218,39 +223,92 @@ func (r *EnrollmentReconciler) reconcileWithToken(ctx context.Context, e *cluste
 		return ctrl.Result{}, err
 	}
 	if d != nil {
-		return r.deny(ctx, e, now, d)
+		return r.denyTokenRequest(ctx, e, tok, now, d)
+	}
+	if cnb := certificatesNotBefore(c); cnb != nil && e.CreationTimestamp.Time.Before(*cnb) {
+		// 吊销之前到达、还没签发的请求一律拒绝，不论 spec.decision（检查点 1 的复核 S1）：Automatic 下吊销之前已经
+		// 批准、只是在等 agent 中间 CA 的请求，吊销之后照常签发的话，approvalHold 的“吊销之后人工批准”就被绕过了，
+		// 签出的证书生效时间又被夹到 certificatesNotBefore 之后，网关的复查拦不住。creationTimestamp 由 apiserver
+		// 写，网关与请求方都改不了。
+		return r.denyTokenRequest(ctx, e, tok, now, deny(clusterv1alpha1.EnrollmentReasonCertificateRevoked,
+			"the request was made before the cluster's certificates were revoked (certificatesNotBefore %s); enroll again with a token issued after the revocation",
+			cnb.UTC().Format(time.RFC3339)))
+	}
+	if tok.by == consumedEarlier {
+		if d := unusedCertificateOf(e, id); d != nil {
+			r.warn(c, EventTokenReplayed, "enrollment %s/%s re-submits request %s of consumed token %s: %s",
+				e.Namespace, e.Name, e.Spec.RequestID, tok.record.ID, d.message)
+			return r.deny(ctx, e, now, d)
+		}
 	}
 	csr, err := parseCSR(e.Spec.CSR, e.Spec.PublicKey, pki.MachineURI(pki.KindAgent, c.Spec.ClusterID))
 	if err != nil {
-		return r.deny(ctx, e, now, deny(clusterv1alpha1.EnrollmentReasonCSRInvalid, "%v", err))
+		return r.denyTokenRequest(ctx, e, tok, now, deny(clusterv1alpha1.EnrollmentReasonCSRInvalid, "%v", err))
 	}
 	if d := restricted(e, c); d != nil {
-		return r.deny(ctx, e, now, d)
+		return r.denyTokenRequest(ctx, e, tok, now, d)
 	}
-	if !tok.consumedByMe {
-		if err := r.consume(ctx, tok.secret, e.Spec.RequestID, publicKeyFingerprint(csr.RawSubjectPublicKeyInfo)); err != nil {
+	if tok.by == notConsumed {
+		if err := r.consume(ctx, e, c, tok, publicKeyFingerprint(csr.RawSubjectPublicKeyInfo)); err != nil {
 			return ctrl.Result{}, err
 		}
 	}
 
 	if e.Spec.Decision == clusterv1alpha1.DecisionDenied {
-		return r.deny(ctx, e, now, deny(clusterv1alpha1.EnrollmentReasonRejected, "denied by a platform administrator"))
+		return r.denyTokenRequest(ctx, e, tok, now, deny(clusterv1alpha1.EnrollmentReasonRejected, "denied by a platform administrator"))
 	}
 	if d, err := r.checkKubeSystemUID(ctx, e, c); err != nil || d != nil {
 		if err != nil {
 			return ctrl.Result{}, err
 		}
-		return r.deny(ctx, e, now, d)
+		return r.denyTokenRequest(ctx, e, tok, now, d)
 	}
 	if e.Spec.Decision != clusterv1alpha1.DecisionApproved {
-		if reason, msg := r.approvalHold(e, c, id); reason != "" {
+		if reason, msg := r.approvalHold(e, c, id, tok); reason != "" {
 			return r.hold(ctx, e, reason, msg, 0, clusterv1alpha1.EnrollmentPhaseAwaitingApproval)
 		}
 		if err := r.approve(ctx, e); err != nil {
 			return ctrl.Result{}, err
 		}
 	}
-	return r.issue(ctx, e, c, id, csr, now)
+	return r.issue(ctx, e, c, id, csr, tok, now)
+}
+
+// unusedCertificateOf 核对回收之后重建的请求 e：原请求签出的证书必须从未被用过，否则这不是 agent 崩溃之后的重试
+// （RFC 0002 §4.2 第 5–10 步之后的说明说的是还没拿到证书的 agent），而是有人拿着泄漏的令牌、请求 ID 与私钥要一张
+// 新证书。从未被用过指：身份记录里 e 这个名字的那条仍是最新的一条（之后没有续期或别的入网）、网关从未在 mTLS 里
+// 见到它（firstSeenTime 为空），公钥就是这次请求的。firstSeenTime 为空不能证明没用过（网关在 Enrollment 被回收
+// 之后才见到证书时写不进去），不为空则一定用过；两条合起来把重试限制在“集群此后什么都没发生”的情形。
+func unusedCertificateOf(e *clusterv1alpha1.Enrollment, id *identity) *denial {
+	rec, ok := id.recordOf(e.Name)
+	last, _ := id.latest()
+	switch {
+	case !ok:
+		return deny(clusterv1alpha1.EnrollmentReasonTokenAlreadyUsed,
+			"the token was consumed by an earlier enrollment of this request whose certificate is no longer on record; enroll with a new token")
+	case rec.Serial != last.Serial || rec.Enrollment != last.Enrollment:
+		return deny(clusterv1alpha1.EnrollmentReasonTokenAlreadyUsed,
+			"a later certificate has been issued to the cluster since this request was issued; enroll with a new token")
+	case rec.FirstSeenTime != nil:
+		return deny(clusterv1alpha1.EnrollmentReasonTokenAlreadyUsed,
+			"the certificate issued to this request is already in use; enroll with a new token")
+	case rec.PublicKeySHA256 != requestKeyFingerprint(e):
+		return deny(clusterv1alpha1.EnrollmentReasonTokenAlreadyUsed,
+			"the certificate issued to this request carries another public key; enroll with a new token")
+	}
+	return nil
+}
+
+// denyTokenRequest 拒绝凭令牌的请求。令牌已被这个请求消费时（tok 不为空、by 不是 notConsumed），先把结果 Denied
+// 写在令牌上，再写 Enrollment 的 status：Enrollment 被回收之后，按同一个名字重建的请求凭令牌上的记录被拒，平台
+// 管理员的拒绝因此是终局（检查点 1 的复核 S2）。
+func (r *EnrollmentReconciler) denyTokenRequest(ctx context.Context, e *clusterv1alpha1.Enrollment, tok *tokenCheck, now time.Time, d *denial) (ctrl.Result, error) {
+	if tok != nil && tok.by != notConsumed {
+		if err := r.settle(ctx, tok, token.OutcomeDenied); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+	return r.deny(ctx, e, now, d)
 }
 
 // reconcileRenewal 处理续期（RFC 0002 §4.4；多集群规格 MC-05“Renewal”）：用身份记录里的公钥验持有证明，通过即
@@ -299,7 +357,7 @@ func (r *EnrollmentReconciler) reconcileRenewal(ctx context.Context, e *clusterv
 			return ctrl.Result{}, err
 		}
 	}
-	return r.issue(ctx, e, c, id, csr, now)
+	return r.issue(ctx, e, c, id, csr, nil, now)
 }
 
 // identityOrHold 读身份 Secret；还没有或记录坏了时让 Enrollment 停在 Pending（返回 nil 身份与要返回的结果）。
@@ -349,11 +407,19 @@ func approvalMode(c *clusterv1alpha1.Cluster) clusterv1alpha1.RegistrationApprov
 // 吊销之后的第一次重新入网一律人工批准，Initial 也一样：“吊销并要求重新入网”针对的是私钥泄漏的怀疑，这时凭一枚
 // 令牌就自动签出新证书，等于把恢复交给了令牌的持有者（RFC 0002 §4.5、§4.6 路径二第 3 步）。签出生效时间不早于
 // certificatesNotBefore 的证书之后 revoked 不再成立，之后的请求照常按批准方式处理。
-func (r *EnrollmentReconciler) approvalHold(e *clusterv1alpha1.Enrollment, c *clusterv1alpha1.Cluster, id *identity) (string, string) {
+//
+// 说明（status.message）会经网关的轮询端点返回给提交请求的人（多集群规格 MC-06），所以只写“哪一项不一致”，不写
+// hub 记下的值：记录里的 kube-system UID 正是拿着泄漏令牌的人要冒充时需要知道的（检查点 1 的复核 S3）。具体的值
+// 只写进 Cluster 上的 Warning 事件，给平台管理员看。
+func (r *EnrollmentReconciler) approvalHold(e *clusterv1alpha1.Enrollment, c *clusterv1alpha1.Cluster, id *identity, tok *tokenCheck) (string, string) {
 	type hold struct{ reason, msg string }
 	var holds []hold
 	if id.revoked(c) {
 		holds = append(holds, hold{ReasonClusterRevoked, "the cluster's certificates were revoked; re-enrollment requires manual approval"})
+	}
+	if tok != nil && tok.factsChanged {
+		holds = append(holds, hold{ReasonRecreatedRequest,
+			"this request was re-submitted after a certificate had been issued to it, reporting different facts; re-submission requires manual approval"})
 	}
 	switch reported := reportedUID(e); {
 	case reported == "":
@@ -362,7 +428,7 @@ func (r *EnrollmentReconciler) approvalHold(e *clusterv1alpha1.Enrollment, c *cl
 		holds = append(holds, hold{ReasonKubeSystemUIDUnreported, "the agent did not report the kube-system UID of its cluster"})
 	case id.kubeSystemUID != "" && reported != id.kubeSystemUID:
 		holds = append(holds, hold{ReasonKubeSystemUIDChanged,
-			fmt.Sprintf("the reported kube-system UID %q differs from %q recorded at the first enrollment", reported, id.kubeSystemUID)})
+			"the reported kube-system UID differs from the one recorded at the first enrollment"})
 		if e.Status.Phase != clusterv1alpha1.EnrollmentPhaseAwaitingApproval { // 只在刚进入待批准时告警一次
 			r.warn(c, EventKubeSystemUIDChanged, "enrollment %s/%s reports kube-system UID %q, recorded %q",
 				e.Namespace, e.Name, reported, id.kubeSystemUID)
@@ -379,8 +445,11 @@ func (r *EnrollmentReconciler) approvalHold(e *clusterv1alpha1.Enrollment, c *cl
 	if c.Spec.Type == clusterv1alpha1.ClusterTypeSelfBuilt && r.KubeSystemUIDs == nil {
 		holds = append(holds, hold{ReasonKubeSystemUIDUnverified, "the kube-system UID of the new cluster cannot be verified yet"})
 	}
-	if approvalMode(c) == clusterv1alpha1.ApprovalManual {
+	if manual, why := requiresManualApproval(e, c, tok); manual {
 		msgs := []string{"waiting for a platform administrator to approve"}
+		if why != "" {
+			msgs = append(msgs, why)
+		}
 		for _, h := range holds {
 			msgs = append(msgs, h.msg)
 		}
@@ -392,8 +461,36 @@ func (r *EnrollmentReconciler) approvalHold(e *clusterv1alpha1.Enrollment, c *cl
 	return "", ""
 }
 
+// requiresManualApproval 报告请求是否必须由平台管理员明确批准，第二个返回值在 Cluster 现在并不是 Manual 时说明
+// 原因。三种情形：
+//
+//   - Cluster 现在是 Manual；
+//   - 请求消费令牌时 Cluster 是 Manual（令牌上记着，token.AnnotationConsumedApproval）；
+//   - 请求已经因 Manual 停在待批准（status 里记着）。
+//
+// 后两条让“Manual 改成 Automatic”不追溯已经在等批准的请求（检查点 1 的复核 S5）：批准 Enrollment 是凭据类操作，
+// 只有经控制台、带会话凭据的平台管理员能写 spec.decision（RFC 0001 §6.10），改 Cluster 的批准方式却不受这条
+// 约束；照旧追溯的话，拿着泄漏令牌冒充的请求排上队之后，任何能改 Cluster 的身份把批准方式一改，它就被签发了。
+// 令牌上的记录是主要依据：它只有注册控制器能写，网关能改 Enrollment 的 status，也覆盖“消费成功、status 还没写成
+// 时批准方式就被改了”的间隙；status 里的原因是第二道。
+func requiresManualApproval(e *clusterv1alpha1.Enrollment, c *clusterv1alpha1.Cluster, tok *tokenCheck) (bool, string) {
+	const notRetroactive = "the request arrived while the cluster's approval was Manual; switching the cluster to Automatic does not approve requests that were already waiting"
+	switch {
+	case approvalMode(c) == clusterv1alpha1.ApprovalManual:
+		return true, ""
+	case tok != nil && token.ConsumedApproval(tok.secret) == clusterv1alpha1.ApprovalManual:
+		return true, notRetroactive
+	case e.Status.Phase == clusterv1alpha1.EnrollmentPhaseAwaitingApproval && e.Status.Reason == ReasonManualApproval:
+		return true, notRetroactive
+	}
+	return false, ""
+}
+
 // checkKubeSystemUID 核对自建集群上报的 kube-system UID 与经连接 (1) 读到的值（RFC 0002 §4.2“自建集群”）：不一致
 // 即拒绝并告警，平台管理员批准过也一样。读不到时（没有登记读取方）返回 nil，由 approvalHold 拦住自动批准。
+//
+// 拒绝说明不写读到的值（检查点 1 的复核 S3）：它会经网关返回给请求方，写进去就等于把冒充要用的 UID 交给了拿着
+// 泄漏令牌的人。值只写进 Warning 事件。
 func (r *EnrollmentReconciler) checkKubeSystemUID(ctx context.Context, e *clusterv1alpha1.Enrollment, c *clusterv1alpha1.Cluster) (*denial, error) {
 	if c.Spec.Type != clusterv1alpha1.ClusterTypeSelfBuilt || r.KubeSystemUIDs == nil {
 		return nil, nil
@@ -406,7 +503,7 @@ func (r *EnrollmentReconciler) checkKubeSystemUID(ctx context.Context, e *cluste
 		r.warn(c, EventKubeSystemUIDMismatch, "enrollment %s/%s reports kube-system UID %q, the cluster has %q",
 			e.Namespace, e.Name, reported, actual)
 		return deny(clusterv1alpha1.EnrollmentReasonKubeSystemUIDMismatch,
-			"the reported kube-system UID %q does not match the cluster (%q)", reported, actual), nil
+			"the reported kube-system UID does not match the cluster"), nil
 	}
 	return nil, nil
 }
@@ -433,7 +530,10 @@ func (r *EnrollmentReconciler) approve(ctx context.Context, e *clusterv1alpha1.E
 // issue 签发证书（多集群规格 MC-05 第 7、8 步）：先写身份记录，再写 Enrollment 的 status。反过来的话，status 写成
 // 了、记录没写成时，agent 拿到一张 hub 不知道公钥的证书，下次续不了期；按这个顺序，status 没写成时下一次重签，
 // 同一个 Enrollment 的记录被替换（identity.upsert），旧的那张 agent 从未拿到。
-func (r *EnrollmentReconciler) issue(ctx context.Context, e *clusterv1alpha1.Enrollment, c *clusterv1alpha1.Cluster, id *identity, csr *x509.CertificateRequest, now time.Time) (ctrl.Result, error) {
+//
+// tok 是凭令牌的请求消费的令牌（续期为空）：记录写成之后、status 写成之前把结果 Issued 记在令牌上，回收之后按同一个
+// 名字重建的请求凭它才能当 agent 的重试（检查点 1 的复核 S2）。
+func (r *EnrollmentReconciler) issue(ctx context.Context, e *clusterv1alpha1.Enrollment, c *clusterv1alpha1.Cluster, id *identity, csr *x509.CertificateRequest, tok *tokenCheck, now time.Time) (ctrl.Result, error) {
 	ca, err := loadCA(ctx, r.APIReader, pki.KindAgent)
 	if errors.Is(err, errCANotPublished) {
 		return r.hold(ctx, e, ReasonAgentCAUnavailable, err.Error(), caRetry, clusterv1alpha1.EnrollmentPhaseApproved)
@@ -451,6 +551,11 @@ func (r *EnrollmentReconciler) issue(ctx context.Context, e *clusterv1alpha1.Enr
 	}
 	if err := id.save(ctx, r.Client); err != nil {
 		return ctrl.Result{}, err
+	}
+	if tok != nil {
+		if err := r.settle(ctx, tok, token.OutcomeIssued); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 
 	orig := e.DeepCopy()
@@ -477,7 +582,7 @@ func (r *EnrollmentReconciler) issue(ctx context.Context, e *clusterv1alpha1.Enr
 }
 
 // finish 处理已完结的 Enrollment：Issued 的让身份记录与 status 一致（序列号、首次见到的时刻）；completionTime 之后
-// EnrollmentRetention 删除（多集群规格 MC-05 第 9 步）。
+// 保留 retention(e) 再删除（多集群规格 MC-05 第 9 步；没通过凭据核对就被拒的只留一会儿，见 retention）。
 func (r *EnrollmentReconciler) finish(ctx context.Context, e *clusterv1alpha1.Enrollment, now time.Time) (ctrl.Result, error) {
 	if e.Status.Phase == clusterv1alpha1.EnrollmentPhaseIssued && e.Status.Certificate != "" {
 		if err := r.syncRecord(ctx, e); err != nil {
@@ -490,9 +595,9 @@ func (r *EnrollmentReconciler) finish(ctx context.Context, e *clusterv1alpha1.En
 		if err := r.Status().Patch(ctx, e, client.MergeFrom(orig), client.FieldOwner(FieldManager)); err != nil {
 			return ctrl.Result{}, err
 		}
-		return ctrl.Result{RequeueAfter: EnrollmentRetention}, nil
+		return ctrl.Result{RequeueAfter: r.retention(e)}, nil
 	}
-	if left := e.Status.CompletionTime.Add(EnrollmentRetention).Sub(now); left > 0 {
+	if left := e.Status.CompletionTime.Add(r.retention(e)).Sub(now); left > 0 {
 		return ctrl.Result{RequeueAfter: left}, nil
 	}
 	uid := e.UID
@@ -583,7 +688,53 @@ func (r *EnrollmentReconciler) deny(ctx context.Context, e *clusterv1alpha1.Enro
 		return ctrl.Result{}, fmt.Errorf("deny enrollment: %w", err)
 	}
 	logf.FromContext(ctx).Info("denied enrollment", "type", e.Spec.Type, "reason", d.reason, "message", d.message)
-	return ctrl.Result{RequeueAfter: EnrollmentRetention}, nil
+	return ctrl.Result{RequeueAfter: r.retention(e)}, nil
+}
+
+// retention 返回已完结的 e 在 completionTime 之后保留的时长（检查点 1 的复核 S4/S7）。
+//
+// 集群命名空间的 Enrollment 配额（clusterv1alpha1.MaxEnrollmentsPerCluster）由入网、恢复与续期共用，网关又会为任何
+// 写得出令牌格式、集群名存在的请求建 Enrollment（它读不到令牌 Secret，决定 K-73）。凭据核对没通过就被拒的请求
+// 如果也留 1 小时，不知道令牌的人每小时发十个请求就能一直占满配额，agent 的续期建不出 Enrollment，证书到期后
+// 集群断开。所以按拒绝原因分两种：
+//
+//   - deniedBeforeAuthentication 里的原因：请求没能证明自己持有这个集群的有效凭据（令牌不存在、密文不对、令牌
+//     属于别的集群或已被别的请求用掉、CSR 或持有证明不对……），或者 v0.3.0 根本不受理这类请求。这些拒绝都发生在
+//     第一次处理时，agent 正在长轮询，等一个轮询周期左右就够它看到结果：保留 r.unauthenticatedRetention()；
+//   - 其余（Issued、平台管理员的拒绝、kube-system UID 不符、吊销、证书过期）：请求证明过自己、消费过令牌或等过
+//     批准，结果可能在 agent 断网时才出来，留 EnrollmentRetention（1 小时），也给网关写 firstSeenTime 留时间。
+func (r *EnrollmentReconciler) retention(e *clusterv1alpha1.Enrollment) time.Duration {
+	if e.Status.Phase == clusterv1alpha1.EnrollmentPhaseDenied && deniedBeforeAuthentication(e.Status.Reason) {
+		return r.unauthenticatedRetention()
+	}
+	return EnrollmentRetention
+}
+
+func (r *EnrollmentReconciler) unauthenticatedRetention() time.Duration {
+	if r.UnauthenticatedDenialRetention > 0 {
+		return r.UnauthenticatedDenialRetention
+	}
+	return UnauthenticatedDenialRetention
+}
+
+// deniedBeforeAuthentication 报告 reason 是不是“没通过凭据核对或根本不受理”的拒绝原因（见 retention）。不认识的
+// 原因按 1 小时处理：宁可多占一会儿配额，也不提前删掉一个可能要给人看的结果。
+func deniedBeforeAuthentication(reason string) bool {
+	switch reason {
+	case clusterv1alpha1.EnrollmentReasonTokenInvalid,
+		clusterv1alpha1.EnrollmentReasonTokenMismatch,
+		clusterv1alpha1.EnrollmentReasonTokenClusterMismatch,
+		clusterv1alpha1.EnrollmentReasonTokenAlreadyUsed,
+		clusterv1alpha1.EnrollmentReasonCSRInvalid,
+		clusterv1alpha1.EnrollmentReasonProofInvalid,
+		clusterv1alpha1.EnrollmentReasonRestrictedProfileNotAvailable,
+		ReasonClusterIDMismatch,
+		ReasonClusterRemoved,
+		ReasonHubCluster,
+		ReasonUnsupported:
+		return true
+	}
+	return false
 }
 
 // hold 让 Enrollment 停在 phase（默认 Pending）并写明原因；内容没变时不写。after 不为 0 时到点重排。

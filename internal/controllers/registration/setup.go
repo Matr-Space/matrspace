@@ -53,6 +53,9 @@ type Options struct {
 	GatewayCertCheckInterval time.Duration
 	// KubeSystemUIDs 读自建集群的 kube-system UID；为空时自建集群不自动批准。
 	KubeSystemUIDs KubeSystemUIDReader
+	// UnauthenticatedDenialRetention 是没通过凭据核对就被拒的 Enrollment 的保留时长（默认
+	// UnauthenticatedDenialRetention，一分钟），不超过 EnrollmentRetention。没有命令行参数，只有测试改它。
+	UnauthenticatedDenialRetention time.Duration
 }
 
 // DefaultOptions 返回默认配置。内核命名空间取环境变量 POD_NAMESPACE（chart 注入），没有时用 matr-platform。
@@ -70,6 +73,8 @@ func DefaultOptions() Options {
 		MaxConcurrentReconciles:  4,
 		PublishInterval:          30 * time.Second,
 		GatewayCertCheckInterval: time.Hour,
+
+		UnauthenticatedDenialRetention: UnauthenticatedDenialRetention,
 	}
 }
 
@@ -82,6 +87,8 @@ func (o Options) Validate() error {
 		return fmt.Errorf("agent certificate validity %s is outside [%s, %s]", o.AgentCertificateValidity, pki.MinAgentValidity, pki.MaxAgentValidity)
 	case o.MaxConcurrentReconciles < 0:
 		return fmt.Errorf("max concurrent reconciles must not be negative")
+	case o.UnauthenticatedDenialRetention <= 0 || o.UnauthenticatedDenialRetention > EnrollmentRetention:
+		return fmt.Errorf("unauthenticated denial retention %s is outside (0, %s]", o.UnauthenticatedDenialRetention, EnrollmentRetention)
 	}
 	return nil
 }
@@ -177,6 +184,8 @@ func newEnrollmentReconciler(mgr ctrl.Manager, o Options) (*EnrollmentReconciler
 		AgentCertificateValidity: o.AgentCertificateValidity,
 		KubeSystemUIDs:           o.KubeSystemUIDs,
 		MaxConcurrentReconciles:  o.MaxConcurrentReconciles,
+
+		UnauthenticatedDenialRetention: o.UnauthenticatedDenialRetention,
 	}, nil
 }
 

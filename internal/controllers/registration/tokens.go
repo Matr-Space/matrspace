@@ -187,7 +187,8 @@ func newerPeer(rec token.Record, s *corev1.Secret, peers []corev1.Secret) string
 }
 
 // issuedBeforeRevocation 报告令牌是否签发于集群 c 的 certificatesNotBefore 之前。certificatesNotBefore 按秒存
-// （metav1.Time），向下截断，所以吊销之后签出的令牌不会被误判。
+// （metav1.Time）、向下截断，令牌的签发时刻是纳秒精度，所以在同一个 hub 时钟下，吊销之后签出的令牌不会被误判；
+// 网关副本之间的时钟偏差可能让吊销后一瞬间签出的令牌被拒，拒绝说明里让平台管理员重签一枚。
 func issuedBeforeRevocation(rec token.Record, c *clusterv1alpha1.Cluster) bool {
 	cnb := certificatesNotBefore(c)
 	return cnb != nil && rec.IssuedAt.Before(*cnb)

@@ -540,7 +540,10 @@ func (r *EnrollmentReconciler) syncRecord(ctx context.Context, e *clusterv1alpha
 // 核对不过时记日志、写 Warning 事件并返回假；Cluster 已不存在或中间 CA 还没发布时也返回假（核对不了就不改）。
 func (r *EnrollmentReconciler) trustIssuedLeaf(ctx context.Context, e *clusterv1alpha1.Enrollment, rec identityRecord, leaf *x509.Certificate) (bool, error) {
 	log := logf.FromContext(ctx)
-	name, _ := clusterOf(e.Namespace)
+	name, ok := clusterOf(e.Namespace)
+	if !ok {
+		return false, nil
+	}
 	var c clusterv1alpha1.Cluster
 	switch err := r.APIReader.Get(ctx, client.ObjectKey{Name: name}, &c); {
 	case apierrors.IsNotFound(err):

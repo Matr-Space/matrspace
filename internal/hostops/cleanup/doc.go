@@ -27,7 +27,8 @@ limitations under the License.
 //   - kubelet 的 Pod 日志（RFC 0004 §11.2 “kubelet 的 Pod 目录”，检查点 1 的 S17）：kubeadm reset 不删，
 //     安装清单也登记不了（/var/log 是系统目录），所以同 kubeadm 的目录树一样是固定的名字，两种语义都删：
 //     /var/log/pods 里的全部东西（目录本身留下），/var/log/containers 里名字以 .log 结尾、指向
-//     /var/log/pods 的符号链接（目录与别的项留下）。残留扫描核对两处都不再有剩下的。
+//     /var/log/pods 的符号链接（目录与别的项留下）。残留扫描核对两处都不再有剩下的。两处解析后落在
+//     保留的位置里时（/var/log 指向声明的本地卷里）不删、报失败，扫描也不报干净。
 //   - 每个登记项的去留按它的类别（inventory.Category.Retention）：重入删 kubeadm 生成的文件、etcd 与
 //     kubelet 数据、CNI、平台写入的节点配置；回收另删已落盘的制品与声明的本地卷里的内容。预检修复、
 //     宿主包、agent、身份、审计、节点运行时从不删。

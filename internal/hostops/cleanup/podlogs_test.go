@@ -190,6 +190,80 @@ func TestRunPodLogsVarLogElsewhere(t *testing.T) {
 	}
 }
 
+// TestRunPodLogsInsideKeptLocation：/var/log 是指向声明的本地卷里的符号链接（/var/log → /data/vol1/log）
+// 时，解析后的两个日志目录都落在保留的位置里。保留的位置从不删，RFC 又要求删 Pod 日志：PodLogs 一步
+// 一项都不删、报失败，残留扫描不能报干净。原来 remover 与 leftovers 对在保留子树里的树根默默返回，
+// 重入时这一步报成功、扫描报干净，日志全留着（失败放行）；/var/log/containers 里 kubelet 的链接反倒被
+// 逐个删掉，删进了本地卷。回收时 LocalVolumes 随后把整个本地卷清掉，日志不在了，但这一步照样报失败：
+// 主机的布局要人看过。
+func TestRunPodLogsInsideKeptLocation(t *testing.T) {
+	const logDir = testLocalVol + "/log"
+	for _, sem := range []Semantics{Reentry, Reclaim} {
+		t.Run(string(sem), func(t *testing.T) {
+			h := ciliumNode(t)
+			if err := os.Rename(filepath.Join(h.root, "var/log"), filepath.Join(h.root, logDir)); err != nil {
+				t.Fatal(err)
+			}
+			h.symlink("../data/vol1/log", "/var/log")
+			rep, _ := runPlan(t, h, mustPlan(t, nodeOptions(t, sem)))
+			if !errors.Is(rep.Err(), ErrStepFailed) {
+				t.Fatalf("Err = %v; want a failed step", rep.Err())
+			}
+			var stepErr string
+			for _, s := range rep.Steps {
+				if s.Step == StepPodLogs {
+					stepErr = s.Error
+				}
+			}
+			for _, want := range []string{
+				podLogDir + " resolves to " + logDir + "/pods inside a kept location; not removed",
+				containerLogDir + " resolves to " + logDir + "/containers inside a kept location",
+			} {
+				if !strings.Contains(stepErr, want) {
+					t.Errorf("PodLogs error = %q; want it to contain %q", stepErr, want)
+				}
+			}
+			if sem == Reclaim {
+				// 本地卷连同里面的日志由 LocalVolumes 清空；扫描时 /var/log 已是悬空的链接，没有日志可报。
+				for _, p := range podLogFiles {
+					if h.exists(p) {
+						t.Errorf("%s survived the local volume wipe", p)
+					}
+				}
+				if slices.ContainsFunc(rep.Residue, func(f Finding) bool { return f.Check == "pod-log" }) {
+					t.Errorf("residue = %v; nothing is left after the wipe", rep.Residue)
+				}
+				return
+			}
+			if !errors.Is(rep.Err(), ErrResidue) {
+				t.Fatalf("Err = %v; the scan reported the kept pod logs as clean", rep.Err())
+			}
+			// 重入：本地卷不动，日志与 kubelet 的链接都在保留的位置里，一样都不删。
+			for _, p := range podLogFiles {
+				if got := h.read(p); got != "password=hunter2\n" {
+					t.Errorf("%s = %q; nothing inside a kept location may be removed", p, got)
+				}
+			}
+			for l, target := range kubeletLogLinks {
+				if got, err := os.Readlink(filepath.Join(h.root, l)); err != nil || got != target {
+					t.Errorf("kubelet link %s = %q, %v; links inside a kept location must not be removed", l, got, err)
+				}
+			}
+			if got := h.read(testLocalVol + "/pv-a/data.db"); got != "precious\n" {
+				t.Errorf("local volume data = %q", got)
+			}
+			if !slices.Contains(rep.Residue, Finding{Check: "pod-log", Name: logDir + "/pods"}) {
+				t.Errorf("residue = %v; want the kept pod log directory reported", rep.Residue)
+			}
+			if !slices.ContainsFunc(rep.Residue, func(f Finding) bool {
+				return f.Check == "probe" && strings.Contains(f.Name, containerLogDir+" resolves to "+logDir+"/containers inside a kept location")
+			}) {
+				t.Errorf("residue = %v; want the kept container log directory reported as unverifiable", rep.Residue)
+			}
+		})
+	}
+}
+
 // TestJudgePodLogs：/var/log/pods 里剩下的与 kubelet 剩下的链接都判为残留，两种语义都判。
 func TestJudgePodLogs(t *testing.T) {
 	s := &Snapshot{Paths: []PathResidue{

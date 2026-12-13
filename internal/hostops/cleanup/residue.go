@@ -450,13 +450,17 @@ func (r *runner) collectPaths(s *Snapshot, probeErr func(error)) {
 // collectPodLogs 记下 kubelet 的 Pod 日志里剩下的（S17）：/var/log/pods 里的每一项（挂载点本身算一项），
 // 它不是目录时它本身（符号链接不跟随：日志可能就在链接指向的地方），以及 /var/log/containers 里剩下的
 // kubelet 链接。
+//
+// 解析后的 /var/log/pods 落在保留的位置里时（PodLogs 一步拒绝删，见 podLogs），它本身记为一项：
+// leftovers 对在 skip 子树里的目录返回空，不核对就会在日志原样留着时报干净。/var/log/containers 的同一
+// 情况由 containerLogLinks 报错，记为核对不了。
 func (r *runner) collectPodLogs(s *Snapshot, probeErr func(error), points []string) {
 	rp, err := r.fs.real(r.plan.PodLogDir)
 	if err != nil {
 		probeErr(err)
 	} else if fi, err := r.fs.lstat(rp); err != nil {
 		probeErr(err)
-	} else if fi != nil && (fi.Mode()&fs.ModeSymlink != 0 || !fi.IsDir()) {
+	} else if fi != nil && (r.kept(rp) || fi.Mode()&fs.ModeSymlink != 0 || !fi.IsDir()) {
 		s.Paths = append(s.Paths, PathResidue{Check: "pod-log", Path: rp})
 	} else {
 		left, err := r.leftovers(rp, r.keep, points)

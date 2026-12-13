@@ -1064,6 +1064,13 @@ func (r *runner) workloadsGone(ctx context.Context) error {
 // containerd 就写不进日志；它是挂载点时也只能删里面的东西。它不是目录（符号链接不跟随）、里面有别的
 // 挂载点时不删进去，报失败。kubelet 或容器可能还在时一项都不删（workloadsGone）：容器还在写日志，
 // kubelet 还在建链接。
+//
+// 解析后的 /var/log/pods 落在保留的位置里（/var/log 是指向声明的本地卷里的符号链接，例如
+// /var/log → /data/vol1/log）时同样不删、报失败：保留的位置从不删，RFC 又要求两种语义都删 Pod 日志，
+// 两条冲突只能交给人。不能交给 removeTree：remover 遇到在保留子树里的树根什么都不做、也不报错，这一步
+// 就会报成功、日志原样留下（失败放行）；登记项落在保留的位置里时 removeTargetsExempt 也是这样拒绝并
+// 报告的。回收时 LocalVolumes 之后会把整个本地卷连同日志清掉，但这一步照样报失败：主机的布局不对，要人
+// 看过（重入时本地卷不动，日志就一直在）。
 func (r *runner) podLogs(ctx context.Context) error {
 	if err := r.workloadsGone(ctx); err != nil {
 		return fmt.Errorf("pod logs not removed: %w", err)
@@ -1075,10 +1082,15 @@ func (r *runner) podLogs(ctx context.Context) error {
 	} else if fi, err := r.fs.lstat(rp); err != nil {
 		errs = append(errs, err)
 	} else if fi != nil {
-		if fi.Mode()&fs.ModeSymlink != 0 || !fi.IsDir() {
+		switch {
+		case r.kept(rp):
+			errs = append(errs, fmt.Errorf("%s resolves to %s inside a kept location; not removed", r.plan.PodLogDir, rp))
+		case fi.Mode()&fs.ModeSymlink != 0 || !fi.IsDir():
 			errs = append(errs, fmt.Errorf("%s is not a directory (symbolic links are not followed); not removed", r.plan.PodLogDir))
-		} else if err := r.removeTree(ctx, rp, false, true, r.keep); err != nil {
-			errs = append(errs, err)
+		default:
+			if err := r.removeTree(ctx, rp, false, true, r.keep); err != nil {
+				errs = append(errs, err)
+			}
 		}
 	}
 	links, err := r.containerLogLinks()
@@ -1099,6 +1111,10 @@ func (r *runner) podLogs(ctx context.Context) error {
 // 目标落在 PodLogDir 之内（只读链接本身，不跟随；相对的目标按链接所在的目录解析）。kubelet 用的是
 // 绝对路径的 /var/log/pods/…；/var/log 是指向别处的链接时也认它解析后的位置。别的文件、别的链接不算。
 // 目录不存在时没有；是符号链接或不是目录时报错：不跟随，也就核对不了。
+//
+// 解析后的目录落在保留的位置里时也报错、不列：PodLogs 一步与残留扫描共用这里，一步因此不删保留的
+// 位置里的链接（原来逐个 os.Remove，不经 remover 的 skip，会删进声明的本地卷），扫描因此报核对不了，
+// 而不是在一步没删的情况下报干净。
 func (r *runner) containerLogLinks() ([]string, error) {
 	rp, err := r.fs.real(r.plan.ContainerLogDir)
 	if err != nil {
@@ -1110,6 +1126,8 @@ func (r *runner) containerLogLinks() ([]string, error) {
 		return nil, err
 	case fi == nil:
 		return nil, nil
+	case r.kept(rp):
+		return nil, fmt.Errorf("%s resolves to %s inside a kept location; not entered", r.plan.ContainerLogDir, rp)
 	case fi.Mode()&fs.ModeSymlink != 0 || !fi.IsDir():
 		return nil, fmt.Errorf("%s is not a directory (symbolic links are not followed)", r.plan.ContainerLogDir)
 	}
@@ -1152,6 +1170,12 @@ func (r *runner) containerLogLinks() ([]string, error) {
 		}
 	}
 	return out, errors.Join(errs...)
+}
+
+// kept 表示真实路径 rp 是 Keep 里的一项或在它下面。固定名字的删除项（Pod 日志）要在删之前显式核对：
+// remover 与 leftovers 对在保留子树里的树根什么都不做、也不报，那样会把“没删”报成“删了”。
+func (r *runner) kept(rp string) bool {
+	return slices.ContainsFunc(r.keep, func(k string) bool { return under(rp, k) })
 }
 
 func (r *runner) removeHostsBlock() error {

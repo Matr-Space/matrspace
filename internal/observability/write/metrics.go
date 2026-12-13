@@ -46,10 +46,16 @@ var (
 		Name: "matr_observability_write_dropped_total",
 		Help: "Series dropped by the write proxy, by reason.",
 	}, []string{"reason"})
+	// trackedSeries 是各集群的序列预算窗口里合计记着的序列数（S15，规格之外加的一项）：接近
+	// Limits.MaxTrackedSeries 时所有集群的新序列都会被丢掉，告警规则可以提前看到。
+	trackedSeries = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "matr_observability_write_tracked_series",
+		Help: "Distinct series tracked in the per-cluster hourly series budgets, summed over clusters.",
+	})
 )
 
 func init() {
-	metrics.Registry.MustRegister(requestsTotal, bytesTotal, seriesTotal, relabeledTotal, droppedTotal)
+	metrics.Registry.MustRegister(requestsTotal, bytesTotal, seriesTotal, relabeledTotal, droppedTotal, trackedSeries)
 	// 每个原因先建一条 0 值的序列，告警规则不必处理“序列不存在”。
 	for r := range NumDropReasons {
 		droppedTotal.WithLabelValues(r.String())

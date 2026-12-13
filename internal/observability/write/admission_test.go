@@ -90,9 +90,10 @@ func maxZeroRunBody(t testing.TB, l Limits) []byte {
 }
 
 // tinySeriesBody 是 n 条最短的、都能留下的序列：每条都多一个 cluster_id，改写输出比输入长得最多。
+// up 是白名单里最短的指标名（S15）。
 func tinySeriesBody(t testing.TB, n int) []byte {
 	t.Helper()
-	series := wireSeries(wireField(1, wireLabel([]byte("__name__"), []byte("a"))))
+	series := wireSeries(wireField(1, wireLabel([]byte("__name__"), []byte("up"))))
 	return snappy.Encode(nil, bytes.Repeat(wireRequest(series), n))
 }
 
@@ -107,14 +108,15 @@ func randomBody(t testing.TB, n int) []byte {
 	return snappy.Encode(nil, wireRequest(wireSeries(name, wireField(2, payload))))
 }
 
-// realisticBody 是 vmagent 平常送来的样子：几千条九个标签、一个样本的序列。
+// realisticBody 是 vmagent 平常送来的样子：几千条九个标签、一个样本的序列，指标名在白名单里，标签
+// 集合各不相同（每条都是序列预算里的新序列）。
 func realisticBody(t testing.TB) []byte {
 	t.Helper()
 	var series []tSeries
 	for i := range 5000 {
 		series = append(series, tSeries{
 			Labels: []tLabel{
-				{"__name__", "container_cpu_usage_seconds_total"}, {"container", "c"}, {"cpu", "total"},
+				{"__name__", "pod_cpu_usage_seconds_total"}, {"container", "c"}, {"cpu", "total"},
 				{"id", fmt.Sprintf("/kubepods/pod%04d", i)}, {"image", "registry/x@sha256:abc"}, {"instance", "10.0.0.1:10250"},
 				{"job", "kubelet"}, {"namespace", "kube-system"}, {"pod", fmt.Sprintf("pod-%d", i)},
 			},
@@ -126,7 +128,8 @@ func realisticBody(t testing.TB) []byte {
 
 // TestReservationCoversAllocations：一个请求从读完请求体起分配的全部内存（解压、改写、编码、复制，
 // 连同读请求体的缓冲）不超过它从预算里预留的最大字节数。预算因此限住的是真实的内存，不是估计。
-// 量的是 TotalAlloc（累计分配，不减回收），比任一时刻存活的内存更严。
+// 量的是 TotalAlloc（累计分配，不减回收），比任一时刻存活的内存更严。序列预算的哈希表跨请求存在、
+// 由 MaxTrackedSeries 另外限住（S15），它这次长出来的字节单独核对：不超过 seriesSetBound 给出的上限。
 func TestReservationCoversAllocations(t *testing.T) {
 	l := DefaultLimits()
 	cases := []struct {
@@ -154,12 +157,16 @@ func TestReservationCoversAllocations(t *testing.T) {
 			runtime.ReadMemStats(&before)
 			res := p.serve(context.Background(), req)
 			runtime.ReadMemStats(&after)
-			if res.Code != http.StatusNoContent {
+			if res.Code != http.StatusNoContent || res.Series == 0 {
 				t.Fatalf("result = %+v", res)
 			}
-			alloc := int64(after.TotalAlloc - before.TotalAlloc)
-			t.Logf("body %d bytes, allocated %d, reserved %d (at most %d before the series count)",
-				len(tc.body), alloc, res.reservedCost, res.reservedPeak)
+			tracker := p.series.allocated.Load()
+			if bound := seriesSetBound(res.series.clusterSeries); tracker > bound {
+				t.Fatalf("the series budget allocated %d bytes for %d series, over its bound %d", tracker, res.series.clusterSeries, bound)
+			}
+			alloc := int64(after.TotalAlloc-before.TotalAlloc) - tracker
+			t.Logf("body %d bytes, allocated %d (plus %d for the series budget), reserved %d (at most %d before the series count)",
+				len(tc.body), alloc, tracker, res.reservedCost, res.reservedPeak)
 			if res.reservedCost <= 0 || alloc > res.reservedCost {
 				t.Fatalf("allocated %d bytes, more than the %d reserved", alloc, res.reservedCost)
 			}

@@ -181,11 +181,14 @@ func rwHeaders() http.Header {
 }
 
 // spoofBody 是一个想冒充 member2 的报文：自带 cluster_id 与 cluster（规格 X2 §10.3 E1 的单元版）。
+// 合成的序列用白名单里的指标名 up、另带一个 matr_e2e 标签区分：写入代理只把固定查询目录引用的指标与
+// up 写进后端（S15），E1 原来的 matr_e2e_spoof 会被当作 not_in_catalog 丢掉（见
+// TestUnlistedMetricsDropped）。
 func spoofBody(t testing.TB) []byte {
 	t.Helper()
 	return snappy.Encode(nil, encodeWriteRequest(t, []tSeries{
 		{
-			Labels:  []tLabel{{"__name__", "matr_e2e_spoof"}, {"cluster_id", string(member2)}, {"cluster", "member-2"}},
+			Labels:  []tLabel{{"__name__", "up"}, {"matr_e2e", "spoof"}, {"cluster_id", string(member2)}, {"cluster", "member-2"}},
 			Samples: []tSample{{1, 1765353600000}},
 		},
 		{Labels: []tLabel{{"__name__", "up"}, {"job", "kubelet"}}, Samples: []tSample{{1, 1765353600000}}},
@@ -220,7 +223,13 @@ func TestLimitsValidate(t *testing.T) {
 		func(l *Limits) { l.Burst = 0 },
 		func(l *Limits) { l.MaxInFlightPerCluster = 0 },
 		func(l *Limits) { l.MemoryBudgetBytes = 0 },
+		func(l *Limits) { l.MaxClusterSeriesPerHour = 0 },
+		func(l *Limits) { l.MaxTrackedSeries = -1 },
 		func(l *Limits) { l.Burst = l.MaxBodyBytes - 1 },
+		// 一个集群的序列预算超过合计的上限：合计先用完，单集群的预算形同虚设。
+		func(l *Limits) { l.MaxClusterSeriesPerHour = l.MaxTrackedSeries + 1 },
+		// 合计的上限大到序列预算的哈希表能吃掉网关的大半内存。
+		func(l *Limits) { l.MaxTrackedSeries = maxTrackedSeriesLimit + 1 },
 		// 最大的请求放不进内存预算：它会永远等不到预留。
 		func(l *Limits) { l.MemoryBudgetBytes = l.maxRequestCost() - 1 },
 		func(l *Limits) { l.MaxDecodedBytes = maxLimitBytes + 1; l.MemoryBudgetBytes = 1 << 40 },
@@ -253,6 +262,15 @@ func TestLimitsValidate(t *testing.T) {
 	// 默认的预算放得下最大的请求，且离网关容器的 512 MiB 上限足够远。
 	if d := DefaultLimits(); d.maxRequestCost() > d.MemoryBudgetBytes || d.MemoryBudgetBytes > 128<<20 {
 		t.Errorf("default budget %d, largest request %d", d.MemoryBudgetBytes, d.maxRequestCost())
+	}
+	// 合计的上限可以取到最大值；默认的序列预算记满时哈希表不到 9 MiB（S15，Limits 的说明）。
+	l = DefaultLimits()
+	l.MaxTrackedSeries = maxTrackedSeriesLimit
+	if err := l.Validate(); err != nil {
+		t.Errorf("tracked series at its maximum: %v", err)
+	}
+	if d := DefaultLimits(); seriesSetBound(d.MaxTrackedSeries)/2 > 9<<20 {
+		t.Errorf("a full default series budget holds %d bytes of hash tables", seriesSetBound(d.MaxTrackedSeries)/2)
 	}
 }
 
@@ -586,7 +604,7 @@ func TestMetrics(t *testing.T) {
 		"bytes":     metricValue(t, "matr_observability_write_bytes_total", "", ""),
 	}
 	body := snappy.Encode(nil, encodeWriteRequest(t, []tSeries{
-		{Labels: []tLabel{{"__name__", "a"}, {"cluster", "x"}}},
+		{Labels: []tLabel{{"__name__", "up"}, {"cluster", "x"}}},
 		{Labels: []tLabel{{"job", "no-name"}}},
 	}, nil))
 	h.p.Write(context.Background(), member1, rwHeaders(), bytes.NewReader(body))

@@ -31,7 +31,8 @@ limitations under the License.
 // Content-Length 超过请求体上限 413（另加，不必读）；本集群同时处理的请求数 429（另加，Retry-After: 5，
 // 见 Limits.MaxInFlightPerCluster）；请求体大小 413，读请求体超时 408（另加，机器端点）；每集群令牌桶
 // 429（Retry-After: 5）；解压后大小 413（先看 snappy 头里的长度，不先分配）；内存预算 429（另加，
-// Retry-After: 5，见 Limits.MemoryBudgetBytes）；解码 400（序列过多 413）；集群可写 403。后端的结果：
+// Retry-After: 5，见 Limits.MemoryBudgetBytes）；解码 400（序列过多 413）；集群可写 403。之后按指标名的
+// 白名单与每集群的序列预算丢掉序列（另加，S15，见 cardinality.go），不改返回码。后端的结果：
 // 2xx → 204，400 → 400，401/403 → 503（凭据问题，后端客户端已安排重读），其余（429、5xx、超时、
 // 连不上）→ 503（Retry-After: 10，vmagent 在磁盘上缓冲）。
 //
@@ -97,19 +98,36 @@ type Limits struct {
 	// 429（Retry-After: 5）。上限之内最大的请求也要放得进去（Validate）。网关容器的内存上限是 512 MiB（chart 的 values.yaml），Go 的
 	// 堆在两次回收之间还会长到存活内存的两倍左右，预算要给网关的授权与代理留足余量。
 	MemoryBudgetBytes int64
+	// MaxClusterSeriesPerHour 是一个集群在一个窗口（一小时）里能写进后端的不同序列数
+	// （--observability-write-cluster-max-series-per-hour），默认 50000（规格之外加的一层，S15；见
+	// cardinality.go）。序列按改写后的标签集合计；窗口从这个集群在上一个窗口过期之后的第一次写入算起，
+	// 到期从零开始。窗口里已有的序列照常写入；预算用完之后的新序列丢掉，计入
+	// dropped_total{reason="cardinality"}，请求照常 204。白名单之下一个集群平常的序列约是每个 Pod 2 条、
+	// 每个节点 6 条、每块 GPU 几条，50000 够两万来个 Pod 加上一小时里的换代；它只占后端每小时上限
+	// （charts/observability 的 cardinality.maxHourlySeries，默认 200000）的四分之一，一个集群用完自己的
+	// 预算挤不掉别的集群。
+	MaxClusterSeriesPerHour int
+	// MaxTrackedSeries 是所有集群的窗口里合计记着的序列数上限（--observability-write-max-tracked-series），
+	// 默认 400000（规格之外加的一层，S15）。到了上限，任何集群的新序列都丢掉（同样计入
+	// reason="cardinality"）。它限住序列预算在网关里占的内存：每条序列只记一个 8 字节的哈希，哈希表翻倍
+	// 增长，每条至多约 22 字节，默认上限下不到 9 MiB，每个在写的集群另有 2 KiB 的起步表。取后端每小时
+	// 上限的两倍：平常先起作用的是后端的上限，这里是网关内存的兜底。
+	MaxTrackedSeries int
 }
 
-// DefaultLimits 返回默认上限：规格 §4.2 的几项（解压后的上限改小，见 Limits），加上每集群的并发数与
-// 内存预算。
+// DefaultLimits 返回默认上限：规格 §4.2 的几项（解压后的上限改小，见 Limits），加上每集群的并发数、
+// 内存预算与序列预算。
 func DefaultLimits() Limits {
 	return Limits{
-		MaxBodyBytes:          4 << 20,
-		MaxDecodedBytes:       16 << 20,
-		MaxSeries:             100000,
-		BytesPerSecond:        2 << 20,
-		Burst:                 8 << 20,
-		MaxInFlightPerCluster: 2,
-		MemoryBudgetBytes:     96 << 20,
+		MaxBodyBytes:            4 << 20,
+		MaxDecodedBytes:         16 << 20,
+		MaxSeries:               100000,
+		BytesPerSecond:          2 << 20,
+		Burst:                   8 << 20,
+		MaxInFlightPerCluster:   2,
+		MemoryBudgetBytes:       96 << 20,
+		MaxClusterSeriesPerHour: 50000,
+		MaxTrackedSeries:        400000,
 	}
 }
 
@@ -118,16 +136,21 @@ func DefaultLimits() Limits {
 const maxLimitBytes = 1 << 30
 
 // Validate 检查上限都为正、不过大，一个最大的请求能放进令牌桶（否则它永远 429），也放得进内存预算
-// （否则它永远等不到预留）。
+// （否则它永远等不到预留）；一个集群的序列预算不超过合计的上限。
 func (l Limits) Validate() error {
 	switch {
 	case l.MaxBodyBytes <= 0, l.MaxDecodedBytes <= 0, l.MaxSeries <= 0, l.BytesPerSecond <= 0, l.Burst <= 0,
-		l.MaxInFlightPerCluster <= 0, l.MemoryBudgetBytes <= 0:
+		l.MaxInFlightPerCluster <= 0, l.MemoryBudgetBytes <= 0, l.MaxClusterSeriesPerHour <= 0, l.MaxTrackedSeries <= 0:
 		return errors.New("observability write limits must all be positive")
 	case l.MaxBodyBytes > maxLimitBytes, l.MaxDecodedBytes > maxLimitBytes:
 		return fmt.Errorf("observability write body and decoded limits must not exceed %d bytes", maxLimitBytes)
 	case l.Burst < l.MaxBodyBytes:
 		return fmt.Errorf("observability write burst (%d) must be at least the maximum body size (%d)", l.Burst, l.MaxBodyBytes)
+	case l.MaxTrackedSeries > maxTrackedSeriesLimit:
+		return fmt.Errorf("observability write tracked series (%d) must not exceed %d", l.MaxTrackedSeries, maxTrackedSeriesLimit)
+	case l.MaxClusterSeriesPerHour > l.MaxTrackedSeries:
+		return fmt.Errorf("observability write per-cluster series budget (%d) must not exceed the tracked series limit (%d)",
+			l.MaxClusterSeriesPerHour, l.MaxTrackedSeries)
 	}
 	if c := l.maxRequestCost(); c > l.MemoryBudgetBytes {
 		return fmt.Errorf("observability write memory budget (%d) must be at least the cost of the largest allowed request (%d)",
@@ -243,6 +266,8 @@ type Result struct {
 	// backendStatus 与 cause 只写进日志。
 	backendStatus int
 	cause         error
+	// series 是按序列预算筛的结果（只写进日志）。
+	series cardinalityResult
 	// reservedPeak 是这个请求从内存预算里预留的最大字节数，reservedCost 是数出序列之后降到的确切
 	// 成本（测试用）。
 	reservedPeak, reservedCost int64
@@ -265,10 +290,13 @@ type Proxy struct {
 	bodyReadTimeout time.Duration
 	// noDeadline 保证“读请求体没法定时限”的日志只写一次。
 	noDeadline sync.Once
+	// metrics 是指标名的白名单，series 是各集群的序列预算（S15，cardinality.go）。
+	metrics metricAllowlist
+	series  *seriesLimiter
 
 	mu        sync.Mutex
 	buckets   map[assertion.ClusterID]*bucket
-	warned    map[assertion.ClusterID]time.Time
+	warned    map[warnKey]time.Time
 	slots     map[assertion.ClusterID]*clusterSlots
 	lastSweep time.Time
 }
@@ -290,8 +318,10 @@ func NewProxy(b Backend, clusters ClusterState, l Limits, log logr.Logger) (*Pro
 		budget:          semaphore.NewWeighted(l.MemoryBudgetBytes),
 		admitWait:       admitWait,
 		bodyReadTimeout: bodyReadTimeout,
+		metrics:         catalogAllowlist,
+		series:          newSeriesLimiter(l.MaxClusterSeriesPerHour, l.MaxTrackedSeries),
 		buckets:         map[assertion.ClusterID]*bucket{},
-		warned:          map[assertion.ClusterID]time.Time{},
+		warned:          map[warnKey]time.Time{},
 		slots:           map[assertion.ClusterID]*clusterSlots{},
 	}, nil
 }
@@ -461,7 +491,7 @@ func (p *Proxy) write(ctx context.Context, req request) Result {
 	outCap := outputBound(len(decoded), growable, string(id))
 	resv.shrinkTo(decodeCost(bodyCap, n) + rewriteCost(outCap))
 	res.reservedCost = resv.n
-	out, st, err := rewrite(decoded, string(id), make([]byte, 0, outCap))
+	out, st, err := rewrite(decoded, string(id), make([]byte, 0, outCap), p.metrics)
 	res.Stats = st
 	if err != nil {
 		res.Code, res.Reason, res.cause = http.StatusBadRequest, "body is not a remote-write 1.0 WriteRequest", err
@@ -474,6 +504,23 @@ func (p *Proxy) write(ctx context.Context, req request) Result {
 		}
 		res.Code, res.RetryAfter, res.Reason, res.cause = http.StatusServiceUnavailable, retryAfterUnavailable, "cluster state unavailable", err
 		return res
+	}
+	if st.Series == 0 {
+		res.Code = http.StatusNoContent
+		return res
+	}
+	// 序列预算（S15）：放在集群可写的检查之后，被拒的请求不占本集群的预算，不能写的集群 ID 也不在
+	// 网关里留下记录。筛的时候就地删掉，不另分配。
+	out, res.series, err = p.series.admit(id, p.now(), out)
+	if err != nil {
+		res.Code, res.RetryAfter, res.Reason, res.cause = http.StatusServiceUnavailable, retryAfterUnavailable,
+			"metrics write proxy internal error", err
+		return res
+	}
+	if n := res.series.dropped; n > 0 {
+		st.Series -= n
+		st.Dropped[DropCardinality] += n
+		res.Stats = st
 	}
 	if st.Series == 0 {
 		res.Code = http.StatusNoContent
@@ -719,21 +766,46 @@ func (p *Proxy) record(ctx context.Context, id assertion.ClusterID, start time.T
 	}
 	p.log.Info("observability.write", kv...)
 
-	if res.Relabeled > 0 && p.shouldWarn(id) {
+	if res.Relabeled > 0 && p.shouldWarn(warnRelabeled, id) {
 		// 冒充的迹象：客户端在写别的集群或租户的标签（也可能是采集配置写错了）。每集群每分钟至多一条。
 		p.log.Info("observability.write.reservedLabelsOverwritten",
 			"principal", principal, "via", viaFrom(ctx), "relabeled", res.Relabeled, "series", res.In)
 	}
+	if res.series.dropped > 0 && p.shouldWarn(warnSeriesLimited, id) {
+		// 序列预算用完（S15）：这个集群在造大量新序列（也可能是集群确实大到超出了预算，要调大
+		// --observability-write-cluster-max-series-per-hour 与后端的上限），或者所有集群合计到了上限。
+		// 每集群每分钟至多一条。
+		p.log.Info("observability.write.seriesLimited",
+			"principal", principal, "via", viaFrom(ctx), "dropped", res.series.dropped,
+			"clusterLimitReached", res.series.clusterLimit, "globalLimitReached", res.series.globalLimit,
+			"clusterSeries", res.series.clusterSeries, "clusterSeriesLimit", p.limits.MaxClusterSeriesPerHour,
+			"trackedSeriesLimit", p.limits.MaxTrackedSeries)
+	}
 }
 
-func (p *Proxy) shouldWarn(id assertion.ClusterID) bool {
+// warnKind 是限频的告警日志的种类。
+type warnKind uint8
+
+const (
+	warnRelabeled warnKind = iota
+	warnSeriesLimited
+)
+
+// warnKey 是告警日志限频的键：同一集群的同一种告警每 warnInterval 至多一条。
+type warnKey struct {
+	kind warnKind
+	id   assertion.ClusterID
+}
+
+func (p *Proxy) shouldWarn(kind warnKind, id assertion.ClusterID) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := p.now()
-	if last, ok := p.warned[id]; ok && now.Sub(last) < warnInterval {
+	k := warnKey{kind: kind, id: id}
+	if last, ok := p.warned[k]; ok && now.Sub(last) < warnInterval {
 		return false
 	}
-	p.warned[id] = now
+	p.warned[k] = now
 	return true
 }
 

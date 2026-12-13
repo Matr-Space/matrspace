@@ -35,6 +35,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -64,19 +65,18 @@ const (
 	// RegistryKeyDockerConfigJSON 是可选的拉取凭据。它也会被复制成各组件命名空间里的 matr-registry-pull，
 	// 供 kubelet 拉镜像（集成计划 XK9）。
 	RegistryKeyDockerConfigJSON = corev1.DockerConfigJsonKey
-	// RegistryKeyPlainHTTP 为 "true" 时用明文 HTTP，只用于测试仓库，每次取用都告警。
+	// RegistryKeyPlainHTTP 为 "true" 时用明文 HTTP，只用于（匿名的）测试仓库，每次取用都告警；不能与
+	// ca.crt、.dockerconfigjson 同时给。
 	RegistryKeyPlainHTTP = "plainHTTP"
 )
 
-// ReasonRegistryNotConfigured 是拉取来源没有配置或配置不对时 BD 的条件原因（Applied=False，实现规格
-// components §7.7）。
-const ReasonRegistryNotConfigured = "RegistryNotConfigured"
-
+// 拉取来源的两类问题，BD 的条件原因都是 RegistryNotConfigured（Applied=False，实现规格 components §7.7），
+// 由引擎的状态表（status.go）按这两个哨兵错误映射，本文件不另定义原因常量。
 var (
 	// ErrRegistryNotConfigured 表示没有 matr-registry。
-	ErrRegistryNotConfigured = errors.New("component: registry is not configured (" + ReasonRegistryNotConfigured + ")")
+	ErrRegistryNotConfigured = errors.New("component: registry is not configured (RegistryNotConfigured)")
 	// ErrRegistryInvalid 表示 matr-registry 的内容不对；条件原因同样是 RegistryNotConfigured，消息写明哪一项。
-	ErrRegistryInvalid = errors.New("component: registry configuration is invalid (" + ReasonRegistryNotConfigured + ")")
+	ErrRegistryInvalid = errors.New("component: registry configuration is invalid (RegistryNotConfigured)")
 )
 
 // endpointRE 与 agent chart 的 values.schema.json 里 registry.endpoint 的写法相同（实现规格 components §9.1）：
@@ -143,25 +143,33 @@ func RegistryFromSecret(s *corev1.Secret) (RegistryConfig, error) {
 
 // Validate 校验拉取来源，错误一律包着 ErrRegistryInvalid：
 //   - Endpoint 是 host[:port]/prefix，端口在 1–65535；
-//   - CA 里每个 PEM 块都是能解析的证书、至少一个（误贴进来的私钥不接受）；明文 HTTP 不带 CA；
-//   - 凭据恰好一项、就是 Endpoint 的 host，且是用户名加口令：这份凭据会原样复制进每个组件命名空间
-//     （matr-registry-pull），别的仓库的凭据不应随之扩散；kubelet 只认用户名与口令（或 auth），
-//     identitytoken 与 registrytoken 它不用，agent 能取 chart、kubelet 却拉不了镜像的配置不接受。
+//   - CA 里每个 PEM 块都是能解析的证书、至少一个（误贴进来的私钥不接受）；
+//   - 明文 HTTP 既不带 CA（两者矛盾），也不带凭据：口令（或换令牌时的口令）会以明文过网，而同一份凭据
+//     还复制进每个组件命名空间；测试用的明文仓库都是匿名的；
+//   - 凭据恰好一项，且 kubelet 会把它用于 Endpoint 下的镜像（键的写法见 checkDockerConfigKey），是用户名
+//     加口令：这份凭据会原样复制进每个组件命名空间（matr-registry-pull），别的仓库的凭据不应随之扩散；
+//     kubelet 只认用户名与口令（或 auth），identitytoken 与 registrytoken 它不用，agent 能取 chart、
+//     kubelet 却拉不了镜像的配置不接受。
 func (r RegistryConfig) Validate() error {
-	host, _, err := splitEndpoint(r.Endpoint)
+	host, prefix, err := splitEndpoint(r.Endpoint)
 	if err != nil {
 		return err
 	}
-	if len(r.CA) > 0 {
-		if r.PlainHTTP {
+	if r.PlainHTTP {
+		if len(r.CA) > 0 {
 			return fmt.Errorf("%w: %s is set together with %s", ErrRegistryInvalid, RegistryKeyCA, RegistryKeyPlainHTTP)
 		}
+		if len(r.DockerConfigJSON) > 0 {
+			return fmt.Errorf("%w: %s is set together with %s; credentials are not sent over plain HTTP", ErrRegistryInvalid, RegistryKeyDockerConfigJSON, RegistryKeyPlainHTTP)
+		}
+	}
+	if len(r.CA) > 0 {
 		if _, err := parseCA(r.CA); err != nil {
 			return err
 		}
 	}
 	if len(r.DockerConfigJSON) > 0 {
-		if _, err := parseDockerConfig(r.DockerConfigJSON, host); err != nil {
+		if _, err := parseDockerConfig(r.DockerConfigJSON, host, prefix); err != nil {
 			return err
 		}
 	}
@@ -199,6 +207,10 @@ func (r RegistryConfig) SecretData() (map[string][]byte, error) {
 // OCIEndpoint 构造访问这个仓库的端点：按 CA 校验证书，带凭据，明文 HTTP 只在 PlainHTTP 时用。
 // 每次调用都新建 HTTP 客户端；agent 里应经 EndpointCache 复用。
 func (r RegistryConfig) OCIEndpoint() (oci.Endpoint, error) {
+	// 先整体校验（明文 HTTP 与 CA、凭据的组合等），再构造。
+	if err := r.Validate(); err != nil {
+		return oci.Endpoint{}, err
+	}
 	host, prefix, err := splitEndpoint(r.Endpoint)
 	if err != nil {
 		return oci.Endpoint{}, err
@@ -208,15 +220,12 @@ func (r RegistryConfig) OCIEndpoint() (oci.Endpoint, error) {
 		UserAgent: "matr-agent/" + version.Get().GitVersion + " component",
 	}
 	if len(r.CA) > 0 {
-		if r.PlainHTTP {
-			return oci.Endpoint{}, fmt.Errorf("%w: %s is set together with %s", ErrRegistryInvalid, RegistryKeyCA, RegistryKeyPlainHTTP)
-		}
 		if o.RootCAs, err = parseCA(r.CA); err != nil {
 			return oci.Endpoint{}, err
 		}
 	}
 	if len(r.DockerConfigJSON) > 0 {
-		cred, err := parseDockerConfig(r.DockerConfigJSON, host)
+		cred, err := parseDockerConfig(r.DockerConfigJSON, host, prefix)
 		if err != nil {
 			return oci.Endpoint{}, err
 		}
@@ -299,9 +308,10 @@ type dockerConfigEntry struct {
 	RegistryToken string `json:"registrytoken,omitempty"`
 }
 
-// parseDockerConfig 解析凭据并取出 host 的用户名与口令（规则见 Validate）。auth 与 username/password
-// 同时给出时必须一致：kubelet 与 oras-go 都以 auth 为准，两者不一致时读 Secret 的人看到的不是实际用的。
-func parseDockerConfig(b []byte, host string) (auth.Credential, error) {
+// parseDockerConfig 解析凭据并取出仓库 host/prefix 的用户名与口令（规则见 Validate）。auth 与
+// username/password 同时给出时必须一致：kubelet 与 oras-go 都以 auth 为准，两者不一致时读 Secret 的人
+// 看到的不是实际用的。
+func parseDockerConfig(b []byte, host, prefix string) (auth.Credential, error) {
 	var c dockerConfigFile
 	if err := json.Unmarshal(b, &c); err != nil {
 		return auth.Credential{}, fmt.Errorf("%w: %s: %w", ErrRegistryInvalid, RegistryKeyDockerConfigJSON, err)
@@ -314,8 +324,8 @@ func parseDockerConfig(b []byte, host string) (auth.Credential, error) {
 	for k, v := range c.Auths {
 		key, a = k, v
 	}
-	if got := dockerConfigHost(key); got != host {
-		return auth.Credential{}, fmt.Errorf("%w: %s holds credentials for %q, not for the registry %s", ErrRegistryInvalid, RegistryKeyDockerConfigJSON, key, host)
+	if err := checkDockerConfigKey(key, host, prefix); err != nil {
+		return auth.Credential{}, fmt.Errorf("%w: %s: %w", ErrRegistryInvalid, RegistryKeyDockerConfigJSON, err)
 	}
 	if a.IdentityToken != "" || a.RegistryToken != "" {
 		return auth.Credential{}, fmt.Errorf("%w: %s: identitytoken and registrytoken are not supported (kubelet uses username and password only)", ErrRegistryInvalid, RegistryKeyDockerConfigJSON)
@@ -341,15 +351,40 @@ func parseDockerConfig(b []byte, host string) (auth.Credential, error) {
 	return auth.Credential{Username: user, Password: pass}, nil
 }
 
-// dockerConfigHost 把 .dockerconfigjson 的键归一成 host[:port]：去掉 scheme 与路径（docker login 旧版写
-// https://host/v1/ 这样的键），转成小写。
-func dockerConfigHost(key string) string {
-	k := key
-	if _, after, ok := strings.Cut(k, "://"); ok {
-		k = after
+// checkDockerConfigKey 核对 .dockerconfigjson 的键：kubelet 会把这一项用于 host/prefix 下的镜像。agent
+// 取 chart 时只按 host 给凭据（auth.StaticCredential），kubelet 却按键的 host 与路径挑凭据，所以这里按
+// kubelet 的读法（credentialprovider 的 BasicDockerKeyring.Add 与 URLsMatch）核对，而不是按 agent 的：
+//   - 去掉可有可无的 http:// 或 https://，余下按 URL 拆成 host 与路径；
+//   - host 必须与 Endpoint 的 host[:port] 完全相同：kubelet 逐段用 filepath.Match 比较，区分大小写，端口
+//     也要相同，而镜像地址里的 host 就是 Endpoint 的（小写）；
+//   - 路径以 /v1/ 或 /v2/ 开头时去掉这三个字符（docker login 旧版写 https://host/v1/），余下为空或 / 时
+//     算整个 host；否则 kubelet 只把它用于路径以它开头的镜像，这里要求它是 /prefix/ 按段的前缀，
+//     prefix 下的镜像才都用得上；
+//   - 带用户名、查询串或片段的键 kubelet 会忽略这些部分，读的人却可能当真，一律不接受。
+func checkDockerConfigKey(key, host, prefix string) error {
+	v := key
+	if !strings.HasPrefix(v, "https://") && !strings.HasPrefix(v, "http://") {
+		v = "https://" + v
 	}
-	k, _, _ = strings.Cut(k, "/")
-	return strings.ToLower(k)
+	u, err := url.Parse(v)
+	if err != nil {
+		return fmt.Errorf("key %q is not a registry address: %w", key, err)
+	}
+	if u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" {
+		return fmt.Errorf("key %q carries user info, a query or a fragment", key)
+	}
+	if u.Host != host {
+		return fmt.Errorf("holds credentials for %q, not for the registry %s (the host must match exactly, case included)", key, host)
+	}
+	p := u.Path
+	if strings.HasPrefix(p, "/v1/") || strings.HasPrefix(p, "/v2/") {
+		p = p[3:]
+	}
+	p = strings.TrimSuffix(p, "/")
+	if p != "" && !strings.HasPrefix("/"+prefix+"/", p+"/") {
+		return fmt.Errorf("key %q limits the credentials to images under %s, which does not cover the registry prefix /%s", key, p, prefix)
+	}
+	return nil
 }
 
 // DockerConfigJSON 生成只含 host 一项的 .dockerconfigjson（username、password 与 auth 三项都写，kubelet

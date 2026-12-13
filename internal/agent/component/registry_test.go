@@ -115,8 +115,8 @@ func TestRegistryFromSecretAccepts(t *testing.T) {
 			RegistryConfig{Endpoint: "hub.matr.test/matrspace"}},
 		{"legacy docker key", map[string][]byte{
 			"endpoint":          []byte("hub.matr.test:5000/matrspace"),
-			".dockerconfigjson": []byte(`{"auths":{"https://HUB.matr.test:5000/v1/":{"auth":"` + base64.StdEncoding.EncodeToString([]byte("u:p")) + `","email":"x@example.com"}}}`),
-		}, RegistryConfig{Endpoint: "hub.matr.test:5000/matrspace", DockerConfigJSON: []byte(`{"auths":{"https://HUB.matr.test:5000/v1/":{"auth":"` + base64.StdEncoding.EncodeToString([]byte("u:p")) + `","email":"x@example.com"}}}`)}},
+			".dockerconfigjson": []byte(`{"auths":{"https://hub.matr.test:5000/v1/":{"auth":"` + base64.StdEncoding.EncodeToString([]byte("u:p")) + `","email":"x@example.com"}}}`),
+		}, RegistryConfig{Endpoint: "hub.matr.test:5000/matrspace", DockerConfigJSON: []byte(`{"auths":{"https://hub.matr.test:5000/v1/":{"auth":"` + base64.StdEncoding.EncodeToString([]byte("u:p")) + `","email":"x@example.com"}}}`)}},
 		{"username and password without auth", map[string][]byte{
 			"endpoint":          []byte("hub.matr.test:5000/matrspace"),
 			".dockerconfigjson": []byte(`{"auths":{"hub.matr.test:5000":{"username":"u","password":"p"}},"credsStore":"desktop"}`),
@@ -163,6 +163,12 @@ func TestRegistryFromSecretRejects(t *testing.T) {
 		return map[string][]byte{"endpoint": []byte("hub.matr.test:5000/matrspace"), key: v}
 	}
 	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+	plainWith := func(key string, v []byte) map[string][]byte {
+		return map[string][]byte{"endpoint": []byte("hub.matr.test/matrspace"), "plainHTTP": []byte("true"), key: v}
+	}
+	dockerKey := func(key string) map[string][]byte {
+		return with(".dockerconfigjson", []byte(`{"auths":{"`+key+`":{"username":"u","password":"p"}}}`))
+	}
 	cases := []struct {
 		name  string
 		data  map[string][]byte
@@ -188,7 +194,8 @@ func TestRegistryFromSecretRejects(t *testing.T) {
 		{"misnamed ca", with("ca.pem", ca), `unexpected key "ca.pem"`},
 		{"plain http yes", with("plainHTTP", []byte("yes")), `must be "true" or "false"`},
 		{"plain http TRUE", with("plainHTTP", []byte("TRUE")), `must be "true" or "false"`},
-		{"plain http with ca", map[string][]byte{"endpoint": []byte("hub.matr.test/matrspace"), "plainHTTP": []byte("true"), "ca.crt": ca}, "set together with plainHTTP"},
+		{"plain http with ca", plainWith("ca.crt", ca), "ca.crt is set together with plainHTTP"},
+		{"plain http with credentials", plainWith(".dockerconfigjson", testDockerConfig(t, "hub.matr.test", "u", "p")), ".dockerconfigjson is set together with plainHTTP"},
 		{"ca not pem", with("ca.crt", []byte("not a certificate")), "contains no PEM certificate"},
 		{"ca private key", with("ca.crt", append(bytes.Clone(ca), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})...)), `"PRIVATE KEY" PEM block`},
 		{"ca garbage der", with("ca.crt", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("x")})), "certificate 1"},
@@ -196,6 +203,20 @@ func TestRegistryFromSecretRejects(t *testing.T) {
 		{"docker no auths", with(".dockerconfigjson", []byte(`{}`)), "exactly one entry"},
 		{"docker two hosts", with(".dockerconfigjson", []byte(`{"auths":{"hub.matr.test:5000":{"username":"u","password":"p"},"docker.io":{"username":"u","password":"p"}}}`)), "exactly one entry"},
 		{"docker other host", with(".dockerconfigjson", testDockerConfig(t, "hub.matr.test", "u", "p")), `for "hub.matr.test", not for the registry hub.matr.test:5000`},
+		// kubelet 比较 host 区分大小写：大写的键 agent 用得上，kubelet 却不把它用于镜像。
+		{"docker uppercase host", dockerKey("HUB.matr.test:5000"), `for "HUB.matr.test:5000", not for the registry hub.matr.test:5000`},
+		{"docker uppercase legacy key", dockerKey("https://HUB.matr.test:5000/v1/"), "not for the registry hub.matr.test:5000"},
+		{"docker other port", dockerKey("hub.matr.test:5001"), "not for the registry"},
+		// 带路径的键 kubelet 只用于该路径下的镜像。
+		{"docker foreign path", dockerKey("hub.matr.test:5000/other"), "does not cover the registry prefix /matrspace"},
+		{"docker path below the prefix", dockerKey("hub.matr.test:5000/matrspace/images"), "does not cover the registry prefix"},
+		{"docker path not on a segment boundary", dockerKey("hub.matr.test:5000/matr"), "does not cover the registry prefix"},
+		{"docker v2 without trailing slash", dockerKey("hub.matr.test:5000/v2"), "does not cover the registry prefix"},
+		{"docker v2 with foreign path", dockerKey("https://hub.matr.test:5000/v2/other/"), "does not cover the registry prefix"},
+		{"docker user info", dockerKey("u@hub.matr.test:5000"), "carries user info"},
+		{"docker query", dockerKey("hub.matr.test:5000/?x=1"), "carries user info, a query or a fragment"},
+		{"docker fragment", dockerKey("hub.matr.test:5000#x"), "carries user info, a query or a fragment"},
+		{"docker other scheme", dockerKey("oci://hub.matr.test:5000"), "not for the registry"},
 		{"docker identity token", with(".dockerconfigjson", []byte(`{"auths":{"hub.matr.test:5000":{"identitytoken":"t"}}}`)), "identitytoken and registrytoken are not supported"},
 		{"docker registry token", with(".dockerconfigjson", []byte(`{"auths":{"hub.matr.test:5000":{"username":"u","password":"p","registrytoken":"t"}}}`)), "not supported"},
 		{"docker auth not base64", with(".dockerconfigjson", []byte(`{"auths":{"hub.matr.test:5000":{"auth":"%%%"}}}`)), "auth is not base64"},
@@ -373,7 +394,7 @@ func TestEndpointCache(t *testing.T) {
 
 func TestDockerConfigJSON(t *testing.T) {
 	b := testDockerConfig(t, testRegistryHost, "matr-reader", "a:b")
-	cred, err := parseDockerConfig(b, testRegistryHost)
+	cred, err := parseDockerConfig(b, testRegistryHost, "matrspace")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -387,6 +408,45 @@ func TestDockerConfigJSON(t *testing.T) {
 	}
 }
 
+// .dockerconfigjson 的键按 kubelet 的读法核对：接受的键 kubelet 都会用于 host/prefix 下的镜像。
+func TestCheckDockerConfigKey(t *testing.T) {
+	cases := []struct {
+		key, host, prefix string
+		ok                bool
+	}{
+		{"hub.matr.test:5000", "hub.matr.test:5000", "matrspace", true},
+		{"https://hub.matr.test:5000", "hub.matr.test:5000", "matrspace", true},
+		{"http://hub.matr.test:5000/", "hub.matr.test:5000", "matrspace", true},
+		{"https://hub.matr.test:5000/v1/", "hub.matr.test:5000", "matrspace", true},
+		{"https://hub.matr.test:5000/v2/", "hub.matr.test:5000", "matrspace", true},
+		// kubelet 去掉 /v2 后余下 /matrspace，正是前缀。
+		{"https://hub.matr.test:5000/v2/matrspace", "hub.matr.test:5000", "matrspace", true},
+		{"hub.matr.test:5000/matrspace", "hub.matr.test:5000", "matrspace", true},
+		{"hub.matr.test:5000/matrspace/", "hub.matr.test:5000", "matrspace", true},
+		{"registry.example.com/team", "registry.example.com", "team/matrspace", true},
+		{"registry.example.com/team/matrspace", "registry.example.com", "team/matrspace", true},
+
+		{"HUB.matr.test:5000", "hub.matr.test:5000", "matrspace", false},
+		{"hub.matr.test", "hub.matr.test:5000", "matrspace", false},
+		{"hub.matr.test:5000", "hub.matr.test", "matrspace", false},
+		{"*.matr.test:5000", "hub.matr.test:5000", "matrspace", false},
+		{"hub.matr.test:5000/matrspace2", "hub.matr.test:5000", "matrspace", false},
+		{"hub.matr.test:5000/matrspace//", "hub.matr.test:5000", "matrspace", false},
+		{"registry.example.com/team/matrspace/images", "registry.example.com", "team/matrspace", false},
+		{"registry.example.com/other", "registry.example.com", "team/matrspace", false},
+		{"https://hub.matr.test:5000/v3/", "hub.matr.test:5000", "matrspace", false},
+		{"HTTPS://hub.matr.test:5000", "hub.matr.test:5000", "matrspace", false},
+		{"", "hub.matr.test:5000", "matrspace", false},
+		{"https://hub.matr.test:5000/%zz", "hub.matr.test:5000", "matrspace", false},
+	}
+	for _, c := range cases {
+		err := checkDockerConfigKey(c.key, c.host, c.prefix)
+		if (err == nil) != c.ok {
+			t.Errorf("checkDockerConfigKey(%q, %q, %q) = %v, want ok=%v", c.key, c.host, c.prefix, err, c.ok)
+		}
+	}
+}
+
 // matr-registry 来自 Secret：解析不能崩溃；接受的配置一定能构造端点（且不是本地 layout），SecretData
 // 写回去再读得到同一份配置。
 func FuzzRegistryFromSecret(f *testing.F) {
@@ -395,6 +455,8 @@ func FuzzRegistryFromSecret(f *testing.F) {
 	f.Add("127.0.0.1:5000/m", []byte(nil), []byte(nil), "true")
 	f.Add("hub.matr.test/m", []byte("x"), []byte(`{"auths":{"hub.matr.test":{"auth":"dTpw"}}}`), "false")
 	f.Add("oci-layout:/x", []byte(nil), []byte(`{"auths":null}`), "")
+	f.Add("127.0.0.1:5000/m", []byte(nil), testDockerConfig(f, "127.0.0.1:5000", "u", "p"), "true")
+	f.Add("hub.matr.test:5000/m", []byte(nil), []byte(`{"auths":{"https://hub.matr.test:5000/v2/m/":{"username":"u","password":"p"}}}`), "")
 	f.Fuzz(func(t *testing.T, endpoint string, caPEM, docker []byte, plain string) {
 		data := map[string][]byte{"endpoint": []byte(endpoint)}
 		if len(caPEM) > 0 {
@@ -412,6 +474,9 @@ func FuzzRegistryFromSecret(f *testing.F) {
 				t.Fatalf("error %v does not wrap ErrRegistryInvalid", err)
 			}
 			return
+		}
+		if r.PlainHTTP && (len(r.CA) > 0 || len(r.DockerConfigJSON) > 0) {
+			t.Fatalf("accepted plain HTTP together with a CA or credentials: %+v", r)
 		}
 		ep, err := r.OCIEndpoint()
 		if err != nil {

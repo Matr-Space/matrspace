@@ -34,7 +34,8 @@ const (
 	MaxIdentityRecords = 2
 
 	// EnrollmentRetention 是 Issued 或 Denied 的 Enrollment 在 completionTime 之后保留的时长；集群命名空间对
-	// Enrollment 有 10 个的配额（多集群规格 MC-05 第 9 步）。
+	// Enrollment 有 10 个的配额（多集群规格 MC-05 第 9 步）。没通过凭据核对就被拒的例外，见
+	// UnauthenticatedDenialRetention。
 	EnrollmentRetention = time.Hour
 	// UnauthenticatedDenialRetention 是没通过凭据核对就被拒（deniedBeforeAuthentication）的 Enrollment 的保留时长：
 	// 两个长轮询周期（网关的 GET /agent/v1/enroll 每次至多等 30 秒，多集群规格 MC-06）。这类拒绝发生在网关建出

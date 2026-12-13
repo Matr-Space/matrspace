@@ -187,7 +187,12 @@ func runOne(ctx context.Context, e *Env, c Check) (r Result) {
 	return c.Run(ctx, e)
 }
 
+// MaxDetailBytes 是 Result.Details 每个值的上限。
+const MaxDetailBytes = 4 << 10
+
 // normalize 保证结果符合契约：编号是检查的编号，处置合法，原因没有控制字符且不超长，Fixable 带修复编号。
+// 细节同样清理：它们带着主机上别人起的名字（S-06 的单元与静态 Pod 文件名、模块名，S-05 的路径），会原样
+// 打到运行 matr-hostagent preflight 的管理员终端上，名字里的 ESC 序列不能当控制码执行。
 func normalize(r Result, id string) Result {
 	r.ID = id
 	switch r.Status {
@@ -196,6 +201,13 @@ func normalize(r Result, id string) Result {
 		r = result(id, StatusError, "internal", "check returned unknown status %q", r.Status)
 	}
 	r.Reason = truncateUTF8(sanitize(r.Reason), MaxReasonBytes)
+	if len(r.Details) > 0 {
+		clean := make(map[string]string, len(r.Details))
+		for k, v := range r.Details {
+			clean[truncateUTF8(sanitize(k), 64)] = truncateUTF8(sanitizeDetail(v), MaxDetailBytes)
+		}
+		r.Details = clean
+	}
 	if r.Status == StatusFixable {
 		if r.Fix == "" {
 			r.Fix = id
@@ -236,7 +248,8 @@ func Print(w io.Writer, results []Result) error {
 			return err
 		}
 		for _, k := range slices.Sorted(maps.Keys(r.Details)) {
-			if _, err := fmt.Fprintf(w, "    %s: %s\n", k, r.Details[k]); err != nil {
+			v := strings.ReplaceAll(r.Details[k], "\n", "\n      ")
+			if _, err := fmt.Fprintf(w, "    %s: %s\n", k, v); err != nil {
 				return err
 			}
 		}
@@ -303,7 +316,23 @@ func sanitize(s string) string {
 		switch {
 		case r == '\n' || r == '\r' || r == '\t':
 			return ' '
-		case r < 0x20 || r == 0x7f:
+		case r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0):
+			return -1
+		}
+		return r
+	}, strings.ToValidUTF8(s, "?"))
+}
+
+// sanitizeDetail 与 sanitize 相同，但保留换行（细节可以是多行的列表）：去掉其余控制字符（含 ESC、CR 与
+// C1 控制字符），制表符换成空格，无效的 UTF-8 换成 “?”。
+func sanitizeDetail(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n':
+			return r
+		case r == '\t':
+			return ' '
+		case r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0):
 			return -1
 		}
 		return r

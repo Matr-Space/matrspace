@@ -22,6 +22,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -268,6 +269,41 @@ func TestRunChecksNormalizes(t *testing.T) {
 	}
 	if !Blocked(res) {
 		t.Error("有 Error 时应阻断")
+	}
+}
+
+// 细节里带着主机上别人起的名字：控制序列去掉、无效 UTF-8 换掉、超长截断，换行保留；Print 缩进续行。
+func TestDetailsAreSanitized(t *testing.T) {
+	evil := "evil\x1b]0;owned\x07\x1b[2J.service\r\nnext\u009b31m.service\xff"
+	checks := []Check{stubCheck{"S-06", []Profile{ProfileInstall}, func(*Env) Result {
+		return Result{Status: StatusWarn, Reason: "persistence-diff: x", Details: map[string]string{
+			"units": evil, "big": strings.Repeat("m ", 5000), "k\x1bey": "v",
+		}}
+	}}}
+	res, err := RunChecks(context.Background(), linuxEnv(), checks, ProfileInstall)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := res[0].Details
+	if got, want := d["units"], "evil]0;owned[2J.service\nnext31m.service?"; got != want {
+		t.Errorf("units = %q，要 %q", got, want)
+	}
+	if len(d["big"]) > MaxDetailBytes || !strings.HasSuffix(d["big"], "…") {
+		t.Errorf("超长的细节没截断：%d 字节", len(d["big"]))
+	}
+	if _, ok := d["key"]; !ok {
+		t.Errorf("键里的控制字符没去掉：%v", slices.Collect(maps.Keys(d)))
+	}
+	var buf bytes.Buffer
+	if err := Print(&buf, res); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	if strings.ContainsAny(out, "\x1b\r\x07") || strings.Contains(out, "\u009b") {
+		t.Fatalf("输出里还有控制字符：%q", out)
+	}
+	if !strings.Contains(out, "    units: evil]0;owned[2J.service\n      next31m.service?\n") {
+		t.Fatalf("续行没有缩进：%q", out)
 	}
 }
 

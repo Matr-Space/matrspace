@@ -96,6 +96,7 @@
 - `make test-fuzz-long`（夜间任务调用）：`FUZZ_TARGETS` 加上单次执行太慢、只在夜间跑的 `FUZZ_LONG_TARGETS`（如主机 agent 日志的 `FuzzRecover`，每次都 fsync），每个跑 `FUZZ_LONG_TIME`，默认 2m（全部约一个半小时）。两个时长都可以在命令行覆盖，例如 `make test-fuzz-long FUZZ_LONG_TIME=10m`。
 - `make verify-fuzz-targets`（`make ci-go` 的一步）：根 module 与 api module 里每个 `func FuzzXxx` 都已登记，登记的每个目标都存在。写错的名字不会让 `go test -fuzz` 失败（它只打印 “no fuzz tests to fuzz” 后通过），所以要单独查。新写模糊测试时同时登记。
 - 模糊测试找到的失败输入由 `go test` 写进该包的 `testdata/fuzz/<Fuzz 函数名>/`；复现并修好之后连同它一起提交，成为种子语料。
+- 已经找到、一时修不好的缺陷：把目标从 `FUZZ_TARGETS` 移到 `mk/race-fuzz.mk` 的 `FUZZ_SEED_ONLY_TARGETS`，写明复现的输入与要修什么。它只跑种子语料（随 `make test`），`verify-fuzz-targets` 每次打印它、它同时出现在 `FUZZ_TARGETS` 里时失败；修好后移回去。不要为了让 CI 变绿删掉登记。
 
 ## go 命令的环境变量
 

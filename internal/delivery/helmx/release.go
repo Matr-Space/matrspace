@@ -85,6 +85,9 @@ type Options struct {
 	// 的清单决定删什么，失败回滚、漂移纠正与卸载按记录里的清单与钩子建对象，执行身份是 cluster-admin 一级
 	// 的 matr-installer，所以只能按调用方自己写下的记录动手。只核对最新一条不够：最新一条不是 deployed
 	// 时 Helm 用更早的记录，状态（不在摘要里）又谁都能改。为空时不核对（bootstrap；调用方还没有记录时）。
+	//
+	// 做不到的部分：核对在动作开始之前读一次记录，Helm 随后自己再读；两次读之间、以及动作结束到调用方读回
+	// 记录之间，各有一个很短的窗口，窗口里写进的记录不在核对之内。
 	TrustedRecords []string
 	// ImageRegistry 是 values 里的 matrspace.imageRegistry，PostRenderer 按它检查镜像。
 	ImageRegistry string

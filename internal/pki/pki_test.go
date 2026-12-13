@@ -31,6 +31,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"matrspace.com/matrspace/internal/timescale"
 )
 
 const testClusterID = "3f0c1a2e-7b4d-4c9a-9e21-5d6f7a8b9c0d"
@@ -151,14 +153,17 @@ func TestLeafTemplates(t *testing.T) {
 		ips       []string
 		eku       []x509.ExtKeyUsage
 		forbidden x509.ExtKeyUsage // 不能通过的用途
-		validity  time.Duration
+		// validity 是协议规定的有效期（模板里的原值）；compressed 表示测试构建里签进证书的是
+		// timescale.Scale(validity)（internal/timescale 包文档“经过 Scale”一栏），生产构建里两者相同。
+		validity   time.Duration
+		compressed bool
 	}{
 		{name: "agent", tmpl: AgentTemplate(testClusterID, DefaultAgentValidity), uri: "matr:agent:" + testClusterID,
-			eku: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth}, forbidden: x509.ExtKeyUsageCodeSigning, validity: 30 * 24 * time.Hour},
+			eku: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth}, forbidden: x509.ExtKeyUsageCodeSigning, validity: 30 * 24 * time.Hour, compressed: true},
 		{name: "host", tmpl: HostTemplate("node-7", DefaultHostValidity), uri: "matr:host:node-7",
-			eku: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, forbidden: x509.ExtKeyUsageServerAuth, validity: 30 * 24 * time.Hour},
+			eku: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, forbidden: x509.ExtKeyUsageServerAuth, validity: 30 * 24 * time.Hour, compressed: true},
 		{name: "gateway tunnel", tmpl: GatewayTunnelTemplate(), uri: "matr:gateway",
-			eku: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth}, forbidden: x509.ExtKeyUsageCodeSigning, validity: 30 * 24 * time.Hour},
+			eku: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth}, forbidden: x509.ExtKeyUsageCodeSigning, validity: 30 * 24 * time.Hour, compressed: true},
 		{name: "ingress with auth origin", tmpl: IngressTemplate(ingress, auth), dns: []string{"hub.example.test", "auth.example.test"}, ips: []string{"10.0.0.5"},
 			eku: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, forbidden: x509.ExtKeyUsageClientAuth, validity: 365 * 24 * time.Hour},
 		{name: "registry", tmpl: RegistryTemplate(mustNames(t, "registry.example.test", "10.0.0.6", "localhost", "127.0.0.1")),
@@ -196,7 +201,14 @@ func TestLeafTemplates(t *testing.T) {
 			if !slices.Equal(c.DNSNames, tt.dns) || !slices.Equal(ips, tt.ips) {
 				t.Errorf("DNS %v IP %v, want %v %v", c.DNSNames, ips, tt.dns, tt.ips)
 			}
-			if !c.NotBefore.Equal(wantNotBefore(testNow)) || !c.NotAfter.Equal(testNow.Add(tt.validity).Truncate(time.Second)) {
+			issued := tt.validity
+			if tt.compressed {
+				issued = timescale.Scale(tt.validity)
+			}
+			if tt.tmpl.Validity != tt.validity || tt.tmpl.IssuedValidity() != issued {
+				t.Errorf("template validity %s, issued %s; want %s, issued %s", tt.tmpl.Validity, tt.tmpl.IssuedValidity(), tt.validity, issued)
+			}
+			if !c.NotBefore.Equal(wantNotBefore(testNow)) || !c.NotAfter.Equal(testNow.Add(issued).Truncate(time.Second)) {
 				t.Errorf("validity %s–%s", c.NotBefore, c.NotAfter)
 			}
 			if c.SerialNumber.Sign() <= 0 || c.SerialNumber.BitLen() > 128 {
@@ -342,6 +354,10 @@ func TestSignLeafRejects(t *testing.T) {
 	hostServerAuth := HostTemplate("node-1", DefaultHostValidity)
 	hostServerAuth.ExtKeyUsage = append(hostServerAuth.ExtKeyUsage, x509.ExtKeyUsageServerAuth)
 	badDNS := IngressTemplate(Names{DNS: []string{"https://hub.example.test"}}, Names{})
+	shortGateway := GatewayTunnelTemplate()
+	shortGateway.Validity = 6 * 24 * time.Hour
+	longGateway := GatewayTunnelTemplate()
+	longGateway.Validity = 91 * 24 * time.Hour
 	tests := []struct {
 		name string
 		ca   *CA
@@ -357,6 +373,12 @@ func TestSignLeafRejects(t *testing.T) {
 		{"agent validity below 7 days", p.ints[KindAgent], p256.Public(), AgentTemplate(testClusterID, 6*24*time.Hour)},
 		{"agent validity above 90 days", p.ints[KindAgent], p256.Public(), AgentTemplate(testClusterID, 91*24*time.Hour)},
 		{"host validity above 90 days", p.ints[KindHost], p256.Public(), HostTemplate("node-1", 91*24*time.Hour)},
+		{"host validity below 7 days", p.ints[KindHost], p256.Public(), HostTemplate("node-1", 6*24*time.Hour)},
+		{"gateway validity below 7 days", p.ints[KindGateway], p256.Public(), shortGateway},
+		{"gateway validity above 90 days", p.ints[KindGateway], p256.Public(), longGateway},
+		// 测试构建里 30 天压缩后的取值：调用方先 Scale 再传进来就会被压缩两次，任何构建里都拒绝。
+		{"agent validity already compressed", p.ints[KindAgent], p256.Public(), AgentTemplate(testClusterID, 10*time.Minute)},
+		{"host validity already compressed", p.ints[KindHost], p256.Public(), HostTemplate("node-1", 10*time.Minute)},
 		{"agent certificate with a DNS name", p.ints[KindAgent], p256.Public(), withDNS},
 		{"agent template carrying a host URI", p.ints[KindAgent], p256.Public(), wrongURI},
 		{"uppercase cluster ID", p.ints[KindAgent], p256.Public(), AgentTemplate(strings.ToUpper(testClusterID), DefaultAgentValidity)},
@@ -408,8 +430,10 @@ func TestNotBeforeFloor(t *testing.T) {
 }
 
 func TestLeafNotAfterCappedByIssuer(t *testing.T) {
-	p := newTestPKI(t, testNow.Add(-IntermediateValidity+10*24*time.Hour)) // 中间 CA 只剩 10 天
-	l, err := IssueLeaf(p.ints[KindAgent], AgentTemplate(testClusterID, DefaultAgentValidity), testNow)
+	// 中间 CA 只剩签出有效期的三分之一：生产构建里是 10 天，测试构建里按压缩后的 10 分钟算是 200 秒。
+	tmpl := AgentTemplate(testClusterID, DefaultAgentValidity)
+	p := newTestPKI(t, testNow.Add(-IntermediateValidity+tmpl.IssuedValidity()/3))
+	l, err := IssueLeaf(p.ints[KindAgent], tmpl, testNow)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -68,7 +68,25 @@ func (k Kind) Valid() bool {
 // machine 报告 k 签发的是不是机器身份证书（URI SAN matr:<kind>[:<ID>]，网关的 mTLS 验证器据此认出主体）。
 func (k Kind) machine() bool { return k == KindAgent || k == KindHost || k == KindGateway }
 
+// compressedValidity 报告 k 签发的叶子的有效期在测试构建里是否经过 timescale.Scale。按 internal/timescale
+// 包文档“经过 Scale”一栏逐项列出，不从 machine 推出：那一栏点名的证书有效期 V 恰好是 agent、主机 agent 与
+// 网关隧道这三种，但归类的理由不同（按天计、e2e 要等到续期），以后加一种机器身份证书时要按那一栏重新归类，
+// 不能自动跟着压缩。
+func (k Kind) compressedValidity() bool {
+	switch k {
+	case KindAgent, KindHost, KindGateway:
+		return true
+	default:
+		return false
+	}
+}
+
 // 有效期（RFC 0002 §4.3 的证书表；agent 的上下限见 §4.4 与 Cluster.spec.agent.certificateValidity）。
+//
+// 一律是协议规定的原值。三种机器身份证书（agent、主机 agent、网关隧道）的有效期 V 在测试构建
+// （构建标签 matrtesttime）里要压缩到分钟级，kind e2e 才走得完续期（RFC 0002 §4.4 末，internal/timescale）：
+// 压缩只在 SignLeaf 里做一次（LeafTemplate.IssuedValidity），模板与范围检查都用这里的原值。
+// 根、中间 CA 与服务端证书按年计，任何构建里都不压缩。
 const (
 	RootValidity          = 10 * 365 * 24 * time.Hour
 	IntermediateValidity  = 3 * 365 * 24 * time.Hour
@@ -76,9 +94,11 @@ const (
 	RegistryValidity      = 365 * 24 * time.Hour
 	GatewayTunnelValidity = 30 * 24 * time.Hour
 	DefaultAgentValidity  = 30 * 24 * time.Hour
-	MinAgentValidity      = 7 * 24 * time.Hour
-	MaxAgentValidity      = 90 * 24 * time.Hour
-	DefaultHostValidity   = 30 * 24 * time.Hour
+	// MinAgentValidity、MaxAgentValidity 是平台级可配置的 7–90 天（RFC 0002 §4.4）。主机 agent 证书与之对齐
+	// （§19 第 10 条，决定 H-2），网关隧道证书固定 30 天也落在其中，所以 SignLeaf 对三种机器身份证书都按它核对。
+	MinAgentValidity    = 7 * 24 * time.Hour
+	MaxAgentValidity    = 90 * 24 * time.Hour
+	DefaultHostValidity = 30 * 24 * time.Hour
 
 	// ClockSkew 是生效时间往前拨的量，容忍时钟偏差（RFC 0002 §4.3 共同项）。
 	ClockSkew = 5 * time.Minute

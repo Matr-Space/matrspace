@@ -145,6 +145,30 @@ func TestHelmxEnvtest(t *testing.T) {
 		if g := getCRD(ctx, t, c, "gammas.helmx.matrspace.com"); g.GetAnnotations()[helmx.AnnotationInstallationUID] != "stage1:gpu" {
 			t.Fatalf("adopted CRD annotations = %v", g.GetAnnotations())
 		}
+		// 内核 API 组的 CRD（controller-manager 装的，没有 installation-uid）不被接管；还不存在的内核组 CRD 也不建。
+		kernel := toU(t, strings.ReplaceAll(crdYAML("widgets", "v1alpha1"), "helmx.matrspace.com", "delivery.matrspace.com"))
+		if err := c.Create(ctx, kernel); err != nil {
+			t.Fatal(err)
+		}
+		replacement := toU(t, strings.ReplaceAll(crdYAML("widgets", "v1alpha1", "v1"), "helmx.matrspace.com", "delivery.matrspace.com"))
+		if err := helmx.ApplyCRDs(ctx, c, "gpu", []*unstructured.Unstructured{replacement}); helmx.ReasonOf(err) != helmx.ReasonCRDConflict {
+			t.Fatalf("kernel CRD replacement = %v", err)
+		}
+		if k := getCRD(ctx, t, c, "widgets.delivery.matrspace.com"); len(versionsOf(k)) != 1 || k.GetAnnotations()[helmx.AnnotationInstallationUID] != "" {
+			t.Fatalf("kernel CRD changed: versions %v annotations %v", versionsOf(k), k.GetAnnotations())
+		}
+		future := toU(t, strings.ReplaceAll(crdYAML("gadgets", "v1alpha1"), "helmx.matrspace.com", "iam.matrspace.com"))
+		if err := helmx.ApplyCRDs(ctx, c, "gpu", []*unstructured.Unstructured{toU(t, crdYAML("deltas", "v1")), future}); helmx.ReasonOf(err) != helmx.ReasonCRDConflict {
+			t.Fatalf("new CRD in a kernel group = %v", err)
+		}
+		for _, name := range []string{"gadgets.iam.matrspace.com", "deltas.helmx.matrspace.com"} {
+			u := &unstructured.Unstructured{}
+			u.SetGroupVersionKind(helmx.CRDGVK)
+			if err := c.Get(ctx, types.NamespacedName{Name: name}, u); !apierrors.IsNotFound(err) {
+				t.Fatalf("%s was created although the batch was refused: %v", name, err)
+			}
+		}
+
 		bad := toU(t, "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: x\n")
 		if err := helmx.ApplyCRDs(ctx, c, "gpu", []*unstructured.Unstructured{bad}); helmx.ReasonOf(err) != helmx.ReasonChartInvalid {
 			t.Fatalf("non-CRD input = %v", err)

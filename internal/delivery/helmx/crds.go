@@ -35,6 +35,12 @@ import (
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	clusterv1alpha1 "matrspace.com/matrspace/api/cluster/v1alpha1"
+	deliveryv1alpha1 "matrspace.com/matrspace/api/delivery/v1alpha1"
+	extensionv1alpha1 "matrspace.com/matrspace/api/extension/v1alpha1"
+	iamv1alpha1 "matrspace.com/matrspace/api/iam/v1alpha1"
+	opsv1alpha1 "matrspace.com/matrspace/api/ops/v1alpha1"
+	tenantv1alpha1 "matrspace.com/matrspace/api/tenant/v1alpha1"
 	"matrspace.com/matrspace/internal/delivery/componentname"
 )
 
@@ -46,6 +52,19 @@ var (
 	crdEstablishInterval = time.Second
 	crdEstablishTimeout  = 60 * time.Second
 )
+
+// kernelAPIGroups 是内核自己的 API 组。它们的 CRD 由 matr-controller-manager 安装，不带 installation-uid
+// 注解；ApplyCRDs 会接管没有这个注解的已有 CRD（例如管理员先装的 GPU Operator CRD），所以必须先把内核的
+// 组排除：hub 上的 chart 不验签，一个 crds/ 里放了内核 CRD 名的组件 chart 否则就能悄悄换掉内核的 schema。
+// 组名取自各 API 包，与内核注册的组同源（internal/scheme）。
+var kernelAPIGroups = map[string]bool{
+	clusterv1alpha1.GroupVersion.Group:   true,
+	deliveryv1alpha1.GroupVersion.Group:  true,
+	extensionv1alpha1.GroupVersion.Group: true,
+	iamv1alpha1.GroupVersion.Group:       true,
+	opsv1alpha1.GroupVersion.Group:       true,
+	tenantv1alpha1.GroupVersion.Group:    true,
+}
 
 // maxCRDBytes 是 crds/ 里单个文件的上限。chart 层已经限制在 10 MiB 以内（实现规格 X3 §7.3 第 3 步），这里
 // 只防止一个文件的 YAML 解码吃掉过多内存。
@@ -100,7 +119,11 @@ func CRDsFromChart(ch *chart.Chart) ([]*unstructured.Unstructured, error) {
 // CRD 先做两项检查，任何一项不过就一个都不写：
 //   - 集群里已有的同名 CRD，status.storedVersions 里的每个版本都必须还在新 spec.versions 里，否则
 //     ReasonCRDStoredVersionRemoved（RFC 0002 §6.7：去掉仍存着数据的版本会让这些对象读不出来）；
-//   - 已有 CRD 的 installation-uid 注解属于别的扩展时 ReasonCRDConflict：两个组件不能互相改写对方的 CRD。
+//   - 已有 CRD 的 installation-uid 注解属于别的扩展时 ReasonCRDConflict：两个组件不能互相改写对方的 CRD；
+//   - CRD 的组是内核的 API 组（kernelAPIGroups）时 ReasonCRDConflict，不论集群里有没有这个 CRD：组件 chart
+//     既不能改写内核的 CRD，也不能抢先建一个内核将来要装的 CRD。
+//
+// 没有 installation-uid 注解、组又不是内核组的已有 CRD 被接管（管理员先手装的同一份 CRD，例如 GPU Operator）。
 //
 // CRD 不随组件卸载删除（总体设计 4.7 第 1 条），本包也没有删除 CRD 的函数。c 是 matr-installer（agent、
 // hub 上的进程内 agent）或 hub 管理员（bootstrap）的客户端；只用 unstructured 读写，不要求 scheme。
@@ -113,6 +136,9 @@ func ApplyCRDs(ctx context.Context, c client.Client, ext string, crds []*unstruc
 	for _, in := range crds {
 		if in.GroupVersionKind() != CRDGVK {
 			return newError(ReasonChartInvalid, "%s %q is not an apiextensions.k8s.io/v1 CustomResourceDefinition", in.GroupVersionKind(), in.GetName())
+		}
+		if group, _, _ := unstructured.NestedString(in.Object, "spec", "group"); kernelAPIGroups[group] {
+			return newError(ReasonCRDConflict, "CustomResourceDefinition %s is in the platform API group %s; component charts cannot ship or replace platform CRDs", in.GetName(), group)
 		}
 		u := in.DeepCopy()
 		// 只保留声明式的部分：status、resourceVersion 等由 apiserver 维护，SSA 的请求体里不能带。

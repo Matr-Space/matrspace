@@ -103,37 +103,35 @@ func RegisterKubeSystemUIDSource(s KubeSystemUIDSource) {
 	uidSource = s
 }
 
-// 本包的控制器与任务在这里登记到 matr-controller-manager 的登记表（internal/controllers/registry.go）。
+// 本包在登记表（internal/controllers/registry.go）里只占一个名字：Enrollment 控制器、令牌控制器、公开 PKI 的发布与
+// 隧道客户端证书的轮换同属注册控制器，一起注册（与集群控制器连带注册 hub 纪元的初始化同一做法）。
 func init() {
 	controllers.Register(ControllerName, func(mgr ctrl.Manager, _ controllers.Options) error {
 		o, err := options(mgr)
 		if err != nil {
 			return err
 		}
-		return SetupEnrollmentReconciler(mgr, o)
+		return Setup(mgr, o)
 	})
-	controllers.Register(TokenControllerName, func(mgr ctrl.Manager, _ controllers.Options) error {
-		return SetupTokenReconciler(mgr)
-	})
-	controllers.Register(PKIPublisherName, func(mgr ctrl.Manager, _ controllers.Options) error {
-		o, err := options(mgr)
-		if err != nil {
-			return err
-		}
-		return mgr.Add(&PKIPublisher{
-			Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(),
-			Namespace: o.PlatformNamespace, Interval: o.PublishInterval,
-		})
-	})
-	controllers.Register(GatewayCertRotatorName, func(mgr ctrl.Manager, _ controllers.Options) error {
-		o, err := options(mgr)
-		if err != nil {
-			return err
-		}
-		return mgr.Add(&GatewayCertRotator{
-			Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(),
-			Recorder: mgr.GetEventRecorder(FieldManager), Interval: o.GatewayCertCheckInterval,
-		})
+}
+
+// Setup 把注册控制器的四个部分注册到 mgr。
+func Setup(mgr ctrl.Manager, o Options) error {
+	if err := SetupEnrollmentReconciler(mgr, o); err != nil {
+		return err
+	}
+	if err := SetupTokenReconciler(mgr); err != nil {
+		return err
+	}
+	if err := mgr.Add(&PKIPublisher{
+		Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(),
+		Namespace: o.PlatformNamespace, Interval: o.PublishInterval,
+	}); err != nil {
+		return err
+	}
+	return mgr.Add(&GatewayCertRotator{
+		Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(),
+		Recorder: mgr.GetEventRecorder(FieldManager), Interval: o.GatewayCertCheckInterval,
 	})
 }
 

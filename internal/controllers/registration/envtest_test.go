@@ -270,21 +270,14 @@ func (h *envHarness) startManager(second bool) {
 	o := DefaultOptions()
 	o.PlatformNamespace = testPlatformNS
 	o.MaxConcurrentReconciles = 8
-	if err := SetupEnrollmentReconciler(mgr, o); err != nil {
-		h.t.Fatal(err)
+	o.PublishInterval = 200 * time.Millisecond
+	o.GatewayCertCheckInterval = 500 * time.Millisecond
+	setup := Setup
+	if second {
+		setup = SetupEnrollmentReconciler
 	}
-	if !second {
-		if err := SetupTokenReconciler(mgr); err != nil {
-			h.t.Fatal(err)
-		}
-		if err := mgr.Add(&PKIPublisher{Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(),
-			Namespace: testPlatformNS, Interval: 200 * time.Millisecond}); err != nil {
-			h.t.Fatal(err)
-		}
-		if err := mgr.Add(&GatewayCertRotator{Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(),
-			Recorder: mgr.GetEventRecorder(FieldManager), Interval: 500 * time.Millisecond}); err != nil {
-			h.t.Fatal(err)
-		}
+	if err := setup(mgr, o); err != nil {
+		h.t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(h.ctx)
 	done := make(chan error, 1)

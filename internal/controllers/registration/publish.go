@@ -34,7 +34,7 @@ import (
 	"matrspace.com/matrspace/internal/pki"
 )
 
-// PKIPublisherName 是公开 PKI 发布任务在登记表与日志里的名字。
+// PKIPublisherName 是公开 PKI 发布任务在日志里的名字。
 const PKIPublisherName = "registration-pki-public"
 
 // errPKINotPublished 表示 matr-pki 里还没有发布平台 PKI（matrctl pki publish 没跑）。

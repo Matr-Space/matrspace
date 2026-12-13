@@ -35,7 +35,7 @@ import (
 	"matrspace.com/matrspace/internal/pki"
 )
 
-// GatewayCertRotatorName 是隧道客户端证书轮换任务在登记表与日志里的名字。
+// GatewayCertRotatorName 是隧道客户端证书轮换任务在日志里的名字。
 const GatewayCertRotatorName = "registration-gateway-cert"
 
 // GatewayCertRotator 签发并轮换网关的隧道客户端证书 matr-gateway-certs/matr-gateway-tunnel-tls（RFC 0002 §4.3 证书表；

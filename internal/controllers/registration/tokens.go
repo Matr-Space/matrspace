@@ -218,7 +218,7 @@ type TokenReconciler struct {
 	Now func() time.Time
 }
 
-// TokenControllerName 是令牌控制器在 Manager 与登记表里的名字。
+// TokenControllerName 是令牌控制器在 Manager 里的名字（日志与指标）。
 const TokenControllerName = "registration-tokens"
 
 // +kubebuilder:rbac:groups=cluster.matrspace.com,resources=clusters,verbs=get;list;watch

@@ -9,8 +9,10 @@
 | `boilerplate.go.txt` | 许可头（Apache-2.0 短头）的样板。Go 源文件以它开头、后接一个空行；`make generate` 经 controller-gen 的 `headerFile` 把它写进生成文件；`make lint` 的 goheader 检查它。其余类型的文件用同一段正文，套各自的注释形式（见 `verify-boilerplate.sh`） |
 | `kind-up.sh`、`kind-down.sh` | 拉起与删除本地开发用的三个 kind 集群 `matr-hub`、`matr-member-1`、`matr-member-2`（总体设计 10.2），由 `make kind-up`、`make kind-down` 调用。Makefile 以环境变量 `KIND`（`bin/kind`）与 `KUBECTL` 传入命令路径。kind 配置在 `test/e2e/kind/`，kubeconfig 写到 `hack/.kube/<集群名>.kubeconfig`（已在 `.gitignore`），不改 `~/.kube/config`。容器运行时不可用时打印提示后退出。建完集群后等 kube-system 的 kube-proxy 与 CoreDNS 就绪（`kind create cluster --wait` 只等节点 Ready），没就绪时报错退出。可以重复执行 |
 | `lib/kind.sh` | 上面两个脚本共用的定义：集群清单、预建的命名空间、运行时与命令检查。Linux 宿主机上另检查 `fs.inotify.max_user_instances` 不低于 512（Ubuntu 默认 128，第三个集群的 kube-proxy 会因 too many open files 反复重启），不够时打印 `sysctl` 调整方法并退出；`MATR_KIND_SKIP_INOTIFY_CHECK=1` 跳过。macOS 上不检查 |
-| `verify-boilerplate.sh` | `make verify-boilerplate`（`make ci-go` 的一步）调用。按文件类型检查许可头：`.go`（`/* */`，许可头之前只允许构建约束与空行）；`.sh`、`Makefile`、`mk/*.mk`、`Dockerfile`、`.golangci.yml`、`.github/workflows/*.yaml`（`#`，允许 shebang）；控制台的 TS、JS、CSS（`/* */`）与 HTML（`<!-- -->`，允许 `<!doctype html>`）；Helm 模板（`{{- /* */ -}}`，不进渲染结果）。年份不限。另检查两个 chart 与 `console/packages/{sdk,ui}` 里的 `LICENSE` 与根目录逐字相同。不依赖 Go 工具链 |
+| `verify-boilerplate.sh` | `make verify-boilerplate`（`make ci-go` 的一步）调用。按文件类型检查许可头：`.go`（`/* */`，许可头之前只允许构建约束与空行）；`.sh`、`Makefile`、`mk/*.mk`、`Dockerfile`、`.golangci.yml`、`.github/workflows/*.yaml`（`#`，允许 shebang）；控制台的 TS、JS、CSS（`/* */`）与 HTML（`<!-- -->`，允许 `<!doctype html>`）；Helm 模板（`{{- /* */ -}}`，不进渲染结果）。年份不限。另检查 `charts/` 下四个 chart（`matrspace`、`matr-agent`、`observability`、`observability-cluster`）与 `console/packages/{sdk,ui}` 里的 `LICENSE` 与根目录逐字相同。不依赖 Go 工具链 |
 | `verify-charts.sh` | `make verify-charts` 调用。对 `charts/` 下每个 chart：断言默认取值渲染失败（镜像仓库地址与网关证书必须显式给出）；用 `ci/*.yaml` 的各组取值（至少有 `ci/minimal-values.yaml`）执行 `helm lint --strict` 与 `helm template`（输出到临时目录，设 `MATR_CHART_OUT_DIR` 可保留）；检查没有 `crds/` 目录、渲染结果里没有 CRD（总体设计 4.6） |
+| `verify-observability-charts.sh` | `make verify-observability-charts`（`mk/observability.mk`，挂在 `make verify-charts` 上，随 `make ci-helm` 跑）调用。可观测扩展两个 chart 在 `verify-charts.sh` 的通用检查之外的专项检查：静态的 `LICENSE` 副本、appVersion 与镜像 tag 一致、`values.yaml` 里没有平台注入的 `matrspace` 与 `global`、模板不用 `lookup`；多组取值、两侧命名空间的渲染结果逐个对象核对没有绕过网关的入口（对象种类白名单、只有显式的 ClusterIP、没有主机网络与 hostPath、restricted 安全上下文、镜像按 digest、默认拒绝的 NetworkPolicy 与 hub 侧唯一放行网关到后端、RBAC 逐字相同）与组件 chart 契约；错误的取值被模板自己拒绝；Pod 模板逐次渲染相同。结构检查用 Helm 自己做（临时目录里生成一个只含检查模板的 chart，用 `fromYaml` 核对），只依赖 helm 与 POSIX 工具；两份故意违规的清单证明检查不是空转。`MATR_CHART_OUT_DIR` 可保留渲染结果 |
+| `verify-agent-identities.sh` | `make verify-agent-identities`（`mk/components.mk`，`make ci-go` 的一步）调用。成员集群内身份划分的静态门禁（RFC 0002 §7.1）：应用组件的身份 `matr-installer`（集群上是 cluster-admin）的名字字面量只能出现在 `internal/agent/component`、`internal/agent/install` 与 `internal/rbac/names`（不查 `_test.go`）；处理用户请求的模块（agent 的 query、impersonation、endpoint，以及网关与授权服务器）的传递依赖（`go list -deps`，不含测试）里没有能以调用方的 `rest.Config` 写集群的 `internal/agent/component` 与 `internal/delivery/helmx`。第二条要 Go 工具链 |
 | `verify-binaries.sh` | `make verify-binaries`（`make ci-go` 的一步）与发行流水线（`hack/release/build.sh` 构建镜像之后，此时 `bin/linux_amd64/` 里正是装进镜像与离线包的二进制）调用：`hack/verify-binaries.sh <目录> <二进制名> ...`。逐个检查：带 `-trimpath`（`go version -m`）；不含本机的项目路径与主目录；不是测试时间构建，即构建信息的 `-tags` 里没有 `matrtesttime`、符号表里没有 `timescale.testScale`（见下文“测试时间构建”）。报告全部问题后以非零状态退出。`internal/timescale` 的测试用探针程序真实构建五种二进制核对它的判定 |
 | `verify-identity-headers.sh` | `make verify-identity-headers` 调用。身份类请求头（`Impersonate-User/Group/Uid/Extra-*`、`X-Remote-*`）的字符串字面量只能出现在 `internal/gateway/filters`、`internal/gateway/hubproxy`、`internal/agent/impersonation` 里（RFC 0001 §5.1 第 3 点）；标识符一侧由 `.golangci.yml` 的 forbidigo 检查 |
 | `devpki/` | `make dev-pki` 运行的小 Go 程序（只用 `crypto/x509`）：生成开发 CA 与网关证书到 `hack/.pki/`（已在 `.gitignore`），已有 CA 时复用；SAN 含 `127.0.0.1`、`::1`、`localhost`、hub 节点在 kind 网络里的地址与 `matr-apiserver.matr-platform.svc`。开发环境同样走 TLS |
@@ -72,6 +74,28 @@
 - 目标后的 `## 说明` 出现在 `make help` 里；在第一个目标之前写一行 `##@ <分组名>`，否则会归到 `Makefile` 的最后一组下。
 - 要进 `make ci-go` 的检查在文件末尾 `GO_VERIFY_STEPS += <目标>`，按文件名顺序排在 `Makefile` 自己的步骤之后。CI 只调用 `make ci-go`、`ci-console`、`ci-helm`，不必改 workflow。
 - 与 `Makefile` 一样兼容 GNU Make 3.81：不用 `.ONESHELL`、`::=`、`!=`、`$(file)`、`undefine` 等，多行逻辑用 `\` 续行。
+
+现有的 mk 文件（`make help` 按 `##@` 分组列出全部目标）：
+
+| 文件 | 目标与登记 |
+|---|---|
+| `mk/testtime.mk` | `verify-testtime`（`make ci-go`，见上文“测试时间构建”） |
+| `mk/rbac.mk` | `generate-rbac`（`make generate` 的一部分，运行 `tools/gen-rbac/`） |
+| `mk/race-fuzz.mk` | `test-race`、`verify-fuzz-targets`、`test-fuzz`（`make ci-go`）与夜间的 `test-fuzz-long`；共用的列表 `RACE_PKGS`、`FUZZ_TARGETS`、`FUZZ_LONG_TARGETS`（见下文）。还没有自己 mk 文件的子系统（集群生命周期、交付、组件与信任）也登记在这里 |
+| `mk/tunnel.mk` | `test-race-tunnel`（隧道的全部测试以 `-race -count=3` 运行）、`verify-remotedialer-fork`（`third_party/remotedialer` 只在声明的文件上偏离上游 v0.6.2），都进 `make ci-go` |
+| `mk/components.mk` | `verify-agent-identities`、`verify-helm-sdk`（`make ci-go`）与开发时的 `test-components` |
+| `mk/observability.mk` | `verify-observability-charts`（挂在 `make verify-charts` 上，随 `make ci-helm` 跑）；kind 上的 `deploy-observability-dev`、`undeploy-observability-dev`；夜间的 `test-e2e-observability`（计划 XK-41） |
+| `mk/identity.mk`、`mk/longconn.mk`、`mk/supplychain.mk`、`mk/rbac-compile.mk` | 没有自己的目标，只往 `RACE_PKGS` 与 `FUZZ_TARGETS` 上登记 |
+
+### 竞态检测与模糊测试（`mk/race-fuzz.mk`）
+
+默认的 `make test` 不带 `-race`，模糊测试也只跑种子语料。并发的回归用例只有 `-race` 查得出，解析器的不变式只有真跑模糊测试才碰得到种子以外的输入，所以单列成步骤：
+
+- 子系统在自己的 mk 文件里 `RACE_PKGS += <包>`、`FUZZ_TARGETS += <包>:<Fuzz 函数名>`；api module 的目标写作 `./api/<包>:<Fuzz 函数名>`。
+- `make test-fuzz`（`make ci-go` 的一步，每个 PR 都跑）：每个目标跑 `FUZZ_TIME`，默认 10s。四十多个目标按 30s 跑要二十多分钟，CI 的 Go job 只有 40 分钟，所以每个 PR 只做冒烟。
+- `make test-fuzz-long`（夜间任务调用）：`FUZZ_TARGETS` 加上单次执行太慢、只在夜间跑的 `FUZZ_LONG_TARGETS`（如主机 agent 日志的 `FuzzRecover`，每次都 fsync），每个跑 `FUZZ_LONG_TIME`，默认 2m（全部约一个半小时）。两个时长都可以在命令行覆盖，例如 `make test-fuzz-long FUZZ_LONG_TIME=10m`。
+- `make verify-fuzz-targets`（`make ci-go` 的一步）：根 module 与 api module 里每个 `func FuzzXxx` 都已登记，登记的每个目标都存在。写错的名字不会让 `go test -fuzz` 失败（它只打印 “no fuzz tests to fuzz” 后通过），所以要单独查。新写模糊测试时同时登记。
+- 模糊测试找到的失败输入由 `go test` 写进该包的 `testdata/fuzz/<Fuzz 函数名>/`；复现并修好之后连同它一起提交，成为种子语料。
 
 ## go 命令的环境变量
 

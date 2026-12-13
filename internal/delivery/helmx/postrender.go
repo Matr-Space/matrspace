@@ -38,7 +38,8 @@ const (
 	RejectNamespaceObject = "NamespaceObject"
 	// RejectNamespaceViolation：命名空间级对象落在 release 命名空间之外（契约第 2 条）。
 	RejectNamespaceViolation = "NamespaceViolation"
-	// RejectImageNotPinned：Pod 模板里的镜像不是 <matrspace.imageRegistry>/…@sha256:<digest>（契约第 3 条）。
+	// RejectImageNotPinned：PodSpec 里会被拉取的镜像（容器镜像与镜像卷，见 podImageFields）不是
+	// <matrspace.imageRegistry>/…@sha256:<digest>（契约第 3 条）。
 	RejectImageNotPinned = "ImageNotPinned"
 	// RejectListObject：渲染结果里有按列表解码的文档。Helm 用 kubectl 的资源构造器（Unstructured().Flatten()）
 	// 建对象，unstructured.UnstructuredJSONScheme 把任何带顶层 items 字段的文档都当作列表，不管 kind 写的
@@ -106,7 +107,30 @@ var podSpecPaths = map[schema.GroupKind][]string{
 	{Group: "batch", Kind: "CronJob"}:          {"spec", "jobTemplate", "spec", "template", "spec"},
 }
 
-var containerLists = []string{"initContainers", "containers", "ephemeralContainers"}
+// podImageField 是 PodSpec 里一处会让 kubelet 拉镜像的字段：list 是 PodSpec 下的列表字段，ref 是列表元素里
+// 镜像引用的路径，kind 写进违规消息。
+type podImageField struct {
+	list string
+	ref  []string
+	kind string
+	// source 非空时这一项只对带这个键（且值不为 null）的元素生效：卷有多种来源，只有镜像卷拉镜像。为空时
+	// 每个元素都必须有合规的镜像，没写镜像的容器同样拒绝。
+	source string
+}
+
+// podImageFields 是 PodSpec 里全部带镜像引用的字段，契约第 3 条对每一项都要求钉在本集群仓库与 digest 上
+// （复核修正 S14）。只列容器的三个列表不够：镜像卷（volumes[].image，K8s 1.36 起 GA、默认开启）由 kubelet
+// 像容器镜像一样拉取、挂进容器，常见的 extraVolumes 写法能把 values 里的任意镜像挂成 /tools 再由容器执行，
+// 离线集群上也只会在运行时拉取失败而不是在这里被拒绝。
+//
+// k8s.io/api 的 PodSpec 新增带镜像的字段时加在这里：TestPodImageFieldsCoverPodSpec 反射遍历 corev1.PodSpec，
+// 名字里带 image 的字段没有在这里或它的“不是镜像引用”名单里出现时失败，升级 k8s.io/api 时不会漏看。
+var podImageFields = []podImageField{
+	{list: "initContainers", ref: []string{"image"}, kind: "container"},
+	{list: "containers", ref: []string{"image"}, kind: "container"},
+	{list: "ephemeralContainers", ref: []string{"image"}, kind: "container"},
+	{list: "volumes", ref: []string{"image", "reference"}, kind: "volume", source: "image"},
+}
 
 // ImagePattern 返回镜像必须匹配的正则：<registry>/<路径>@sha256:<64 位十六进制>；registry 为空时只要求
 // 按 digest 引用。
@@ -201,7 +225,8 @@ func (p *PostRenderer) checkObject(u *unstructured.Unstructured, imageRE *regexp
 	}
 }
 
-// unpinnedImages 返回 PodSpec 里不匹配 re 的容器镜像，形如 container <名>: <镜像>。
+// unpinnedImages 返回 PodSpec 里不匹配 re 的镜像引用（podImageFields 的每一项），形如 container <名>: <镜像>
+// 或 volume <名>: <引用>。列表里不是对象的元素看不出带不带镜像，同样报告（apiserver 也不收这样的元素）。
 func unpinnedImages(obj map[string]any, path []string, re *regexp.Regexp) []string {
 	spec, found, err := unstructured.NestedMap(obj, path...)
 	if err != nil || !found {
@@ -209,17 +234,25 @@ func unpinnedImages(obj map[string]any, path []string, re *regexp.Regexp) []stri
 		return nil
 	}
 	var bad []string
-	for _, list := range containerLists {
-		cs, _, _ := unstructured.NestedSlice(spec, list)
-		for _, c := range cs {
-			cm, ok := c.(map[string]any)
+	for _, f := range podImageFields {
+		items, _, _ := unstructured.NestedSlice(spec, f.list)
+		for i, it := range items {
+			m, ok := it.(map[string]any)
 			if !ok {
+				bad = append(bad, fmt.Sprintf("%s #%d in %s: not an object", f.kind, i, f.list))
 				continue
 			}
-			name, _ := cm["name"].(string)
-			image, _ := cm["image"].(string)
-			if !re.MatchString(image) {
-				bad = append(bad, fmt.Sprintf("container %s: %q", name, image))
+			if f.source != "" {
+				if v, has := m[f.source]; !has || v == nil {
+					continue
+				}
+			}
+			name, _ := m["name"].(string)
+			// 路径中途不是对象、或引用不是字符串时按空串处理：不合规，拒绝。
+			v, _, _ := unstructured.NestedFieldNoCopy(m, f.ref...)
+			ref, _ := v.(string)
+			if !re.MatchString(ref) {
+				bad = append(bad, fmt.Sprintf("%s %s: %q", f.kind, name, ref))
 			}
 		}
 	}

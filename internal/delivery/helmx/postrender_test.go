@@ -20,10 +20,12 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/cli-runtime/pkg/resource"
 	"sigs.k8s.io/kustomize/kyaml/kio"
@@ -67,6 +69,27 @@ spec:
       - name: pause
         image: %q
 `, name, image))
+}
+
+// deploymentWithVolumes 是一个容器镜像合规的 Deployment，volumes 是 Pod 模板 spec.volumes 下的列表项（已缩进）。
+func deploymentWithVolumes(name, volumes string) string {
+	return doc("e2e-probe/templates/deploy.yaml", fmt.Sprintf(`apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: %s
+spec:
+  selector:
+    matchLabels: {app: probe}
+  template:
+    metadata:
+      labels: {app: probe}
+    spec:
+      containers:
+      - name: main
+        image: %q
+        volumeMounts: [{name: tools, mountPath: /tools}]
+      volumes:
+%s`, name, pinned("registry.k8s.io/pause"), volumes))
 }
 
 func run(t *testing.T, p *PostRenderer, docs ...string) (*bytes.Buffer, error) {
@@ -173,6 +196,34 @@ spec:
   ephemeralContainers:
   - {name: debug, image: "busybox"}
 `, pinned("registry.k8s.io/pause")))}},
+		// 镜像卷（复核修正 S14）：容器镜像合规，卷却从任意仓库按 tag 拉。
+		{"image volume with a tag reference", RejectImageNotPinned, []string{deploymentWithVolumes("d", `      - name: tools
+        image: {reference: "docker.io/attacker/tools:latest", pullPolicy: Always}
+`)}},
+		{"image volume in a CronJob", RejectImageNotPinned, []string{doc("x/templates/cj.yaml", fmt.Sprintf(`apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: cj
+spec:
+  schedule: "@daily"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+          - {name: main, image: %q}
+          volumes:
+          - {name: tools, image: {reference: "registry.k8s.io/pause@%s"}}
+`, pinned("registry.k8s.io/pause"), testDigest))}},
+		{"container entry that is not an object", RejectImageNotPinned, []string{doc("x/templates/pod.yaml", fmt.Sprintf(`apiVersion: v1
+kind: Pod
+metadata:
+  name: p
+spec:
+  containers:
+  - {name: main, image: %q}
+  - "docker.io/library/busybox:latest"
+`, pinned("registry.k8s.io/pause")))}},
 		{"hook objects are checked too", RejectImageNotPinned, []string{doc("x/templates/hook.yaml", `apiVersion: batch/v1
 kind: Job
 metadata:
@@ -201,6 +252,128 @@ spec:
 			}
 		})
 	}
+}
+
+// TestPostRendererImageVolumes：镜像卷的引用与容器镜像守同一条规则（契约第 3 条，复核修正 S14），别的卷来源
+// 不受影响；违规消息点名卷。
+func TestPostRendererImageVolumes(t *testing.T) {
+	for _, tc := range []struct {
+		desc    string
+		volumes string
+		// offender 为空时应当接受，否则应当以 ImageNotPinned 拒绝且消息里有它。
+		offender string
+	}{
+		{"pinned image volume", fmt.Sprintf("      - {name: tools, image: {reference: %q, pullPolicy: IfNotPresent}}\n", pinned("example.com/tools")), ""},
+		{"other volume sources", "      - {name: tools, emptyDir: {}}\n      - {name: cfg, configMap: {name: c}}\n", ""},
+		// null 与没写一样：apiserver 按没有镜像卷处理（缺省成 emptyDir）。
+		{"image: null", "      - {name: tools, image: null, emptyDir: {}}\n", ""},
+		{"tag reference", "      - {name: tools, image: {reference: \"docker.io/attacker/tools:latest\"}}\n", `volume tools: "docker.io/attacker/tools:latest"`},
+		{"digest from another registry", fmt.Sprintf("      - {name: tools, image: {reference: \"docker.io/attacker/tools@%s\"}}\n", testDigest), "volume tools: "},
+		{"registry as a prefix of a longer host", fmt.Sprintf("      - {name: tools, image: {reference: %q}}\n", testRegistry+".evil.example/tools@"+testDigest), "volume tools: "},
+		// 工作负载模板里 reference 可以不写（留给上层补），平台不留这个口子。
+		{"empty reference", "      - {name: tools, image: {pullPolicy: Always}}\n", `volume tools: ""`},
+		{"image is not an object", "      - {name: tools, image: \"docker.io/attacker/tools:latest\"}\n", `volume tools: ""`},
+		{"volume entry that is not an object", "      - \"tools\"\n", "volume #0 in volumes: not an object"},
+		{"second of two volumes", fmt.Sprintf("      - {name: ok, image: {reference: %q}}\n      - {name: bad, image: {reference: \"busybox\"}}\n", pinned("example.com/tools")), `volume bad: "busybox"`},
+	} {
+		t.Run(tc.desc, func(t *testing.T) {
+			_, err := run(t, testRenderer(), deploymentWithVolumes("d", tc.volumes))
+			if tc.offender == "" {
+				if err != nil {
+					t.Fatalf("rejected: %v", err)
+				}
+				return
+			}
+			var pe *PostRenderError
+			if !errors.As(err, &pe) || pe.Rule != RejectImageNotPinned {
+				t.Fatalf("Run error = %v, want %s", err, RejectImageNotPinned)
+			}
+			if !strings.Contains(err.Error(), tc.offender) || !strings.Contains(err.Error(), "apps/Deployment d") {
+				t.Fatalf("message %q does not name the object and %q", err, tc.offender)
+			}
+		})
+	}
+}
+
+// TestPodImageFieldsCoverPodSpec 反射遍历 k8s.io/api 的 corev1.PodSpec，找出路径上任何一段名字带 image 的
+// 叶子字段：每一个要么是 podImageFields 检查的镜像引用，要么在下面“不是镜像引用”的名单里。k8s.io/api 升级
+// 后 PodSpec 多了带镜像的字段（像 1.31 加的镜像卷那样）时这里失败，要先决定后渲染器怎么检查它。
+func TestPodImageFieldsCoverPodSpec(t *testing.T) {
+	checked := map[string]bool{}
+	for _, f := range podImageFields {
+		checked[f.list+"[]."+strings.Join(f.ref, ".")] = true
+	}
+	notReferences := map[string]bool{
+		"initContainers[].imagePullPolicy":      true,
+		"containers[].imagePullPolicy":          true,
+		"ephemeralContainers[].imagePullPolicy": true,
+		"imagePullSecrets[].name":               true,
+		"volumes[].image.pullPolicy":            true,
+		// Ceph RBD 卷的 image 是 RADOS 块设备的名字，不是 OCI 镜像，kubelet 不拉它。
+		"volumes[].rbd.image": true,
+	}
+	found := podSpecImageLeaves(reflect.TypeFor[corev1.PodSpec](), "", false, nil)
+	if len(found) == 0 {
+		t.Fatal("found no image fields in corev1.PodSpec")
+	}
+	for _, p := range found {
+		if !checked[p] && !notReferences[p] {
+			t.Errorf("corev1.PodSpec has %s, which neither podImageFields checks nor is listed as not an image reference", p)
+		}
+		delete(checked, p)
+		delete(notReferences, p)
+	}
+	for p := range checked {
+		t.Errorf("podImageFields checks %s, which corev1.PodSpec does not have", p)
+	}
+	for p := range notReferences {
+		t.Errorf("%s is listed as not an image reference, but corev1.PodSpec does not have it", p)
+	}
+}
+
+// podSpecImageLeaves 返回 typ 之下 JSON 路径里任何一段带 image（不分大小写）的叶子字段的路径，列表写成
+// <名>[]。inline 的嵌入字段（EphemeralContainerCommon、VolumeSource）不占一段。seen 防止类型递归。
+func podSpecImageLeaves(typ reflect.Type, prefix string, imageInPath bool, seen []reflect.Type) []string {
+	for typ.Kind() == reflect.Pointer {
+		typ = typ.Elem()
+	}
+	switch typ.Kind() {
+	case reflect.Slice, reflect.Array:
+		if typ.Elem().Kind() == reflect.Uint8 {
+			break
+		}
+		return podSpecImageLeaves(typ.Elem(), prefix+"[]", imageInPath, seen)
+	case reflect.Map:
+		return podSpecImageLeaves(typ.Elem(), prefix+"{}", imageInPath, seen)
+	case reflect.Struct:
+		if slices.Contains(seen, typ) || typ.PkgPath() != "k8s.io/api/core/v1" {
+			// 递归的类型，或 resource.Quantity、metav1.Time 这类值类型：当作叶子。
+			break
+		}
+		seen = append(slices.Clone(seen), typ)
+		var out []string
+		for i := range typ.NumField() {
+			f := typ.Field(i)
+			name, opts, _ := strings.Cut(f.Tag.Get("json"), ",")
+			if name == "-" || !f.IsExported() {
+				continue
+			}
+			if name == "" && (f.Anonymous || strings.Contains(opts, "inline")) {
+				out = append(out, podSpecImageLeaves(f.Type, prefix, imageInPath, seen)...)
+				continue
+			}
+			p := name
+			if prefix != "" {
+				p = prefix + "." + name
+			}
+			out = append(out, podSpecImageLeaves(f.Type, p, imageInPath || strings.Contains(strings.ToLower(name), "image"), seen)...)
+		}
+		return out
+	}
+	if imageInPath {
+		return []string{prefix}
+	}
+	return nil
 }
 
 func TestPostRendererAcceptsAndLabels(t *testing.T) {
@@ -315,10 +488,12 @@ func TestPostRendererRequiresIdentity(t *testing.T) {
 // FuzzPostRenderer：渲染结果来自 chart（成员集群上已验签，hub 上不验签，都按外来内容对待）。不变式：不
 // panic；接受时，把输出按 Helm 建对象的路径（cli-runtime 的资源构造器 Unstructured().Flatten()，Helm 的
 // kube.Client.Build 用的就是它）解码，得到的每个对象都不是 Namespace 或 CRD、没有落在 release 命名空间
-// 之外、Pod 模板的镜像都钉在仓库与 digest 上，并且带扩展标签。断言读的是 Helm 的解码结果，不是后渲染器
+// 之外、Pod 模板里会拉取的镜像（三个容器列表与镜像卷）都钉在仓库与 digest 上，并且带扩展标签。断言读的是 Helm 的解码结果，不是后渲染器
 // 自己用的 kyaml：两者对同一段 YAML 的理解不同时，这里能看出来。
 func FuzzPostRenderer(f *testing.F) {
 	f.Add(deployment("d", pinned("registry.k8s.io/pause")))
+	f.Add(deploymentWithVolumes("d", "      - {name: tools, image: {reference: \"docker.io/attacker/tools:latest\"}}\n"))
+	f.Add(deploymentWithVolumes("d", fmt.Sprintf("      - {name: tools, image: {reference: %q}}\n      - {name: e, emptyDir: {}}\n", pinned("example.com/tools"))))
 	f.Add(doc("x/templates/ns.yaml", "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: other\n"))
 	f.Add("apiVersion: v1\nkind: List\nitems: []\n")
 	f.Add(configMapWithItems)
@@ -353,12 +528,23 @@ func FuzzPostRenderer(f *testing.F) {
 				t.Fatalf("accepted %s %q in namespace %q", gvk.Kind, u.GetName(), ns)
 			}
 			if path, ok := podSpecPaths[gvk.GroupKind()]; ok {
-				for _, list := range []string{"initContainers", "containers", "ephemeralContainers"} {
-					cs, _, _ := unstructured.NestedSlice(u.Object, append(slices.Clone(path), list)...)
-					for _, c := range cs {
-						image, _, _ := unstructured.NestedString(c.(map[string]any), "image")
-						if !imageRE.MatchString(image) {
-							t.Fatalf("accepted %s %q with image %q", gvk.Kind, u.GetName(), image)
+				// 断言自己列出 PodSpec 里拉镜像的字段，不复用 podImageFields：表里漏了一项时这里还能看出来。
+				for _, list := range []string{"initContainers", "containers", "ephemeralContainers", "volumes"} {
+					items, _, _ := unstructured.NestedSlice(u.Object, append(slices.Clone(path), list)...)
+					for _, it := range items {
+						m, ok := it.(map[string]any)
+						if !ok {
+							t.Fatalf("accepted %s %q with a %s entry that is not an object: %v", gvk.Kind, u.GetName(), list, it)
+						}
+						ref, _, _ := unstructured.NestedString(m, "image")
+						if list == "volumes" {
+							if m["image"] == nil {
+								continue
+							}
+							ref, _, _ = unstructured.NestedString(m, "image", "reference")
+						}
+						if !imageRE.MatchString(ref) {
+							t.Fatalf("accepted %s %q with %s image %q", gvk.Kind, u.GetName(), list, ref)
 						}
 					}
 				}

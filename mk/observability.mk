@@ -46,6 +46,21 @@ verify-observability-charts: ## 可观测扩展两个 chart 的专项检查：�
 
 verify-charts: verify-observability-charts
 
+# 挂到 mk/race-fuzz.mk 的两个列表上（make ci-go 的 test-race 与 test-fuzz）：
+#
+#   - -race：写入代理的内存预算、按集群的令牌桶与槽位，查询的按用户令牌桶，中继的令牌缓存（通过、拒绝两个
+#     LRU 与 singleflight）与日志限流，后端客户端缓存的凭据，都由多个请求协程共用；中继的 envtest 用真的
+#     TokenReview。
+#   - 模糊测试：写入代理改写成员集群送来的 remote write 报文（FuzzRewrite：每条序列恰好一个 cluster_id，就是
+#     本集群的 ID）；查询处理器面对用户的路径与查询串（FuzzServeHTTP：后端只为有权的调用者、目录里的查询、
+#     解析出的集群调用）；目录渲染对任意集群 ID 要么拒绝、要么每个选择器恰好带一个本集群的匹配（FuzzRender）；
+#     中继读集群网络里任何人带来的 Bearer 令牌与上游的 Retry-After（FuzzBearerToken、FuzzTokenParsing、
+#     FuzzParseRetryAfter）。
+RACE_PKGS += ./internal/observability/...
+FUZZ_TARGETS += ./internal/observability/write:FuzzRewrite ./internal/observability/query:FuzzServeHTTP \
+	./internal/observability/catalog:FuzzRender ./internal/observability/relay:FuzzBearerToken \
+	./internal/observability/relay:FuzzTokenParsing ./internal/observability/relay:FuzzParseRetryAfter
+
 # OBS_DEV_NS_FN 定义 shell 函数 obs_ns <kubeconfig> <命名空间>：建扩展命名空间。正式安装由安装引擎以服务端应用建
 # （字段管理者 matr-extension，PSA 取行的 podSecurity，XK-10），这里照做，chart 本身不含 Namespace 对象。
 OBS_DEV_NS_FN = obs_ns() { printf '%s\n' 'apiVersion: v1' 'kind: Namespace' 'metadata:' "  name: $$2" '  labels:' \

@@ -23,3 +23,9 @@ RACE_PKGS += ./internal/cachefresh/... ./internal/authserver/revocation/...
 # authorigin 两个包不放进来：它们的测试真算 PBKDF2，-race 下要几分钟。
 RACE_PKGS += ./internal/authserver/loginlimit/...
 FUZZ_TARGETS += ./internal/authserver/authorigin:FuzzSafeAuthThen ./internal/authserver/authorigin:FuzzCookieDecode
+
+# 集群入网（P1.1）挂到同一个列表上：join token 与恢复令牌、续期的持有证明（Enrollment 的 spec.proof）与 CSR 都由
+# agent 送来，是不可信输入。不变式：令牌只有一种写法、错误文本不含密文段；随机串从不验过证明；接受的 CSR 一定
+# 满足签发前提（P-256、没有 DNS/IP/邮箱名、URI 至多是要求的那一个、只有主体备用名扩展）。
+FUZZ_TARGETS += ./internal/registration/token:FuzzParse ./internal/registration/token:FuzzVerifyProof \
+	./internal/controllers/registration:FuzzValidateCSR

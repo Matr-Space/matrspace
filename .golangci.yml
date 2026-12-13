@@ -19,10 +19,10 @@
 #   - forbidigo：身份类请求头只能由网关的 hub 代理包、agent 的 impersonation 包写入（RFC 0001 §5.1 第 3 点）。
 #     forbidigo 管不到字符串字面量，字面量由 hack/verify-identity-headers.sh 检查。
 #   - depguard：包之间的依赖方向（hub 侧与成员集群侧互不引用，只经 internal/assertion、internal/tunnel、
-#     internal/requestinfo、internal/proxyhdr、internal/observability/relay 共用，这几个共用包也不引用任何一侧；
-#     agent 在 hub 侧的可观测、交付与供应链包里只引用列出的几个（测试另可用签名包给测试制品签名）；内核不引用
-#     系统扩展，主机 agent 只例外引用主机 provider 的 API 类型，也不引用网关、授权服务器与控制器；测试替身与
-#     夹具不进产品代码）。
+#     internal/requestinfo、internal/proxyhdr、internal/observability/relay 共用，这几个共用包各有规则、也不引用
+#     任何一侧；agent 在 hub 侧的可观测、交付与供应链包里只引用列出的几个（测试另可用签名包给测试制品签名）；
+#     内核不引用系统扩展，主机 agent 只例外引用主机 provider 的 API 类型；构成 matr-hostagent 的包不引用网关、
+#     授权服务器与控制器；测试替身与夹具不进产品代码）。
 version: "2"
 
 run:
@@ -159,22 +159,25 @@ linters:
               desc: 隧道的测试在 agent 里只引用 internal/agent/endpoint（决定 K-7）
             - pkg: matrspace.com/matrspace/internal/controllers
               desc: 隧道的测试不引用控制器（决定 K-7）
-        # 网关与 agent 共用的请求解析与出站请求头（决定 K-7、K-8）：两侧都引用它们，所以它们不引用
-        # 任何一侧，否则 agent 经它们间接带进网关的代码。
+        # 网关与 agent 共用的请求解析、出站请求头与身份断言（决定 K-7、K-8）：两侧都引用它们，所以它们不引用
+        # 任何一侧，否则 agent 经它们间接带进网关的代码。internal/assertion 是两侧之间唯一的安全契约（集群断言，
+        # RFC 0001 §6.6）：授权服务器用它签发、agent 用它校验。它（连同 jws 与测试用的 assertiontest）一旦引用
+        # 网关或授权服务器，agent 就把 hub 侧签发与会话的代码带到成员集群上。
         shared-request:
           list-mode: lax
           files:
             - "**/internal/requestinfo/**"
             - "**/internal/proxyhdr/**"
+            - "**/internal/assertion/**"
           deny:
             - pkg: matrspace.com/matrspace/internal/gateway
-              desc: internal/requestinfo 与 internal/proxyhdr 由网关与 agent 共用，不引用任何一侧
+              desc: internal/requestinfo、internal/proxyhdr 与 internal/assertion 由网关与 agent 共用，不引用任何一侧
             - pkg: matrspace.com/matrspace/internal/authserver
-              desc: internal/requestinfo 与 internal/proxyhdr 由网关与 agent 共用，不引用任何一侧
+              desc: internal/requestinfo、internal/proxyhdr 与 internal/assertion 由网关与 agent 共用，不引用任何一侧
             - pkg: matrspace.com/matrspace/internal/agent
-              desc: internal/requestinfo 与 internal/proxyhdr 由网关与 agent 共用，不引用任何一侧
+              desc: internal/requestinfo、internal/proxyhdr 与 internal/assertion 由网关与 agent 共用，不引用任何一侧
             - pkg: matrspace.com/matrspace/internal/controllers
-              desc: internal/requestinfo 与 internal/proxyhdr 由网关与 agent 共用，不引用任何一侧
+              desc: internal/requestinfo、internal/proxyhdr 与 internal/assertion 由网关与 agent 共用，不引用任何一侧
         # 可观测的中继（规格 X2 §4.3）跑在网关里，也跑在成员集群的 agent 里，所以同上面两个包一样不引用
         # 任何一侧；它也不引用 hub 侧的可观测包（写入代理、查询、后端客户端等），否则 agent 经它带进
         # hub 侧的代码。
@@ -235,19 +238,32 @@ linters:
               desc: 主机 agent 是主机侧的制品，不引用 hub 侧的授权服务器（决定 XK25；计划 §12）
             - pkg: matrspace.com/matrspace/internal/controllers
               desc: 主机 agent 是主机侧的制品，不引用 hub 侧的控制器（决定 XK25；计划 §12）
+        # matr-hostagent 的二进制不只由 internal/hostagent 构成：主程序在 cmd/matr-hostagent，主机上的检查、
+        # 引导与清理在 internal/hostops（集群生命周期规格 §9.10）。上一条规则只管 internal/hostagent，这里把同样的
+        # hub 侧三棵树挡在另外两处之外，否则主机侧的二进制经 hostops 照样带进网关、授权服务器或控制器的代码。
+        # 单列一条规则而不并进上一条：上一条放行 providers/host/api，而 internal/hostops 仍受 kernel 规则约束、
+        # 不引用 providers。测试文件同样适用（与上一条一致）。
+        hostagent-binary:
+          list-mode: lax
+          files:
+            - "**/cmd/matr-hostagent/**"
+            - "**/internal/hostops/**"
+          deny:
+            - pkg: matrspace.com/matrspace/internal/gateway
+              desc: matr-hostagent（cmd/matr-hostagent、internal/hostops）是主机侧的制品，不引用 hub 侧的网关（集群生命周期规格 §9.10；计划 §12）
+            - pkg: matrspace.com/matrspace/internal/authserver
+              desc: matr-hostagent（cmd/matr-hostagent、internal/hostops）是主机侧的制品，不引用 hub 侧的授权服务器（集群生命周期规格 §9.10；计划 §12）
+            - pkg: matrspace.com/matrspace/internal/controllers
+              desc: matr-hostagent（cmd/matr-hostagent、internal/hostops）是主机侧的制品，不引用 hub 侧的控制器（集群生命周期规格 §9.10；计划 §12）
         # 测试用的替身与夹具不进产品代码：内存隧道、断言的签发器、供应链的进程内 OCI 仓库与签好名的小版本、
         # 应用器的 envtest 环境，以及只供测试找 envtest 资产的 envtestutil（它会执行 bin/setup-envtest）。
-        # 这几个夹具包本身不是测试文件，彼此引用（applytest 用 envtestutil）是测试代码之间的事，所以不在
-        # 本规则的检查范围里；引用它们的产品代码照样被挡住。
+        # 夹具包本身不是 _test.go，所以同样在检查范围里：一个夹具不能经另一个夹具把替身带进来。唯一的例外是
+        # applytest——它要用 envtestutil 找 envtest 资产，从本规则里拿出来，由下一条规则单独约束。
         no-test-doubles-in-product:
           list-mode: lax
           files:
             - "$all"
             - "!$test"
-            - "!**/internal/tunnel/tunneltest/**"
-            - "!**/internal/assertion/assertiontest/**"
-            - "!**/internal/supplychain/oci/ocitest/**"
-            - "!**/internal/supplychain/manifest/manifesttest/**"
             - "!**/internal/agent/apply/applytest/**"
           deny:
             - pkg: matrspace.com/matrspace/internal/tunnel/tunneltest
@@ -262,6 +278,21 @@ linters:
               desc: applytest 是应用器与租户同步的 envtest 环境，只用于测试
             - pkg: matrspace.com/matrspace/internal/envtestutil
               desc: envtestutil 只供 _test.go 找 envtest 资产（会执行 bin/setup-envtest），只用于测试
+        # applytest 是上一条规则唯一的例外，这里只放开 envtestutil：其余替身与夹具它照样不引用。
+        no-test-doubles-in-applytest:
+          list-mode: lax
+          files:
+            - "**/internal/agent/apply/applytest/**"
+            - "!$test"
+          deny:
+            - pkg: matrspace.com/matrspace/internal/tunnel/tunneltest
+              desc: applytest 只例外引用 internal/envtestutil，不引用其余测试替身
+            - pkg: matrspace.com/matrspace/internal/assertion/assertiontest
+              desc: applytest 只例外引用 internal/envtestutil，不引用其余测试替身
+            - pkg: matrspace.com/matrspace/internal/supplychain/oci/ocitest
+              desc: applytest 只例外引用 internal/envtestutil，不引用其余测试夹具
+            - pkg: matrspace.com/matrspace/internal/supplychain/manifest/manifesttest
+              desc: applytest 只例外引用 internal/envtestutil，不引用其余测试夹具
     forbidigo:
       # 按类型匹配：p 对着“包名.标识符”匹配，pkg 对着导入路径匹配，别名改不掉。
       analyze-types: true

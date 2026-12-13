@@ -34,9 +34,12 @@ type HostPoolSpec struct {
 	// AllowedClusters 选择哪些集群能从本池认领，对 Cluster API Cluster 上的标签求值，键只能用
 	// access.lifecycle.matrspace.com/ 前缀（RFC 0004 §4.1）。不设即不允许任何集群。设了就至少要有
 	// 一条条件：空的选择器按 Kubernetes 的语义选中全部集群，一个误写的 {} 会把池开放给所有集群。
-	// 扩展的准入策略 P3 另外检查同一条前缀规则。
+	// 条件只能是 In 或 Exists：这些标签表达管理员授予了集群什么，NotIn 与 DoesNotExist 选中的是
+	// “没被授予”的集群，包括以后新建的每一个，同样绕过了“至少一条条件”。扩展的准入策略 P3 另外检查
+	// 同一条前缀规则。
 	// +kubebuilder:validation:XValidation:rule="(has(self.matchLabels) && size(self.matchLabels) > 0) || (has(self.matchExpressions) && size(self.matchExpressions) > 0)",message="allowedClusters needs at least one requirement; leave it unset to allow no cluster"
 	// +kubebuilder:validation:XValidation:rule="(!has(self.matchLabels) || self.matchLabels.all(k, k.startsWith('access.lifecycle.matrspace.com/'))) && (!has(self.matchExpressions) || self.matchExpressions.all(e, e.key.startsWith('access.lifecycle.matrspace.com/')))",message="allowedClusters keys must start with access.lifecycle.matrspace.com/"
+	// +kubebuilder:validation:XValidation:rule="!has(self.matchExpressions) || self.matchExpressions.all(e, e.operator in ['In', 'Exists'])",message="allowedClusters selects clusters by labels the admin granted (In or Exists)"
 	// +optional
 	AllowedClusters *metav1.LabelSelector `json:"allowedClusters,omitempty"`
 

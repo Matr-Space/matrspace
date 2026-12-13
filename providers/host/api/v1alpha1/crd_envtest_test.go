@@ -157,6 +157,12 @@ func sshHost(name string, mut func(*infrav1.HostSpec)) *infrav1.Host {
 	return h
 }
 
+// reclaim 是一条待回收记录；binding 只在 MachineForceRemoved 时给。
+func reclaim(reason infrav1.ReclaimReason, binding *infrav1.TaskPreconditions) *infrav1.HostReclaim {
+	return &infrav1.HostReclaim{Reason: reason, Since: metav1.NewTime(time.Date(2026, 12, 12, 8, 0, 0, 0, time.UTC)),
+		Policy: infrav1.ReclaimConfirmWipe, Binding: binding}
+}
+
 // enrolled 把主机改成已入网：provider 一次写入 hostID 与 identity。
 func enrolled(s *infrav1.HostSpec) {
 	s.HostID = hostID
@@ -188,11 +194,20 @@ func testHost(ctx context.Context, t *testing.T, c client.Client) {
 				{Path: "/var/lib/etcd", Class: infrav1.DataPathEtcd},
 			}}
 			s.NodeAttributes = &infrav1.NodeAttributes{
-				Labels: map[string]string{"topology.example.com/rack": "rack3", "node.kubernetes.io/pool": "gpu",
+				Labels: map[string]infrav1.NodeLabelValue{"topology.example.com/rack": "rack3", "node.kubernetes.io/pool": "gpu",
 					"topology.kubernetes.io/zone": "z1", "plain": "yes"},
 				Taints: []corev1.Taint{{Key: "dedicated", Value: "infra", Effect: corev1.TaintEffectNoSchedule}},
 			}
 			s.Preflight = &infrav1.HostPreflightSpec{AllowedFixes: []infrav1.PreflightFixID{"C-01", "K-04", "K-05", "S-01", "C-02:permissive"}}
+		}), ""},
+
+		{"pending decision with the binding of the removed machine", sshHost("reclaim-ok-1", func(s *infrav1.HostSpec) {
+			enrolled(s)
+			s.Reclaim = reclaim(infrav1.ReclaimMachineForceRemoved, preconditions())
+		}), ""},
+		{"released reservation without a binding", sshHost("reclaim-ok-2", func(s *infrav1.HostSpec) {
+			enrolled(s)
+			s.Reclaim = reclaim(infrav1.ReclaimReleased, nil)
 		}), ""},
 
 		{"name is not a DNS label", sshHost("rack3.node07", nil), "host name must be a DNS label"},
@@ -241,14 +256,20 @@ func testHost(ctx context.Context, t *testing.T, c client.Client) {
 				{Path: "/data/a", Class: infrav1.DataPathLocalVolume}, {Path: "/data/a", Class: infrav1.DataPathKubelet}}}
 		}), "Duplicate value"},
 		{"node-role label", sshHost("role-1", func(s *infrav1.HostSpec) {
-			s.NodeAttributes = &infrav1.NodeAttributes{Labels: map[string]string{"node-role.kubernetes.io/worker": ""}}
+			s.NodeAttributes = &infrav1.NodeAttributes{Labels: map[string]infrav1.NodeLabelValue{"node-role.kubernetes.io/worker": ""}}
 		}), "kubernetes.io and k8s.io labels must be ones the kubelet may set"},
 		{"node-restriction label", sshHost("nr-1", func(s *infrav1.HostSpec) {
-			s.NodeAttributes = &infrav1.NodeAttributes{Labels: map[string]string{"node-restriction.kubernetes.io/x": "y"}}
+			s.NodeAttributes = &infrav1.NodeAttributes{Labels: map[string]infrav1.NodeLabelValue{"node-restriction.kubernetes.io/x": "y"}}
 		}), "kubernetes.io and k8s.io labels must be ones the kubelet may set"},
 		{"k8s.io label", sshHost("k8sio-1", func(s *infrav1.HostSpec) {
-			s.NodeAttributes = &infrav1.NodeAttributes{Labels: map[string]string{"example.k8s.io/x": "y"}}
+			s.NodeAttributes = &infrav1.NodeAttributes{Labels: map[string]infrav1.NodeLabelValue{"example.k8s.io/x": "y"}}
 		}), "kubernetes.io and k8s.io labels must be ones the kubelet may set"},
+		{"label value that smuggles another label", sshHost("lv-1", func(s *infrav1.HostSpec) {
+			s.NodeAttributes = &infrav1.NodeAttributes{Labels: map[string]infrav1.NodeLabelValue{"topology.example.com/rack": "x,example.com/y=z"}}
+		}), "spec.nodeAttributes.labels.topology.example.com/rack"},
+		{"label value over 63 characters", sshHost("lv-2", func(s *infrav1.HostSpec) {
+			s.NodeAttributes = &infrav1.NodeAttributes{Labels: map[string]infrav1.NodeLabelValue{"plain": infrav1.NodeLabelValue(strings.Repeat("a", 64))}}
+		}), "spec.nodeAttributes.labels.plain"},
 		{"taint with an unknown effect", sshHost("taint-1", func(s *infrav1.HostSpec) {
 			s.NodeAttributes = &infrav1.NodeAttributes{Taints: []corev1.Taint{{Key: "k", Effect: "Sometimes"}}}
 		}), "taints need an effect of NoSchedule, PreferNoSchedule or NoExecute and no timeAdded"},
@@ -283,6 +304,20 @@ func testHost(ctx context.Context, t *testing.T, c client.Client) {
 				NodePool:    infrav1.NodePoolRef{Kind: infrav1.NodePoolMachineDeployment, Name: "prod-1-md-0", UID: otherUID},
 			}
 		}), "hostMachine names its namespace and uid"},
+		{"force-removed machine without its binding", sshHost("reclaim-1", func(s *infrav1.HostSpec) {
+			enrolled(s)
+			s.Reclaim = reclaim(infrav1.ReclaimMachineForceRemoved, nil)
+		}), "binding is set exactly when the reason is MachineForceRemoved"},
+		{"expired reservation with a binding", sshHost("reclaim-2", func(s *infrav1.HostSpec) {
+			enrolled(s)
+			s.Reclaim = reclaim(infrav1.ReclaimReservationExpired, preconditions())
+		}), "binding is set exactly when the reason is MachineForceRemoved"},
+		{"force-removed machine with a binding that is not a UID", sshHost("reclaim-3", func(s *infrav1.HostSpec) {
+			enrolled(s)
+			b := preconditions()
+			b.MachineUID = "machine-1"
+			s.Reclaim = reclaim(infrav1.ReclaimMachineForceRemoved, b)
+		}), "spec.reclaim.binding.machineUID"},
 		{"identity with an uppercase MAC", sshHost("mac-1", func(s *infrav1.HostSpec) {
 			enrolled(s)
 			s.Identity.MACs = []string{"52:54:00:3A:7C:11"}
@@ -459,7 +494,8 @@ func testHostPool(ctx context.Context, t *testing.T, c client.Client) {
 		{"pool with an access selector", pool("pool-ok", nil), ""},
 		{"selector by expression", pool("pool-expr", func(s *infrav1.HostPoolSpec) {
 			s.AllowedClusters = &metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{
-				{Key: infrav1.AccessLabelPrefix + "tier", Operator: metav1.LabelSelectorOpIn, Values: []string{"prod"}}}}
+				{Key: infrav1.AccessLabelPrefix + "tier", Operator: metav1.LabelSelectorOpIn, Values: []string{"prod"}},
+				{Key: infrav1.AccessLabelPrefix + "pool-general-x86", Operator: metav1.LabelSelectorOpExists}}}
 		}), ""},
 		{"automatic approval, direct reuse, auto wipe", pool("pool-auto", func(s *infrav1.HostPoolSpec) {
 			s.Enrollment.Approval, s.ReuseAcrossClusters, s.ReclaimPolicy = infrav1.EnrollmentApprovalAutomatic, infrav1.ReuseDirect, infrav1.ReclaimAutoWipe
@@ -472,6 +508,18 @@ func testHostPool(ctx context.Context, t *testing.T, c client.Client) {
 			s.AllowedClusters = &metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{
 				{Key: "env", Operator: metav1.LabelSelectorOpExists}}}
 		}), "allowedClusters keys must start with access.lifecycle.matrspace.com/"},
+		{"selector by NotIn", pool("pool-notin", func(s *infrav1.HostPoolSpec) {
+			s.AllowedClusters = &metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{
+				{Key: infrav1.AccessLabelPrefix + "tier", Operator: metav1.LabelSelectorOpNotIn, Values: []string{"lab"}}}}
+		}), "allowedClusters selects clusters by labels the admin granted (In or Exists)"},
+		{"selector by DoesNotExist", pool("pool-dne", func(s *infrav1.HostPoolSpec) {
+			s.AllowedClusters = &metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{
+				{Key: infrav1.AccessLabelPrefix + "x", Operator: metav1.LabelSelectorOpDoesNotExist}}}
+		}), "allowedClusters selects clusters by labels the admin granted (In or Exists)"},
+		{"granted label next to a NotIn", pool("pool-mixed", func(s *infrav1.HostPoolSpec) {
+			s.AllowedClusters.MatchExpressions = []metav1.LabelSelectorRequirement{
+				{Key: infrav1.AccessLabelPrefix + "tier", Operator: metav1.LabelSelectorOpNotIn, Values: []string{"lab"}}}
+		}), "allowedClusters selects clusters by labels the admin granted (In or Exists)"},
 		{"empty selector", pool("pool-empty-sel", func(s *infrav1.HostPoolSpec) { s.AllowedClusters = &metav1.LabelSelector{} }),
 			"allowedClusters needs at least one requirement"},
 		{"custom commands", pool("pool-custom", func(s *infrav1.HostPoolSpec) { s.Bootstrap.AllowCustomCommands = true }),
@@ -922,10 +970,62 @@ func testHostEnrollment(ctx context.Context, t *testing.T, c client.Client) {
 	changed.Spec.Reported.Host.Hostname = "rack3-node07"
 	expect(t, "change the host facts", c.Update(ctx, changed), "reported and expiresAt are immutable")
 
-	ok.Status = clusterv1alpha1.EnrollmentStatus{Phase: clusterv1alpha1.EnrollmentPhaseIssued, HostID: hostID, HostName: "rack3-node07"}
-	expect(t, "write hostName", c.Status().Update(ctx, ok), "")
-	ok.Status.HostName = "rack3.node07"
-	expect(t, "hostName with a dot", c.Status().Update(ctx, ok), "status.hostName")
+	// status.hostID 与 status.hostName 由注册控制器在批准与签发时写，之后不能改也不能删：provider 按
+	// hostName 把一次写入的身份给那台 Host（生命周期规格 §8.4.5）。
+	bad := ok.DeepCopy()
+	bad.Status = clusterv1alpha1.EnrollmentStatus{Phase: clusterv1alpha1.EnrollmentPhaseApproved, HostName: "rack3.node07"}
+	expect(t, "hostName with a dot", c.Status().Update(ctx, bad), "status.hostName")
+	ok.Status = clusterv1alpha1.EnrollmentStatus{Phase: clusterv1alpha1.EnrollmentPhaseApproved, HostID: hostID}
+	expect(t, "write hostID at approval", c.Status().Update(ctx, ok), "")
+	ok.Status.Phase, ok.Status.HostName = clusterv1alpha1.EnrollmentPhaseIssued, "rack3-node07"
+	expect(t, "write hostName at issuance", c.Status().Update(ctx, ok), "")
+
+	rewrites := []struct {
+		name string
+		mut  func(*clusterv1alpha1.EnrollmentStatus)
+		want string
+	}{
+		{"point the issued identity at another Host", func(s *clusterv1alpha1.EnrollmentStatus) { s.HostName = "rack3-node08" },
+			"status.hostName is written once"},
+		{"drop hostName", func(s *clusterv1alpha1.EnrollmentStatus) { s.HostName = "" }, "status.hostName is written once"},
+		{"change hostID", func(s *clusterv1alpha1.EnrollmentStatus) { s.HostID = hostID2 }, "status.hostID is written once"},
+		{"drop hostID", func(s *clusterv1alpha1.EnrollmentStatus) { s.HostID = "" }, "status.hostID is written once"},
+		{"other status fields", func(s *clusterv1alpha1.EnrollmentStatus) { s.Message = "issued" }, ""},
+	}
+	for _, r := range rewrites {
+		changed := ok.DeepCopy()
+		r.mut(&changed.Status)
+		expect(t, r.name, c.Status().Update(ctx, changed), r.want)
+	}
+	if err := c.Get(ctx, client.ObjectKeyFromObject(ok), ok); err != nil {
+		t.Fatal(err)
+	}
+	// 经状态子资源去掉整段 status：类型上的转换规则不求值，根上的规则照样拦住。
+	expect(t, "drop the whole status", c.Status().Patch(ctx, ok.DeepCopy(), mergePatch(`{"status":null}`)), "status.hostID is written once")
+	// 改主资源时 status 取旧值，不受影响。
+	relabel := ok.DeepCopy()
+	relabel.Labels = map[string]string{"owner": "ops"}
+	expect(t, "relabel the enrollment", c.Update(ctx, relabel), "")
+
+	// Agent 主体的请求不带这两个字段。
+	agent := &clusterv1alpha1.Enrollment{
+		ObjectMeta: metav1.ObjectMeta{Name: "agent-initial", Namespace: infrav1.HostsNamespace},
+		Spec: clusterv1alpha1.EnrollmentSpec{
+			Type:            clusterv1alpha1.EnrollmentInitial,
+			Subject:         clusterv1alpha1.EnrollmentSubject{Kind: clusterv1alpha1.SubjectAgent, ClusterID: "prod-1-id"},
+			RequestID:       requestID,
+			TokenID:         "a1b2c3d4e5",
+			TokenSecretHash: digest,
+			PublicKey:       ok.Spec.PublicKey,
+			CSR:             ok.Spec.CSR,
+		},
+	}
+	expect(t, "agent request", c.Create(ctx, agent), "")
+	for _, st := range []clusterv1alpha1.EnrollmentStatus{{HostID: hostID}, {HostName: "rack3-node07"}} {
+		changed := agent.DeepCopy()
+		changed.Status = st
+		expect(t, "host fields on an agent request", c.Status().Update(ctx, changed), "only Host requests carry status.hostID and status.hostName")
+	}
 }
 
 // testSamples 确认 config/samples 里本组的样例能被 CRD 接受，样例不随字段变化而失效。

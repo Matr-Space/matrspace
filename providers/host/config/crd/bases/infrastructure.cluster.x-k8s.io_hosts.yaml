@@ -249,8 +249,8 @@ spec:
                 type: string
               hostID:
                 description: |-
-                  HostID 是注册控制器批准入网时分配的主机 ID（小写 UUID，Enrollment 的 status.hostID，计划
-                  XK49），provider 据 Enrollment 写入。只有 provider 写。
+                  HostID 是注册控制器批准入网时分配的主机 ID（小写 UUID，Enrollment 的 status.hostID；RFC 0002
+                  §11.2 第 6 步，决定 L-21），provider 据 Enrollment 写入。只有 provider 写。
                 pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
                 type: string
               hostname:
@@ -344,6 +344,10 @@ spec:
                 properties:
                   labels:
                     additionalProperties:
+                      description: NodeLabelValue 是一个节点标签的值：Kubernetes 标签值的语法，至多 63
+                        个字符，可以为空。
+                      maxLength: 63
+                      pattern: ^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$
                       type: string
                     description: Labels 是节点标签。
                     maxProperties: 32
@@ -438,6 +442,34 @@ spec:
               reclaim:
                 description: Reclaim 是待回收的记录，清理成功后清空。只有 provider 写。
                 properties:
+                  binding:
+                    description: |-
+                      Binding 是被移除的 Machine 留在主机上的绑定，只在原因是 MachineForceRemoved 时有。provider 在
+                      清掉 claim 的同一次写入里按 claim.cluster.id、claim.machineUID 与 spec.hostname 填写；之后对这台
+                      主机下发的 Reset 以它为前置条件（HostTaskSpec 的说明）。不能改取主机 agent 自报的
+                      status.agent.binding：那样核对永远通过，RFC 0004 §5.5、§17.5 的主机一侧防线就没了。
+                    properties:
+                      clusterID:
+                        description: ClusterID 是平台的集群 ID。
+                        maxLength: 63
+                        minLength: 1
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                        type: string
+                      machineUID:
+                        description: MachineUID 是 Machine 的 UID。
+                        pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                        type: string
+                      nodeName:
+                        description: NodeName 是节点名（= Host.spec.hostname）。
+                        maxLength: 63
+                        minLength: 1
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                        type: string
+                    required:
+                    - clusterID
+                    - machineUID
+                    - nodeName
+                    type: object
                   confirmation:
                     description: Confirmation 是确认回收的 HostAction；AutoWipe 时为空。
                     properties:
@@ -486,6 +518,8 @@ spec:
                 x-kubernetes-validations:
                 - message: confirmation names the HostAction uid
                   rule: '!has(self.confirmation) || has(self.confirmation.uid)'
+                - message: binding is set exactly when the reason is MachineForceRemoved
+                  rule: has(self.binding) == (self.reason == 'MachineForceRemoved')
               reservation:
                 description: Reservation 是预留给哪个节点池（RFC 0004 §4.4“预留”）。只有 provider
                   写。

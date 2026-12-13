@@ -54,8 +54,8 @@ import (
 // +kubebuilder:validation:XValidation:rule="!has(oldSelf.disposition) || oldSelf.disposition != 'Retired' || (has(self.disposition) && self.disposition == 'Retired')",message="a Retired host stays Retired; re-enroll with a new Host (decision L-12)"
 // +kubebuilder:validation:XValidation:rule="!has(oldSelf.certificatesNotBefore) || (has(self.certificatesNotBefore) && self.certificatesNotBefore >= oldSelf.certificatesNotBefore)",message="certificatesNotBefore can only move forward once set"
 type HostSpec struct {
-	// HostID 是注册控制器批准入网时分配的主机 ID（小写 UUID，Enrollment 的 status.hostID，计划
-	// XK49），provider 据 Enrollment 写入。只有 provider 写。
+	// HostID 是注册控制器批准入网时分配的主机 ID（小写 UUID，Enrollment 的 status.hostID；RFC 0002
+	// §11.2 第 6 步，决定 L-21），provider 据 Enrollment 写入。只有 provider 写。
 	// +kubebuilder:validation:Pattern=`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`
 	// +optional
 	HostID string `json:"hostID,omitempty"`
@@ -234,15 +234,17 @@ type DataPath struct {
 // NodeRestriction 准入放行给 kubelet 的那些（kubelet.kubernetes.io/、node.kubernetes.io/ 前缀与
 // 下面列出的几个），否则节点注册会被拒，重入后节点也拿不回这些标签。
 //
-// 标签键值本身的语法（限定名、值至多 63 个字符）不在 CRD 里查：map 的键没有长度上限可声明，逐个
-// 正则匹配的估算代价超出 CEL 的预算（envtest 实测超出 12 倍）。语法不对的标签让 kubelet 拒绝启动，
-// 表现为 Bootstrap 失败并带原因；下发之前的核对归使用它的确定性补全（生命周期规格 §9.6）。
+// 标签值的语法在 CRD 里查（NodeLabelValue），用的是 OpenAPI 的长度与正则，不占 CEL 的预算：值原样
+// 拼进 kubelet 的 --node-labels（逗号分隔的 k=v），带 ',' 或 '=' 的值会多塞进别的标签。标签键的语法
+// （限定名）不在 CRD 里查：map 的键没有长度上限可声明，逐个正则匹配的估算代价超出 CEL 的预算
+// （envtest 实测超出 12 倍）。语法不对的键让 kubelet 拒绝启动，表现为 Bootstrap 失败并带原因；下发
+// 之前的核对归使用它的确定性补全（生命周期规格 §9.6）。
 type NodeAttributes struct {
 	// Labels 是节点标签。
 	// +kubebuilder:validation:MaxProperties=32
 	// +kubebuilder:validation:XValidation:rule="self.all(k, !k.matches('^([^/]*[.])?(kubernetes|k8s)[.]io/') || k.matches('^(kubelet|node)[.]kubernetes[.]io/') || k in ['kubernetes.io/arch', 'kubernetes.io/os', 'kubernetes.io/hostname', 'beta.kubernetes.io/arch', 'beta.kubernetes.io/os', 'beta.kubernetes.io/instance-type', 'topology.kubernetes.io/region', 'topology.kubernetes.io/zone', 'failure-domain.beta.kubernetes.io/region', 'failure-domain.beta.kubernetes.io/zone'])",message="kubernetes.io and k8s.io labels must be ones the kubelet may set (NodeRestriction)"
 	// +optional
-	Labels map[string]string `json:"labels,omitempty"`
+	Labels map[string]NodeLabelValue `json:"labels,omitempty"`
 
 	// Taints 是 kubelet 注册时带的污点。timeAdded 只由节点控制器为 NoExecute 写，这里不收。
 	// +kubebuilder:validation:MaxItems=16
@@ -250,6 +252,12 @@ type NodeAttributes struct {
 	// +optional
 	Taints []corev1.Taint `json:"taints,omitempty"`
 }
+
+// NodeLabelValue 是一个节点标签的值：Kubernetes 标签值的语法，至多 63 个字符，可以为空。
+//
+// +kubebuilder:validation:MaxLength=63
+// +kubebuilder:validation:Pattern=`^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$`
+type NodeLabelValue string
 
 // BootstrapMethod 是入网方式。
 //
@@ -428,7 +436,17 @@ const (
 
 // HostReclaim 是待回收的记录。
 //
+// 原因是 MachineForceRemoved 时必带 binding，其余原因不带。这条路径上 provider 清掉 claim、写下
+// reclaim（RFC 0004 §4.3 转移表），之后 hub 上再没有别处记着那个 Machine 的 UID：lastCluster 只有
+// 集群，reservation 在这条路径上不写。主机重新上线时 provider 下发 Reset(Reentry)（§5.2），它与集群
+// 绑定，必须带前置条件（§5.5），前置条件只能取自这里。
+//
+// claim 还没有 machineUID 时不会走到这里：主机 agent 要求 Bootstrap 的 machineUID 等于 claim 里的
+// （生命周期规格 §9.7.4），没有 machineUID 的认领从没执行过 Bootstrap，主机上没有要解除的绑定，
+// provider 按半写的认领清掉 claim（§8.5.4），不写 reclaim。
+//
 // +kubebuilder:validation:XValidation:rule="!has(self.confirmation) || has(self.confirmation.uid)",message="confirmation names the HostAction uid"
+// +kubebuilder:validation:XValidation:rule="has(self.binding) == (self.reason == 'MachineForceRemoved')",message="binding is set exactly when the reason is MachineForceRemoved"
 type HostReclaim struct {
 	// Reason 是原因。
 	Reason ReclaimReason `json:"reason"`
@@ -442,6 +460,13 @@ type HostReclaim struct {
 	// Confirmation 是确认回收的 HostAction；AutoWipe 时为空。
 	// +optional
 	Confirmation *ObjectRef `json:"confirmation,omitempty"`
+
+	// Binding 是被移除的 Machine 留在主机上的绑定，只在原因是 MachineForceRemoved 时有。provider 在
+	// 清掉 claim 的同一次写入里按 claim.cluster.id、claim.machineUID 与 spec.hostname 填写；之后对这台
+	// 主机下发的 Reset 以它为前置条件（HostTaskSpec 的说明）。不能改取主机 agent 自报的
+	// status.agent.binding：那样核对永远通过，RFC 0004 §5.5、§17.5 的主机一侧防线就没了。
+	// +optional
+	Binding *TaskPreconditions `json:"binding,omitempty"`
 }
 
 // HostPhase 是 Host 的生命周期阶段，由 spec 与主机 agent 的上报推出，可以重建（RFC 0004 §4.3 阶段表；

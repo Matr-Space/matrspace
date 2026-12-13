@@ -34,8 +34,15 @@ import (
 //     序号不能再放别的操作，否则主机 agent 无从判断重放的是哪一个；
 //   - 与集群绑定的操作必须带前置条件：Bootstrap、ApplyNodeConfig 与 Reset(Reentry)。
 //     Reset(Reclaim) 可以不带：回收常发生在 Reset(Reentry) 已经解除绑定之后，这时没有可核对的
-//     绑定。不带前置条件的 Reset(Reclaim) 只在主机没有绑定时执行，带了就必须与绑定一致；两种情况
-//     都由主机 agent 判，不一致即拒绝（Stale），一台仍在集群里的主机不会被清除数据。
+//     绑定。这是对 RFC 0004 §5.5（Reset 与集群绑定、必带前置条件）与生命周期规格 §6.6 的澄清：
+//     照原文，解除绑定之后的每个 Reset(Reclaim) 都会被拒为 Stale。主机 agent 一侧的规则相应是：
+//     不带前置条件的 Reset(Reclaim) 只在主机既没有 Binding 也没有 PendingBinding 时执行，带了就
+//     必须与其中之一一致，否则拒绝（Stale）。一台仍在集群里的主机因此不会被清除数据。
+//
+// 前置条件从哪里来：认领期间取自 Host.spec.claim（集群 ID、Machine UID）与 spec.hostname。等人决定
+// 的主机（reclaim 的原因是 MachineForceRemoved，阶段 PendingDecision）已经没有 claim，取自
+// Host.spec.reclaim.binding：重新上线后的 Reset(Reentry) 以它为前置条件；随后的 Reset(Reclaim) 在这次
+// Reentry 成功之后不带（绑定已解除），Reentry 没有成功时同样以它为前置条件。
 //
 // +kubebuilder:validation:XValidation:rule="self.hostID == oldSelf.hostID",message="hostID is immutable"
 // +kubebuilder:validation:XValidation:rule="self.sequence >= oldSelf.sequence",message="sequence never decreases"

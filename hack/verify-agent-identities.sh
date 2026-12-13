@@ -21,12 +21,13 @@
 #    下面的包里。客户端只由 internal/agent/component 构造；internal/agent/install 渲染这个 ServiceAccount
 #    与它的 RBAC（不构造客户端）；internal/rbac/names 是名字表。hub 上的进程内 agent 引用
 #    component.InstallerServiceAccount，不写字面量。
-# 2. 处理用户请求的模块（agent 的 query、impersonation、endpoint，以及网关与授权服务器）不得引用
-#    internal/agent/component 与 internal/delivery/helmx：两者都能以调用方给的 rest.Config 写集群，
-#    引用它们就等于能持有应用身份的客户端。
+# 2. 处理用户请求的模块（agent 的 query、impersonation、endpoint，以及网关与授权服务器）的传递依赖里
+#    不得有 internal/agent/component 与 internal/delivery/helmx：两者都能以调用方给的 rest.Config 写集群，
+#    依赖它们（直接或经别的包间接）就等于能持有应用身份的客户端。用 go list -deps 求传递依赖（不含测试），
+#    只查 import 行看不出间接引用。
 #
-# _test.go 不检查（测试要构造这些身份）。不依赖 Go 工具链。跳过 .claude/：那是本机工具的目录（已在
-# .gitignore），里面可能放着整个仓库的 git worktree。
+# 第一条不检查 _test.go（测试要构造这些身份）。第一条跳过 .claude/：那是本机工具的目录（已在 .gitignore），
+# 里面可能放着整个仓库的 git worktree。第二条要 Go 工具链（make 传入 GO，缺省为 go）。
 
 set -o errexit
 set -o nounset
@@ -51,13 +52,31 @@ if [ -n "${hits}" ]; then
   status=1
 fi
 
-REQUEST_PATHS='^\./internal/(agent/query|agent/impersonation|agent/endpoint|gateway|authserver)/'
-hits="$(go_files | grep -E "${REQUEST_PATHS}" \
-  | xargs grep -n -E '"matrspace\.com/matrspace/internal/(agent/component|delivery/helmx)"' 2>/dev/null || true)"
-if [ -n "${hits}" ]; then
-  echo "处理用户请求的模块不得引用 internal/agent/component 或 internal/delivery/helmx（RFC 0002 §7.1、§16）：" >&2
-  echo "${hits}" >&2
-  status=1
+GO="${GO:-go}"
+FORBIDDEN_DEPS='^matrspace\.com/matrspace/internal/(agent/component|delivery/helmx)$'
+patterns=()
+for dir in internal/agent/query internal/agent/impersonation internal/agent/endpoint internal/gateway internal/authserver; do
+  # 目录还不存在（对应的工作项没合入）时没有可查的包。
+  if [ -d "${dir}" ]; then
+    patterns+=("./${dir}/...")
+  fi
+done
+if [ "${#patterns[@]}" -gt 0 ]; then
+  # .Deps 是包的全部传递依赖（不含测试文件的依赖）。列不出来（例如包编译不过）时检查失败，不当作通过。
+  listing="$("${GO}" list -f '{{.ImportPath}}{{range .Deps}} {{.}}{{end}}' "${patterns[@]}")" || {
+    echo "go list 失败，无法检查处理请求的模块的依赖" >&2
+    exit 1
+  }
+  while read -r pkg deps; do
+    [ -n "${pkg}" ] || continue
+    bad="$(printf '%s\n' ${deps} | grep -E "${FORBIDDEN_DEPS}" || true)"
+    if [ -n "${bad}" ]; then
+      echo "处理用户请求的包 ${pkg} 依赖了能持有应用身份客户端的包（RFC 0002 §7.1、§16）：" >&2
+      printf '  %s\n' ${bad} >&2
+      echo "  依赖链可用 go list -deps -f '{{.ImportPath}}: {{join .Imports \" \"}}' ${pkg} 查看。" >&2
+      status=1
+    fi
+  done <<< "${listing}"
 fi
 
 if [ "${status}" -ne 0 ]; then

@@ -15,8 +15,8 @@
 # 内置组件（组件类 Bundle，扩展的阶段一形态；实现规格 X3）的检查。由根 Makefile 最后的 -include 读入，
 # 可以直接用那里的变量（GO、ROOT_DIR、LOCALBIN 等）。
 #
-# - verify-agent-identities：身份 matr-installer 的字面量与“处理请求的模块不引用应用器”的静态门禁
-#   （RFC 0002 §7.1，hack/verify-agent-identities.sh），进 make ci-go；
+# - verify-agent-identities：身份 matr-installer 的字面量与“处理请求的模块的传递依赖里没有应用器”的
+#   静态门禁（RFC 0002 §7.1，hack/verify-agent-identities.sh，后一条用 go list），进 make ci-go；
 # - verify-helm-sdk：Helm 4 SDK 与本仓库钉的依赖（oras-go v2.7.1 高于 Helm v4.3.3 自己的 v2.6.2，MVS 取高）
 #   一起编译 Helm 的 pkg/registry 与 pkg/action（实现规格 X3 风险 R1）。我们不调用 Helm 的仓库客户端，
 #   但它随 pkg/action 链接进二进制，所以必须能编译、能过 vet；进 make ci-go；
@@ -29,7 +29,7 @@ COMPONENTS_PKGS := ./internal/delivery/... ./internal/agent/component/...
 
 .PHONY: verify-agent-identities
 verify-agent-identities: ## 检查 matr-installer 的字面量只在允许的包里、处理请求的模块不引用组件应用器（RFC 0002 §7.1）
-	bash "$(ROOT_DIR)/hack/verify-agent-identities.sh"
+	GO="$(GO)" bash "$(ROOT_DIR)/hack/verify-agent-identities.sh"
 
 .PHONY: verify-helm-sdk
 verify-helm-sdk: ## 以本仓库的依赖版本编译并 vet Helm 4 SDK 的 pkg/registry 与 pkg/action（oras-go 由 MVS 抬高，风险 R1）

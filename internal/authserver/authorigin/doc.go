@@ -34,6 +34,8 @@ limitations under the License.
 //     __Host-matr-authn-csrf 是同意表单与登出的双重提交。登录成功只种认证源的 cookie；then 只接受认证源上
 //     的 /oauth/authorize?…（SafeAuthThen，then.go）。登出写 Session 撤销条目，带用户 UID（接近上限时能
 //     升级、能合并）。会话每次使用都按撤销列表核对，撤销列表落后时 503（internal/authserver/revocation）。
+//     登录与重新认证的失败限速、口令核对的并发上限默认与主入口的 /login 共用进程里的同一个
+//     loginlimit.Limiter（internal/authserver/loginlimit）：失败过多 429，槽位满 503 加 Retry-After。
 //
 // 控制台的登录在 v0.3.0 仍在主入口（决定 K-45），两处 cookie 相互独立。授权端点（同意页）与重新认证页由
 // 各自的计划项挂到 Server.Authorize、Server.Reauth（v0.3.0 计划 P2.9、P3.4），它们经 Server.Session、

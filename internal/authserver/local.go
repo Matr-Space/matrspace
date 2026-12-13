@@ -23,7 +23,6 @@ import (
 	"encoding/json"
 	"errors"
 	"html/template"
-	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -36,6 +35,7 @@ import (
 	"k8s.io/apiserver/pkg/authentication/user"
 
 	"matrspace.com/matrspace/internal/assertion"
+	"matrspace.com/matrspace/internal/authserver/loginlimit"
 	"matrspace.com/matrspace/internal/gateway/identity"
 )
 
@@ -62,8 +62,11 @@ type Local struct {
 	Log           logr.Logger
 	// Now 供测试替换时钟。
 	Now func() time.Time
+	// Limiter 是登录的失败限速与口令核对的并发上限（RFC 0001 §4.2 第 6 步）。为空时用 loginlimit.Default()：
+	// 与认证源的登录页（authorigin.Server）共用同一份计数与同一组槽位，同一个用户名在两处合计每 5 分钟至多
+	// 失败 10 次。测试另给一个，免得各用例的计数互相影响。
+	Limiter *loginlimit.Limiter
 
-	limiter failureLimiter
 	revoked sync.Map // 会话 ID -> 绝对到期
 
 	hooksMu  sync.Mutex
@@ -82,6 +85,13 @@ func (l *Local) now() time.Time {
 		return l.Now()
 	}
 	return time.Now()
+}
+
+func (l *Local) loginLimiter() *loginlimit.Limiter {
+	if l.Limiter != nil {
+		return l.Limiter
+	}
+	return loginlimit.Default()
 }
 
 // Handler 处理 /login、/logout 与 /oauth/userinfo；网关交到这里的其余路径（/oauth/direct/... 等，见
@@ -180,24 +190,36 @@ func (l *Local) handleLogin(w http.ResponseWriter, r *http.Request) {
 	then := SafeThen(r.PostForm.Get("then"))
 	name := strings.TrimSpace(r.PostForm.Get("username"))
 	password := r.PostForm.Get("password")
-	ip := clientIP(r)
+	ip := loginlimit.ClientIP(r)
 	page := loginPage{Then: then, Username: name}
 
-	if !l.limiter.allow(ip, name, l.now()) {
+	// 检查失败计数与为这次核对占位是一步（Checkpoint 1 审计 S8）：先查后算哈希、算完才记失败的话，同时到达的
+	// 请求都能通过检查。
+	attempt, err := l.loginLimiter().Begin(ip, name, l.now())
+	switch {
+	case errors.Is(err, loginlimit.ErrThrottled):
 		l.Log.Info("login throttled", "user", name, "remote", ip)
 		page.Error = "尝试次数过多，请稍后再试 · Too many attempts, try again later"
 		l.renderLogin(w, http.StatusTooManyRequests, page)
 		return
+	case err != nil:
+		// 全进程同时在核对的口令已满：立即回 503，不排队，也不计为这个用户的失败。
+		l.Log.Info("login rejected: too many password checks in progress", "user", name, "remote", ip)
+		page.Error = "登录请求过多，请稍后再试 · Too many sign-in attempts in progress, try again shortly"
+		loginlimit.SetBusyRetryAfter(w.Header())
+		l.renderLogin(w, http.StatusServiceUnavailable, page)
+		return
 	}
+	defer attempt.Close()
 	u, err := l.authenticatePassword(r.Context(), name, password)
 	if err != nil {
-		l.limiter.fail(ip, name, l.now())
+		attempt.Fail(l.now())
 		l.Log.Info("login failed", "user", name, "remote", ip, "reason", err.Error())
 		page.Error = "用户名或密码不正确 · Invalid username or password"
 		l.renderLogin(w, http.StatusUnauthorized, page)
 		return
 	}
-	l.limiter.reset(ip, name)
+	attempt.Succeed()
 	now := l.now()
 	s := NewSession(u.name, u.uid, MethodPassword, ProviderLocal, now)
 	value, err := l.Codec.Encode(s)
@@ -429,78 +451,6 @@ func (l *Local) Authenticator() identity.Authenticator {
 			CredentialID: s.ID,
 		}, true, nil
 	})
-}
-
-// failureLimiter 限制登录失败的频率（RFC 0001 §4.2 第 6 步“认证失败限速”的最小形态）：同一来源地址
-// 或同一用户名在 5 分钟内失败 10 次后，拒绝到窗口过去。只在进程内存里。
-type failureLimiter struct {
-	mu sync.Mutex
-	m  map[string][]time.Time
-}
-
-const (
-	failureWindow = 5 * time.Minute
-	failureLimit  = 10
-)
-
-func (f *failureLimiter) keys(ip, name string) []string {
-	return []string{"ip:" + ip, "user:" + strings.ToLower(name)}
-}
-
-func (f *failureLimiter) allow(ip, name string, now time.Time) bool {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for _, k := range f.keys(ip, name) {
-		if len(f.recent(k, now)) >= failureLimit {
-			return false
-		}
-	}
-	return true
-}
-
-func (f *failureLimiter) recent(k string, now time.Time) []time.Time {
-	var keep []time.Time
-	for _, t := range f.m[k] {
-		if now.Sub(t) < failureWindow {
-			keep = append(keep, t)
-		}
-	}
-	if len(keep) == 0 {
-		delete(f.m, k)
-	} else {
-		f.m[k] = keep
-	}
-	return keep
-}
-
-func (f *failureLimiter) fail(ip, name string, now time.Time) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.m == nil {
-		f.m = map[string][]time.Time{}
-	}
-	if len(f.m) > 10000 {
-		for k := range f.m {
-			f.recent(k, now)
-		}
-	}
-	for _, k := range f.keys(ip, name) {
-		f.m[k] = append(f.recent(k, now), now)
-	}
-}
-
-func (f *failureLimiter) reset(_, name string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	delete(f.m, "user:"+strings.ToLower(name))
-}
-
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
 }
 
 // writeStatus 写一个 Kubernetes Status 形式的错误，kubectl 与控制台都能解析。

@@ -27,13 +27,22 @@ import (
 	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	iamv1alpha1 "matrspace.com/matrspace/api/iam/v1alpha1"
+	"matrspace.com/matrspace/internal/authserver/loginlimit"
 	"matrspace.com/matrspace/internal/scheme"
 )
 
 func newTestLocal(t *testing.T) *Local {
+	t.Helper()
+	return newTestLocalWith(t, nil, nil)
+}
+
+// newTestLocalWith 用给定的 Limiter（为空时新建一个：进程共用的 loginlimit.Default() 会让各用例的失败计数
+// 互相影响）与缓存包装（计数、阻塞口令的读取）构造 Local。
+func newTestLocalWith(t *testing.T, lim *loginlimit.Limiter, wrap func(client.Reader) client.Reader) *Local {
 	t.Helper()
 	const name, password = "alice", "correct-horse-battery"
 	hash, err := HashPassword(password)
@@ -56,7 +65,14 @@ func newTestLocal(t *testing.T) *Local {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Local{Directory: &Directory{Reader: c}, Codec: codec, Log: logr.Discard()}
+	var reader client.Reader = c
+	if wrap != nil {
+		reader = wrap(c)
+	}
+	if lim == nil {
+		lim = loginlimit.New(loginlimit.Options{})
+	}
+	return &Local{Directory: &Directory{Reader: reader}, Codec: codec, Log: logr.Discard(), Limiter: lim}
 }
 
 func login(t *testing.T, l *Local) []*http.Cookie {

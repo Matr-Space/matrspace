@@ -33,6 +33,7 @@ import (
 
 	iamv1alpha1 "matrspace.com/matrspace/api/iam/v1alpha1"
 	"matrspace.com/matrspace/internal/authserver"
+	"matrspace.com/matrspace/internal/authserver/loginlimit"
 	"matrspace.com/matrspace/internal/authserver/revocation"
 	"matrspace.com/matrspace/internal/cachefresh"
 	"matrspace.com/matrspace/internal/gateway/identity"
@@ -85,6 +86,10 @@ type Config struct {
 	Reauth http.Handler
 	// Version 显示在页面上。
 	Version string
+	// Limiter 是登录（与重新认证页）的失败限速与口令核对的并发上限（RFC 0001 §4.2 第 6 步）。为空时用
+	// loginlimit.Default()：与主入口的 /login（authserver.Local）共用同一份计数与同一组槽位，同一个用户名在
+	// 两处合计每 5 分钟至多失败 10 次。
+	Limiter *loginlimit.Limiter
 	// Log 记录登录、登出与错误。
 	Log logr.Logger
 	// Now 供测试替换时钟。
@@ -96,7 +101,7 @@ type Server struct {
 	cfg     Config
 	origin  string
 	codec   cookieCodec
-	limiter failureLimiter
+	limiter *loginlimit.Limiter
 }
 
 // 会话相关的错误。
@@ -104,8 +109,11 @@ var (
 	// ErrNoSession 表示请求没有有效的认证源会话：没有 cookie、解不开、过期、已撤销，或用户已不存在、已禁用、
 	// UID 对不上。调用方转去登录（RedirectToLogin）。
 	ErrNoSession = errors.New("no valid auth origin session")
-	// ErrThrottled 表示登录失败次数过多，暂时拒绝。
-	ErrThrottled = errors.New("too many failed sign-in attempts")
+	// ErrThrottled 表示登录失败次数过多，暂时拒绝（429）。与 loginlimit.ErrThrottled 是同一个值。
+	ErrThrottled = loginlimit.ErrThrottled
+	// ErrBusy 表示全进程同时在核对的口令已到上限，暂时拒绝（503 加 Retry-After，loginlimit.SetBusyRetryAfter）；
+	// 不计为失败。与 loginlimit.ErrBusy 是同一个值。
+	ErrBusy = loginlimit.ErrBusy
 	// ErrBadCredentials 表示用户名或口令不对（不区分哪一个，也不区分用户是否存在）。
 	ErrBadCredentials = errors.New("invalid username or password")
 )
@@ -126,7 +134,11 @@ func New(cfg Config) (*Server, error) {
 	case cfg.Revoker == nil:
 		return nil, errors.New("auth origin: Revoker is required")
 	}
-	return &Server{cfg: cfg, origin: origin, codec: cookieCodec{ring: cfg.SessionKeys}}, nil
+	limiter := cfg.Limiter
+	if limiter == nil {
+		limiter = loginlimit.Default()
+	}
+	return &Server{cfg: cfg, origin: origin, codec: cookieCodec{ring: cfg.SessionKeys}, limiter: limiter}, nil
 }
 
 // Origin 返回规范化的认证源。
@@ -258,21 +270,25 @@ func (s *Server) SameOrigin(r *http.Request) bool {
 	return NormalizeOrigin(origin) == s.origin
 }
 
-// VerifyPassword 按本地用户核对口令，带失败限速：成功返回用户名与 UID；失败次数过多返回 ErrThrottled，
-// 用户不存在、口令不对、用户已禁用一律返回 ErrBadCredentials（响应时间也不区分用户是否存在）。重新认证页
-// （v0.3.0 计划 P3.4）用同一个计数器。
+// VerifyPassword 按本地用户核对口令，带失败限速：成功返回用户名与 UID；失败次数过多返回 ErrThrottled（429）；
+// 全进程同时在核对的口令已满时返回 ErrBusy（503 加 Retry-After，不计为失败）；用户不存在、口令不对、用户已
+// 禁用一律返回 ErrBadCredentials（响应时间也不区分用户是否存在）。重新认证页（v0.3.0 计划 P3.4）用同一个
+// 计数器。
+//
+// 检查失败计数与为这次核对占位是一步（Checkpoint 1 审计 S8）：原先先查、再花约 100 毫秒算哈希、算完才记失败，
+// 同时到达的请求都看到“不足 10 次”，一阵并发就能对一个账号试任意多个口令。
 func (s *Server) VerifyPassword(ctx context.Context, r *http.Request, username, password string) (name, uid string, err error) {
-	ip := clientIP(r)
-	now := s.now()
-	if !s.limiter.allow(ip, username, now) {
-		return "", "", ErrThrottled
-	}
-	name, uid, err = s.checkPassword(ctx, username, password)
+	attempt, err := s.limiter.Begin(loginlimit.ClientIP(r), username, s.now())
 	if err != nil {
-		s.limiter.fail(ip, username, now)
 		return "", "", err
 	}
-	s.limiter.reset(username)
+	defer attempt.Close()
+	name, uid, err = s.checkPassword(ctx, username, password)
+	if err != nil {
+		attempt.Fail(s.now())
+		return "", "", err
+	}
+	attempt.Succeed()
 	return name, uid, nil
 }
 
@@ -362,12 +378,19 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	name, uid, err := s.VerifyPassword(r.Context(), r, username, r.PostForm.Get("password"))
 	switch {
 	case errors.Is(err, ErrThrottled):
-		s.cfg.Log.Info("auth origin sign-in throttled", "user", username, "remote", clientIP(r))
+		s.cfg.Log.Info("auth origin sign-in throttled", "user", username, "remote", loginlimit.ClientIP(r))
 		p.Error = "尝试次数过多，请稍后再试 · Too many attempts, try again later"
 		s.render(w, http.StatusTooManyRequests, p)
 		return
+	case errors.Is(err, ErrBusy):
+		// 立即回 503，不排队：网关的同一个监听还承载主入口、/clusters 与 agent 隧道。
+		s.cfg.Log.Info("auth origin sign-in rejected: too many password checks in progress", "user", username, "remote", loginlimit.ClientIP(r))
+		p.Error = "登录请求过多，请稍后再试 · Too many sign-in attempts in progress, try again shortly"
+		loginlimit.SetBusyRetryAfter(w.Header())
+		s.render(w, http.StatusServiceUnavailable, p)
+		return
 	case err != nil:
-		s.cfg.Log.Info("auth origin sign-in failed", "user", username, "remote", clientIP(r))
+		s.cfg.Log.Info("auth origin sign-in failed", "user", username, "remote", loginlimit.ClientIP(r))
 		p.Error = "用户名或密码不正确 · Invalid username or password"
 		s.render(w, http.StatusUnauthorized, p)
 		return
@@ -382,7 +405,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	exp := time.Unix(sess.Expiry, 0)
 	setSessionCookie(w, value, exp)
 	setCSRFCookie(w, newCSRFToken(), exp)
-	s.cfg.Log.Info("auth origin sign-in succeeded", "user", name, "remote", clientIP(r), "session", sess.ID)
+	s.cfg.Log.Info("auth origin sign-in succeeded", "user", name, "remote", loginlimit.ClientIP(r), "session", sess.ID)
 	if then == "" {
 		then = LoginPath
 	}

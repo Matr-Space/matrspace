@@ -38,6 +38,7 @@ import (
 
 	iamv1alpha1 "matrspace.com/matrspace/api/iam/v1alpha1"
 	"matrspace.com/matrspace/internal/authserver"
+	"matrspace.com/matrspace/internal/authserver/loginlimit"
 	"matrspace.com/matrspace/internal/authserver/revocation"
 	"matrspace.com/matrspace/internal/authserver/revocation/heartbeat"
 	"matrspace.com/matrspace/internal/gateway/identity"
@@ -98,7 +99,20 @@ type harness struct {
 	client  client.Client
 }
 
+// harnessOptions 是 newHarnessWith 的可选项。
+type harnessOptions struct {
+	// limiter 为空时每个 harness 新建一个：进程共用的 loginlimit.Default() 会让各用例的失败计数互相影响。
+	limiter *loginlimit.Limiter
+	// wrapReader 包住 Directory 读的缓存（计数、阻塞口令的读取）。
+	wrapReader func(client.Reader) client.Reader
+}
+
 func newHarness(t *testing.T) *harness {
+	t.Helper()
+	return newHarnessWith(t, harnessOptions{})
+}
+
+func newHarnessWith(t *testing.T, o harnessOptions) *harness {
 	t.Helper()
 	hash, err := authserver.HashPassword(password)
 	if err != nil {
@@ -125,9 +139,16 @@ func newHarness(t *testing.T) *harness {
 		Spec:       iamv1alpha1.RevocationSpec{Type: iamv1alpha1.RevocationToken, Subject: heartbeat.Name},
 	}, false)
 	rv := &fakeRevoker{feed: func(r *iamv1alpha1.Revocation) { feed.AddFunc(r, false) }}
+	var reader client.Reader = c
+	if o.wrapReader != nil {
+		reader = o.wrapReader(c)
+	}
+	if o.limiter == nil {
+		o.limiter = loginlimit.New(loginlimit.Options{})
+	}
 	srv, err := New(Config{
-		Origin: authOrigin, Directory: &authserver.Directory{Reader: c}, SessionKeys: testRing(),
-		Revocations: ix, Revoker: rv, Version: "v0.3.0-test", Log: logr.Discard(), Now: clk.Now,
+		Origin: authOrigin, Directory: &authserver.Directory{Reader: reader}, SessionKeys: testRing(),
+		Revocations: ix, Revoker: rv, Version: "v0.3.0-test", Log: logr.Discard(), Now: clk.Now, Limiter: o.limiter,
 		Authorize: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// 授权端点（P2.9）的用法：有会话就放行，没有就转去登录，落后就 503。
 			sess, err := srvFromCtx(r).Session(w, r)
@@ -157,8 +178,14 @@ type srvKey struct{}
 
 func srvFromCtx(r *http.Request) *Server { return r.Context().Value(srvKey{}).(*Server) }
 
-// do 发一个认证源上的请求。
+// do 发一个认证源上的请求（来源 192.0.2.10）。
 func (h *harness) do(t *testing.T, method, target string, form url.Values, cookies []*http.Cookie, hdr map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	return h.doFrom(t, "192.0.2.10:51000", method, target, form, cookies, hdr)
+}
+
+// doFrom 从对端地址 remote 发一个认证源上的请求。
+func (h *harness) doFrom(t *testing.T, remote, method, target string, form url.Values, cookies []*http.Cookie, hdr map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
 	var body *strings.Reader
 	if form != nil {
@@ -168,7 +195,7 @@ func (h *harness) do(t *testing.T, method, target string, form url.Values, cooki
 	}
 	req := httptest.NewRequest(method, "https://"+authHost+target, body)
 	req.Host = authHost
-	req.RemoteAddr = "192.0.2.10:51000"
+	req.RemoteAddr = remote
 	if form != nil {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
@@ -289,7 +316,7 @@ func TestLoginRejections(t *testing.T) {
 	if rec := h.do(t, http.MethodPost, LoginPath, form("nobody", password), nil, sameOrigin); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("不存在的用户应 401，得到 %d", rec.Code)
 	}
-	for i := 0; i < failureLimit-1; i++ {
+	for i := 0; i < loginlimit.DefaultLimit-1; i++ {
 		if rec := h.do(t, http.MethodPost, LoginPath, form(username, "wrong-password-x"), nil, sameOrigin); rec.Code != http.StatusUnauthorized {
 			t.Fatalf("第 %d 次错误口令应 401，得到 %d", i+1, rec.Code)
 		}
@@ -297,7 +324,7 @@ func TestLoginRejections(t *testing.T) {
 	if rec := h.do(t, http.MethodPost, LoginPath, form(username, password), nil, sameOrigin); rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("失败 10 次后应 429（口令对也一样），得到 %d", rec.Code)
 	}
-	h.clock.Advance(failureWindow)
+	h.clock.Advance(loginlimit.DefaultWindow)
 	rec := h.do(t, http.MethodPost, LoginPath, form(username, password), nil, sameOrigin)
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != LoginPath {
 		t.Fatalf("窗口过去后登录成功，不合法的 then 留在登录页：%d %q", rec.Code, rec.Header().Get("Location"))

@@ -109,7 +109,10 @@ var (
 	// kubeadm init 再建同名的 ClusterRoleBinding 把这个组绑到 cluster-admin；只有 super-admin.conf 带 system:masters。
 	// envtest 没有 kubeadm，startEnvtest 照样建这个 ClusterRoleBinding，所以 localAdmin 不加 testWriters：它的写权限
 	// 只来自 cluster-admin，与真实的 hub 相同。用户名 kubernetes-admin 是 kubeadm 写进 admin.conf 的名字，准入策略
-	// 不看它。XK-48 要求的在 kind 上用 kubectl auth whoami 核对组名，本测试环境没有 kind 集群，没有做（后续项）。
+	// 不看它。
+	// TODO(XK-48，未结的后续项)：XK-48 要求在 kubeadm 建的集群（kind 即可）上用 kubectl auth whoami 核对一次 admin.conf
+	// 的用户名与组（期望 kubernetes-admin，组含 kubeadm:cluster-admins），把看到的输出写在这里。做这一项的环境里没有现成
+	// 的 kind 集群与节点镜像，还没有核对；组名写错的话，12 条策略的本地管理员豁免一起落空，本地 matrctl 被当成普通身份。
 	localAdmin = identity{user: "kubernetes-admin", groups: []string{localAdminGroup, "system:authenticated"}}
 	// otherClusterAdmin 同样绑了 cluster-admin，组名却不是本地管理员的两个组之一：准入策略按组名豁免，不按 RBAC 的
 	// 权限大小，所以它照样受全部策略约束。

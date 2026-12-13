@@ -254,9 +254,10 @@ func variable(t *testing.T, p *admissionregistrationv1.ValidatingAdmissionPolicy
 	return ""
 }
 
-// TestApprovalPolicyMatchesEnrollmentDecision 核对把批准方式改成 Automatic 与批准 Enrollment 要求的身份逐字相同
+// TestApprovalPolicyMatchesEnrollmentDecision 核对把批准方式改离 Manual 与批准 Enrollment 要求的身份逐字相同
 // （Checkpoint-1 审计 S5）：两处的 consoleAdmin 与 requireReauth 一样，批准方式的生效值在不设时是 Manual，与注册控制器
-// 的 approvalMode 相同。
+// 的 approvalMode 相同；判断的是“离开 Manual”，与注册控制器“只有 Manual 才等人工批准”同形，不点名 Automatic——CRD 的
+// 枚举以后加了取值，策略照样拦得住改成它。
 func TestApprovalPolicyMatchesEnrollmentDecision(t *testing.T) {
 	policies, _ := renderedPolicies(t)
 	approval, writes := policies["matr-cluster-registration-approval"], policies["matr-enrollment-writes"]
@@ -272,6 +273,19 @@ func TestApprovalPolicyMatchesEnrollmentDecision(t *testing.T) {
 		if e := variable(t, approval, v); !strings.HasSuffix(e, ": '"+string(clusterv1alpha1.ApprovalManual)+"'") {
 			t.Errorf("%s must default to Manual like the registration controller: %s", v, e)
 		}
+	}
+	if len(approval.Spec.Validations) != 1 {
+		t.Fatalf("matr-cluster-registration-approval has %d validations, want 1", len(approval.Spec.Validations))
+	}
+	e := approval.Spec.Validations[0].Expression
+	manual := "'" + string(clusterv1alpha1.ApprovalManual) + "'"
+	for _, want := range []string{"variables.newApproval == " + manual, "variables.oldApproval != " + manual} {
+		if !strings.Contains(e, want) {
+			t.Errorf("the validation must test leaving Manual (%s): %s", want, e)
+		}
+	}
+	if strings.Contains(e, string(clusterv1alpha1.ApprovalAutomatic)) {
+		t.Errorf("the validation must not name Automatic; any value other than Manual is auto-approval: %s", e)
 	}
 }
 

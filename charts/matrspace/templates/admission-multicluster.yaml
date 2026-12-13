@@ -21,12 +21,14 @@ limitations under the License.
   集群 ID 只由集群控制器写（RFC 0002 §4.1；接管随 v0.6，v0.3.0 创建时一律不能带 ID）；Hub 与 SelfBuilt 只由控制器
   创建，Hub 不能删，SelfBuilt 只能由控制器删（§8.1、§8.3、§13.3）；cluster.matrspace.com/ 与 matrspace.com/ 前缀的
   标签只由控制器写（§6.6）；吊销与改档位是高危操作，只经网关的会话（与重新认证）做（§4.5、§8.1；RFC 0001 §6.10）。
-- matr-cluster-registration-approval：spec.registration.approval 由 Manual 改成 Automatic 会让注册控制器自动批准
-  正在等人工批准的 Enrollment，等于替它们批准，所以身份要求与批准 Enrollment 相同（§4.2 第 8 步）。
+- matr-cluster-registration-approval：spec.registration.approval 离开 Manual（改成 Automatic）之后，凭令牌的入网请求
+  不经人工核对就批准，泄露而还没用过的 join 令牌或恢复令牌就够拿到机器证书（§4.2“为什么默认还要人工批准一次”）。
+  这与批准 Enrollment 是同一类决定，所以身份要求相同（§4.2 第 8 步；RFC 0001 §6.10）。
 - matr-enrollment-placement、matr-enrollment-writes：Enrollment 只建在集群命名空间（与生命周期的 matr-hosts）；
   集群命名空间里只有网关与控制器能建，spec.decision 只有控制器（Automatic）或经控制台会话的平台管理员能改
   （RFC 0002 §4.2 第 8 步）。matr-hosts 里的主机类 Enrollment 归生命周期的 H5（XK38），这里不管。
-- matr-enrollment-status：Enrollment 的状态只由注册控制器写；网关只写 status.firstSeenTime，只写一次（§4.4 第 6 步）。
+- matr-enrollment-status：Enrollment 的状态只由注册控制器写；网关只写 status.firstSeenTime，只写一次，原样重发同一个值
+  放行（§4.4 第 6 步）。
   网关对主机类 Enrollment 的状态写入同样只有这一项（生命周期规格 §10.2），所以这一条也管 matr-hosts。
 - matr-cluster-namespace-guard：集群命名空间 matr-cluster-* 里的 Secret、ConfigMap、ServiceAccount、Role、
   RoleBinding、ResourceQuota、BundleDeployment、ClusterReport 只由 matr-controller-manager 写（RFC 0002 §5.4、§6.10，
@@ -55,7 +57,7 @@ limitations under the License.
 super-admin.conf 带前者。这里没有只作破窗用、有意不放行日常管理员的策略，所以凡放行 system:masters 的都同样放行
 kubeadm:cluster-admins。网关模拟不出这两个组（impersonation.yaml 里可模拟的组只有 matr: 开头的几个）。只按身份匹配
 agent 的两条（matr-hub-agent-finalizer、matr-hub-agent-lease）不需要这条豁免。
-admission.requireReauth 为真时，吊销、改档位、把批准方式改成 Automatic 与改 Enrollment 的决定另要求附加信息
+admission.requireReauth 为真时，吊销、改档位、把批准方式改离 Manual 与改 Enrollment 的决定另要求附加信息
 matrspace.com/reauth=true（RFC 0001 §6.10，决定 K-39）；不设时按假（重新认证随计划 P3.4 落地）。
 
 测试：internal/controllers/cluster 的 envtest 以本模板与 multicluster-rbac.yaml 的渲染结果为输入
@@ -227,17 +229,22 @@ spec:
     - expression: "!variables.profileChanged || (variables.viaSession && variables.reauthenticated) || request.userInfo.username == variables.cm"
       message: "spec.agent.privilegeProfile can only be changed through the gateway with a session credential (and re-authentication when required)"
 ---
-# 批准方式（RFC 0002 §4.2 第 8 步与“为什么默认还要人工批准一次”；Checkpoint-1 审计 S5）。注册控制器在 Cluster 的 spec
-# 变化时重新评估本集群所有未结的 Enrollment，批准方式是 Automatic 就直接批准、签发机器证书，不看是谁把它改成 Automatic
-# 的。所以把 spec.registration.approval 的生效值由 Manual 改成 Automatic，就批准了此刻停在 AwaitingApproval 的每一个
-# 请求——包括拿泄露的 join 令牌或恢复令牌冒充入网、正等着管理员核对事实时被识破的那一个。这与写 Enrollment 的
-# spec.decision 效果相同，身份要求也相同（matr-enrollment-writes 的 consoleAdmin，两处逐字一致，测试核对）：经控制台、
-# 带会话凭据的平台管理员（requireReauth 打开时另要本次操作的重新认证），或集群控制器（建 SelfBuilt 时写 Automatic）。
-# RFC 0001 §6.10 把批准 Enrollment 列为凭据类，令牌类凭据（PAT）一律不能做；oidc、mcp 通道与其他自动化身份同样不行。
+# 批准方式（RFC 0002 §4.2 第 8 步与“为什么默认还要人工批准一次”；Checkpoint-1 审计 S5）。注册控制器只在批准方式是
+# Manual 时等人工批准；不是 Manual，凭令牌的入网请求通过令牌与事实核对就批准、签发机器证书，不看是谁改的批准方式。所以
+# 把 spec.registration.approval 的生效值改离 Manual，就是让此后凭令牌来的请求不经人核对就拿到证书——拿泄露而还没用过的
+# join 令牌或恢复令牌冒充入网的那一个也在内，而默认的人工批准正是为挡它而设（§4.2）。这与批准一个 Enrollment 是同一类
+# 决定，身份要求也相同（matr-enrollment-writes 的 consoleAdmin，两处逐字一致，测试核对）：经控制台、带会话凭据的平台
+# 管理员（requireReauth 打开时另要本次操作的重新认证），或集群控制器（建 SelfBuilt 时写 Automatic）。RFC 0001 §6.10
+# 把批准 Enrollment 列为凭据类，令牌类凭据（PAT）一律不能做；oidc、mcp 通道与其他自动化身份同样不行。
+# 注册控制器的“不追溯”（S5 的控制器一半）落地之前，这一改还会顺带批准此刻停在 AwaitingApproval 的每一个请求，与直接写
+# 它们的 spec.decision 无异；落地之后，已在等批准的请求与在 Manual 下消费的令牌仍要人工批准，上面的理由照样成立。
 # - 生效值与注册控制器的 approvalMode 一致：不设（或没有 registration 段）时是 Manual。
-# - 只管改成 Automatic：改回 Manual 是收紧，不限。
+# - 判断的是“离开 Manual”，不是“进入 Automatic”，与注册控制器的判断同形（只有 Manual 才等人工批准）：CRD 的枚举今天
+#   只有 Manual 与 Automatic，以后加了第三个取值，这里照样拦得住。
+# - 原来就不是 Manual 的改动不限：改回 Manual（或去掉 Automatic 集群的 registration 段）是收紧。
 # - 创建时带 Automatic 不限：新 Cluster 的 UID 是新的，命名空间里还没有 Enrollment；令牌按 Cluster 的 UID 绑定，删了
-#   同名重建也用不上旧令牌，新令牌要经网关的凭据类端点签发。RFC 0002 §4.2 的自动化场景就是建 Cluster 时设 Automatic。
+#   同名重建也用不上旧令牌，新令牌要经网关的凭据类端点签发。RFC 0002 §4.2 允许自动化场景用 Automatic，没有限定凭据；
+#   v0.3.0 给自动化的路只有建 Cluster 时带 Automatic，把已有集群改成 Automatic 按凭据类处理——比 RFC 窄的最小权限取舍。
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -275,9 +282,9 @@ spec:
         (!variables.requireReauth || ('matrspace.com/reauth' in variables.extra && variables.extra['matrspace.com/reauth'] == ['true']))
   validations:
     - expression: >-
-        variables.newApproval != 'Automatic' || variables.oldApproval == 'Automatic' ||
+        variables.newApproval == 'Manual' || variables.oldApproval != 'Manual' ||
         request.userInfo.username == variables.cm || variables.consoleAdmin
-      message: "switching spec.registration.approval to Automatic approves the enrollments waiting for manual approval; like approving an enrollment, it is done by a platform administrator through the console with a session credential (and re-authentication when required)"
+      message: "switching spec.registration.approval away from Manual lets token-backed enrollments be approved without review, a leaked unused join or recovery token included; like approving an enrollment, it is done by a platform administrator through the console with a session credential (and re-authentication when required)"
 ---
 # Enrollment 的落点（多集群规格 MC-03：网关有集群级的 enrollments create，准入只放行到集群命名空间）。matr-hosts 是
 # 生命周期的主机类 Enrollment 的落点，那里的写入归生命周期规格 §10.4 的 H5（XK38）。
@@ -366,6 +373,9 @@ spec:
 # - 网关只在 Enrollment 已签发（phase Issued、带序列号）而 firstSeenTime 还空着时，由无到有写上它，status 的其他字段
 #   一项不动；之后再改或去掉 firstSeenTime 也不行：注册控制器把它抄进身份记录，续期时据此决定还收不收上一把公钥
 #   （多集群规格 MC-05 第 8 步），失守的网关不能借它改写别的字段，也不能反复改写这个时刻。
+# - 原样重发已记下的值放行（什么都不改）：网关丢了响应后重试、或按缓存里的旧对象（MC-06 的“firstSeenTime 为空时补写”）
+#   再写一次同一个时刻，不该收到与真正违规分不清的拒绝。写成另一个时刻仍拒绝，网关见到这条拒绝的意思是“已经记下了，
+#   重新读取”，不是出错。
 # 状态子资源的更新只改得了 status（apiserver 把 spec 与 metadata 换回旧值），所以只比 status。“其他字段一项不动”逐个
 # 列出 EnrollmentStatus 的字段（CEL 不能从对象里去掉一个字段再整体比较）：给 EnrollmentStatus 加字段时这里要跟着加，
 # internal/controllers/cluster 的测试逐个核对。匹配全部命名空间：集群命名空间与 matr-hosts 里写状态的是同一个网关身份，
@@ -403,8 +413,10 @@ spec:
       message: "the gateway records status.firstSeenTime only on an issued enrollment"
     - expression: >-
         !variables.isGateway ||
-        ((!has(oldObject.status) || !has(oldObject.status.firstSeenTime)) && has(object.status) && has(object.status.firstSeenTime))
-      message: "the gateway writes status.firstSeenTime once, while it is unset"
+        (has(object.status) && has(object.status.firstSeenTime) &&
+          (!has(oldObject.status) || !has(oldObject.status.firstSeenTime) ||
+            object.status.firstSeenTime == oldObject.status.firstSeenTime))
+      message: "the gateway writes status.firstSeenTime once, while it is unset (resending the recorded value is a no-op); once it is recorded, re-read the enrollment instead of writing another value"
     - expression: >-
         !variables.isGateway || (
           object.?status.?observedGeneration == oldObject.?status.?observedGeneration &&

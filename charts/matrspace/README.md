@@ -77,7 +77,7 @@ helm install matrspace charts/matrspace \
 | `tmpSizeLimit` | `64Mi` | `/tmp` 的 emptyDir 上限 |
 | `controllerManager.leaderElection` | `true` | 选主 |
 | `controllerManager.agentCertificateValidity` | `720h` | 平台级的 agent 证书有效期，传 `--agent-certificate-validity`；只收整小时，`168h`–`2160h`（7–90 天，schema 校验）。单个集群可经 `spec.agent.certificateValidity` 再缩短；最长可容忍离线时间是它的一半（RFC 0002 §4.4） |
-| `admission.requireReauth` | `false` | 为真时，经网关吊销 agent 证书、改特权档位、把批准方式改成 `Automatic`、批准或拒绝 Enrollment 另要求本次操作的重新认证（附加信息 `matrspace.com/reauth=true`，RFC 0001 §6.10）。默认假是决定 K-39 的退路：网关的重新认证（计划 P3.4）落地前设为真，这些操作经网关一律被拒；P3.4 落地后默认改为真。本地管理员（`system:masters`、`kubeadm:cluster-admins`，决定 XK-48）不受约束；网关签发 join 令牌与恢复令牌的端点不论取值都只收会话（决定 K-17） |
+| `admission.requireReauth` | `false` | 为真时，经网关吊销 agent 证书、改特权档位、把已有集群的批准方式由 `Manual` 改成 `Automatic`（此后凭令牌的入网请求不经人工核对就批准）、批准或拒绝 Enrollment 另要求本次操作的重新认证（附加信息 `matrspace.com/reauth=true`，RFC 0001 §6.10）。默认假是决定 K-39 的退路：网关的重新认证（计划 P3.4）落地前设为真，这些操作经网关一律被拒；P3.4 落地后默认改为真。本地管理员（`system:masters`、`kubeadm:cluster-admins`，决定 XK-48）不受约束；网关签发 join 令牌与恢复令牌的端点不论取值都只收会话（决定 K-17） |
 | `rbac.create` | `true` | 是否创建两个组件的 RBAC。controller-manager 的集群规则取自生成的 `files/controller-manager-rules.yaml`；另有 ClusterRole `matr:metrics-reader` |
 | `<组件>.resources` | 请求 100m / 128Mi，内存上限 512Mi | 总体设计 3.2 的目标：两个 Deployment 空载内存合计不超过 1 GiB |
 

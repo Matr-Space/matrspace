@@ -445,9 +445,9 @@ func TestAdmissionPolicies(t *testing.T) {
 			})(ctx, c)
 		}, ""},
 
-		// matr-cluster-registration-approval（§4.2 第 8 步；RFC 0001 §6.10；Checkpoint-1 审计 S5）：把批准方式改成
-		// Automatic 会批准正在等人工批准的 Enrollment，身份要求与批准 Enrollment 相同。审计的复现：PAT 与普通写入者
-		// 把一个 Managed 集群改成 Automatic 都被放行。
+		// matr-cluster-registration-approval（§4.2 第 8 步；RFC 0001 §6.10；Checkpoint-1 审计 S5）：批准方式改离 Manual
+		// 之后，凭令牌的入网请求不经人工核对就批准（泄露而还没用过的令牌也够），身份要求与批准 Enrollment 相同。审计的
+		// 复现：PAT 与普通写入者把一个 Managed 集群改成 Automatic 都被放行。
 		{"console admin switches approval to Automatic", adminW, setApproval("manual", automatic), ""},
 		{"console admin sets Automatic on a cluster without a registration section", adminW, setApproval("bare", automatic), ""},
 		{"PAT admin switches approval to Automatic", patAdmin.writer(), setApproval("manual", automatic), "matr-cluster-registration-approval"},
@@ -508,6 +508,22 @@ func TestAdmissionPolicies(t *testing.T) {
 			s.FirstSeenTime = nil
 		}), statusOnce},
 		{"gateway changes the message without firstSeenTime", gwW, setStatus(vapNS, "issued-1", statusMutations["message"]), statusOnce},
+		// 原样重发已记下的值（丢了响应后重试，或按缓存补写）放行：什么都不改，不该收到与违规分不清的拒绝。
+		{"gateway resends the recorded firstSeenTime", gwW, setStatus(vapNS, "seen-1", func(*clusterv1alpha1.EnrollmentStatus) {}), ""},
+		{"gateway resends the recorded firstSeenTime with a merge patch", gwW, func(ctx context.Context, c client.Client) error {
+			e := &clusterv1alpha1.Enrollment{}
+			if err := h.admin.Get(ctx, client.ObjectKey{Namespace: vapNS, Name: "seen-1"}, e); err != nil {
+				return err
+			}
+			body := fmt.Sprintf(`{"status":{"firstSeenTime":%q}}`, e.Status.FirstSeenTime.UTC().Format(time.RFC3339))
+			return c.Status().Patch(ctx, e, client.RawPatch(types.MergePatchType, []byte(body)), dry)
+		}, ""},
+		{"gateway rewrites firstSeenTime with a merge patch", gwW, func(ctx context.Context, c client.Client) error {
+			e := &clusterv1alpha1.Enrollment{ObjectMeta: metav1.ObjectMeta{Namespace: vapNS, Name: "seen-1"}}
+			body := fmt.Sprintf(`{"status":{"firstSeenTime":%q}}`, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
+			return c.Status().Patch(ctx, e, client.RawPatch(types.MergePatchType, []byte(body)), dry)
+		}, statusOnce},
+		{"gateway resends firstSeenTime and changes the message", gwW, setStatus(vapNS, "seen-1", statusMutations["message"]), statusOnlyFirstSeen},
 		{"controller writes the status", cmW, setStatus(vapNS, "initial-1", statusMutations["phase"]), ""},
 		{"controller records firstSeenTime", cmW, setStatus(vapNS, "issued-1", seen), ""},
 		{"console admin writes the status", adminW, setStatus(vapNS, "issued-1", statusMutations["message"]), statusWriters},
@@ -756,6 +772,42 @@ func TestAdmissionPolicies(t *testing.T) {
 			setStatus(hostsNS, "host-renewal-1", and(seen, statusMutations[field])), statusOnlyFirstSeen})
 	}
 	runAdmissionCases(t, h, cases)
+
+	// 网关补写 firstSeenTime 的真实重试（不试运行，复核的复现）：同一个合并补丁发两次，第二次是什么都不改的重试，照样
+	// 放行；换一个时刻再写被拒，记下的值不变。修复之前第二次就被拒。
+	t.Run("gateway retries the firstSeenTime write", func(t *testing.T) {
+		e := enrollment(vapNS, "retry-1", clusterv1alpha1.DecisionApproved)
+		if err := h.admin.Create(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+		e.Status = issuedStatus(false)
+		if err := h.admin.Status().Update(ctx, e); err != nil {
+			t.Fatalf("issue: %v", err)
+		}
+		at := time.Now().UTC().Truncate(time.Second)
+		patch := func(at time.Time) error {
+			body := fmt.Sprintf(`{"status":{"firstSeenTime":%q}}`, at.Format(time.RFC3339))
+			o := &clusterv1alpha1.Enrollment{ObjectMeta: metav1.ObjectMeta{Namespace: vapNS, Name: e.Name}}
+			return h.as(gwW).Status().Patch(ctx, o, client.RawPatch(types.MergePatchType, []byte(body)))
+		}
+		if err := patch(at); err != nil {
+			t.Fatalf("first write: %v", err)
+		}
+		if err := patch(at); err != nil {
+			t.Fatalf("identical retry: %v", err)
+		}
+		policy, message, _ := strings.Cut(statusOnce, ": ")
+		if err := patch(at.Add(time.Minute)); !deniedBy(err, policy) || !strings.Contains(err.Error(), message) {
+			t.Fatalf("rewrite: want denied by %s, got %v", statusOnce, err)
+		}
+		got := &clusterv1alpha1.Enrollment{}
+		if err := h.admin.Get(ctx, client.ObjectKeyFromObject(e), got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Status.FirstSeenTime == nil || !got.Status.FirstSeenTime.Equal(&metav1.Time{Time: at}) {
+			t.Fatalf("firstSeenTime is %v, want %v", got.Status.FirstSeenTime, at)
+		}
+	})
 
 	// admission.requireReauth 打开：会话之外还要带本次操作的重新认证（RFC 0001 §6.10，决定 K-39）。
 	for _, p := range []string{"matr-cluster-agent-revocation", "matr-enrollment-writes", "matr-cluster-registration-approval"} {

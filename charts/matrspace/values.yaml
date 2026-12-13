@@ -27,8 +27,9 @@ admission:
   # 信息里还要有 matrspace.com/reauth=true，否则被拒（templates/admission-multicluster.yaml）：
   # - 吊销 agent 证书：改 Cluster 的 spec.agent.certificatesNotBefore；
   # - 改特权档位：经网关改 spec.agent.privilegeProfile（集群控制器自己改不受影响）；
-  # - 经控制台把 Cluster 的 spec.registration.approval 由 Manual（不设时即 Manual）改成 Automatic：这会批准正在等人工
-  #   批准的 Enrollment，与批准一样只收控制台的会话（集群控制器自己改不受影响）；
+  # - 经控制台把 Cluster 的 spec.registration.approval 由 Manual（不设时即 Manual）改成 Automatic：此后凭令牌的入网
+  #   请求不经人工核对就批准（泄露而还没用过的 join 令牌也够），与批准 Enrollment 是同一类决定，一样只收控制台的会话
+  #   （集群控制器自己改、建 Cluster 时带 Automatic 不受影响）；
   # - 经控制台批准或拒绝 Enrollment：改 spec.decision。
   # 这项附加信息由网关加：请求带着与本次操作绑定的有效重新认证凭据（请求头 Matr-Reauth）时才加（计划 P3.4）。
   # 本地管理员的请求（本地 matrctl 用 hub 的管理员 kubeconfig：组 system:masters，或 kubeadm 建的 hub 的 admin.conf 所在

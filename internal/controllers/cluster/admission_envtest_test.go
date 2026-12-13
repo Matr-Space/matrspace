@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -29,7 +30,9 @@ import (
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -58,6 +61,61 @@ func enrollment(ns, name string, decision clusterv1alpha1.EnrollmentDecision) *c
 			CSR:             "-----BEGIN CERTIFICATE REQUEST-----",
 			Decision:        decision,
 		}}
+}
+
+// hostEnrollment 是 matr-hosts 里 Host 主体的 Renewal 请求（生命周期规格 §7.2）：Host 主体的请求才能带
+// status.hostID 与 status.hostName（Enrollment 根上的 CEL 规则），matr-enrollment-status 对这两项的核对只能在它上面验证。
+func hostEnrollment(name string) *clusterv1alpha1.Enrollment {
+	return &clusterv1alpha1.Enrollment{ObjectMeta: metav1.ObjectMeta{Namespace: hostsNS, Name: name},
+		Spec: clusterv1alpha1.EnrollmentSpec{
+			Type:      clusterv1alpha1.EnrollmentRenewal,
+			Subject:   clusterv1alpha1.EnrollmentSubject{Kind: clusterv1alpha1.SubjectHost, HostID: "h-0123456789"},
+			RequestID: "0f8b1c3e-5d6a-4b7c-8d9e-0a1b2c3d4e60",
+			PublicKey: "-----BEGIN PUBLIC KEY-----",
+			CSR:       "-----BEGIN CERTIFICATE REQUEST-----",
+			Proof:     "c2lnbmF0dXJl",
+		}}
+}
+
+// issuedStatus 是注册控制器签发之后写的 status；seen 为真时网关已写过 firstSeenTime。
+func issuedStatus(seen bool) clusterv1alpha1.EnrollmentStatus {
+	now := metav1.NewTime(time.Now().Truncate(time.Second))
+	st := clusterv1alpha1.EnrollmentStatus{
+		ObservedGeneration: 1,
+		Conditions: []metav1.Condition{{Type: "Issued", Status: metav1.ConditionTrue, Reason: "Issued",
+			Message: "certificate issued", LastTransitionTime: now}},
+		Phase:          clusterv1alpha1.EnrollmentPhaseIssued,
+		Message:        "certificate issued",
+		Certificate:    "-----BEGIN CERTIFICATE-----",
+		SerialNumber:   "1a2b3c",
+		NotAfter:       &metav1.Time{Time: now.Add(720 * time.Hour)},
+		CompletionTime: &now,
+	}
+	if seen {
+		st.FirstSeenTime = &now
+	}
+	return st
+}
+
+// statusMutations 给 EnrollmentStatus 除 firstSeenTime 之外的每个字段一种改法（键是 JSON 字段名），用在 Host 主体的
+// 已签发请求上（hostEnrollment；它的 status 里没有 hostID 与 hostName，由无到有写上它们 CRD 放行）。网关连同
+// firstSeenTime 一起改其中任何一项都要被 matr-enrollment-status 拒绝。TestEnrollmentStatusPolicyCoversAllFields 核对
+// 键与 EnrollmentStatus 的字段一一对应：给 EnrollmentStatus 加了字段而这里与策略都没跟上，测试失败。
+var statusMutations = map[string]func(s *clusterv1alpha1.EnrollmentStatus){
+	"observedGeneration": func(s *clusterv1alpha1.EnrollmentStatus) { s.ObservedGeneration++ },
+	"conditions": func(s *clusterv1alpha1.EnrollmentStatus) {
+		s.Conditions = append(s.Conditions, metav1.Condition{Type: "Forged", Status: metav1.ConditionTrue, Reason: "Forged",
+			LastTransitionTime: metav1.NewTime(time.Now().Truncate(time.Second))})
+	},
+	"phase":          func(s *clusterv1alpha1.EnrollmentStatus) { s.Phase = clusterv1alpha1.EnrollmentPhaseDenied },
+	"reason":         func(s *clusterv1alpha1.EnrollmentStatus) { s.Reason = clusterv1alpha1.EnrollmentReasonRejected },
+	"message":        func(s *clusterv1alpha1.EnrollmentStatus) { s.Message = "forged" },
+	"hostID":         func(s *clusterv1alpha1.EnrollmentStatus) { s.HostID = "h-forged" },
+	"hostName":       func(s *clusterv1alpha1.EnrollmentStatus) { s.HostName = "rack9-node01" },
+	"certificate":    func(s *clusterv1alpha1.EnrollmentStatus) { s.Certificate = "-----BEGIN CERTIFICATE----- forged" },
+	"serialNumber":   func(s *clusterv1alpha1.EnrollmentStatus) { s.SerialNumber = "ff" },
+	"notAfter":       func(s *clusterv1alpha1.EnrollmentStatus) { s.NotAfter = &metav1.Time{Time: s.NotAfter.Add(time.Hour)} },
+	"completionTime": func(s *clusterv1alpha1.EnrollmentStatus) { s.CompletionTime = nil },
 }
 
 func roleBinding(ns, name, clusterRole string, labels map[string]string) *rbacv1.RoleBinding {
@@ -121,7 +179,7 @@ type admissionCase struct {
 	as   identity
 	op   func(ctx context.Context, c client.Client) error
 	// denied 是期望拒绝的策略，空表示放行。几条策略都拒绝同一个请求时用 | 分隔：kube-apiserver 只报其中一条，
-	// 报哪条不固定。
+	// 报哪条不固定。写成“策略: 消息片段”时，拒绝的消息还要含这个片段，用来指明是策略里的哪一条校验。
 	denied string
 }
 
@@ -147,8 +205,13 @@ func TestAdmissionPolicies(t *testing.T) {
 	built.Spec.Type = clusterv1alpha1.ClusterTypeSelfBuilt
 	revoke := managed("revoke", "9a0b1c2d-0000-4000-8000-00000000000c")
 	revoke.Spec.Agent = &clusterv1alpha1.AgentSpec{PrivilegeProfile: clusterv1alpha1.PrivilegeProfileFull}
+	// 批准方式：manual 显式写 Manual，auto 是 Automatic；bare 没有 registration 段，生效值同样是 Manual。
+	manual := managed("manual", "9a0b1c2d-0000-4000-8000-00000000000e")
+	manual.Spec.Registration = &clusterv1alpha1.RegistrationSpec{Approval: clusterv1alpha1.ApprovalManual}
+	auto := managed("auto", "9a0b1c2d-0000-4000-8000-00000000000f")
+	auto.Spec.Registration = &clusterv1alpha1.RegistrationSpec{Approval: clusterv1alpha1.ApprovalAutomatic}
 	for _, o := range []client.Object{
-		vap, managed("noid", ""), hub, built, revoke, managed("bare", "9a0b1c2d-0000-4000-8000-00000000000d"),
+		vap, managed("noid", ""), hub, built, revoke, managed("bare", "9a0b1c2d-0000-4000-8000-00000000000d"), manual, auto,
 		roleBinding(vapNS, names.RoleAgent, names.RoleAgent, nil),
 		roleBinding(vapNS, "viewers", "view", nil),
 		roleBinding(vapNS, "matr:hub:cluster:viewer", "matr:hub:role:cluster:viewer", map[string]string{names.LabelCompiled: names.CompiledHub}),
@@ -157,6 +220,9 @@ func TestAdmissionPolicies(t *testing.T) {
 		&coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Namespace: vapNS, Name: "agent"},
 			Spec: coordinationv1.LeaseSpec{HolderIdentity: ptr.To(vapID)}},
 		enrollment(vapNS, "initial-1", ""),
+		enrollment(vapNS, "issued-1", clusterv1alpha1.DecisionApproved),
+		enrollment(vapNS, "seen-1", clusterv1alpha1.DecisionApproved),
+		hostEnrollment("host-renewal-1"),
 		joinToken("jt-tokenaaaaa"),
 		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: vapNS, Name: "cm1"}},
 		// 编译器写的 RoleBinding 指向的 ClusterRole：RBAC 的防提权检查要读到它。
@@ -167,6 +233,18 @@ func TestAdmissionPolicies(t *testing.T) {
 	// tenant.roles 进入删除中：终结器留着它。
 	if err := h.admin.Delete(ctx, &deliveryv1alpha1.BundleDeployment{ObjectMeta: metav1.ObjectMeta{Namespace: vapNS, Name: "tenant.roles"}}); err != nil {
 		t.Fatal(err)
+	}
+	// 已签发的请求：issued-1 与 host-renewal-1 的 firstSeenTime 还空着，seen-1 的网关已写过。
+	for key, seen := range map[client.ObjectKey]bool{{Namespace: vapNS, Name: "issued-1"}: false,
+		{Namespace: vapNS, Name: "seen-1"}: true, {Namespace: hostsNS, Name: "host-renewal-1"}: false} {
+		e := &clusterv1alpha1.Enrollment{}
+		if err := h.admin.Get(ctx, key, e); err != nil {
+			t.Fatal(err)
+		}
+		e.Status = issuedStatus(seen)
+		if err := h.admin.Status().Update(ctx, e); err != nil {
+			t.Fatalf("issue %s: %v", key, err)
+		}
 	}
 
 	dry := client.DryRunAll
@@ -203,6 +281,55 @@ func TestAdmissionPolicies(t *testing.T) {
 		e := &clusterv1alpha1.Enrollment{ObjectMeta: metav1.ObjectMeta{Namespace: vapNS, Name: "initial-1"}}
 		return update(e, func() { e.Spec.Decision = d })
 	}
+	// setApproval 把 Cluster name 的 spec.registration 换成 r（nil 即去掉整段）。
+	setApproval := func(name string, r *clusterv1alpha1.RegistrationSpec) func(context.Context, client.Client) error {
+		c := cluster(name)
+		return update(c, func() { c.Spec.Registration = r })
+	}
+	automatic := &clusterv1alpha1.RegistrationSpec{Approval: clusterv1alpha1.ApprovalAutomatic}
+	manualApproval := &clusterv1alpha1.RegistrationSpec{Approval: clusterv1alpha1.ApprovalManual}
+	// setStatus 以管理员读出 Enrollment ns/name，改过 status 之后以 c 经状态子资源试运行更新。
+	setStatus := func(ns, name string, mutate func(*clusterv1alpha1.EnrollmentStatus)) func(context.Context, client.Client) error {
+		return func(ctx context.Context, c client.Client) error {
+			e := &clusterv1alpha1.Enrollment{}
+			if err := h.admin.Get(ctx, client.ObjectKey{Namespace: ns, Name: name}, e); err != nil {
+				return fmt.Errorf("read %s: %w", name, err)
+			}
+			mutate(&e.Status)
+			return c.Status().Update(ctx, e, dry)
+		}
+	}
+	seen := func(s *clusterv1alpha1.EnrollmentStatus) {
+		now := metav1.NewTime(time.Now().Truncate(time.Second))
+		s.FirstSeenTime = &now
+	}
+	and := func(fs ...func(*clusterv1alpha1.EnrollmentStatus)) func(*clusterv1alpha1.EnrollmentStatus) {
+		return func(s *clusterv1alpha1.EnrollmentStatus) {
+			for _, f := range fs {
+				f(s)
+			}
+		}
+	}
+	// nsSub 以管理员读出命名空间 name，改过之后以 c 经子资源 sub（status 或 finalize）试运行更新。
+	nsSub := func(name, sub string, mutate func(*corev1.Namespace)) func(context.Context, client.Client) error {
+		return func(ctx context.Context, c client.Client) error {
+			o := &corev1.Namespace{}
+			if err := h.admin.Get(ctx, client.ObjectKey{Name: name}, o); err != nil {
+				return fmt.Errorf("read %s: %w", name, err)
+			}
+			mutate(o)
+			return c.SubResource(sub).Update(ctx, o, dry)
+		}
+	}
+	// matr-enrollment-status 的四条校验各自的拒绝。
+	const (
+		statusWriters       = "matr-enrollment-status: written by the registration controllers"
+		statusOnlyIssued    = "matr-enrollment-status: only on an issued enrollment"
+		statusOnce          = "matr-enrollment-status: writes status.firstSeenTime once"
+		statusOnlyFirstSeen = "matr-enrollment-status: may only write status.firstSeenTime"
+	)
+	dropClusterID := func(o *corev1.Namespace) { delete(o.Labels, clusterv1alpha1.LabelClusterID) }
+	addClusterID := func(o *corev1.Namespace) { o.Labels[clusterv1alpha1.LabelClusterID] = vapID2 }
 	bd := func(name string) *deliveryv1alpha1.BundleDeployment {
 		return &deliveryv1alpha1.BundleDeployment{ObjectMeta: metav1.ObjectMeta{Namespace: vapNS, Name: name}}
 	}
@@ -318,6 +445,33 @@ func TestAdmissionPolicies(t *testing.T) {
 			})(ctx, c)
 		}, ""},
 
+		// matr-cluster-registration-approval（§4.2 第 8 步；RFC 0001 §6.10；Checkpoint-1 审计 S5）：把批准方式改成
+		// Automatic 会批准正在等人工批准的 Enrollment，身份要求与批准 Enrollment 相同。审计的复现：PAT 与普通写入者
+		// 把一个 Managed 集群改成 Automatic 都被放行。
+		{"console admin switches approval to Automatic", adminW, setApproval("manual", automatic), ""},
+		{"console admin sets Automatic on a cluster without a registration section", adminW, setApproval("bare", automatic), ""},
+		{"PAT admin switches approval to Automatic", patAdmin.writer(), setApproval("manual", automatic), "matr-cluster-registration-approval"},
+		{"PAT admin sets Automatic on a cluster without a registration section", patAdmin.writer(), setApproval("bare", automatic), "matr-cluster-registration-approval"},
+		{"oidc admin switches approval to Automatic", oidcAdmin.writer(), setApproval("manual", automatic), "matr-cluster-registration-approval"},
+		{"MCP admin switches approval to Automatic", mcpAdmin.writer(), setApproval("manual", automatic), "matr-cluster-registration-approval"},
+		{"console viewer switches approval to Automatic", consoleView.writer(), setApproval("manual", automatic), "matr-cluster-registration-approval"},
+		{"another identity switches approval to Automatic", alice.writer(), setApproval("manual", automatic), "matr-cluster-registration-approval"},
+		{"gateway switches approval to Automatic", gwW, setApproval("manual", automatic), "matr-cluster-registration-approval"},
+		{"controller switches approval to Automatic", cmW, setApproval("manual", automatic), ""},
+		// 收紧与不改生效值的写入不限。
+		{"PAT admin writes Manual explicitly", patAdmin.writer(), setApproval("bare", manualApproval), ""},
+		{"PAT admin switches approval back to Manual", patAdmin.writer(), setApproval("auto", manualApproval), ""},
+		{"PAT admin removes the registration section of an Automatic cluster", patAdmin.writer(), setApproval("auto", nil), ""},
+		{"PAT admin renames an Automatic cluster", patAdmin.writer(), func(ctx context.Context, c client.Client) error {
+			o := cluster("auto")
+			return update(o, func() { o.Spec.DisplayName = "renamed" })(ctx, c)
+		}, ""},
+		{"PAT admin creates a cluster with approval Automatic", patAdmin.writer(), func(ctx context.Context, c client.Client) error {
+			o := managed("c1", "")
+			o.Spec.Registration = automatic
+			return c.Create(ctx, o, dry)
+		}, ""},
+
 		// matr-enrollment-placement、matr-enrollment-writes（§4.2 第 8 步；XK38）
 		{"gateway creates outside cluster namespaces", gwW, create(enrollment(plainNS, "e1", "")), "matr-enrollment-placement"},
 		{"gateway creates in a cluster namespace", gwW, create(enrollment(vapNS, "e1", "")), ""},
@@ -336,6 +490,31 @@ func TestAdmissionPolicies(t *testing.T) {
 			e := &clusterv1alpha1.Enrollment{ObjectMeta: metav1.ObjectMeta{Namespace: vapNS, Name: "initial-1"}}
 			return update(e, func() { e.Labels = map[string]string{"note": "x"} })(ctx, c)
 		}, ""},
+
+		// matr-enrollment-status（§4.4 第 6 步；P1.1b 的后续项）：状态只由注册控制器写，网关只在已签发而
+		// firstSeenTime 还空着时写上它，别的字段一项不动。
+		{"gateway records firstSeenTime", gwW, setStatus(vapNS, "issued-1", seen), ""},
+		{"gateway records firstSeenTime with a merge patch", gwW, func(ctx context.Context, c client.Client) error {
+			e := &clusterv1alpha1.Enrollment{ObjectMeta: metav1.ObjectMeta{Namespace: vapNS, Name: "issued-1"}}
+			body := fmt.Sprintf(`{"status":{"firstSeenTime":%q}}`, time.Now().UTC().Format(time.RFC3339))
+			return c.Status().Patch(ctx, e, client.RawPatch(types.MergePatchType, []byte(body)), dry)
+		}, ""},
+		{"gateway records firstSeenTime on a host enrollment", gwW, setStatus(hostsNS, "host-renewal-1", seen), ""},
+		{"gateway records firstSeenTime on a pending enrollment", gwW, setStatus(vapNS, "initial-1", seen), statusOnlyIssued},
+		{"gateway rewrites firstSeenTime", gwW, setStatus(vapNS, "seen-1", func(s *clusterv1alpha1.EnrollmentStatus) {
+			s.FirstSeenTime = &metav1.Time{Time: s.FirstSeenTime.Add(-time.Hour)}
+		}), statusOnce},
+		{"gateway removes firstSeenTime", gwW, setStatus(vapNS, "seen-1", func(s *clusterv1alpha1.EnrollmentStatus) {
+			s.FirstSeenTime = nil
+		}), statusOnce},
+		{"gateway changes the message without firstSeenTime", gwW, setStatus(vapNS, "issued-1", statusMutations["message"]), statusOnce},
+		{"controller writes the status", cmW, setStatus(vapNS, "initial-1", statusMutations["phase"]), ""},
+		{"controller records firstSeenTime", cmW, setStatus(vapNS, "issued-1", seen), ""},
+		{"console admin writes the status", adminW, setStatus(vapNS, "issued-1", statusMutations["message"]), statusWriters},
+		{"PAT admin records firstSeenTime", patAdmin.writer(), setStatus(vapNS, "issued-1", seen), statusWriters},
+		{"agent writes an enrollment status", agentW, setStatus(vapNS, "issued-1", seen), statusWriters},
+		{"system:masters writes the status", identity{user: "kube-admin", groups: []string{"system:masters"}},
+			setStatus(vapNS, "issued-1", statusMutations["message"]), ""},
 
 		// matr-cluster-namespace-guard（§5.4、§6.10；K-35）
 		{"console creates a secret in a cluster namespace", adminW,
@@ -509,11 +688,77 @@ func TestAdmissionPolicies(t *testing.T) {
 		}, ""},
 		{"controller deletes a cluster namespace", cmW, del(ns(vapNS)), ""},
 		{"console deletes another namespace", adminW, del(ns(plainNS)), ""},
+		// namespaces/status 与 namespaces/finalize 同样保留标签的改动（Checkpoint-1 审计 S6）。
+		{"console removes the cluster ID through namespaces/finalize", adminW, nsSub(vapNS, "finalize", dropClusterID), "matr-cluster-namespace-labels"},
+		{"console removes the cluster ID through namespaces/status", adminW, nsSub(vapNS, "status", dropClusterID), "matr-cluster-namespace-labels"},
+		{"console changes the cluster name label through namespaces/finalize", adminW, nsSub(vapNS, "finalize", func(o *corev1.Namespace) {
+			o.Labels[clusterv1alpha1.LabelClusterName] = "other"
+		}), "matr-cluster-namespace-labels"},
+		{"console labels a namespace as a cluster through namespaces/finalize", adminW, nsSub(plainNS, "finalize", addClusterID), "matr-cluster-namespace-labels"},
+		{"console labels a namespace as a cluster through namespaces/status", adminW, nsSub(plainNS, "status", addClusterID), "matr-cluster-namespace-labels"},
+		{"controller labels a namespace as a cluster through namespaces/status", cmW, nsSub(plainNS, "status", addClusterID), "matr-cluster-namespace-labels"},
+		{"console adds an unrelated label through namespaces/status", adminW, nsSub(vapNS, "status", func(o *corev1.Namespace) {
+			o.Labels["team"] = "x"
+		}), ""},
+		// kube-controller-manager 的命名空间控制器经子资源只改 status 与 spec.finalizers，不动标签。
+		{"namespace controller finalizes a cluster namespace", kcm("namespace-controller"), nsSub(vapNS, "finalize", func(o *corev1.Namespace) {
+			o.Spec.Finalizers = nil
+		}), ""},
+		{"namespace controller updates a cluster namespace's status", kcm("namespace-controller"), nsSub(vapNS, "status", func(o *corev1.Namespace) {
+			o.Status.Conditions = append(o.Status.Conditions, corev1.NamespaceCondition{Type: corev1.NamespaceDeletionContentFailure,
+				Status: corev1.ConditionFalse, Reason: "ContentDeleted", LastTransitionTime: metav1.Now()})
+		}), ""},
+
+		// 本地管理员（决定 XK-48）：kubeadm 的 admin.conf 所在的组 kubeadm:cluster-admins 与 system:masters 一样放行；
+		// 同样绑了 cluster-admin 而组名不同的身份照样受约束。逐条覆盖放行本地管理员的每一条策略。
+		{"local admin creates a Cluster with a clusterID", localAdmin, create(managed("c1", vapID2)), ""},
+		{"another cluster-admin creates a Cluster with a clusterID", otherClusterAdmin, create(managed("c1", vapID2)), "matr-cluster-id"},
+		{"local admin deletes the Hub", localAdmin, del(cluster("hub")), ""},
+		{"another cluster-admin deletes the Hub", otherClusterAdmin, del(cluster("hub")), "matr-cluster-type"},
+		{"local admin adds a reserved label", localAdmin, func(ctx context.Context, c client.Client) error {
+			o := cluster("vap")
+			return update(o, func() { o.Labels["cluster.matrspace.com/zone"] = "a" })(ctx, c)
+		}, ""},
+		{"another cluster-admin adds a reserved label", otherClusterAdmin, func(ctx context.Context, c client.Client) error {
+			o := cluster("vap")
+			return update(o, func() { o.Labels["cluster.matrspace.com/zone"] = "a" })(ctx, c)
+		}, "matr-cluster-reserved-labels"},
+		{"local admin revokes", localAdmin, setNBF("revoke"), ""},
+		{"another cluster-admin revokes", otherClusterAdmin, setNBF("revoke"), "matr-cluster-agent-revocation"},
+		{"local admin switches approval to Automatic", localAdmin, setApproval("manual", automatic), ""},
+		{"another cluster-admin switches approval to Automatic", otherClusterAdmin, setApproval("manual", automatic), "matr-cluster-registration-approval"},
+		{"local admin creates an enrollment outside cluster namespaces", localAdmin, create(enrollment(plainNS, "e1", "")), ""},
+		{"another cluster-admin creates an enrollment outside cluster namespaces", otherClusterAdmin, create(enrollment(plainNS, "e1", "")), "matr-enrollment-placement"},
+		{"local admin approves", localAdmin, setDecision(clusterv1alpha1.DecisionApproved), ""},
+		{"another cluster-admin approves", otherClusterAdmin, setDecision(clusterv1alpha1.DecisionApproved), "matr-enrollment-writes"},
+		{"local admin writes an enrollment status", localAdmin, setStatus(vapNS, "issued-1", statusMutations["message"]), ""},
+		{"another cluster-admin writes an enrollment status", otherClusterAdmin, setStatus(vapNS, "issued-1", statusMutations["message"]), statusWriters},
+		{"local admin creates a secret in a cluster namespace", localAdmin,
+			create(&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: vapNS, Name: "s1"}}), ""},
+		{"another cluster-admin creates a secret in a cluster namespace", otherClusterAdmin,
+			create(&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: vapNS, Name: "s1"}}), "matr-cluster-namespace-guard"},
+		// XK-47：v0.3.0 的脚本入网由本地 matrctl host enroll-command 以 admin.conf 建主机令牌的哈希 Secret。
+		{"local admin creates a host token", localAdmin, create(hostToken("ht-tokenddddd", "script")), ""},
+		{"another cluster-admin creates a host token", otherClusterAdmin, create(hostToken("ht-tokenddddd", "script")), "matr-registration-secrets"},
+		{"local admin binds a scaffold role outside a cluster namespace", localAdmin, create(roleBinding(plainNS, "x", names.RoleAgent, nil)), ""},
+		{"another cluster-admin binds a scaffold role outside a cluster namespace", otherClusterAdmin,
+			create(roleBinding(plainNS, "x", names.RoleAgent, nil)), "matr-cluster-scaffold-bindings"},
+		{"local admin deletes a cluster namespace", localAdmin, del(ns(vapNS)), ""},
+		{"another cluster-admin deletes a cluster namespace", otherClusterAdmin, del(ns(vapNS)), "matr-cluster-namespace-labels"},
+		{"local admin removes the cluster ID through namespaces/finalize", localAdmin, nsSub(vapNS, "finalize", dropClusterID), ""},
+		{"another cluster-admin removes the cluster ID through namespaces/finalize", otherClusterAdmin,
+			nsSub(vapNS, "finalize", dropClusterID), "matr-cluster-namespace-labels"},
+	}
+	// 网关连同 firstSeenTime 改 status 的任何别的字段都被拒绝；字段逐个来自 statusMutations（与 EnrollmentStatus 的字段
+	// 一一对应，TestEnrollmentStatusPolicyCoversAllFields 核对）。
+	for _, field := range slices.Sorted(maps.Keys(statusMutations)) {
+		cases = append(cases, admissionCase{"gateway records firstSeenTime and changes " + field, gwW,
+			setStatus(hostsNS, "host-renewal-1", and(seen, statusMutations[field])), statusOnlyFirstSeen})
 	}
 	runAdmissionCases(t, h, cases)
 
 	// admission.requireReauth 打开：会话之外还要带本次操作的重新认证（RFC 0001 §6.10，决定 K-39）。
-	for _, p := range []string{"matr-cluster-agent-revocation", "matr-enrollment-writes"} {
+	for _, p := range []string{"matr-cluster-agent-revocation", "matr-enrollment-writes", "matr-cluster-registration-approval"} {
 		setRequireReauth(t, h, p)
 	}
 	h.eventually("requireReauth takes effect", time.Minute, func() error {
@@ -529,6 +774,117 @@ func TestAdmissionPolicies(t *testing.T) {
 		{"session without re-authentication approves", adminW, setDecision(clusterv1alpha1.DecisionApproved), "matr-enrollment-writes"},
 		{"re-authenticated session approves", reauthAdmin.writer(), setDecision(clusterv1alpha1.DecisionApproved), ""},
 		{"controller approves without re-authentication", cmW, setDecision(clusterv1alpha1.DecisionApproved), ""},
+		{"session without re-authentication switches approval to Automatic", adminW, setApproval("manual", automatic), "matr-cluster-registration-approval"},
+		{"re-authenticated session switches approval to Automatic", reauthAdmin.writer(), setApproval("manual", automatic), ""},
+		{"re-authenticated PAT switches approval to Automatic", patAdmin.with("matrspace.com/reauth", "true").writer(),
+			setApproval("manual", automatic), "matr-cluster-registration-approval"},
+		{"controller switches approval to Automatic without re-authentication", cmW, setApproval("manual", automatic), ""},
+		{"local admin switches approval to Automatic without re-authentication", localAdmin, setApproval("manual", automatic), ""},
+	})
+}
+
+// TestAdmissionClusterNamespaceSubresources 是 Checkpoint-1 审计 S6 的复现改成的回归测试，不试运行，看真实的结果：
+// 一个只有命名空间的 get、delete 与 namespaces/finalize、namespaces/status 写权限的身份（不是本地管理员）先经子资源
+// 去掉集群命名空间的 cluster.matrspace.com/ 标签，再删这个命名空间——修复之前前一步放行，后一步随之放行，集群的身份
+// 记录、脚手架与 BundleDeployment 随命名空间一起没了。反过来经子资源给别的命名空间加集群 ID 标签，修复之前也放行，
+// 之后那里的写入被 matr-cluster-namespace-guard 挡住。kube-controller-manager 的命名空间控制器经同样两个子资源收尾
+// 删除中的集群命名空间，照常通过。
+func TestAdmissionClusterNamespaceSubresources(t *testing.T) {
+	h := startEnvtest(t)
+	ctx := h.ctx
+	const victim, bystander = "matr-cluster-u", "bystander"
+	h.create(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: victim, Labels: map[string]string{
+		clusterv1alpha1.LabelClusterID: vapID, clusterv1alpha1.LabelClusterName: "u", LabelClusterType: "Managed"}}})
+	h.create(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: bystander}})
+	h.create(&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "test:ns-janitor"}, Rules: []rbacv1.PolicyRule{{
+		APIGroups: []string{""}, Resources: []string{"namespaces", "namespaces/finalize", "namespaces/status"},
+		Verbs: []string{"get", "list", "update", "delete"},
+	}}})
+	h.create(&rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "test:ns-janitor"},
+		RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "test:ns-janitor"},
+		Subjects: []rbacv1.Subject{{Kind: "User", APIGroup: rbacv1.GroupName, Name: "janitor"}}})
+	janitor := h.as(identity{user: "janitor"})
+	get := func(name string) *corev1.Namespace {
+		t.Helper()
+		o := &corev1.Namespace{}
+		if err := h.admin.Get(ctx, client.ObjectKey{Name: name}, o); err != nil {
+			t.Fatal(err)
+		}
+		return o
+	}
+	wantDenied := func(what string, err error) {
+		t.Helper()
+		if !deniedBy(err, "matr-cluster-namespace-labels") {
+			t.Fatalf("%s: want denied by matr-cluster-namespace-labels, got %v", what, err)
+		}
+	}
+	clusterLabels := func(o *corev1.Namespace) map[string]string {
+		got := map[string]string{}
+		for k, v := range o.Labels {
+			if strings.HasPrefix(k, "cluster.matrspace.com/") {
+				got[k] = v
+			}
+		}
+		return got
+	}
+	want := clusterLabels(get(victim))
+
+	wantDenied("delete the cluster namespace", janitor.Delete(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: victim}}))
+	for _, sub := range []string{"finalize", "status"} {
+		o := get(victim)
+		for k := range clusterLabels(o) {
+			delete(o.Labels, k)
+		}
+		wantDenied("strip the cluster labels through namespaces/"+sub, janitor.SubResource(sub).Update(ctx, o))
+	}
+	if got := clusterLabels(get(victim)); !maps.Equal(got, want) {
+		t.Fatalf("cluster labels changed: %v, want %v", got, want)
+	}
+	wantDenied("delete the cluster namespace after the attempts", janitor.Delete(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: victim}}))
+	if o := get(victim); o.DeletionTimestamp != nil {
+		t.Fatalf("the cluster namespace is being deleted: %v", o.DeletionTimestamp)
+	}
+
+	for _, sub := range []string{"finalize", "status"} {
+		o := get(bystander)
+		o.Labels[clusterv1alpha1.LabelClusterID] = "x"
+		wantDenied("label another namespace as a cluster through namespaces/"+sub, janitor.SubResource(sub).Update(ctx, o))
+	}
+	if got := clusterLabels(get(bystander)); len(got) != 0 {
+		t.Fatalf("%s gained cluster labels: %v", bystander, got)
+	}
+	// 没被标成集群命名空间，护栏不管那里：普通写入照常放行。
+	if err := h.as(alice.writer()).Create(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: bystander, Name: "c"}},
+		client.DryRunAll); err != nil {
+		t.Fatalf("write into %s: %v", bystander, err)
+	}
+
+	// 集群控制器删除集群命名空间；envtest 没有 kube-controller-manager，由测试以命名空间控制器的身份收尾：写 status，
+	// 再经 finalize 去掉 spec.finalizers，命名空间随之消失。
+	if err := h.as(idCM).Delete(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: victim}}); err != nil {
+		t.Fatalf("controller deletes the cluster namespace: %v", err)
+	}
+	nsController := h.as(serviceAccount("kube-system", "namespace-controller"))
+	o := get(victim)
+	o.Status.Conditions = append(o.Status.Conditions, corev1.NamespaceCondition{Type: corev1.NamespaceDeletionContentFailure,
+		Status: corev1.ConditionFalse, Reason: "ContentDeleted", LastTransitionTime: metav1.Now()})
+	if err := nsController.Status().Update(ctx, o); err != nil {
+		t.Fatalf("namespace controller updates the status: %v", err)
+	}
+	o = get(victim)
+	o.Spec.Finalizers = nil
+	if err := nsController.SubResource("finalize").Update(ctx, o); err != nil {
+		t.Fatalf("namespace controller finalizes: %v", err)
+	}
+	h.eventually("cluster namespace gone", 30*time.Second, func() error {
+		switch err := h.admin.Get(ctx, client.ObjectKey{Name: victim}, &corev1.Namespace{}); {
+		case apierrors.IsNotFound(err):
+			return nil
+		case err != nil:
+			return err
+		default:
+			return errors.New("still there")
+		}
 	})
 }
 
@@ -540,7 +896,10 @@ func runAdmissionCases(t *testing.T, h *harness, cases []admissionCase) {
 			switch {
 			case tc.denied == "" && err != nil:
 				t.Fatalf("want allowed, got %v", err)
-			case tc.denied != "" && !slices.ContainsFunc(strings.Split(tc.denied, "|"), func(p string) bool { return deniedBy(err, p) }):
+			case tc.denied != "" && !slices.ContainsFunc(strings.Split(tc.denied, "|"), func(p string) bool {
+				policy, message, _ := strings.Cut(p, ": ")
+				return deniedBy(err, policy) && strings.Contains(err.Error(), message)
+			}):
 				t.Fatalf("want denied by %s, got %v", tc.denied, err)
 			}
 		})

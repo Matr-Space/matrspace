@@ -19,13 +19,21 @@ package cluster
 import (
 	"bytes"
 	"flag"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
+	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/yaml"
+
+	clusterv1alpha1 "matrspace.com/matrspace/api/cluster/v1alpha1"
 	"matrspace.com/matrspace/internal/envtestutil"
 )
 
@@ -51,6 +59,12 @@ var versionLabel = regexp.MustCompile(`(?m)^\s*(helm\.sh/chart|app\.kubernetes\.
 
 func renderChart(t *testing.T) []byte {
 	t.Helper()
+	return versionLabel.ReplaceAll(helmTemplate(t, "minimal-values.yaml", chartTemplates...), nil)
+}
+
+// helmTemplate 以 ci/<values> 渲染内核 chart 的模板 templates；找不到 helm 时跳过（带 -update 时失败）。
+func helmTemplate(t *testing.T, values string, templates ...string) []byte {
+	t.Helper()
 	helm := os.Getenv("HELM")
 	root := envtestutil.RootDir(t)
 	if helm == "" {
@@ -68,8 +82,8 @@ func renderChart(t *testing.T) []byte {
 	}
 	chart := filepath.Join(root, "charts", "matrspace")
 	args := []string{"template", "matrspace", chart, "--namespace", "matr-platform",
-		"-f", filepath.Join(chart, "ci", "minimal-values.yaml")}
-	for _, tpl := range chartTemplates {
+		"-f", filepath.Join(chart, "ci", values)}
+	for _, tpl := range templates {
 		args = append(args, "--show-only", tpl)
 	}
 	var stdout, stderr bytes.Buffer
@@ -78,7 +92,7 @@ func renderChart(t *testing.T) []byte {
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("helm template: %v\n%s", err, stderr.String())
 	}
-	return versionLabel.ReplaceAll(stdout.Bytes(), nil)
+	return stdout.Bytes()
 }
 
 func fileExists(p string) bool {
@@ -146,4 +160,172 @@ const actionMark = "\x00"
 // markLines 把一个模板动作换成它跨过的每一行上的标记，行号不变。
 func markLines(s string) string {
 	return strings.Repeat(actionMark+"\n", strings.Count(s, "\n")) + actionMark
+}
+
+// renderedPolicies 读 testdata 里的准入策略与绑定，按名字索引。
+func renderedPolicies(t *testing.T) (map[string]*admissionregistrationv1.ValidatingAdmissionPolicy, map[string]*admissionregistrationv1.ValidatingAdmissionPolicyBinding) {
+	t.Helper()
+	data, err := os.ReadFile(chartTestdata)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policies := map[string]*admissionregistrationv1.ValidatingAdmissionPolicy{}
+	bindings := map[string]*admissionregistrationv1.ValidatingAdmissionPolicyBinding{}
+	for _, doc := range strings.Split(string(data), "\n---\n") {
+		var meta metav1.TypeMeta
+		if err := yaml.Unmarshal([]byte(doc), &meta); err != nil {
+			t.Fatalf("%s: %v", chartTestdata, err)
+		}
+		switch meta.Kind {
+		case "ValidatingAdmissionPolicy":
+			p := &admissionregistrationv1.ValidatingAdmissionPolicy{}
+			if err := yaml.UnmarshalStrict([]byte(doc), p); err != nil {
+				t.Fatalf("%s: %v", chartTestdata, err)
+			}
+			policies[p.Name] = p
+		case "ValidatingAdmissionPolicyBinding":
+			b := &admissionregistrationv1.ValidatingAdmissionPolicyBinding{}
+			if err := yaml.UnmarshalStrict([]byte(doc), b); err != nil {
+				t.Fatalf("%s: %v", chartTestdata, err)
+			}
+			bindings[b.Name] = b
+		}
+	}
+	if len(policies) < 14 {
+		t.Fatalf("%s: only %d policies parsed; the split is broken", chartTestdata, len(policies))
+	}
+	return policies, bindings
+}
+
+// localAdminCondition 是放行本地管理员的 matchCondition（决定 XK-48）：system:masters 与 kubeadm 的 admin.conf 所在的
+// kubeadm:cluster-admins。
+const localAdminCondition = "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups || 'kubeadm:cluster-admins' in request.userInfo.groups)"
+
+// agentOnlyPolicies 只按身份匹配 agent，不需要本地管理员的豁免。
+var agentOnlyPolicies = map[string]bool{"matr-hub-agent-finalizer": true, "matr-hub-agent-lease": true}
+
+// TestMulticlusterPoliciesBoundAndLocalAdmin 核对每条多集群准入策略：有同名的 Deny 绑定，failurePolicy 是 Fail；除只管
+// agent 的两条之外，都以同一个 matchCondition 放行本地管理员的两个组（决定 XK-48：这里没有只认 system:masters 的破窗
+// 策略）。新加的策略漏了绑定或只放行 system:masters，这里失败。
+func TestMulticlusterPoliciesBoundAndLocalAdmin(t *testing.T) {
+	policies, bindings := renderedPolicies(t)
+	for name, p := range policies {
+		b := bindings[name]
+		if b == nil || b.Spec.PolicyName != name || !slices.Equal(b.Spec.ValidationActions, []admissionregistrationv1.ValidationAction{admissionregistrationv1.Deny}) {
+			t.Errorf("%s: want a binding of the same name with validationActions [Deny], got %+v", name, b)
+		}
+		if p.Spec.FailurePolicy == nil || *p.Spec.FailurePolicy != admissionregistrationv1.Fail {
+			t.Errorf("%s: failurePolicy must be Fail", name)
+		}
+		var exempt []string
+		for _, c := range p.Spec.MatchConditions {
+			if strings.Contains(c.Expression, "system:masters") || strings.Contains(c.Expression, localAdminGroup) {
+				exempt = append(exempt, c.Name+": "+c.Expression)
+			}
+		}
+		want := []string{"not-local-admin: " + localAdminCondition}
+		if agentOnlyPolicies[name] {
+			want = nil
+		}
+		if !slices.Equal(exempt, want) {
+			t.Errorf("%s: local-admin exemption is %q, want %q", name, exempt, want)
+		}
+	}
+	for name := range bindings {
+		if policies[name] == nil {
+			t.Errorf("binding %s has no policy", name)
+		}
+	}
+}
+
+// variable 返回策略 p 里名为 name 的变量的表达式。
+func variable(t *testing.T, p *admissionregistrationv1.ValidatingAdmissionPolicy, name string) string {
+	t.Helper()
+	for _, v := range p.Spec.Variables {
+		if v.Name == name {
+			return v.Expression
+		}
+	}
+	t.Fatalf("%s has no variable %s", p.Name, name)
+	return ""
+}
+
+// TestApprovalPolicyMatchesEnrollmentDecision 核对把批准方式改成 Automatic 与批准 Enrollment 要求的身份逐字相同
+// （Checkpoint-1 审计 S5）：两处的 consoleAdmin 与 requireReauth 一样，批准方式的生效值在不设时是 Manual，与注册控制器
+// 的 approvalMode 相同。
+func TestApprovalPolicyMatchesEnrollmentDecision(t *testing.T) {
+	policies, _ := renderedPolicies(t)
+	approval, writes := policies["matr-cluster-registration-approval"], policies["matr-enrollment-writes"]
+	if approval == nil || writes == nil {
+		t.Fatal("matr-cluster-registration-approval or matr-enrollment-writes is missing")
+	}
+	for _, v := range []string{"consoleAdmin", "requireReauth", "extra", "cm"} {
+		if a, w := variable(t, approval, v), variable(t, writes, v); a != w {
+			t.Errorf("variable %s differs:\n%s\n%s", v, a, w)
+		}
+	}
+	for _, v := range []string{"newApproval", "oldApproval"} {
+		if e := variable(t, approval, v); !strings.HasSuffix(e, ": '"+string(clusterv1alpha1.ApprovalManual)+"'") {
+			t.Errorf("%s must default to Manual like the registration controller: %s", v, e)
+		}
+	}
+}
+
+// enrollmentStatusFields 返回 EnrollmentStatus 各字段的 JSON 名。
+func enrollmentStatusFields(t *testing.T) []string {
+	t.Helper()
+	var fields []string
+	typ := reflect.TypeFor[clusterv1alpha1.EnrollmentStatus]()
+	for i := range typ.NumField() {
+		name, _, _ := strings.Cut(typ.Field(i).Tag.Get("json"), ",")
+		if name == "" || name == "-" {
+			t.Fatalf("EnrollmentStatus.%s has no JSON name", typ.Field(i).Name)
+		}
+		fields = append(fields, name)
+	}
+	return fields
+}
+
+// TestEnrollmentStatusPolicyCoversAllFields 核对 matr-enrollment-status 的“网关只写 firstSeenTime”逐个比较了
+// EnrollmentStatus 除 firstSeenTime 之外的每个字段，envtest 的 statusMutations 也逐个有改法。CEL 不能整体比较去掉一个
+// 字段的对象，策略只能列字段；给 EnrollmentStatus 加了字段而策略没跟上，网关就能改写新字段，这里失败。
+func TestEnrollmentStatusPolicyCoversAllFields(t *testing.T) {
+	policies, _ := renderedPolicies(t)
+	p := policies["matr-enrollment-status"]
+	if p == nil {
+		t.Fatal("matr-enrollment-status is missing")
+	}
+	var unchanged string
+	for _, v := range p.Spec.Validations {
+		if strings.Contains(v.Message, "may only write status.firstSeenTime") {
+			unchanged = v.Expression
+		}
+	}
+	if unchanged == "" {
+		t.Fatal("matr-enrollment-status has no validation that keeps the other status fields unchanged")
+	}
+	cmp := func(f string) string { return "object.?status.?" + f + " == oldObject.?status.?" + f }
+	fields := enrollmentStatusFields(t)
+	if !slices.Contains(fields, "firstSeenTime") {
+		t.Fatal("EnrollmentStatus has no firstSeenTime")
+	}
+	var want []string
+	for _, f := range fields {
+		if f == "firstSeenTime" {
+			if strings.Contains(unchanged, cmp(f)) {
+				t.Errorf("the policy must not keep firstSeenTime unchanged")
+			}
+			continue
+		}
+		want = append(want, f)
+		if !strings.Contains(unchanged, cmp(f)) {
+			t.Errorf("matr-enrollment-status does not keep status.%s unchanged for the gateway", f)
+		}
+	}
+	if got := slices.Sorted(maps.Keys(statusMutations)); !slices.Equal(got, slices.Sorted(slices.Values(want))) {
+		t.Errorf("statusMutations covers %v, want %v", got, slices.Sorted(slices.Values(want)))
+	}
+	if n := strings.Count(unchanged, " == oldObject.?status.?"); n != len(want) {
+		t.Errorf("the policy compares %d status fields, EnrollmentStatus has %d besides firstSeenTime", n, len(want))
+	}
 }

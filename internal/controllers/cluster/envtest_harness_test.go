@@ -42,6 +42,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
+	clusterv1alpha1 "matrspace.com/matrspace/api/cluster/v1alpha1"
 	"matrspace.com/matrspace/internal/envtestutil"
 	"matrspace.com/matrspace/internal/rbac/names"
 	"matrspace.com/matrspace/internal/scheme"
@@ -100,8 +101,23 @@ var (
 	patAdmin     = consoleAdmin.with("matrspace.com/credential", "pat")
 	mcpAdmin     = consoleAdmin.with("matrspace.com/channel", "mcp").with("matrspace.com/credential", "delegated")
 	reauthAdmin  = consoleAdmin.with("matrspace.com/reauth", "true")
+	oidcAdmin    = consoleAdmin.with("matrspace.com/credential", "oidc")
 	alice        = identity{user: "alice", groups: []string{"team-a"}}
+
+	// localAdmin 是 kubeadm 建的 hub 交给管理员的 /etc/kubernetes/admin.conf 的身份（决定 XK-48）：kubeadm 1.29 起
+	// 这个文件的客户端证书的组是 kubeadm:cluster-admins（kubeadm 的 constants.ClusterAdminsGroupAndClusterRoleBinding），
+	// kubeadm init 再建同名的 ClusterRoleBinding 把这个组绑到 cluster-admin；只有 super-admin.conf 带 system:masters。
+	// envtest 没有 kubeadm，startEnvtest 照样建这个 ClusterRoleBinding，所以 localAdmin 不加 testWriters：它的写权限
+	// 只来自 cluster-admin，与真实的 hub 相同。用户名 kubernetes-admin 是 kubeadm 写进 admin.conf 的名字，准入策略
+	// 不看它。XK-48 要求的在 kind 上用 kubectl auth whoami 核对组名，本测试环境没有 kind 集群，没有做（后续项）。
+	localAdmin = identity{user: "kubernetes-admin", groups: []string{localAdminGroup, "system:authenticated"}}
+	// otherClusterAdmin 同样绑了 cluster-admin，组名却不是本地管理员的两个组之一：准入策略按组名豁免，不按 RBAC 的
+	// 权限大小，所以它照样受全部策略约束。
+	otherClusterAdmin = identity{user: "ops", groups: []string{"ops-admins", "system:authenticated"}}
 )
+
+// localAdminGroup 是 kubeadm 的 admin.conf 所在的组（决定 XK-48）。
+const localAdminGroup = "kubeadm:cluster-admins"
 
 func agentOf(ns string) identity { return serviceAccount(ns, "matr-agent") }
 
@@ -207,6 +223,14 @@ func startEnvtest(t *testing.T) *harness {
 		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: testWriters},
 		Subjects:   []rbacv1.Subject{{Kind: "Group", APIGroup: rbacv1.GroupName, Name: testWriters}},
 	})
+	// kubeadm init 建的 ClusterRoleBinding（见 localAdmin），与另一个绑 cluster-admin 的组。
+	for name, group := range map[string]string{localAdminGroup: localAdminGroup, "test:ops-admins": "ops-admins"} {
+		h.create(&rbacv1.ClusterRoleBinding{
+			ObjectMeta: metav1.ObjectMeta{Name: name},
+			RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "cluster-admin"},
+			Subjects:   []rbacv1.Subject{{Kind: "Group", APIGroup: rbacv1.GroupName, Name: group}},
+		})
+	}
 	h.waitForPolicies()
 	return h
 }
@@ -304,6 +328,11 @@ func (h *harness) waitForPolicies() {
 	h.create(probeNS)
 	plainNS := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "probe-plain"}}
 	h.create(plainNS)
+	// 探测 matr-cluster-registration-approval 与 matr-enrollment-status 要用的已有对象（管理员建，不受策略约束）。
+	probeCluster := managed("probe-approval", "")
+	h.create(probeCluster)
+	probeEnrollment := enrollment(probeNS.Name, "probe-status", "")
+	h.create(probeEnrollment)
 	writer := alice.writer()
 	dry := client.DryRunAll
 	probes := map[string]func() error{
@@ -339,6 +368,22 @@ func (h *harness) waitForPolicies() {
 			return h.as(writer).Create(h.ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "probe-ns",
 				Labels: map[string]string{"cluster.matrspace.com/id": "x"}}}, dry)
 		},
+		"matr-cluster-registration-approval": func() error {
+			c := &clusterv1alpha1.Cluster{}
+			if err := h.admin.Get(h.ctx, client.ObjectKeyFromObject(probeCluster), c); err != nil {
+				return err
+			}
+			c.Spec.Registration = &clusterv1alpha1.RegistrationSpec{Approval: clusterv1alpha1.ApprovalAutomatic}
+			return h.as(writer).Update(h.ctx, c, dry)
+		},
+		"matr-enrollment-status": func() error {
+			e := &clusterv1alpha1.Enrollment{}
+			if err := h.admin.Get(h.ctx, client.ObjectKeyFromObject(probeEnrollment), e); err != nil {
+				return err
+			}
+			e.Status.Message = "probe"
+			return h.as(writer).Status().Update(h.ctx, e, dry)
+		},
 	}
 	// 另外三条要已有的对象，在各自的用例里覆盖；它们与上面这些同时装载。
 	for policy, probe := range probes {
@@ -349,5 +394,11 @@ func (h *harness) waitForPolicies() {
 			}
 			return errors.Join(errors.New("probe not denied by "+policy+" yet"), err)
 		})
+	}
+	// 探测用的 Cluster 与 Enrollment 用完即删（控制器还没起，没有终结器）：免得跑集群控制器的测试为它建命名空间。
+	for _, o := range []client.Object{probeEnrollment, probeCluster} {
+		if err := h.admin.Delete(h.ctx, o); err != nil {
+			h.t.Fatalf("delete probe %s: %v", o.GetName(), err)
+		}
 	}
 }

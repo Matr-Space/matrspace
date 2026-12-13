@@ -20,8 +20,8 @@ spec:
         resources: ["clusters"]
         operations: ["CREATE", "UPDATE"]
   matchConditions:
-    - name: not-system-masters
-      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups)"
+    - name: not-local-admin
+      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups || 'kubeadm:cluster-admins' in request.userInfo.groups)"
   variables:
     - name: cm
       expression: "'system:serviceaccount:matr-platform:matr-controller-manager'"
@@ -57,8 +57,8 @@ spec:
         resources: ["clusters"]
         operations: ["CREATE", "DELETE"]
   matchConditions:
-    - name: not-system-masters
-      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups)"
+    - name: not-local-admin
+      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups || 'kubeadm:cluster-admins' in request.userInfo.groups)"
   variables:
     - name: cm
       expression: "'system:serviceaccount:matr-platform:matr-controller-manager'"
@@ -92,8 +92,8 @@ spec:
         resources: ["clusters"]
         operations: ["CREATE", "UPDATE"]
   matchConditions:
-    - name: not-system-masters
-      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups)"
+    - name: not-local-admin
+      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups || 'kubeadm:cluster-admins' in request.userInfo.groups)"
   variables:
     - name: cm
       expression: "'system:serviceaccount:matr-platform:matr-controller-manager'"
@@ -113,7 +113,7 @@ spec:
 # Source: matrspace/templates/admission-multicluster.yaml
 # 吊销与改档位（RFC 0002 §4.5、§8.1；RFC 0001 §6.10）：spec.agent.certificatesNotBefore 只经网关的会话改（requireReauth
 # 打开时另要重新认证），控制器也不能改；spec.agent.privilegeProfile 经网关同样要会话，控制器可以改。其他身份一律不能改
-# 这两项（system:masters 除外）。privilegeProfile 按生效值比较：不设时是 Full，补上 agent 段时 CRD 填的默认值不算改。
+# 这两项（本地管理员除外）。privilegeProfile 按生效值比较：不设时是 Full，补上 agent 段时 CRD 填的默认值不算改。
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -133,8 +133,8 @@ spec:
         resources: ["clusters"]
         operations: ["UPDATE"]
   matchConditions:
-    - name: not-system-masters
-      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups)"
+    - name: not-local-admin
+      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups || 'kubeadm:cluster-admins' in request.userInfo.groups)"
   variables:
     - name: cm
       expression: "'system:serviceaccount:matr-platform:matr-controller-manager'"
@@ -166,6 +166,63 @@ spec:
       message: "spec.agent.privilegeProfile can only be changed through the gateway with a session credential (and re-authentication when required)"
 ---
 # Source: matrspace/templates/admission-multicluster.yaml
+# 批准方式（RFC 0002 §4.2 第 8 步与“为什么默认还要人工批准一次”；Checkpoint-1 审计 S5）。注册控制器在 Cluster 的 spec
+# 变化时重新评估本集群所有未结的 Enrollment，批准方式是 Automatic 就直接批准、签发机器证书，不看是谁把它改成 Automatic
+# 的。所以把 spec.registration.approval 的生效值由 Manual 改成 Automatic，就批准了此刻停在 AwaitingApproval 的每一个
+# 请求——包括拿泄露的 join 令牌或恢复令牌冒充入网、正等着管理员核对事实时被识破的那一个。这与写 Enrollment 的
+# spec.decision 效果相同，身份要求也相同（matr-enrollment-writes 的 consoleAdmin，两处逐字一致，测试核对）：经控制台、
+# 带会话凭据的平台管理员（requireReauth 打开时另要本次操作的重新认证），或集群控制器（建 SelfBuilt 时写 Automatic）。
+# RFC 0001 §6.10 把批准 Enrollment 列为凭据类，令牌类凭据（PAT）一律不能做；oidc、mcp 通道与其他自动化身份同样不行。
+# - 生效值与注册控制器的 approvalMode 一致：不设（或没有 registration 段）时是 Manual。
+# - 只管改成 Automatic：改回 Manual 是收紧，不限。
+# - 创建时带 Automatic 不限：新 Cluster 的 UID 是新的，命名空间里还没有 Enrollment；令牌按 Cluster 的 UID 绑定，删了
+#   同名重建也用不上旧令牌，新令牌要经网关的凭据类端点签发。RFC 0002 §4.2 的自动化场景就是建 Cluster 时设 Automatic。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: matr-cluster-registration-approval
+  labels:
+    app.kubernetes.io/name: matr-admission
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: admission
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["cluster.matrspace.com"]
+        apiVersions: ["*"]
+        resources: ["clusters"]
+        operations: ["UPDATE"]
+  matchConditions:
+    - name: not-local-admin
+      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups || 'kubeadm:cluster-admins' in request.userInfo.groups)"
+  variables:
+    - name: cm
+      expression: "'system:serviceaccount:matr-platform:matr-controller-manager'"
+    - name: requireReauth
+      expression: "false"
+    - name: newApproval
+      expression: "has(object.spec.registration) && has(object.spec.registration.approval) ? object.spec.registration.approval : 'Manual'"
+    - name: oldApproval
+      expression: "has(oldObject.spec.registration) && has(oldObject.spec.registration.approval) ? oldObject.spec.registration.approval : 'Manual'"
+    - name: extra
+      expression: "has(request.userInfo.extra) ? request.userInfo.extra : {}"
+    - name: consoleAdmin
+      expression: >-
+        request.userInfo.username == 'matr:proxy' &&
+        'matrspace.com/channel' in variables.extra && variables.extra['matrspace.com/channel'] == ['console'] &&
+        'matrspace.com/credential' in variables.extra && variables.extra['matrspace.com/credential'] == ['session'] &&
+        has(request.userInfo.groups) && 'matr:global:platform-admin' in request.userInfo.groups &&
+        (!variables.requireReauth || ('matrspace.com/reauth' in variables.extra && variables.extra['matrspace.com/reauth'] == ['true']))
+  validations:
+    - expression: >-
+        variables.newApproval != 'Automatic' || variables.oldApproval == 'Automatic' ||
+        request.userInfo.username == variables.cm || variables.consoleAdmin
+      message: "switching spec.registration.approval to Automatic approves the enrollments waiting for manual approval; like approving an enrollment, it is done by a platform administrator through the console with a session credential (and re-authentication when required)"
+---
+# Source: matrspace/templates/admission-multicluster.yaml
 # Enrollment 的落点（多集群规格 MC-03：网关有集群级的 enrollments create，准入只放行到集群命名空间）。matr-hosts 是
 # 生命周期的主机类 Enrollment 的落点，那里的写入归生命周期规格 §10.4 的 H5（XK38）。
 apiVersion: admissionregistration.k8s.io/v1
@@ -187,8 +244,8 @@ spec:
         resources: ["enrollments"]
         operations: ["CREATE"]
   matchConditions:
-    - name: not-system-masters
-      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups)"
+    - name: not-local-admin
+      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups || 'kubeadm:cluster-admins' in request.userInfo.groups)"
   validations:
     - expression: >-
         (has(namespaceObject.metadata.labels) && 'cluster.matrspace.com/id' in namespaceObject.metadata.labels) ||
@@ -222,8 +279,8 @@ spec:
         resources: ["enrollments"]
         operations: ["CREATE", "UPDATE"]
   matchConditions:
-    - name: not-system-masters
-      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups)"
+    - name: not-local-admin
+      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups || 'kubeadm:cluster-admins' in request.userInfo.groups)"
   variables:
     - name: cm
       expression: "'system:serviceaccount:matr-platform:matr-controller-manager'"
@@ -251,6 +308,75 @@ spec:
       message: "a new enrollment starts with decision Pending"
     - expression: "request.operation != 'UPDATE' || variables.newDecision == variables.oldDecision || request.userInfo.username == variables.cm || variables.consoleAdmin"
       message: "spec.decision is set by the registration controller or by a platform administrator through the console with a session credential (and re-authentication when required)"
+---
+# Source: matrspace/templates/admission-multicluster.yaml
+# Enrollment 的状态（RFC 0002 §4.4 第 6 步、§5.7；RFC 0001 §9.1 的网关权限表；P1.1b 的后续项）。status 是注册控制器的
+# 处理结果：阶段与原因、签出的证书链与序列号、Host 主体的 hostID 与 hostName（决定 XK-49）。agent 与主机 agent 轮询时
+# 拿到的就是它，provider 按它把机器身份交给 Host。网关有集群级的 enrollments/status update、patch
+# （matr:apiserver:multicluster；主机面的 Role 同样有，生命周期规格 §10.2），用处只有一个：第一次在 mTLS 里见到新签出的
+# 证书时补写 status.firstSeenTime。所以：
+# - 状态只由集群控制器所在的 matr-controller-manager（注册控制器、主机注册控制器）与网关写，别的身份一律不能写，
+#   平台管理员也不例外（ClusterRole 对 cluster.matrspace.com 的 * 含 enrollments/status，但没有写它的用处）；
+# - 网关只在 Enrollment 已签发（phase Issued、带序列号）而 firstSeenTime 还空着时，由无到有写上它，status 的其他字段
+#   一项不动；之后再改或去掉 firstSeenTime 也不行：注册控制器把它抄进身份记录，续期时据此决定还收不收上一把公钥
+#   （多集群规格 MC-05 第 8 步），失守的网关不能借它改写别的字段，也不能反复改写这个时刻。
+# 状态子资源的更新只改得了 status（apiserver 把 spec 与 metadata 换回旧值），所以只比 status。“其他字段一项不动”逐个
+# 列出 EnrollmentStatus 的字段（CEL 不能从对象里去掉一个字段再整体比较）：给 EnrollmentStatus 加字段时这里要跟着加，
+# internal/controllers/cluster 的测试逐个核对。匹配全部命名空间：集群命名空间与 matr-hosts 里写状态的是同一个网关身份，
+# 主机面同样只写 firstSeenTime；生命周期的策略（X1-12）另管 status.hostID 由谁写，与这一条同时生效。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: matr-enrollment-status
+  labels:
+    app.kubernetes.io/name: matr-admission
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: admission
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["cluster.matrspace.com"]
+        apiVersions: ["*"]
+        resources: ["enrollments/status"]
+        operations: ["UPDATE"]
+  matchConditions:
+    - name: not-local-admin
+      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups || 'kubeadm:cluster-admins' in request.userInfo.groups)"
+  variables:
+    - name: cm
+      expression: "'system:serviceaccount:matr-platform:matr-controller-manager'"
+    - name: gw
+      expression: "'system:serviceaccount:matr-platform:matr-apiserver'"
+    - name: isGateway
+      expression: "request.userInfo.username == variables.gw"
+  validations:
+    - expression: "request.userInfo.username == variables.cm || variables.isGateway"
+      message: "the status of an enrollment is written by the registration controllers (and status.firstSeenTime by the gateway) only"
+    - expression: >-
+        !variables.isGateway ||
+        (has(oldObject.status) && has(oldObject.status.phase) && oldObject.status.phase == 'Issued' && has(oldObject.status.serialNumber))
+      message: "the gateway records status.firstSeenTime only on an issued enrollment"
+    - expression: >-
+        !variables.isGateway ||
+        ((!has(oldObject.status) || !has(oldObject.status.firstSeenTime)) && has(object.status) && has(object.status.firstSeenTime))
+      message: "the gateway writes status.firstSeenTime once, while it is unset"
+    - expression: >-
+        !variables.isGateway || (
+          object.?status.?observedGeneration == oldObject.?status.?observedGeneration &&
+          object.?status.?conditions == oldObject.?status.?conditions &&
+          object.?status.?phase == oldObject.?status.?phase &&
+          object.?status.?reason == oldObject.?status.?reason &&
+          object.?status.?message == oldObject.?status.?message &&
+          object.?status.?hostID == oldObject.?status.?hostID &&
+          object.?status.?hostName == oldObject.?status.?hostName &&
+          object.?status.?certificate == oldObject.?status.?certificate &&
+          object.?status.?serialNumber == oldObject.?status.?serialNumber &&
+          object.?status.?notAfter == oldObject.?status.?notAfter &&
+          object.?status.?completionTime == oldObject.?status.?completionTime)
+      message: "the gateway may only write status.firstSeenTime"
 ---
 # Source: matrspace/templates/admission-multicluster.yaml
 # 集群命名空间护栏（RFC 0002 §5.4、§6.10；决定 K-35）。豁免写成 matchConditions：命中豁免的请求不受本策略约束。
@@ -289,8 +415,8 @@ spec:
         resources: ["clusterreports"]
         operations: ["CREATE", "UPDATE", "DELETE"]
   matchConditions:
-    - name: not-system-masters
-      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups)"
+    - name: not-local-admin
+      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups || 'kubeadm:cluster-admins' in request.userInfo.groups)"
     # K-35：编译器写 hub 的 RoleBinding matr:hub:cluster:<角色>。按操作看标签：CREATE 看 object，UPDATE 要 object 与
     # oldObject 都带，DELETE 看 oldObject。不用“object 或 oldObject”：那样编译器能先给不带标签的脚手架 RoleBinding
     # 加上标签，再删掉它。
@@ -440,8 +566,8 @@ spec:
         resources: ["secrets"]
         operations: ["CREATE", "UPDATE", "DELETE"]
   matchConditions:
-    - name: not-system-masters
-      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups)"
+    - name: not-local-admin
+      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups || 'kubeadm:cluster-admins' in request.userInfo.groups)"
   variables:
     - name: cm
       expression: "'system:serviceaccount:matr-platform:matr-controller-manager'"
@@ -500,8 +626,8 @@ spec:
         resources: ["rolebindings", "clusterrolebindings"]
         operations: ["CREATE", "UPDATE"]
   matchConditions:
-    - name: not-system-masters
-      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups)"
+    - name: not-local-admin
+      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups || 'kubeadm:cluster-admins' in request.userInfo.groups)"
     - name: scaffold-role
       expression: >-
         object.roleRef.kind == 'ClusterRole' &&
@@ -522,8 +648,14 @@ spec:
 # 删。前面几条策略按这个标签选命名空间，所以它本身也要护住。
 # 集群 ID 标签只能加在名字是 matr-cluster-<名> 的命名空间上，这一条对控制器也成立（第二条校验不对控制器放行）：命名
 # 空间名不可变，所以带这个标签的命名空间不会是 kube-system、matr-keys、matr-capi-* 这类放着控制器够不着的 Secret
-# 的地方。已经带着同一个值的（只可能由 system:masters 加上）照常放行别的改动，免得一次误标把那个命名空间上无关
+# 的地方。已经带着同一个值的（只可能由本地管理员加上）照常放行别的改动，免得一次误标把那个命名空间上无关
 # 的更新都挡住；去掉它仍按第一条只由控制器做。
+# 子资源（Checkpoint-1 审计 S6）：kube-apiserver 1.37 上 namespaces/status 与 namespaces/finalize 的 UPDATE 照样保留
+# metadata.labels 的改动。只管主资源的话，有 namespaces/finalize 的人能经它去掉集群命名空间的标签，再删掉这个命名空间
+# （身份记录、脚手架 RoleBinding 与 BundleDeployment 随之没了，前面按标签选命名空间的几条也随之失效），或者给
+# kube-system 之类加上集群 ID 标签，让那里的写入被护栏挡住。所以两个子资源的 UPDATE 也匹配，校验与主资源相同：
+# kube-controller-manager 的命名空间控制器经它们只改 status 与 spec.finalizers，不动标签，照常通过。成员集群上的
+# 护栏同样两个子资源都管（internal/delivery/render/system/guards.go）。
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -542,9 +674,13 @@ spec:
         apiVersions: ["*"]
         resources: ["namespaces"]
         operations: ["CREATE", "UPDATE", "DELETE"]
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        resources: ["namespaces/status", "namespaces/finalize"]
+        operations: ["UPDATE"]
   matchConditions:
-    - name: not-system-masters
-      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups)"
+    - name: not-local-admin
+      expression: "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups || 'kubeadm:cluster-admins' in request.userInfo.groups)"
   variables:
     - name: cm
       expression: "'system:serviceaccount:matr-platform:matr-controller-manager'"
@@ -634,6 +770,21 @@ spec:
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
 metadata:
+  name: matr-cluster-registration-approval
+  labels:
+    app.kubernetes.io/name: matr-admission
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: admission
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+spec:
+  policyName: matr-cluster-registration-approval
+  validationActions: [Deny]
+---
+# Source: matrspace/templates/admission-multicluster.yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
   name: matr-enrollment-placement
   labels:
     app.kubernetes.io/name: matr-admission
@@ -658,6 +809,21 @@ metadata:
     app.kubernetes.io/managed-by: Helm
 spec:
   policyName: matr-enrollment-writes
+  validationActions: [Deny]
+---
+# Source: matrspace/templates/admission-multicluster.yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: matr-enrollment-status
+  labels:
+    app.kubernetes.io/name: matr-admission
+    app.kubernetes.io/instance: matrspace
+    app.kubernetes.io/component: admission
+    app.kubernetes.io/part-of: matrspace
+    app.kubernetes.io/managed-by: Helm
+spec:
+  policyName: matr-enrollment-status
   validationActions: [Deny]
 ---
 # Source: matrspace/templates/admission-multicluster.yaml

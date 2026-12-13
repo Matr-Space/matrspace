@@ -86,6 +86,11 @@ type Options struct {
 	// 的 matr-installer，所以只能按调用方自己写下的记录动手。只核对最新一条不够：最新一条不是 deployed
 	// 时 Helm 用更早的记录，状态（不在摘要里）又谁都能改。为空时不核对（bootstrap；调用方还没有记录时）。
 	//
+	// 这项核对只回答“每条记录都是调用方写过的内容”，不回答“最新一条是调用方最后部署的那一版”：把更早的
+	// 一版复制成版本号更大的 deployed 记录照样通过（摘要不含版本号与状态，见 RecordDigest）。对升级与卸载
+	// 这已足够（Helm 据以删除、建对象的清单都是调用方写过的），漂移纠正与“输入不变就不动”还要另外核对
+	// 最新一条就是调用方最后一次成功动作写下的那条（Result.Record，复核修正 S13）。
+	//
 	// 做不到的部分：核对在动作开始之前读一次记录，Helm 随后自己再读；两次读之间、以及动作结束到调用方读回
 	// 记录之间，各有一个很短的窗口，窗口里写进的记录不在核对之内。
 	TrustedRecords []string
@@ -135,7 +140,7 @@ const (
 )
 
 // Result 是 InstallOrUpgrade、Reapply 的结果。出错时也返回：Action 非空表示动作已经开始（核对都已通过），
-// 之后的失败可能已经写了 Helm 记录，调用方要重新读一次记录（RecordDigests）；Action 为空表示动作之前就
+// 之后的失败可能已经写了 Helm 记录，调用方要重新读一次记录（ReadRecords）；Action 为空表示动作之前就
 // 停下了，记录没有变。
 type Result struct {
 	Action Action
@@ -143,6 +148,12 @@ type Result struct {
 	Revision int
 	// Manifest 是这一版渲染并经 PostRenderer 处理后的清单（不含钩子）。
 	Manifest string
+	// Record 是这一版 Helm 记录内容的摘要（RecordDigest），动作成功时才有。InstallOrUpgrade 取自 Helm 动作
+	// 返回的那条记录本身（按存储驱动的编码规范化，与存进 Secret 再读出来的摘要相同），不是事后读回的：
+	// 调用方拿它与读回的最新一条比，就知道部署着的正是自己这次写下的内容，而不是动作结束到读回之间别人
+	// 写进的一条（复核修正 S13，见 ReadRecords）。Reapply 取自动作之后读回的最新一条（Helm 的回滚动作不
+	// 交回记录）。
+	Record string
 }
 
 // configure 为一个动作建 Helm 的 Configuration：新的 RESTClientGetter、release 命名空间里的 secret 驱动。
@@ -245,6 +256,11 @@ type recordContent struct {
 // RecordDigest 返回一条 release 记录内容的摘要 sha256:<十六进制>：release 名与命名空间、chart、values、渲染
 // 出的清单、钩子（不含钩子上次执行的时间与结果）与应用方式。不含版本号、状态与时间（Info）和标签：
 // helm rollback 把同样的内容复制成新的一版时摘要不变，Helm 改状态（superseded 等）时也不变。
+//
+// 正因为不含版本号与状态，摘要只说明“这是调用方写过的某一版内容”，不说明“这是调用方最后部署的那一版”：
+// 把更早的一版复制成版本号更大的 deployed 记录（或 helm rollback 到更早的一版），每条记录的摘要都还在
+// TrustedRecords 里。部署着的是哪一版，调用方要另外记下最后一次成功动作写下的那条的摘要（Result.Record）
+// 并与最新一条比（复核修正 S13）。
 func RecordDigest(rel *release.Release) (string, error) {
 	if rel == nil {
 		return "", errors.New("helmx: no release record")
@@ -282,18 +298,82 @@ func recordDigests(hist []*release.Release) ([]string, error) {
 	return slices.Compact(out), nil
 }
 
+// producedDigest 返回 Helm 动作交回的那条记录（内存里的对象）的摘要，与它存进 Secret 再读出来之后的摘要
+// 相同。Helm 的 secret 驱动用 encoding/json 编码记录，往返会改掉一些内存里的形状：空的 values 因为
+// omitempty 读回来是 nil（摘要里 {} 变成 null），整数读回来是 float64，时间丢掉单调时钟与时区名。所以先按
+// 驱动的编码走一遍往返，再算摘要。
+func producedDigest(rel *release.Release) (string, error) {
+	if rel == nil {
+		return "", errors.New("helmx: no release record")
+	}
+	b, err := json.Marshal(rel)
+	if err != nil {
+		return "", fmt.Errorf("helmx: encode release %s revision %d: %w", rel.Name, rel.Version, err)
+	}
+	var stored release.Release
+	if err := json.Unmarshal(b, &stored); err != nil {
+		return "", fmt.Errorf("helmx: decode release %s revision %d: %w", rel.Name, rel.Version, err)
+	}
+	return RecordDigest(&stored)
+}
+
 // RecordDigests 返回 release 现有全部记录内容的摘要，排序去重；release 不存在时返回 nil。调用方在自己的
 // 每次 Helm 动作之后读一次记下来，下一次动作前作为 Options.TrustedRecords 交回。
 func RecordDigests(ctx context.Context, r Release, o Options) ([]string, error) {
+	recs, err := ReadRecords(ctx, r, o)
+	return recs.Digests, err
+}
+
+// Records 是 ReadRecords 读到的 release 现有记录。
+type Records struct {
+	// Digests 是全部记录内容的摘要，排序去重（即 RecordDigests 的结果），下一次动作前作为
+	// Options.TrustedRecords 交回。
+	Digests []string
+	// Latest 是版本号最大的那条记录；release 不存在时为 nil。
+	Latest *RecordInfo
+}
+
+// RecordInfo 描述一条 release 记录。
+type RecordInfo struct {
+	// Version 是 Helm 版本号。
+	Version int
+	// Status 是记录的状态。它不在摘要里，谁能写 release 命名空间里的 Secret 谁就能改，只能作为参考。
+	Status rcommon.Status
+	// Digest 是 RecordDigest。
+	Digest string
+}
+
+// Deployed 报告记录的状态是不是 deployed。
+func (i *RecordInfo) Deployed() bool { return i != nil && i.Status == rcommon.StatusDeployed }
+
+// ReadRecords 读 release 的全部记录（不做核对），返回各条内容的摘要与最新一条的版本号、状态和摘要；
+// release 不存在时返回零值。调用方在自己的每次 Helm 动作之后读一次：Digests 记作下一次的
+// TrustedRecords（动手之前的核对），Latest 用来确认部署着的就是自己这次写下的那一版（Result.Record）。
+func ReadRecords(ctx context.Context, r Release, o Options) (Records, error) {
 	cfg, err := configure(ctx, r, o)
 	if err != nil {
-		return nil, err
+		return Records{}, err
 	}
 	hist, err := history(cfg, r.Name)
 	if err != nil {
-		return nil, err
+		return Records{}, err
 	}
-	return recordDigests(hist)
+	ds, err := recordDigests(hist)
+	if err != nil {
+		return Records{}, err
+	}
+	out := Records{Digests: ds}
+	if last := lastOf(hist); last != nil {
+		d, err := RecordDigest(last)
+		if err != nil {
+			return Records{}, err
+		}
+		out.Latest = &RecordInfo{Version: last.Version, Digest: d}
+		if last.Info != nil {
+			out.Latest.Status = last.Info.Status
+		}
+	}
+	return out, nil
 }
 
 // checkRecords 按 o 核对 release 的现有记录：OwnerBD 非空时最新一条要带本 BundleDeployment 的标签，
@@ -480,7 +560,16 @@ func InstallOrUpgrade(ctx context.Context, r Release, ch *chart.Chart, vals map[
 //
 // 动作之前按 o 核对全部记录（OwnerBD、TrustedRecords），最新一版必须是 deployed；卡在进行中时返回
 // ReasonHelmPending，没有 deployed 的最新一版或回滚失败时返回 ReasonHelmFailed。
-func Reapply(ctx context.Context, r Release, o Options) (Result, error) {
+//
+// record 是调用方最后部署的那一版记录的摘要（它最后一次成功动作的 Result.Record），必填：最新一版的摘要
+// 不等于它时返回 ReasonReleaseRecordChanged，什么也不做（复核修正 S13）。TrustedRecords 只说明每条记录都是
+// 调用方写过的；有人把更早的一版复制成最新一版、或集群管理员 helm rollback 到更早的一版时，原样再应用
+// 就是把组件退回旧版本，而且之后看起来像是纠正成功。调用方在决定纠正之前已经比过一次，这里在 Helm 动作
+// 之前再比一次，两次读之间写进的记录也不会被再应用。
+func Reapply(ctx context.Context, r Release, record string, o Options) (Result, error) {
+	if record == "" {
+		return Result{}, errors.New("helmx: Reapply needs the digest of the record the caller deployed last")
+	}
 	timeout, err := o.timeout()
 	if err != nil {
 		return Result{}, err
@@ -503,6 +592,14 @@ func Reapply(ctx context.Context, r Release, o Options) (Result, error) {
 	if last == nil || last.Info == nil || last.Info.Status != rcommon.StatusDeployed {
 		return Result{}, newError(ReasonHelmFailed, "release %s has no deployed revision to re-apply", r)
 	}
+	d, err := RecordDigest(last)
+	if err != nil {
+		return Result{}, err
+	}
+	if d != record {
+		return Result{}, newError(ReasonReleaseRecordChanged, "release %s: the latest Helm record (revision %d) is not the revision the platform deployed last "+
+			"(it holds other content the platform wrote earlier, e.g. after `helm rollback` or a copied record); not re-applying it", r, last.Version)
+	}
 	rb := action.NewRollback(cfg)
 	rb.Version = last.Version
 	rb.DisableHooks = true
@@ -520,7 +617,11 @@ func Reapply(ctx context.Context, r Release, o Options) (Result, error) {
 	if err != nil || now == nil {
 		return Result{Action: ActionReapply}, newError(ReasonHelmFailed, "re-applied revision %d of %s, but reading the new record failed: %v", last.Version, r, err)
 	}
-	return Result{Action: ActionReapply, Revision: now.Version, Manifest: now.Manifest}, nil
+	nd, err := RecordDigest(now)
+	if err != nil {
+		return Result{Action: ActionReapply}, newError(ReasonHelmFailed, "re-applied revision %d of %s, but the new record cannot be digested: %v", last.Version, r, err)
+	}
+	return Result{Action: ActionReapply, Revision: now.Version, Manifest: now.Manifest, Record: nd}, nil
 }
 
 // Uninstall 卸载 release（删除策略 Delete，实现规格 X3 §7.6）：不留历史，release 不存在时什么也不做，
@@ -572,7 +673,13 @@ func resultOf(act Action, rel any) (Result, error) {
 	if !ok || r == nil {
 		return Result{Action: act}, fmt.Errorf("helmx: unexpected release record %T", rel)
 	}
-	return Result{Action: act, Revision: r.Version, Manifest: r.Manifest}, nil
+	d, err := producedDigest(r)
+	if err != nil {
+		// Helm 存记录时用的是同一个编码，存得下就编得出来；真出错时按失败报告，调用方不会把这一版当作自己
+		// 部署的。
+		return Result{Action: act, Revision: r.Version, Manifest: r.Manifest}, err
+	}
+	return Result{Action: act, Revision: r.Version, Manifest: r.Manifest, Record: d}, nil
 }
 
 // classify 把 Helm 动作的错误归类。PostRenderError 原样带出（调用方经 ReasonOf 得到 PostRenderRejected）；

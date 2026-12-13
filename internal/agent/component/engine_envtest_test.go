@@ -20,6 +20,8 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -27,9 +29,11 @@ import (
 	"time"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"helm.sh/helm/v4/pkg/action"
 	"helm.sh/helm/v4/pkg/chart/common"
 	chart "helm.sh/helm/v4/pkg/chart/v2"
 	"helm.sh/helm/v4/pkg/chart/v2/loader"
+	"helm.sh/helm/v4/pkg/kube"
 	rcommon "helm.sh/helm/v4/pkg/release/common"
 	release "helm.sh/helm/v4/pkg/release/v1"
 	"helm.sh/helm/v4/pkg/storage"
@@ -42,6 +46,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/cli-runtime/pkg/genericclioptions"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
@@ -231,6 +236,10 @@ func TestEngineEnvtest(t *testing.T) {
 	if rec.HelmRevision != 1 || !slices.Equal(rec.CRDs, []string{engCRDName}) || !slices.Equal(rec.Verified, []string{v1Digest}) || rec.InProgress != nil {
 		t.Fatalf("record = %+v", rec)
 	}
+	// 部署着的那条记录（复核修正 S13）：就是 release 唯一的那条。
+	if rec.DeployedRecord == "" || !slices.Equal(rec.ReleaseRecords, []string{rec.DeployedRecord}) {
+		t.Fatalf("record after install binds no deployed Helm record: %+v", rec)
+	}
 	engCheckInstalled(ctx, t, c, ns)
 	if got := configMapData(); got["message"] != "hello" || got["bundle"] != engBundle || got["fromGlobal"] != engBundle {
 		t.Fatalf("probe-config data = %v", got)
@@ -285,10 +294,13 @@ func TestEngineEnvtest(t *testing.T) {
 	if configMapData()["message"] != "changed" {
 		t.Fatal("upgrade did not change probe-config")
 	}
+	installedRecord := rec.DeployedRecord
 	rec = res.Record
-	if rec.ValuesDigest != r2.ValuesDigest || rec.HelmRevision != 2 {
+	if rec.ValuesDigest != r2.ValuesDigest || rec.HelmRevision != 2 || rec.DeployedRecord == "" || rec.DeployedRecord == installedRecord ||
+		!slices.Contains(rec.ReleaseRecords, rec.DeployedRecord) || !slices.Contains(rec.ReleaseRecords, installedRecord) {
 		t.Fatalf("record after upgrade = %+v", rec)
 	}
+	upgradedRecord := rec.DeployedRecord
 
 	// --- 4. 升级失败：回滚到上一版 ---
 	r3 := req(failingDigest, map[string]any{"message": "broken"})
@@ -313,6 +325,10 @@ func TestEngineEnvtest(t *testing.T) {
 	rec = res.Record
 	if rec.HelmRevision != 4 || rec.ValuesDigest != r2.ValuesDigest || !slices.Contains(rec.Verified, failingDigest) {
 		t.Fatalf("record after rollback = %+v", rec)
+	}
+	// 回滚恢复的正是平台最后部署的那一版（第 2 版的内容复制成第 4 版）：绑定保留。
+	if rec.DeployedRecord != upgradedRecord {
+		t.Fatalf("deployed record after the rollback = %q, want that of revision 2 (%q)", rec.DeployedRecord, upgradedRecord)
 	}
 	// 回滚后部署着的就是 r2 的内容，再交 r2 不执行 Helm。
 	if res, err := member.Apply(ctx, r2, rec); err != nil || !res.NoOp {
@@ -373,6 +389,9 @@ func TestEngineEnvtest(t *testing.T) {
 	}
 	if configMapData()["message"] != "changed" || cr.Record.HelmRevision != 5 {
 		t.Fatalf("probe-config not re-created from the stored values, or revision %d", cr.Record.HelmRevision)
+	}
+	if cr.Record.DeployedRecord != upgradedRecord {
+		t.Fatalf("deployed record after the correction = %q, want %q (the re-applied revision has the same content)", cr.Record.DeployedRecord, upgradedRecord)
 	}
 	rec = cr.Record
 	if cr, err := member.Check(ctx, rec, true); err != nil || engFind(cr.Conditions, deliveryv1alpha1.ConditionDrifted).Reason != component.ReasonNoDrift {
@@ -763,6 +782,247 @@ spec:
 	_, err = e.Apply(ctx2, req, res.Record)
 	if component.ReasonFor(err) == component.ReasonHelmPending {
 		t.Fatalf("restart after cancellation hit HelmPending: %v", err)
+	}
+}
+
+// TestEngineAppliesOnlyTheDeployedRecord（复核 S13）：Record.ReleaseRecords 只说明每条 Helm 记录都是平台写过的，
+// 记录的摘要又不含版本号与状态，所以把更早的一版复制成版本号更大的 deployed 记录、或集群管理员 helm rollback
+// 到更早的一版之后，漂移检查曾把旧版本当作部署着的那一版：按它纠正（把组件退回旧版本）、报 Corrected 与新的
+// HelmRevision，此后输入不变的 Apply 一直是 NoOp。现在部署着的那一版绑定在平台最后一次成功动作写下的那条
+// 记录上（Record.DeployedRecord）：漂移检查报 Drifted=True/ReleaseRecordChanged、NeedsApply，不纠正也不采信，
+// Apply 按当前的输入升级回来。依次覆盖：helm rollback 到更早的一版；helm rollback 到当前这一版（决定 X3-D12
+// 的恢复办法，内容相同，照常采信）；复制更早的记录再删掉一个对象（复核时的复现）；只复制记录不删对象；复制
+// 之后升级失败，Helm 的失败回滚恢复的是复制出的旧内容；原地改写最新一条（版本号不变）为更早的内容。
+func TestEngineAppliesOnlyTheDeployedRecord(t *testing.T) {
+	envtestutil.Assets(t)
+	env := &envtest.Environment{}
+	cfg, err := env.Start()
+	if err != nil {
+		t.Fatalf("start envtest: %v", err)
+	}
+	t.Cleanup(func() { _ = env.Stop() })
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	c, err := client.New(cfg, client.Options{Scheme: scheme.Scheme})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs := kubernetes.NewForConfigOrDie(cfg)
+
+	ep := engLayout(t)
+	v1Digest := engPushChart(t, ep, engRepo, engChartArchive(t, engProbeChart()))
+	failing := engProbeChart()
+	failing["e2e-probe/templates/zz-bad.yaml"] = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: probe-bad\ndata:\n  bad/key: x\n"
+	failingDigest := engPushChart(t, ep, engRepo, engChartArchive(t, failing))
+	var vals engValues
+	fetcher := &engFetcher{ep: ep}
+	pullSecret := []byte(`{"auths":{"registry.matr.test:5000":{"auth":"bWF0ci1yZWFkZXI6eA=="}}}`)
+	member, err := component.New(component.Options{
+		Side:      component.SideMember,
+		Installer: func(context.Context) (*rest.Config, error) { return rest.CopyConfig(cfg), nil },
+		Registry:  func(context.Context) (string, []byte, error) { return engEndpoint, pullSecret, nil },
+		Fetch:     fetcher.fetch,
+		Verify:    func(context.Context, string, ocispec.Descriptor, string) error { return nil },
+		Values:    vals.get,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const ns = "matr-ext-e2e-probe"
+	const rel = "e2e-probe-cluster"
+	facts := engMemberFacts()
+	req := func(chartDigest string, user map[string]any) component.Request {
+		d, s := vals.put(t, engBundle, facts, engEndpoint, helmx.PodSecurityRestricted, user)
+		r := engRequest(engBundle, chartDigest, d, s, false)
+		r.Options.HealthChecks = false
+		r.Options.Timeout = time.Minute
+		return r
+	}
+	message := func() string {
+		t.Helper()
+		var cm corev1.ConfigMap
+		if err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: "probe-config"}, &cm); err != nil {
+			if apierrors.IsNotFound(err) {
+				return "<missing>"
+			}
+			t.Fatal(err)
+		}
+		return cm.Data["message"]
+	}
+	st := storage.Init(driver.NewSecrets(cs.CoreV1().Secrets(ns)))
+	latestVersion := func() int {
+		t.Helper()
+		last, err := st.Last(rel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return last.(*release.Release).Version
+	}
+	// refused 核对漂移检查不采信最新一版：Drifted=True/ReleaseRecordChanged、NeedsApply、不纠正、HelmRevision
+	// 不变，也不写新的 Helm 记录。
+	refused := func(when string, rec *component.Record, want string) component.CheckResult {
+		t.Helper()
+		before := latestVersion()
+		cr, err := member.Check(ctx, rec, true)
+		if err != nil {
+			t.Fatalf("%s: check: %v", when, err)
+		}
+		d := engFind(cr.Conditions, deliveryv1alpha1.ConditionDrifted)
+		if d == nil || d.Status != metav1.ConditionTrue || d.Reason != component.ReasonReleaseRecordChanged || !strings.Contains(d.Message, want) ||
+			cr.Corrected || !cr.NeedsApply || cr.Record.HelmRevision != rec.HelmRevision || cr.Record.DeployedRecord != rec.DeployedRecord {
+			t.Fatalf("%s: check = %+v (corrected %v, needsApply %v, revision %d, want %d)", when, cr.Conditions, cr.Corrected, cr.NeedsApply, cr.Record.HelmRevision, rec.HelmRevision)
+		}
+		if latestVersion() != before {
+			t.Fatalf("%s: the check wrote a Helm record (latest revision %d, was %d)", when, latestVersion(), before)
+		}
+		return cr
+	}
+	// restored 核对 Apply 不是 NoOp，按当前的输入升级回来，并绑定这次写下的那条记录。
+	cur := req(v1Digest, map[string]any{"message": "current"})
+	restored := func(when string, prev *component.Record) *component.Record {
+		t.Helper()
+		before := latestVersion()
+		res, err := member.Apply(ctx, cur, prev)
+		if err != nil || res.NoOp || res.Phase != deliveryv1alpha1.BundleDeploymentApplied || int(res.HelmRevision) != before+1 {
+			t.Fatalf("%s: apply of the current inputs = noop %v, phase %s, revision %d (latest was %d), %v", when, res.NoOp, res.Phase, res.HelmRevision, before, err)
+		}
+		if got := message(); got != "current" {
+			t.Fatalf("%s: live probe-config message = %q after the apply, want current", when, got)
+		}
+		r := res.Record
+		recs, err := helmx.ReadRecords(ctx, helmx.Release{Extension: engBundle, Name: rel, Namespace: ns},
+			helmx.Options{Config: func(context.Context) (*rest.Config, error) { return cfg, nil }})
+		if err != nil || recs.Latest == nil || r.DeployedRecord == "" || recs.Latest.Digest != r.DeployedRecord || !slices.Equal(r.ReleaseRecords, recs.Digests) {
+			t.Fatalf("%s: record after the apply = %+v, want it bound to the latest Helm record %+v (%v)", when, r, recs.Latest, err)
+		}
+		if cr, err := member.Check(ctx, r, true); err != nil || engFind(cr.Conditions, deliveryv1alpha1.ConditionDrifted).Reason != component.ReasonNoDrift {
+			t.Fatalf("%s: check after the apply = %+v, %v", when, cr.Conditions, err)
+		}
+		return r
+	}
+	copyAsLatest := func(r *release.Release) int {
+		t.Helper()
+		cp := *r
+		cp.Version = latestVersion() + 1
+		cp.Info = &release.Info{Status: rcommon.StatusDeployed, Description: "copied"}
+		if err := st.Create(&cp); err != nil {
+			t.Fatal(err)
+		}
+		return cp.Version
+	}
+
+	// 第 1 版 old-v1，第 2 版 current。
+	res, err := member.Apply(ctx, req(v1Digest, map[string]any{"message": "old-v1"}), nil)
+	if err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	res, err = member.Apply(ctx, cur, res.Record)
+	if err != nil || message() != "current" || res.HelmRevision != 2 {
+		t.Fatalf("upgrade = %+v, %v", res, err)
+	}
+	rec := res.Record
+	oldRec, err := st.Get(rel, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := oldRec.(*release.Release)
+
+	// --- 1. 集群管理员 helm rollback 到第 1 版：live 对象回到 old-v1。不采信，Apply 升级回来 ---
+	engHelmRollback(ctx, t, env, ns, rel, 1)
+	if got := message(); got != "old-v1" {
+		t.Fatalf("helm rollback did not restore revision 1: message %q", got)
+	}
+	if cr, err := member.Check(ctx, rec, false); err != nil || cr.Record.HelmRevision != rec.HelmRevision || !cr.NeedsApply {
+		t.Fatalf("check without correction adopted the rolled-back revision: %+v, %v", cr, err)
+	}
+	cr := refused("after helm rollback to revision 1", rec, "revision 3")
+	rec = restored("after helm rollback to revision 1", cr.Record)
+
+	// --- 2. helm rollback 到当前这一版（决定 X3-D12 的恢复办法）：内容相同，照常采信，输入不变时不执行 Helm ---
+	engHelmRollback(ctx, t, env, ns, rel, int(rec.HelmRevision))
+	cr, err = member.Check(ctx, rec, true)
+	if err != nil || engFind(cr.Conditions, deliveryv1alpha1.ConditionDrifted).Reason != component.ReasonNoDrift ||
+		int(cr.Record.HelmRevision) != latestVersion() || cr.Record.DeployedRecord != rec.DeployedRecord || cr.NeedsApply {
+		t.Fatalf("check after helm rollback to the current revision = %+v (revision %d), %v", cr.Conditions, cr.Record.HelmRevision, err)
+	}
+	rec = cr.Record
+	if res, err := member.Apply(ctx, cur, rec); err != nil || !res.NoOp {
+		t.Fatalf("apply after helm rollback to the current revision = noop %v, %v", res.NoOp, err)
+	}
+
+	// --- 3. 复核时的复现：能写组件命名空间里 Secret 的人把第 1 版复制成 deployed 的最新一版，再删掉一个对象引出
+	// 纠正。漂移检查不按旧版本补回（probe-config 不能以 old-v1 回来），Apply 不是 NoOp ---
+	copied := copyAsLatest(old)
+	if err := c.Delete(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "probe-config"}}); err != nil {
+		t.Fatal(err)
+	}
+	cr = refused("after a copied older record", rec, fmt.Sprintf("revision %d", copied))
+	if got := message(); got != "<missing>" {
+		t.Fatalf("the check re-created probe-config from the copied older record: message %q", got)
+	}
+	rec = restored("after a copied older record", cr.Record)
+
+	// --- 4. 只复制记录、不删对象：输入不变的 Apply 也不能跳过 Helm（否则复制出的旧版本一直留着，下一次纠正就
+	// 按它来） ---
+	copyAsLatest(old)
+	rec = restored("after a copied older record without drift", rec)
+
+	// --- 5. 复制之后升级失败：Helm 的失败回滚恢复“上一个 deployed 的版本”，即复制出的旧内容。绑定清空，漂移
+	// 检查不采信，输入不变的 Apply 照样升级 ---
+	copyAsLatest(old)
+	res, err = member.Apply(ctx, req(failingDigest, map[string]any{"message": "broken"}), rec)
+	if component.ReasonFor(err) != component.ReasonRolledBack {
+		t.Fatalf("failing upgrade over a copied older record = %v (%+v)", err, res.Conditions)
+	}
+	if got := message(); got != "old-v1" {
+		t.Fatalf("the rollback did not restore the copied content: message %q", got)
+	}
+	if res.Record.DeployedRecord != "" || res.Record.ChartDigest != v1Digest {
+		t.Fatalf("record after a rollback onto other content = %+v, want no deployed record", res.Record)
+	}
+	refused("after a rollback onto a copied older record", res.Record, "does not know which Helm record it deployed last")
+	rec = restored("after a rollback onto a copied older record", res.Record)
+
+	// --- 6. 原地改写最新一条（版本号不变）为第 1 版的内容：版本号对得上，内容不是平台最后部署的那一条 ---
+	lastRec, err := st.Last(rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	overwritten := *old
+	overwritten.Version = lastRec.(*release.Release).Version
+	overwritten.Info = lastRec.(*release.Release).Info
+	overwritten.Labels = lastRec.(*release.Release).Labels
+	if err := st.Update(&overwritten); err != nil {
+		t.Fatal(err)
+	}
+	if int(rec.HelmRevision) != overwritten.Version {
+		t.Fatalf("record revision %d, latest %d", rec.HelmRevision, overwritten.Version)
+	}
+	cr = refused("after the latest record was overwritten with older content", rec, fmt.Sprintf("revision %d", overwritten.Version))
+	restored("after the latest record was overwritten with older content", cr.Record)
+}
+
+// engHelmRollback 以 envtest 的管理员身份做一次 helm rollback（Helm SDK 的 Rollback，取 CLI 的默认值：
+// ServerSideApply auto、跑钩子），回到 release 的第 version 版。
+func engHelmRollback(ctx context.Context, t *testing.T, env *envtest.Environment, ns, rel string, version int) {
+	t.Helper()
+	kc := filepath.Join(t.TempDir(), "kubeconfig")
+	if err := os.WriteFile(kc, env.KubeConfig, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	flags := genericclioptions.NewConfigFlags(false)
+	flags.KubeConfig, flags.Namespace = &kc, &ns
+	hc := action.NewConfiguration()
+	if err := hc.Init(flags, ns, "secret"); err != nil {
+		t.Fatal(err)
+	}
+	rb := action.NewRollback(hc)
+	rb.Version = version
+	rb.WaitStrategy = kube.HookOnlyStrategy
+	rb.WaitOptions = []kube.WaitOption{kube.WithWaitContext(ctx)}
+	rb.Timeout = time.Minute
+	if err := rb.Run(rel); err != nil {
+		t.Fatalf("helm rollback %s %d: %v", rel, version, err)
 	}
 }
 

@@ -45,7 +45,8 @@ const (
 	// delivery.matrspace.com/bundledeployment=<BD 名>，例如 bootstrap 装的 release）。平台不接管它。
 	ReasonReleaseNotOwned = "ReleaseNotOwned"
 	// ReasonReleaseRecordChanged：release 的 Helm 记录里有调用方最后一次动作之后别人写进或改过的内容
-	// （Options.TrustedRecords）。平台不按这样的记录升级、纠正或卸载。
+	// （Options.TrustedRecords）。平台不按这样的记录升级、纠正或卸载。Reapply 另在最新一版不是调用方最后
+	// 部署的那一版时返回它（复核修正 S13）。
 	ReasonReleaseRecordChanged = "ReleaseRecordChanged"
 )
 

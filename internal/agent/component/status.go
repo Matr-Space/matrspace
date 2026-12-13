@@ -63,7 +63,8 @@ const (
 	ReasonRolledBack              = helmx.ReasonRolledBack
 	ReasonInventoryWriteFailed    = "InventoryWriteFailed"
 	// ReasonReleaseRecordChanged：release 的 Helm 记录里有平台没写过的内容（Record.ReleaseRecords），不按它
-	// 升级、纠正或卸载。也用在 Drifted 条件上。
+	// 升级、纠正或卸载。也用在 Drifted 条件上，另指最新一版不是平台最后部署的那一版（Record.DeployedRecord：
+	// helm rollback 或复制出的更早内容），这时不纠正、不采信，由 Apply 升级回当前的输入。
 	ReasonReleaseRecordChanged = helmx.ReasonReleaseRecordChanged
 
 	// Ready 条件。

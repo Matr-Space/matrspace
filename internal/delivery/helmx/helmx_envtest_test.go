@@ -25,6 +25,7 @@ import (
 
 	"helm.sh/helm/v4/pkg/chart/common"
 	chart "helm.sh/helm/v4/pkg/chart/v2"
+	rcommon "helm.sh/helm/v4/pkg/release/common"
 	release "helm.sh/helm/v4/pkg/release/v1"
 	"helm.sh/helm/v4/pkg/storage"
 	"helm.sh/helm/v4/pkg/storage/driver"
@@ -283,8 +284,11 @@ func TestHelmxEnvtest(t *testing.T) {
 		if err := helmx.Uninstall(ctx, r, o); err != nil {
 			t.Fatalf("uninstalling a missing release: %v", err)
 		}
-		if _, err := helmx.Reapply(ctx, r, o); helmx.ReasonOf(err) != helmx.ReasonHelmFailed {
+		if _, err := helmx.Reapply(ctx, r, res.Record, o); helmx.ReasonOf(err) != helmx.ReasonHelmFailed {
 			t.Fatalf("reapply without a release = %v", err)
+		}
+		if _, err := helmx.Reapply(ctx, r, "", o); err == nil {
+			t.Fatal("reapply without the digest of the deployed record ran")
 		}
 	})
 
@@ -311,12 +315,19 @@ func TestHelmxEnvtest(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := helmx.InstallOrUpgrade(ctx, r, parent, vals, o); err != nil {
+		installed, err := helmx.InstallOrUpgrade(ctx, r, parent, vals, o)
+		if err != nil {
 			t.Fatal(err)
 		}
 		trusted, err := helmx.RecordDigests(ctx, r, o)
 		if err != nil || len(trusted) != 1 {
 			t.Fatalf("record digests = %v, %v", trusted, err)
+		}
+		// Result.Record 取自 Helm 交回的记录（内存里的对象，带着子 chart），与存进 Secret 再读出来的那条摘要相同
+		// （复核修正 S13：调用方据此确认部署着的正是自己写下的那一版）。
+		if recs, err := helmx.ReadRecords(ctx, r, o); err != nil || installed.Record == "" || recs.Latest == nil ||
+			recs.Latest.Digest != installed.Record || recs.Latest.Version != 1 || !recs.Latest.Deployed() || !slices.Equal(recs.Digests, trusted) {
+			t.Fatalf("records after install = %+v, %v (result record %q)", recs, err, installed.Record)
 		}
 		o.TrustedRecords = trusted
 		exists := func(name string) bool {
@@ -341,9 +352,9 @@ func TestHelmxEnvtest(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		res, err := helmx.Reapply(ctx, r, o)
-		if err != nil || res.Action != helmx.ActionReapply || res.Revision != 2 {
-			t.Fatalf("reapply = %+v, %v", res, err)
+		res, err := helmx.Reapply(ctx, r, installed.Record, o)
+		if err != nil || res.Action != helmx.ActionReapply || res.Revision != 2 || res.Record != installed.Record {
+			t.Fatalf("reapply = %+v, %v (want the content of %s)", res, err, installed.Record)
 		}
 		if !exists("parent") || !exists("child") {
 			t.Fatal("reapply did not re-create the parent and subchart objects")
@@ -363,9 +374,49 @@ func TestHelmxEnvtest(t *testing.T) {
 			t.Fatalf("uninstall for another owner = %v", err)
 		}
 
-		// 有人改写了一条记录：Plan、InstallOrUpgrade、Reapply、Uninstall 都在动手之前停下。
+		// 输入变了的升级：Result.Record 是新的内容，读回的最新一条就是它。
 		cs := kubernetes.NewForConfigOrDie(cfg)
 		st := storage.Init(driver.NewSecrets(cs.CoreV1().Secrets(r.Namespace)))
+		vals2, err := helmx.WithPlatformValues(map[string]any{"edition": "2"}, helmx.PlatformValues("sub", helmx.ClusterFacts{Type: helmx.ClusterTypeManaged}, "", false, ""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		upgraded, err := helmx.InstallOrUpgrade(ctx, r, parent, vals2, o)
+		if err != nil || upgraded.Revision != 3 || upgraded.Record == "" || upgraded.Record == installed.Record {
+			t.Fatalf("upgrade = %+v, %v", upgraded, err)
+		}
+		recs, err := helmx.ReadRecords(ctx, r, o)
+		if err != nil || recs.Latest == nil || recs.Latest.Digest != upgraded.Record || recs.Latest.Version != 3 || len(recs.Digests) != 2 {
+			t.Fatalf("records after upgrade = %+v, %v", recs, err)
+		}
+		o.TrustedRecords = recs.Digests
+		// 有人把第 1 版（更早的内容）复制成 deployed 的第 4 版（复核 S13）：每条记录都还是调用方写过的内容，
+		// Plan 照常（升级回当前输入正是恢复的办法），Reapply 却不能把它当作部署着的那一版再应用。
+		old1, err := st.Get(r.Name, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		copied := old1.(*release.Release)
+		copied.Version = 4
+		copied.Info = &release.Info{Status: rcommon.StatusDeployed}
+		if err := st.Create(copied); err != nil {
+			t.Fatal(err)
+		}
+		if act, _, err := helmx.Plan(ctx, r, o); err != nil || act != helmx.ActionUpgrade {
+			t.Fatalf("plan over a copied older record = %s, %v (the upgrade back to the current inputs must stay possible)", act, err)
+		}
+		if res, err := helmx.Reapply(ctx, r, upgraded.Record, o); helmx.ReasonOf(err) != helmx.ReasonReleaseRecordChanged || res.Action != "" ||
+			!strings.Contains(err.Error(), "revision 4") {
+			t.Fatalf("reapply over a copied older record = %+v, %v", res, err)
+		}
+		if l, err := helmx.Latest(ctx, r, o); err != nil || l.Version != 4 {
+			t.Fatalf("reapply over a copied older record wrote a record: %+v, %v", l, err)
+		}
+		if _, err := st.Delete(r.Name, 4); err != nil {
+			t.Fatal(err)
+		}
+
+		// 有人改写了一条记录：Plan、InstallOrUpgrade、Reapply、Uninstall 都在动手之前停下。
 		last, err := st.Last(r.Name)
 		if err != nil {
 			t.Fatal(err)
@@ -382,7 +433,7 @@ func TestHelmxEnvtest(t *testing.T) {
 		if res, err := helmx.InstallOrUpgrade(ctx, r, parent, vals, o); helmx.ReasonOf(err) != helmx.ReasonReleaseRecordChanged || res.Action != "" {
 			t.Fatalf("upgrade with an edited record = %+v, %v", res, err)
 		}
-		if res, err := helmx.Reapply(ctx, r, o); helmx.ReasonOf(err) != helmx.ReasonReleaseRecordChanged || res.Action != "" {
+		if res, err := helmx.Reapply(ctx, r, upgraded.Record, o); helmx.ReasonOf(err) != helmx.ReasonReleaseRecordChanged || res.Action != "" {
 			t.Fatalf("reapply with an edited record = %+v, %v", res, err)
 		}
 		if err := helmx.Uninstall(ctx, r, o); helmx.ReasonOf(err) != helmx.ReasonReleaseRecordChanged {

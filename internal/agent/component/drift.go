@@ -65,8 +65,10 @@ type CheckResult struct {
 	// Corrected 为真时缺失的对象已经按 release 部署着的那一版原样再应用补回（helmx.Reapply）。
 	Corrected bool
 	// NeedsApply 为真时要等连上 hub 后由 Apply 处理：release 整个不见了（例如被人 helm uninstall，没有 chart
-	// 可用，Apply 重装），或 release 的记录核对不过（ReleaseRecordChanged：不按别人写的记录纠正，Apply 重新取
-	// chart，并在记录恢复之前同样停下报告）。
+	// 可用，Apply 重装），release 的记录核对不过（ReleaseRecordChanged：不按别人写的记录纠正，Apply 重新取
+	// chart，并在记录恢复之前同样停下报告），或最新一版不是平台最后部署的那一版（同样报
+	// ReleaseRecordChanged：helm rollback 或复制出的更早内容，Apply 按当前的输入升级回来，见
+	// Record.DeployedRecord）。
 	NeedsApply bool
 	// Record 是更新后的记录（纠正会产生新的 Helm 版本）。
 	Record *Record
@@ -81,6 +83,12 @@ type CheckResult struct {
 // 一条要带本 BundleDeployment 的标签。不过时报 Drifted=True/ReleaseRecordChanged 并置 NeedsApply，不纠正：
 // Helm 按记录里的清单以 matr-installer 的身份建对象，能在组件命名空间里建 Secret 的人不能借此拿到
 // cluster-admin。Record 里还没有记录摘要时同样不纠正（无从核对）。
+//
+// 最新一条还必须正是平台最后部署的那一条（Record.DeployedRecord，复核修正 S13）：能写这些 Secret 的人
+// 把更早的一版复制成版本号更大的 deployed 记录、或集群管理员 helm rollback 到更早的一版时，每条记录都
+// 还是平台写过的内容，按最新一版纠正就是把组件退回旧版本（例如带已知漏洞的旧镜像），还会把它报成
+// HelmRevision 与 Corrected。这时同样报 Drifted=True/ReleaseRecordChanged 并置 NeedsApply，不改
+// HelmRevision、不纠正，Apply 按当前的输入升级回来。
 //
 // correct 由调用方按 CorrectionAllowed 决定（断连超过 T 后传假）。correct 为真时还按记录的 Pod 安全级别与
 // 当前的仓库配置对齐命名空间（refreshNamespace）。
@@ -138,6 +146,22 @@ func (e *Engine) Check(ctx context.Context, rec *Record, correct bool) (CheckRes
 			fmt.Sprintf("release %s revision %d is %s", rel, last.Version, state)))
 		return out, nil
 	}
+	latestDigest, err := helmx.RecordDigest(last)
+	if err != nil {
+		return out, err
+	}
+	if rec.DeployedRecord == "" || latestDigest != rec.DeployedRecord {
+		out.NeedsApply = true
+		msg := fmt.Sprintf("release %s: the latest Helm record (revision %d) is not the revision the platform deployed last "+
+			"(it holds other content the platform wrote earlier, e.g. after `helm rollback` or a copied record); "+
+			"not correcting from it and not adopting it, the next apply upgrades back to the current inputs", rel, last.Version)
+		if rec.DeployedRecord == "" {
+			msg = fmt.Sprintf("release %s: this agent does not know which Helm record it deployed last (its last action failed, "+
+				"or what it read back was not the record it wrote), so revision %d cannot be confirmed; not correcting until the next apply", rel, last.Version)
+		}
+		out.Conditions = append(out.Conditions, st.cond(deliveryv1alpha1.ConditionDrifted, metav1.ConditionTrue, ReasonReleaseRecordChanged, msg))
+		return out, nil
+	}
 	refs, err := helmx.ManifestObjects(last.Manifest)
 	if err != nil {
 		return out, err
@@ -152,7 +176,8 @@ func (e *Engine) Check(ctx context.Context, rec *Record, correct bool) (CheckRes
 	if err != nil {
 		return out, err
 	}
-	// 记录核对过，最新一版的内容是本 engine 写下的（集群管理员用 helm rollback 复制出的同样内容也算）。
+	// 记录核对过，最新一版就是本 engine 最后部署的那一条（集群管理员 helm rollback 到这一版、复制出的同样
+	// 内容也算，例如按决定 X3-D12 从 pending-upgrade 回滚之后）。
 	out.Record.HelmRevision = int32(last.Version)
 
 	drift := st.cond(deliveryv1alpha1.ConditionDrifted, metav1.ConditionFalse, ReasonNoDrift, "")
@@ -165,14 +190,20 @@ func (e *Engine) Check(ctx context.Context, rec *Record, correct bool) (CheckRes
 		msg := fmt.Sprintf("%d object(s) missing: %s", len(missing), strings.Join(missing, ", "))
 		drift = st.cond(deliveryv1alpha1.ConditionDrifted, metav1.ConditionTrue, ReasonObjectsMissing, msg)
 		if correct && rec.Options.DriftCorrection {
-			res, err := e.correct(ctx, rel, hopts, bd)
+			res, err := e.correct(ctx, rel, hopts, bd, rec.DeployedRecord)
 			if res.Action != "" {
-				out.Record.ReleaseRecords = e.rebind(ctx, rel, hopts, bd)
+				// 纠正把同样的内容复制成新的一版：DeployedRecord 只在读回的最新一条仍是它时保留。
+				e.rebind(ctx, rel, hopts, bd, out.Record, "", 0)
 			}
-			if err != nil {
+			switch r := helmx.ReasonOf(err); {
+			case r == helmx.ReasonReleaseRecordChanged || r == helmx.ReasonReleaseNotOwned:
+				// 上面核对之后、Helm 动作之前记录又变了（helmx.Reapply 动手之前再核对一次）：同样不纠正，交给 Apply。
+				out.NeedsApply = true
+				drift = st.cond(deliveryv1alpha1.ConditionDrifted, metav1.ConditionTrue, r, msg+"; not correcting: "+err.Error())
+			case err != nil:
 				checkErr = errors.Join(checkErr, fmt.Errorf("re-apply %s: %w", rel, err))
 				drift = st.cond(deliveryv1alpha1.ConditionDrifted, metav1.ConditionTrue, ReasonObjectsMissing, msg+"; correction failed: "+err.Error())
-			} else {
+			default:
 				e.o.Metrics.observeDriftCorrection(rec.Bundle)
 				out.Corrected = true
 				out.Record.HelmRevision = int32(res.Revision)
@@ -191,9 +222,10 @@ func (e *Engine) Check(ctx context.Context, rec *Record, correct bool) (CheckRes
 	return out, checkErr
 }
 
-// correct 把最新一版原样再应用一次（helmx.Reapply：用记录里已渲染好的清单，不重新渲染，见它的说明）。
-// 前后写进行中标记，agent 在纠正中途被强杀时下一次 Apply 的 HelmPending 消息能说明原因。
-func (e *Engine) correct(ctx context.Context, rel helmx.Release, o helmx.Options, bd string) (helmx.Result, error) {
+// correct 把最新一版原样再应用一次（helmx.Reapply：用记录里已渲染好的清单，不重新渲染，见它的说明）；
+// deployed 是 Record.DeployedRecord，Reapply 在 Helm 动作之前再核对最新一版就是它。前后写进行中标记，
+// agent 在纠正中途被强杀时下一次 Apply 的 HelmPending 消息能说明原因。
+func (e *Engine) correct(ctx context.Context, rel helmx.Release, o helmx.Options, bd, deployed string) (helmx.Result, error) {
 	if e.o.Progress != nil {
 		mark := &InProgress{Action: string(helmx.ActionReapply), StartedAt: metav1.NewTime(e.o.Now())}
 		if err := e.o.Progress(ctx, bd, mark); err != nil {
@@ -205,5 +237,5 @@ func (e *Engine) correct(ctx context.Context, rel helmx.Release, o helmx.Options
 			}
 		}()
 	}
-	return helmx.Reapply(ctx, rel, o)
+	return helmx.Reapply(ctx, rel, deployed, o)
 }

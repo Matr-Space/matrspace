@@ -31,7 +31,10 @@ import (
 	"helm.sh/helm/v4/pkg/kube"
 	rcommon "helm.sh/helm/v4/pkg/release/common"
 	release "helm.sh/helm/v4/pkg/release/v1"
+	"helm.sh/helm/v4/pkg/storage"
+	"helm.sh/helm/v4/pkg/storage/driver"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/rest"
 )
 
@@ -267,5 +270,84 @@ func TestReasonOf(t *testing.T) {
 	}
 	if e.Error() != "RolledBack: x" || (&Error{Reason: ReasonHelmFailed}).Error() != ReasonHelmFailed {
 		t.Errorf("Error() = %q", e.Error())
+	}
+}
+
+// TestProducedDigestMatchesTheStoredRecord：Result.Record 取自 Helm 交回的内存对象，调用方拿它与之后读回的
+// 记录比（复核修正 S13），所以两者的摘要必须相同。经 Helm 真正的 secret 驱动（JSON、gzip、base64）存一次、
+// 读一次来比：空的 values 被 omitempty 丢掉、整数变成 float64、时间丢掉时区名与单调时钟、钩子的执行结果
+// 在存储之后才写上，这些都不能让摘要变。
+func TestProducedDigestMatchesTheStoredRecord(t *testing.T) {
+	loc := time.FixedZone("CST", 8*3600)
+	now := time.Now().In(loc)
+	for _, tc := range []struct {
+		desc   string
+		config map[string]any
+		// rawDiffers：不规范化、直接对内存对象算的摘要与存储后的不同（这一项说明规范化是必要的）。
+		rawDiffers bool
+	}{
+		{"empty values", map[string]any{}, true},
+		{"nil values", nil, false},
+		{"integers and nesting", map[string]any{"n": 3, "big": int64(1<<62 + 1), "list": []any{1, "a", map[string]any{"x": int32(2)}}, "f": 1.5}, true},
+	} {
+		t.Run(tc.desc, func(t *testing.T) {
+			rel := &release.Release{
+				Name: "probe-cluster", Namespace: "matr-ext-probe", Version: 1,
+				Info: &release.Info{Status: rcommon.StatusDeployed, LastDeployed: now},
+				Chart: &chart.Chart{
+					Metadata:  &chart.Metadata{APIVersion: chart.APIVersionV2, Name: "probe", Version: "0.1.0"},
+					Templates: []*common.File{{Name: "templates/cm.yaml", Data: []byte("kind: ConfigMap\n"), ModTime: now}},
+					Values:    map[string]any{},
+				},
+				Config:      tc.config,
+				Manifest:    "---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: c\n",
+				Hooks:       []*release.Hook{{Name: "h", Kind: "Job", Manifest: "kind: Job\n", LastRun: release.HookExecution{StartedAt: now, Phase: release.HookPhaseSucceeded}}},
+				ApplyMethod: "ssa",
+				Labels:      map[string]string{LabelBundleDeployment: "component.probe"},
+			}
+			produced, err := producedDigest(rel)
+			if err != nil {
+				t.Fatal(err)
+			}
+			st := storage.Init(driver.NewSecrets(fake.NewClientset().CoreV1().Secrets(rel.Namespace)))
+			if err := st.Create(rel); err != nil {
+				t.Fatal(err)
+			}
+			got, err := st.Get(rel.Name, rel.Version)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stored, err := RecordDigest(got.(*release.Release))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if produced != stored {
+				t.Fatalf("digest of the record Helm returned = %s, of the stored record = %s", produced, stored)
+			}
+			if raw, err := RecordDigest(rel); err != nil || (raw != stored) != tc.rawDiffers {
+				t.Fatalf("raw digest %s vs stored %s (%v): want differ=%v", raw, stored, err, tc.rawDiffers)
+			}
+			// 往返是幂等的：读回的记录再规范化一次，摘要不变。
+			if again, err := producedDigest(got.(*release.Release)); err != nil || again != stored {
+				t.Fatalf("normalizing a stored record changed its digest: %s, %v (want %s)", again, err, stored)
+			}
+		})
+	}
+}
+
+// TestReapplyRequiresTheDeployedRecord：Reapply 不给部署着的那一版记录的摘要时在碰集群之前失败（复核修正
+// S13：调用方必须说清楚要再应用的是哪一版）；ReadRecords 没有 Options.Config 时同样失败。
+func TestReapplyRequiresTheDeployedRecord(t *testing.T) {
+	r := Release{Extension: "probe", Name: "probe-cluster", Namespace: "matr-ext-probe"}
+	called := false
+	o := Options{Config: func(context.Context) (*rest.Config, error) {
+		called = true
+		return &rest.Config{Host: "http://127.0.0.1:1"}, nil
+	}}
+	if _, err := Reapply(context.Background(), r, "", o); err == nil || called {
+		t.Fatalf("reapply without the deployed record = %v (config requested %v)", err, called)
+	}
+	if _, err := ReadRecords(context.Background(), r, Options{}); err == nil {
+		t.Fatal("ReadRecords without Options.Config succeeded")
 	}
 }

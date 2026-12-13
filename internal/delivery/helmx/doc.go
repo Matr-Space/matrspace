@@ -31,7 +31,8 @@ limitations under the License.
 //   - PostRenderer：强制组件 chart 契约第 2–4 条并加归属标签（实现规格 X3 §7.5），检查落在 Helm 解码出的对象上；
 //   - InstallOrUpgrade、Uninstall、Reapply：Helm 动作，release 卡在 pending-* 时不自动解锁（决定 X3-D12）；
 //     动手之前核对 release 的 Helm 记录（BundleDeployment 驱动时要带它的标签，调用方记下的内容摘要
-//     RecordDigests 之外的记录一律不认），因为能写 release 命名空间里 Secret 的人都能写这些记录。
+//     RecordDigests 之外的记录一律不认），因为能写 release 命名空间里 Secret 的人都能写这些记录；动作成功
+//     时 Result.Record 是 Helm 交回的那条记录的摘要，调用方据以确认部署着的正是自己写下的那一版（ReadRecords）。
 //
 // Helm 的 server-side apply 字段管理者是进程级的全局变量 kube.ManagedFieldsManager，本包的 init 把它
 // 固定为 matr-helm（决定 X3-D7）。不固定时 Helm 取二进制名，agent 与 controller-manager 写出的管理者

@@ -211,6 +211,15 @@ type Record struct {
 	// ReleaseRecordChanged、不动手（复核修正）。为空表示还没有可核对的记录（没执行过 Helm，或动作之后没
 	// 读回来），这时只核对 release 是不是本 BundleDeployment 装的。
 	ReleaseRecords []string `json:"releaseRecords,omitempty"`
+	// DeployedRecord 是本 engine 最后一次成功的安装或升级写下的那条 Helm 记录的内容摘要（helmx.Result.Record，
+	// 取自 Helm 交回的记录本身）。ReleaseRecords 只说明每条记录都是平台写过的，摘要又不含版本号与状态：
+	// 把更早的一版复制成版本号更大的 deployed 记录、或集群管理员 helm rollback 到更早的一版之后，每条记录都
+	// 还在其中（复核 S13）。所以漂移检查只在最新一条的摘要等于它时才把最新一版当作部署着的、按它纠正，输入
+	// 不变的 Apply 也只在这时跳过 Helm；否则报 Drifted=True/ReleaseRecordChanged，由 Apply 升级回当前的输入
+	// （升级之前的核对仍是 ReleaseRecords）。失败回滚与漂移纠正把同样的内容复制成新的一版，之后最新一条的
+	// 摘要仍等于它时保留，否则清空（见 Engine.rebind）。为空表示不知道部署着的是不是平台最后部署的那一版
+	// （还没成功应用过，或动作之后读回的最新一条不是自己写下的），这时不纠正、不跳过 Helm。
+	DeployedRecord string `json:"deployedRecord,omitempty"`
 	// PodSecurity 是应用时 values 给的命名空间 Pod 安全级别。输入不变时与漂移纠正时按它重写命名空间标签；
 	// 为空时（还没应用成功过）不重写，免得按默认级别放宽。
 	PodSecurity string `json:"podSecurity,omitempty"`
@@ -483,8 +492,13 @@ func (e *Engine) apply(ctx context.Context, req Request, prev *Record, st *apply
 		}
 	}
 	if hres.Action != "" {
-		// 动作开始了（核对都已通过），不论成败都可能写了新的记录：记下现在的全部记录，下一次只认它们。
-		rec.ReleaseRecords = e.rebind(ctx, rel, hopts, req.Name)
+		// 动作开始了（核对都已通过），不论成败都可能写了新的记录：记下现在的全部记录，下一次只认它们；
+		// 成功时部署着的就是这次写下的那条（hres.Record），失败时只在恢复出来的仍是原来那一版时保留。
+		produced := ""
+		if herr == nil {
+			produced = hres.Record
+		}
+		e.rebind(ctx, rel, hopts, req.Name, rec, produced, hres.Revision)
 	}
 	if herr != nil {
 		var he *helmx.Error
@@ -511,22 +525,47 @@ func (e *Engine) apply(ctx context.Context, req Request, prev *Record, st *apply
 	return st.applied(req, rec, h), nil
 }
 
-// rebind 在本 engine 的一次 Helm 动作之后读回 release 的全部记录，返回它们的内容摘要（写进
-// Record.ReleaseRecords）。读不回来时返回 nil 并记日志：下一次只核对归属标签，不至于因为一次读失败把组件
-// 永远卡在 ReleaseRecordChanged 上。
-func (e *Engine) rebind(ctx context.Context, rel helmx.Release, o helmx.Options, bd string) []string {
-	ds, err := helmx.RecordDigests(context.WithoutCancel(ctx), rel, o)
+// rebind 在本 engine 的一次 Helm 动作之后读回 release 的全部记录，更新 rec.ReleaseRecords（下一次动手之前
+// 只认这些内容）与 rec.DeployedRecord（复核修正 S13）：
+//   - produced 非空（安装或升级成功，helmx.Result.Record）：最新一条正是这次写下的那条（版本号是 revision、
+//     deployed、摘要等于 produced）时它成为 DeployedRecord；不是时（动作结束到读回之间有人写进了记录）清空。
+//   - produced 为空（动作失败、失败后的回滚、漂移纠正）：最新一条 deployed 且摘要仍等于原来的
+//     DeployedRecord 时保留，否则清空。失败回滚恢复的是“上一个 deployed 的版本”，那一版若是别人复制成
+//     最新一版的更早内容，恢复出来的就不是平台最后部署的那一版，不能据此让输入不变的 Apply 跳过 Helm。
+//
+// 读不回来时两项都清空并记日志：下一次 Apply 只核对归属标签、照样升级一次并重新记下，漂移检查在那之前
+// 不纠正，不至于因为一次读失败把组件永远卡在 ReleaseRecordChanged 上。
+func (e *Engine) rebind(ctx context.Context, rel helmx.Release, o helmx.Options, bd string, rec *Record, produced string, revision int) {
+	recs, err := helmx.ReadRecords(context.WithoutCancel(ctx), rel, o)
 	if err != nil {
-		e.o.Log.Error(err, "read back release records after a Helm action; the next action only checks the owner label", "bundleDeployment", bd)
-		return nil
+		e.o.Log.Error(err, "read back release records after a Helm action; the next apply only checks the owner label and upgrades again", "bundleDeployment", bd)
+		rec.ReleaseRecords, rec.DeployedRecord = nil, ""
+		return
 	}
-	return ds
+	rec.ReleaseRecords = recs.Digests
+	last := recs.Latest
+	switch {
+	case produced != "":
+		if last.Deployed() && last.Version == revision && last.Digest == produced {
+			rec.DeployedRecord = produced
+			return
+		}
+		e.o.Log.Info("the latest Helm record is not the one this action wrote; not treating it as deployed by the platform",
+			"bundleDeployment", bd, "release", rel.String(), "revision", revision)
+		rec.DeployedRecord = ""
+	case rec.DeployedRecord != "" && last.Deployed() && last.Digest == rec.DeployedRecord:
+		// 回滚或纠正把平台最后部署的那一版原样复制成了新的一版：仍是它。
+	default:
+		rec.DeployedRecord = ""
+	}
 }
 
 // noop 判断能否跳过 Helm：Record 的输入与 Request 相同，没有进行中的标记，release 的记录核对通过（见
-// Record.ReleaseRecords），最新一版就是记录里的那一版且是 deployed。跳过时照样按当前的仓库配置与记录的
-// Pod 安全级别对齐命名空间（refreshNamespace）：输入不变时也要跟上 matr-registry 的凭据轮换，补回被删的
-// matr-registry-pull 与被改的 Pod 安全标签（复核修正）。返回的 bool 为真时 Result 与错误就是这次 Apply 的结果。
+// Record.ReleaseRecords），最新一版就是记录里的那一版、是 deployed，内容就是平台最后部署的那一条（见
+// Record.DeployedRecord：复制成最新一版的更早内容不算，否则输入不变的 Apply 永远不会把它升级回来，复核
+// 修正 S13）。跳过时照样按当前的仓库配置与记录的 Pod 安全级别对齐命名空间（refreshNamespace）：输入不变
+// 时也要跟上 matr-registry 的凭据轮换，补回被删的 matr-registry-pull 与被改的 Pod 安全标签（复核修正）。
+// 返回的 bool 为真时 Result 与错误就是这次 Apply 的结果。
 func (e *Engine) noop(ctx context.Context, cfg *rest.Config, c client.Client, req Request, prev *Record, rel helmx.Release, st *applyStatus) (Result, bool, error) {
 	refs, ok := e.unchanged(ctx, cfg, req, prev, rel)
 	if !ok {
@@ -547,7 +586,7 @@ func (e *Engine) noop(ctx context.Context, cfg *rest.Config, c client.Client, re
 // unchanged 报告 noop 的前提是否成立，成立时返回 release 最新一版清单里的对象。任何一项不成立或读不出来
 // 都返回假：交给完整的应用路径，核对不过的情况由它在动手之前报告。
 func (e *Engine) unchanged(ctx context.Context, cfg *rest.Config, req Request, prev *Record, rel helmx.Release) ([]helmx.ObjectRef, bool) {
-	if prev == nil || prev.InProgress != nil || prev.HelmRevision == 0 ||
+	if prev == nil || prev.InProgress != nil || prev.HelmRevision == 0 || prev.DeployedRecord == "" ||
 		prev.ChartDigest != req.ChartDigest || prev.ValuesDigest != req.ValuesDigest ||
 		prev.Release != req.Release || prev.Namespace != req.Namespace ||
 		prev.OptionsHash != req.Options.hash() {
@@ -558,6 +597,9 @@ func (e *Engine) unchanged(ctx context.Context, cfg *rest.Config, req Request, p
 	}
 	last, err := helmx.LatestChecked(ctx, rel, e.helmOptions(cfg, req.Name, "", req.Options, prev.ReleaseRecords))
 	if err != nil || last == nil || last.Info == nil || last.Info.Status != rcommon.StatusDeployed || last.Version != int(prev.HelmRevision) {
+		return nil, false
+	}
+	if d, err := helmx.RecordDigest(last); err != nil || d != prev.DeployedRecord {
 		return nil, false
 	}
 	refs, err := helmx.ManifestObjects(last.Manifest)

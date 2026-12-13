@@ -228,3 +228,83 @@ func TestRefused(t *testing.T) {
 		}
 	}
 }
+
+// TestHeldSubjectsAreNotWidenedElsewhere（RFC 0002 §6.8 的修订）：第一步在命名空间 A 里因只影响 A 的失败没有
+// 收回访问的主体，第二步不在别的命名空间里给它们新增或放宽访问；与它们无关的放宽照做。
+func TestHeldSubjectsAreNotWidenedElsewhere(t *testing.T) {
+	roleU := func(ns, name string, verbs ...string) *unstructured.Unstructured {
+		return toU(t, &rbacv1.Role{TypeMeta: metav1.TypeMeta{APIVersion: "rbac.authorization.k8s.io/v1", Kind: "Role"}, ObjectMeta: om(ns, name),
+			Rules: []rbacv1.PolicyRule{{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: verbs}}})
+	}
+	localRB := func(ns, name, role string, gs ...string) *unstructured.Unstructured {
+		u := rbU(t, ns, name, "unused", gs...)
+		if err := unstructured.SetNestedField(u.Object, "Role", "roleRef", "kind"); err != nil {
+			t.Fatal(err)
+		}
+		if err := unstructured.SetNestedField(u.Object, role, "roleRef", "name"); err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	moveA := rbU(t, "a", "matr:project:move", "matr:role:x", "g1")
+	narrowA := rbU(t, "a", "matr:project:narrow", "matr:role:x", "g2", "g3")
+	roleA := roleU("a", "matr:role:a", "get", "list")
+	roleBindingA := localRB("a", "matr:project:role-a", "matr:role:a", "g7")
+	keepB := rbU(t, "b", "matr:project:keep", "matr:role:x", "g2")
+	refB := rbU(t, "b", "matr:project:ref", "matr:role:x", "g2")
+	roleB := roleU("b", "matr:role:b", "get")
+	roleBindingB := localRB("b", "matr:project:role-b", "matr:role:b", "g1")
+	roleC := roleU("b", "matr:role:c", "get")
+	roleBindingC := localRB("b", "matr:project:role-c", "matr:role:c", "g5")
+	cr := crU(t, "matr:cluster:y", rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get"}})
+	crb := rbU(t, "", "matr:cluster:y", "matr:cluster:y", "g7")
+	live := map[objKey]*unstructured.Unstructured{}
+	for _, u := range []*unstructured.Unstructured{moveA, narrowA, roleA, roleBindingA, keepB, refB, roleB, roleBindingB, roleC, roleBindingC, cr, crb} {
+		live[keyOf(u)] = u
+	}
+
+	st := newRunState(live, true)
+	st.narrowing = true
+	// 第一步在 A 里没做成：删 move（g1）、narrow 去掉 g2（留 g3）、收窄 Role a（绑给 g7）。
+	st.hold(Op{Action: ActionDelete, Ref: RefOf(moveA), Live: moveA})
+	st.hold(Op{Action: ActionApply, Ref: RefOf(narrowA), Object: rbU(t, "a", "matr:project:narrow", "matr:role:x", "g3"), Live: narrowA})
+	st.hold(Op{Action: ActionApply, Ref: RefOf(roleA), Object: roleU("a", "matr:role:a", "get"), Live: roleA})
+	if who, _ := st.widensHeld(Op{Action: ActionApply, Ref: RefOf(moveA), Object: moveA}); who != "" {
+		t.Fatal("step 1 is never held back")
+	}
+	st.narrowing = false
+
+	apply := func(u *unstructured.Unstructured) Op {
+		return Op{Action: ActionApply, Ref: RefOf(u), Object: u, Live: live[keyOf(u)]}
+	}
+	withRoleRef := rbU(t, "b", "matr:project:ref", "matr:role:z", "g2")
+	for name, tc := range map[string]struct {
+		op        Op
+		who, from string
+	}{
+		"binding moved into b":                  {op: apply(rbU(t, "b", "matr:project:move", "matr:role:x", "g1")), who: "Group g1", from: "a"},
+		"subject added to an existing binding":  {op: apply(rbU(t, "b", "matr:project:keep", "matr:role:x", "g2", "g7")), who: "Group g7", from: "a"},
+		"roleRef changed for a held subject":    {op: apply(withRoleRef), who: "Group g2", from: "a"},
+		"role bound to a held subject widened":  {op: apply(roleU("b", "matr:role:b", "get", "list")), who: "Group g1", from: "a"},
+		"cluster role bound to a held subject":  {op: apply(crU(t, "matr:cluster:y", rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get", "list"}})), who: "Group g7", from: "a"},
+		"cluster binding adding a held subject": {op: apply(rbU(t, "", "matr:cluster:new", "matr:cluster:y", "g2")), who: "Group g2", from: "a"},
+		"held subject already bound there":      {op: apply(rbU(t, "b", "matr:project:keep", "matr:role:x", "g2", "g5"))},
+		"subject the narrowing kept":            {op: apply(rbU(t, "b", "matr:project:new", "matr:role:x", "g3"))},
+		"unrelated subject":                     {op: apply(rbU(t, "b", "matr:project:new", "matr:role:x", "g5"))},
+		"role bound to unrelated subjects":      {op: apply(roleU("b", "matr:role:c", "get", "list"))},
+		"delete":                                {op: Op{Action: ActionDelete, Ref: RefOf(keepB), Live: keepB}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			who, from := st.widensHeld(tc.op)
+			if who != tc.who || from != tc.from {
+				t.Fatalf("widensHeld = (%q, %q), want (%q, %q)", who, from, tc.who, tc.from)
+			}
+		})
+	}
+
+	// 没有收窄失败时什么都不挡；系统类没有只影响所在命名空间的失败，不会走到 hold。
+	clean := newRunState(live, true)
+	if who, _ := clean.widensHeld(apply(rbU(t, "b", "matr:project:move", "matr:role:x", "g1"))); who != "" {
+		t.Fatalf("nothing failed in step 1, yet %s was held back", who)
+	}
+}

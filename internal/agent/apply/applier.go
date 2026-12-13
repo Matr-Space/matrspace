@@ -17,6 +17,7 @@ limitations under the License.
 package apply
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -26,6 +27,7 @@ import (
 	"sync"
 
 	"github.com/go-logr/logr"
+	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -455,10 +457,14 @@ func (a *Applier) Sync(ctx context.Context, req Request) (Result, error) {
 		// 收窄先于 RBAC：组清单先收到新旧两版的交集，再写第一步。
 		a.narrowGroups(desired, values(liveMap))
 	}
+	st.narrowing = true
 	ok := a.run(ctx, cl, src, force, steps.Narrow, st)
+	st.narrowing = false
 	if ok && req.Mode == ModeNormal {
 		// 第一步在某个命名空间里有对象级的失败（只有租户类，见 run）：那个命名空间的第二步这次不做，其余命名空间
-		// 照做。一个命名空间里的收窄没做完，放宽同一命名空间里的绑定可能比新旧两版都宽；别的命名空间与它无关。
+		// 照做。一个命名空间里的收窄没做完，放宽同一命名空间里的绑定可能比新旧两版都宽。别的命名空间里，给那里
+		// 没收回访问的主体新增或放宽访问的操作也不做（st.held，见 widensHeld）：否则内容把一个组的绑定从这个命名
+		// 空间挪到另一个时，旧的删不掉、新的照建，这个组两边都有。
 		for ns := range st.local {
 			st.deferred[ns] = true
 		}
@@ -722,6 +728,10 @@ type runState struct {
 	// local 抄来）。
 	tenant          bool
 	local, deferred map[string]bool
+	// narrowing 为真时 run 在做第一步。held 是第一步因只影响所在命名空间的失败（见 run）而没有收回的访问的主体，
+	// 值是那个命名空间：第二步不在别处给它们新增或放宽访问（见 widensHeld）。
+	narrowing bool
+	held      map[subjectKey]string
 
 	failures, conflicts []Failure
 }
@@ -732,7 +742,7 @@ type blockedNamespace struct{ conflict, local bool }
 func newRunState(live map[objKey]*unstructured.Unstructured, tenant bool) *runState {
 	return &runState{objects: live, done: map[objKey]bool{}, skip: map[objKey]bool{}, unfinished: map[objKey]bool{},
 		blocked: map[string]blockedNamespace{}, troubled: map[string]bool{}, tenant: tenant,
-		local: map[string]bool{}, deferred: map[string]bool{}}
+		local: map[string]bool{}, deferred: map[string]bool{}, held: map[subjectKey]string{}}
 }
 
 func (s *runState) result(objects int) Result {
@@ -757,6 +767,11 @@ func (e *conflictError) Error() string { return e.msg }
 // 第二步照做。这类拒绝每次重试都一样，按整个来源算，一个命名空间里的一个对象就让整个企业空间在这个集群上
 // 再也加不了新环境、新绑定。集群级对象（ClusterRole 的收窄、ClusterRoleBinding）与暂时性错误仍按整个来源算：
 // 前者别的命名空间里的绑定会引用到，后者重试就好。
+//
+// 这是对 RFC 0002 §6.8“成功后第二步才做新增与放宽”的修订（不是 RFC 没写到的选择）：租户类的“先收窄后新增”
+// 按命名空间成立。为了不让访问借此挪到别处，第一步在命名空间 A 里这样没做成的收窄（删绑定、绑定去掉主体、
+// Role 收窄）把没收回访问的主体记进 st.held；第二步在别的命名空间里给这些主体新增或放宽访问的操作（新增
+// 或放宽绑定、放宽它们绑着的角色）同样不做、记为失败，A 里的收窄做成之后的重试再做。
 func (a *Applier) run(ctx context.Context, cl client.Client, src Source, force bool, ops []Op, st *runState) bool {
 	ok := true
 	for _, op := range ops {
@@ -779,11 +794,21 @@ func (a *Applier) run(ctx context.Context, cl client.Client, src Source, force b
 				st.conflicts = append(st.conflicts, f)
 			case b.local:
 				st.local[ns] = true
+				st.hold(op)
 				st.failures = append(st.failures, f)
 			default:
 				ok = false
 				st.failures = append(st.failures, f)
 			}
+			continue
+		}
+		if who, where := st.widensHeld(op); who != "" {
+			st.skip[k], st.unfinished[k] = true, true
+			if ns != "" {
+				st.troubled[ns] = true
+			}
+			st.failures = append(st.failures, Failure{Object: op.Ref.String(), Message: fmt.Sprintf(
+				"held back: it would widen the access of %s, which step 1 did not take away in namespace %s in this attempt", who, where)})
 			continue
 		}
 		if op.Action == ActionDisable && st.troubled[ns] {
@@ -821,6 +846,7 @@ func (a *Applier) run(ctx context.Context, cl client.Client, src Source, force b
 		if local {
 			// 同一对象在第二步的操作（交集之后的新内容、roleRef 变了之后的重建）这次也不做，不再重复报告。
 			st.local[ns], st.skip[k] = true, true
+			st.hold(op)
 		} else {
 			ok = false
 		}
@@ -834,6 +860,111 @@ func (a *Applier) run(ctx context.Context, cl client.Client, src Source, force b
 // 或 422（校验）。
 func refused(err error) bool {
 	return apierrors.IsForbidden(err) || apierrors.IsInvalid(err)
+}
+
+// bindingFields 是 RoleBinding 与 ClusterRoleBinding 里 hold 与 widensHeld 关心的两个字段。
+type bindingFields struct {
+	RoleRef  rbacv1.RoleRef   `json:"roleRef"`
+	Subjects []rbacv1.Subject `json:"subjects"`
+}
+
+// bindingOf 解出 u（RoleBinding 或 ClusterRoleBinding）的 roleRef 与主体；u 为空或不是绑定时第二个返回值为假。
+func bindingOf(u *unstructured.Unstructured) (bindingFields, bool) {
+	var b bindingFields
+	if u == nil || !isBinding(categoryOf(u.GroupVersionKind().Group, u.GetKind())) || fromUnstructured(u, &b) != nil {
+		return bindingFields{}, false
+	}
+	return b, true
+}
+
+func isBinding(c category) bool { return c == catRoleBinding || c == catClusterRoleBinding }
+
+// hold 记下第一步的操作 op 因只影响所在命名空间的失败没有做成时，没有收回的访问的主体（见 run）：删除绑定或
+// 去掉绑定里的主体时是集群里现有、op 要写的配置里没有的主体；收窄 Role 时是这个命名空间里绑着它的主体。
+func (s *runState) hold(op Op) {
+	if !s.narrowing {
+		return
+	}
+	k, ns := op.Ref.key(), op.Ref.Namespace
+	switch c := categoryOf(op.Ref.Group, op.Ref.Kind); {
+	case isBinding(c):
+		cur, ok := bindingOf(s.objects[k])
+		if !ok {
+			return
+		}
+		next, _ := bindingOf(op.Object) // 删除时没有配置：现有的主体都没收回
+		for _, sub := range cur.Subjects {
+			if !subjectsSubset([]rbacv1.Subject{sub}, next.Subjects) {
+				s.holdSubject(sub, ns)
+			}
+		}
+	case c == catRole:
+		for _, sub := range s.boundTo(rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: op.Ref.Kind, Name: op.Ref.Name}, ns) {
+			s.holdSubject(sub, ns)
+		}
+	}
+}
+
+func (s *runState) holdSubject(sub rbacv1.Subject, ns string) {
+	if _, ok := s.held[keyOfSubject(sub)]; !ok {
+		s.held[keyOfSubject(sub)] = ns
+	}
+}
+
+// boundTo 返回本来源现有的绑定里绑着 ref 的主体，按主体排序（失败消息每次相同，状态不来回变）。ns 不为空时
+// 只看这个命名空间里的 RoleBinding（ref 是 Role）。
+func (s *runState) boundTo(ref rbacv1.RoleRef, ns string) []rbacv1.Subject {
+	var out []rbacv1.Subject
+	for k, u := range s.objects {
+		if ns != "" && k.namespace != ns {
+			continue
+		}
+		if b, ok := bindingOf(u); ok && b.RoleRef == ref {
+			out = append(out, b.Subjects...)
+		}
+	}
+	slices.SortFunc(out, func(a, b rbacv1.Subject) int {
+		x, y := keyOfSubject(a), keyOfSubject(b)
+		return cmp.Or(cmp.Compare(x.kind, y.kind), cmp.Compare(x.apiGroup, y.apiGroup), cmp.Compare(x.namespace, y.namespace), cmp.Compare(x.name, y.name))
+	})
+	return out
+}
+
+// widensHeld 报告第二步的操作 op 会不会给 st.held 里的主体新增或放宽访问：新增或改写的绑定里有集群里现有的
+// 同一绑定（roleRef 相同）还没有的这类主体，或者放宽的 Role、ClusterRole 被本来源的绑定绑给了这类主体。会时
+// 返回主体与它没收回访问的命名空间。
+func (s *runState) widensHeld(op Op) (who, where string) {
+	if s.narrowing || len(s.held) == 0 || op.Action != ActionApply {
+		return "", ""
+	}
+	held := func(subs []rbacv1.Subject) (string, string) {
+		for _, sub := range subs {
+			if ns, ok := s.held[keyOfSubject(sub)]; ok {
+				if sub.Kind == rbacv1.ServiceAccountKind {
+					return sub.Kind + " " + sub.Namespace + "/" + sub.Name, ns
+				}
+				return sub.Kind + " " + sub.Name, ns
+			}
+		}
+		return "", ""
+	}
+	switch c := categoryOf(op.Ref.Group, op.Ref.Kind); {
+	case isBinding(c):
+		next, ok := bindingOf(op.Object)
+		if !ok {
+			return "", ""
+		}
+		added := next.Subjects
+		if cur, had := bindingOf(s.objects[op.Ref.key()]); had && cur.RoleRef == next.RoleRef {
+			added = slices.DeleteFunc(slices.Clone(next.Subjects), func(sub rbacv1.Subject) bool {
+				return subjectsSubset([]rbacv1.Subject{sub}, cur.Subjects)
+			})
+		}
+		return held(added)
+	case c == catRole || c == catClusterRole:
+		return held(s.boundTo(rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: op.Ref.Kind, Name: op.Ref.Name}, op.Ref.Namespace))
+	}
+	return "", ""
 }
 
 // foreignObjects 返回租户类内容 desired 里、集群里已有却不带本来源标记 owner 的对象（命名空间除外），值是要

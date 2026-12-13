@@ -127,7 +127,8 @@ func TestEnvtestSquattedBindingIsALocalConflict(t *testing.T) {
 }
 
 // TestEnvtestRefusalStaysInItsNamespace（S11）：一个命名空间里第一步的收窄被准入策略拒绝，只有这个命名空间的
-// 第二步不做；别的命名空间照常放宽、新建。拒绝撤掉之后重试做完。
+// 第二步不做；别的命名空间照常放宽、新建，只有给收窄没去掉的主体（g1）新增访问的绑定不做（RFC 0002 §6.8 的
+// 修订，见 Applier.run）。拒绝撤掉之后重试做完。
 func TestEnvtestRefusalStaysInItsNamespace(t *testing.T) {
 	f := newFixture(t)
 	applytest.InstallGuards(t, f.env, applytest.SystemGuards(t))
@@ -182,22 +183,27 @@ func TestEnvtestRefusalStaysInItsNamespace(t *testing.T) {
 	gen2 := bundle("t16-shard", "tenant.ws.t16.0", deliveryv1alpha1.BundleClassTenant, 2, withOwner(owner, nsA.DeepCopy(), nsC.DeepCopy(),
 		rbU(t, "t16-a", "matr:project:narrow", role, "matr:t16:g2", "matr:t16:g3"),
 		rbU(t, "t16-a", "matr:project:wide", role, "matr:t16:g1", "matr:t16:g4"),
-		rbU(t, "t16-c", "matr:project:x", role, "matr:t16:g1"))...)
+		rbU(t, "t16-c", "matr:project:x", role, "matr:t16:g5"),
+		rbU(t, "t16-c", "matr:project:x-g1", role, "matr:t16:g1"))...)
 	r := f.mustApply(gen2)
 	failed := map[string]string{}
 	for _, x := range r.Failures {
 		failed[x.Object] = x.Message
 	}
-	if r.Applied || r.Complete || len(r.Conflicts) != 0 || len(failed) != 2 ||
+	if r.Applied || r.Complete || len(r.Conflicts) != 0 || len(failed) != 3 ||
 		!strings.Contains(failed["rbac.authorization.k8s.io/RoleBinding t16-a/matr:project:narrow"], vap.Name) ||
-		!strings.Contains(failed["rbac.authorization.k8s.io/RoleBinding t16-a/matr:project:wide"], "step 1 did not finish") {
-		t.Fatalf("want the refused narrowing and the withheld widening in t16-a as the only failures, got %+v", r)
+		!strings.Contains(failed["rbac.authorization.k8s.io/RoleBinding t16-a/matr:project:wide"], "step 1 did not finish") ||
+		!strings.Contains(failed["rbac.authorization.k8s.io/RoleBinding t16-c/matr:project:x-g1"], "held back") {
+		t.Fatalf("want the refused narrowing and the withheld widening in t16-a, and the held-back grant to g1 in t16-c as the only failures, got %+v", r)
 	}
 	if rb, _ := f.roleBinding("t16-a", "matr:project:wide"); !slices.Equal(subjectNames(rb), []string{"matr:t16:g1"}) {
 		t.Fatalf("t16-a was widened although its narrowing failed: %v", subjectNames(rb))
 	}
 	if _, ok := f.roleBinding("t16-c", "matr:project:x"); !ok {
 		t.Fatal("the refusal in t16-a held back the unrelated namespace t16-c")
+	}
+	if _, ok := f.roleBinding("t16-c", "matr:project:x-g1"); ok {
+		t.Fatal("g1 got new access in t16-c while the narrowing that takes it out of matr:project:narrow in t16-a failed")
 	}
 	if rec, _ := f.a.Inventory().Get("t16-shard"); rec.AppliedGeneration != 1 {
 		t.Fatalf("an unfinished apply must not move the applied generation: %+v", rec)
@@ -219,5 +225,112 @@ func TestEnvtestRefusalStaysInItsNamespace(t *testing.T) {
 	}
 	if rb, _ := f.roleBinding("t16-a", "matr:project:wide"); !slices.Equal(subjectNames(rb), []string{"matr:t16:g1", "matr:t16:g4"}) {
 		t.Fatalf("wide: %v", subjectNames(rb))
+	}
+	if _, ok := f.roleBinding("t16-c", "matr:project:x-g1"); !ok {
+		t.Fatal("the held-back grant in t16-c was not applied on retry")
+	}
+}
+
+// TestEnvtestRefusedRevocationDoesNotMove（RFC 0002 §6.8 的修订）：内容把组 g1 的绑定从 t17-a 挪到 t17-b，t17-a
+// 里的删除被准入策略拒绝。只影响 t17-a 的失败不挡别的命名空间，但 t17-b 里给 g1 新建的绑定同样不做：否则 g1
+// 两边都有，比新旧两版都宽。t17-b 里与 g1 无关的放宽照做；t17-a 的绑定仍记在清单里，拒绝撤掉之后的重试先删
+// 它、再在 t17-b 里建新的。
+func TestEnvtestRefusedRevocationDoesNotMove(t *testing.T) {
+	f := newFixture(t)
+	applytest.InstallGuards(t, f.env, applytest.SystemGuards(t))
+	ctx := t.Context()
+	const owner = "tenant.ws.t17-ws-uid"
+	psa := map[string]string{labelPSAEnforce: "baseline"}
+	nsA, nsB := nsU(t, "t17-a", psa, nil), nsU(t, "t17-b", psa, nil)
+	role := "matr:role:project:x"
+	if r := f.mustApply(bundle("t17-shard", "tenant.ws.t17.0", deliveryv1alpha1.BundleClassTenant, 1, withOwner(owner, nsA.DeepCopy(), nsB.DeepCopy(),
+		rbU(t, "t17-a", "matr:project:move", role, "matr:t17:g1"),
+		rbU(t, "t17-b", "matr:project:keep", role, "matr:t17:g2"))...)); !r.Complete {
+		t.Fatalf("gen 1: %+v", r)
+	}
+
+	vap := &admissionv1.ValidatingAdmissionPolicy{
+		ObjectMeta: metav1.ObjectMeta{Name: "t17-deny-move"},
+		Spec: admissionv1.ValidatingAdmissionPolicySpec{
+			FailurePolicy: ptr(admissionv1.Fail),
+			MatchConstraints: &admissionv1.MatchResources{ResourceRules: []admissionv1.NamedRuleWithOperations{{RuleWithOperations: admissionv1.RuleWithOperations{
+				Operations: []admissionv1.OperationType{admissionv1.Delete},
+				Rule:       admissionv1.Rule{APIGroups: []string{rbacv1.GroupName}, APIVersions: []string{"*"}, Resources: []string{"rolebindings"}},
+			}}}},
+			MatchConditions: []admissionv1.MatchCondition{{Name: "tenant-applier",
+				Expression: fmt.Sprintf("request.userInfo.username == '%s'", applytest.ServiceAccountUser(names.SystemNamespace, names.ServiceAccountApplierTenant))}},
+			Validations: []admissionv1.Validation{{Expression: "oldObject.metadata.name != 'matr:project:move'", Reason: ptr(metav1.StatusReasonForbidden)}},
+		},
+	}
+	binding := &admissionv1.ValidatingAdmissionPolicyBinding{
+		ObjectMeta: metav1.ObjectMeta{Name: vap.Name},
+		Spec:       admissionv1.ValidatingAdmissionPolicyBindingSpec{PolicyName: vap.Name, ValidationActions: []admissionv1.ValidationAction{admissionv1.Deny}},
+	}
+	for _, o := range []client.Object{vap, binding} {
+		if err := f.env.Admin.Create(ctx, o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		_ = f.env.Admin.Delete(context.Background(), binding)
+		_ = f.env.Admin.Delete(context.Background(), vap)
+	})
+	probe := func(ctx context.Context) error {
+		rb, _ := f.roleBinding("t17-a", "matr:project:move")
+		return f.env.Tenant.Delete(ctx, &rb, client.DryRunAll)
+	}
+	if err := wait.PollUntilContextTimeout(ctx, 100*time.Millisecond, 30*time.Second, true, func(ctx context.Context) (bool, error) {
+		err := probe(ctx)
+		return err != nil && strings.Contains(err.Error(), vap.Name), nil
+	}); err != nil {
+		t.Fatal("policy never took effect")
+	}
+
+	gen2 := bundle("t17-shard", "tenant.ws.t17.0", deliveryv1alpha1.BundleClassTenant, 2, withOwner(owner, nsA.DeepCopy(), nsB.DeepCopy(),
+		rbU(t, "t17-b", "matr:project:move", role, "matr:t17:g1"),
+		rbU(t, "t17-b", "matr:project:keep", role, "matr:t17:g2", "matr:t17:g5"))...)
+	r := f.mustApply(gen2)
+	failed := map[string]string{}
+	for _, x := range r.Failures {
+		failed[x.Object] = x.Message
+	}
+	if r.Applied || r.Complete || len(r.Conflicts) != 0 || len(failed) != 2 ||
+		!strings.Contains(failed["rbac.authorization.k8s.io/RoleBinding t17-a/matr:project:move"], vap.Name) ||
+		!strings.Contains(failed["rbac.authorization.k8s.io/RoleBinding t17-b/matr:project:move"], "held back") {
+		t.Fatalf("want the refused revocation in t17-a and the held-back move into t17-b as the only failures, got %+v", r)
+	}
+	if _, ok := f.roleBinding("t17-a", "matr:project:move"); !ok {
+		t.Fatal("the refused delete went through")
+	}
+	if _, ok := f.roleBinding("t17-b", "matr:project:move"); ok {
+		t.Fatal("g1 got t17-b while it still has t17-a: wider than both versions")
+	}
+	if rb, _ := f.roleBinding("t17-b", "matr:project:keep"); !slices.Equal(subjectNames(rb), []string{"matr:t17:g2", "matr:t17:g5"}) {
+		t.Fatalf("the unrelated widening in t17-b was held back: %v", subjectNames(rb))
+	}
+	rec, _ := f.a.Inventory().Get("t17-shard")
+	if !slices.ContainsFunc(rec.Objects, func(o ObjectRef) bool { return o.Namespace == "t17-a" && o.Name == "matr:project:move" }) {
+		t.Fatalf("the binding that could not be revoked must stay recorded for the retry: %+v", rec.Objects)
+	}
+	if rec.AppliedGeneration != 1 {
+		t.Fatalf("an unfinished apply must not move the applied generation: %+v", rec)
+	}
+
+	if err := f.env.Admin.Delete(ctx, binding); err != nil {
+		t.Fatal(err)
+	}
+	if err := wait.PollUntilContextTimeout(ctx, 100*time.Millisecond, 30*time.Second, true, func(ctx context.Context) (bool, error) {
+		return probe(ctx) == nil, nil
+	}); err != nil {
+		t.Fatal("policy never went away")
+	}
+	if r := f.mustApply(gen2); !r.Complete {
+		t.Fatalf("after lifting the policy: %+v", r)
+	}
+	if _, ok := f.roleBinding("t17-a", "matr:project:move"); ok {
+		t.Fatal("the revocation in t17-a was not applied on retry")
+	}
+	if rb, ok := f.roleBinding("t17-b", "matr:project:move"); !ok || !slices.Equal(subjectNames(rb), []string{"matr:t17:g1"}) {
+		t.Fatalf("the move into t17-b was not applied on retry: %v %v", ok, subjectNames(rb))
 	}
 }

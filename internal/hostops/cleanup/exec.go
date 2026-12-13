@@ -26,6 +26,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"matrspace.com/matrspace/internal/hostops/procgroup"
 )
 
 // Command 是在主机上运行的一条命令。
@@ -98,6 +100,8 @@ func (OSExecutor) Run(ctx context.Context, c Command) (Output, error) {
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	cmd.WaitDelay = 10 * time.Second
+	// 超时连同子进程一起杀掉（见 procgroup 的说明）。
+	procgroup.Apply(cmd)
 	err = cmd.Run()
 	if err == nil && stdout.over {
 		err = fmt.Errorf("%w (%d bytes)", errOutputTooLarge, maxStdout)

@@ -26,6 +26,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"matrspace.com/matrspace/internal/hostops/procgroup"
 )
 
 // HostPath 是运行主机命令时的 PATH：systemd 服务的环境里 PATH 可能不含 sbin 与 /usr/local/bin（RFC 0004
@@ -69,6 +71,8 @@ func (OSRunner) Run(ctx context.Context, name string, args ...string) ([]byte, e
 	cmd.Stdout = out
 	cmd.Stderr = out
 	cmd.WaitDelay = 5 * time.Second
+	// 超时连同子进程一起杀掉（见 procgroup 的说明）。
+	procgroup.Apply(cmd)
 	if err := cmd.Run(); err != nil {
 		return out.Bytes(), fmt.Errorf("%s: %w", name, err)
 	}

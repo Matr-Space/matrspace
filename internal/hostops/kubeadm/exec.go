@@ -31,6 +31,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"matrspace.com/matrspace/internal/hostops/procgroup"
 )
 
 // maxCommandOutput 是保留的命令输出：kubeadm --v=2 的输出可能很长，只留末尾。
@@ -54,6 +56,8 @@ func (OSExecutor) Run(ctx context.Context, name string, args ...string) ([]byte,
 	cmd.Stdout = out
 	cmd.Stderr = out
 	cmd.WaitDelay = 10 * time.Second
+	// 超时连同子进程一起杀掉（kubeadm 自己会起 systemctl 等子进程，见 procgroup 的说明）。
+	procgroup.Apply(cmd)
 	err := cmd.Run()
 	return out.Bytes(), err
 }

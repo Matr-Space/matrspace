@@ -259,7 +259,7 @@ func TestObjectNamesFitKubernetesLimits(t *testing.T) {
 		}
 	}
 	for _, sa := range []string{ServiceAccountAPIServer, ServiceAccountControllerManager, ServiceAccountRBACCompiler,
-		ServiceAccountAgent, ServiceAccountApplierSystem, ServiceAccountApplierTenant} {
+		ServiceAccountAgent, ServiceAccountApplierSystem, ServiceAccountApplierTenant, ServiceAccountInstaller} {
 		if errs := validation.IsDNS1123Subdomain(sa); len(errs) > 0 {
 			t.Errorf("service account %q: %v", sa, errs)
 		}

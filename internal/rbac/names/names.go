@@ -311,8 +311,13 @@ func ImpersonatorServiceAccount(side Side, ch Channel) string {
 	return "matr-impersonator-" + string(ch)
 }
 
-// 平台身份的 ServiceAccount 名。前三个在平台命名空间；后三个在成员集群与 hub 的 matr-system（hub 上由
+// 平台身份的 ServiceAccount 名。前三个在平台命名空间；后四个在成员集群与 hub 的 matr-system（hub 上由
 // matr-controller-manager 里的进程内 agent 使用）；matr-agent 另在每个 matr-cluster-<集群> 里有一个。
+//
+// ServiceAccountInstaller 是应用组件类内容的身份（RFC 0002 §7.1；集成计划 §12.2.3）：成员集群上绑定
+// cluster-admin（完整档），hub 上只在 delivery.hubInstaller.enabled 时存在。它的名字字面量只许出现在
+// 本包、internal/agent/component 与 internal/agent/install 里（hack/verify-agent-identities.sh），
+// 别处（例如 hub 护栏放行它）引用这个常量。
 const (
 	ServiceAccountAPIServer         = "matr-apiserver"
 	ServiceAccountControllerManager = "matr-controller-manager"
@@ -320,6 +325,7 @@ const (
 	ServiceAccountAgent             = "matr-agent"
 	ServiceAccountApplierSystem     = "matr-applier-system"
 	ServiceAccountApplierTenant     = "matr-applier-tenant"
+	ServiceAccountInstaller         = "matr-installer"
 )
 
 // hub chart 里的固定 ClusterRole（impersonator 的见 ImpersonatorRole）。

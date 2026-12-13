@@ -19,8 +19,9 @@
 #
 # 1. 应用组件类内容的身份 matr-installer（集群上是 cluster-admin）的名字字面量 "matr-installer" 只能出现在
 #    下面的包里。客户端只由 internal/agent/component 构造；internal/agent/install 渲染这个 ServiceAccount
-#    与它的 RBAC（不构造客户端）；internal/rbac/names 是名字表。hub 上的进程内 agent 引用
-#    component.InstallerServiceAccount，不写字面量。
+#    与它的 RBAC（不构造客户端）；internal/rbac/names 是名字表（names.ServiceAccountInstaller）。hub 上的
+#    进程内 agent 引用 component.InstallerServiceAccount，hub 护栏（internal/delivery/render/system）引用
+#    names.ServiceAccountInstaller，都不写字面量。
 # 2. 处理用户请求的模块（agent 的 query、impersonation、endpoint，以及网关与授权服务器）的传递依赖里
 #    不得有 internal/agent/component 与 internal/delivery/helmx：两者都能以调用方给的 rest.Config 写集群，
 #    依赖它们（直接或经别的包间接）就等于能持有应用身份的客户端。用 go list -deps 求传递依赖（不含测试），
@@ -47,7 +48,8 @@ LITERAL_ALLOWED='^\./internal/(agent/component|agent/install|rbac/names)/'
 hits="$(go_files | grep -Ev "${LITERAL_ALLOWED}" | xargs grep -n -E '"matr-installer"' 2>/dev/null || true)"
 if [ -n "${hits}" ]; then
   echo "身份 matr-installer 的名字字面量只能出现在 internal/agent/component、internal/agent/install 与" >&2
-  echo "internal/rbac/names 里（RFC 0002 §7.1；其余位置引用 component.InstallerServiceAccount）：" >&2
+  echo "internal/rbac/names 里（RFC 0002 §7.1；其余位置引用 names.ServiceAccountInstaller 或" >&2
+  echo "component.InstallerServiceAccount）：" >&2
   echo "${hits}" >&2
   status=1
 fi

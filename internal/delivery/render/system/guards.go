@@ -56,9 +56,8 @@ const (
 var (
 	userApplierSystem = serviceAccountUser(names.SystemNamespace, names.ServiceAccountApplierSystem)
 	userApplierTenant = serviceAccountUser(names.SystemNamespace, names.ServiceAccountApplierTenant)
-	// userInstaller 是组件类与扩展类内容的应用身份（RFC 0002 §7.1；X3 随 v0.3.0 引入）。internal/rbac/names
-	// 还没有它的常量（跟进项）。
-	userInstaller = serviceAccountUser(names.SystemNamespace, "matr-installer")
+	// userInstaller 是组件类与扩展类内容的应用身份（RFC 0002 §7.1；X3 随 v0.3.0 引入）。
+	userInstaller = serviceAccountUser(names.SystemNamespace, names.ServiceAccountInstaller)
 	// 命名空间删除时 namespace-controller 删掉其中的对象（含平台的 RoleBinding），垃圾回收器按 ownerReference
 	// 删对象；挡住它们，命名空间会卡在 Terminating。
 	userNamespaceController = serviceAccountUser("kube-system", "namespace-controller")

@@ -59,13 +59,14 @@ import (
 
 	"matrspace.com/matrspace/internal/delivery/componentname"
 	"matrspace.com/matrspace/internal/delivery/helmx"
+	"matrspace.com/matrspace/internal/rbac/names"
 	"matrspace.com/matrspace/internal/version"
 )
 
 // InstallerServiceAccount 是应用组件类内容的身份 matr-system/matr-installer（RFC 0002 §7.1；集成计划
 // §12.2.3）。成员集群上它绑定 cluster-admin（完整档），hub 上只在 delivery.hubInstaller.enabled 时存在
-// （决定 X3-D8）。
-const InstallerServiceAccount = "matr-installer"
+// （决定 X3-D8）。名字取自 internal/rbac/names，hub 护栏放行的也是同一个常量，两处不会写岔。
+const InstallerServiceAccount = names.ServiceAccountInstaller
 
 // 取回内容的上限（实现规格 X3 §6.5、§7.3）。
 const (

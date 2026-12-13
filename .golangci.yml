@@ -19,9 +19,10 @@
 #   - forbidigo：身份类请求头只能由网关的 hub 代理包、agent 的 impersonation 包写入（RFC 0001 §5.1 第 3 点）。
 #     forbidigo 管不到字符串字面量，字面量由 hack/verify-identity-headers.sh 检查。
 #   - depguard：包之间的依赖方向（hub 侧与成员集群侧互不引用，只经 internal/assertion、internal/tunnel、
-#     internal/requestinfo、internal/proxyhdr、internal/observability/relay 共用；agent 在 hub 侧的可观测、
-#     交付与供应链包里只引用列出的几个（测试另可用签名包给测试制品签名）；内核不引用系统扩展，主机 agent
-#     只例外引用主机 provider 的 API 类型；测试工具不进产品代码）。
+#     internal/requestinfo、internal/proxyhdr、internal/observability/relay 共用，这几个共用包也不引用任何一侧；
+#     agent 在 hub 侧的可观测、交付与供应链包里只引用列出的几个（测试另可用签名包给测试制品签名）；内核不引用
+#     系统扩展，主机 agent 只例外引用主机 provider 的 API 类型，也不引用网关、授权服务器与控制器；测试替身与
+#     夹具不进产品代码）。
 version: "2"
 
 run:
@@ -123,6 +124,41 @@ linters:
               desc: agent 的测试在交付的包里只引用 internal/delivery/{content,helmx,componentname}（决定 XK16）
             - pkg: matrspace.com/matrspace/internal/supplychain
               desc: agent 的测试在供应链的包里只引用 internal/supplychain/{oci,sign,sigverify,trust}（决定 XK16；sign 只用于给测试制品签名）
+        # 隧道（RFC 0002 §9；集成计划 §3.3）由网关与 agent 共用：网关用 remote 的服务端与 inner 的连接池，agent
+        # 用 remote 的 Connector 与 inner 的服务端配置。它们不引用任何一侧，也不引用控制器，否则一侧经隧道把
+        # 另一侧的代码带进自己的二进制（决定 K-7 的依赖方向；inner.NewAgentTransport 是具体类型，所以不必引用网关）。
+        # 产品代码（含给测试注入故障的 tunneltest）一律不引用；remote 的 TestImportDirection 另查传递依赖。
+        tunnel:
+          list-mode: lax
+          files:
+            - "**/internal/tunnel/**"
+            - "!$test"
+          deny:
+            - pkg: matrspace.com/matrspace/internal/gateway
+              desc: internal/tunnel 由网关与 agent 共用，不引用任何一侧（决定 K-7；集成计划 §3.3）
+            - pkg: matrspace.com/matrspace/internal/authserver
+              desc: internal/tunnel 由网关与 agent 共用，不引用任何一侧（决定 K-7；集成计划 §3.3）
+            - pkg: matrspace.com/matrspace/internal/agent
+              desc: internal/tunnel 由网关与 agent 共用，不引用任何一侧（决定 K-7；集成计划 §3.3）
+            - pkg: matrspace.com/matrspace/internal/controllers
+              desc: internal/tunnel 不引用控制器（决定 K-7；集成计划 §3.3）
+        # 隧道的测试同样不引用网关、授权服务器与控制器；agent 里只放行 agent 端点本身（末尾的 $ 表示只放行这个
+        # 包，不按前缀放行）：本地隧道的测试把拨号接到真的 agent 端点上，核对单集群模式的整条路径（RFC 0002 §13.1）。
+        tunnel-test:
+          list-mode: lax
+          files:
+            - "**/internal/tunnel/**_test.go"
+          allow:
+            - matrspace.com/matrspace/internal/agent/endpoint$
+          deny:
+            - pkg: matrspace.com/matrspace/internal/gateway
+              desc: 隧道的测试不引用网关（决定 K-7）
+            - pkg: matrspace.com/matrspace/internal/authserver
+              desc: 隧道的测试不引用授权服务器（决定 K-7）
+            - pkg: matrspace.com/matrspace/internal/agent
+              desc: 隧道的测试在 agent 里只引用 internal/agent/endpoint（决定 K-7）
+            - pkg: matrspace.com/matrspace/internal/controllers
+              desc: 隧道的测试不引用控制器（决定 K-7）
         # 网关与 agent 共用的请求解析与出站请求头（决定 K-7、K-8）：两侧都引用它们，所以它们不引用
         # 任何一侧，否则 agent 经它们间接带进网关的代码。
         shared-request:
@@ -199,17 +235,33 @@ linters:
               desc: 主机 agent 是主机侧的制品，不引用 hub 侧的授权服务器（决定 XK25；计划 §12）
             - pkg: matrspace.com/matrspace/internal/controllers
               desc: 主机 agent 是主机侧的制品，不引用 hub 侧的控制器（决定 XK25；计划 §12）
-        # 测试用的内存隧道不进产品代码。
+        # 测试用的替身与夹具不进产品代码：内存隧道、断言的签发器、供应链的进程内 OCI 仓库与签好名的小版本、
+        # 应用器的 envtest 环境，以及只供测试找 envtest 资产的 envtestutil（它会执行 bin/setup-envtest）。
+        # 这几个夹具包本身不是测试文件，彼此引用（applytest 用 envtestutil）是测试代码之间的事，所以不在
+        # 本规则的检查范围里；引用它们的产品代码照样被挡住。
         no-test-doubles-in-product:
           list-mode: lax
           files:
             - "$all"
             - "!$test"
+            - "!**/internal/tunnel/tunneltest/**"
+            - "!**/internal/assertion/assertiontest/**"
+            - "!**/internal/supplychain/oci/ocitest/**"
+            - "!**/internal/supplychain/manifest/manifesttest/**"
+            - "!**/internal/agent/apply/applytest/**"
           deny:
             - pkg: matrspace.com/matrspace/internal/tunnel/tunneltest
               desc: tunneltest 只用于测试；单集群模式用 internal/tunnel/local
             - pkg: matrspace.com/matrspace/internal/assertion/assertiontest
               desc: assertiontest 只用于测试
+            - pkg: matrspace.com/matrspace/internal/supplychain/oci/ocitest
+              desc: ocitest 是供应链测试的夹具（进程内 OCI 仓库与样例制品），只用于测试
+            - pkg: matrspace.com/matrspace/internal/supplychain/manifest/manifesttest
+              desc: manifesttest 是供应链测试的夹具（签好名的小版本，钥匙是测试里现生成的），只用于测试
+            - pkg: matrspace.com/matrspace/internal/agent/apply/applytest
+              desc: applytest 是应用器与租户同步的 envtest 环境，只用于测试
+            - pkg: matrspace.com/matrspace/internal/envtestutil
+              desc: envtestutil 只供 _test.go 找 envtest 资产（会执行 bin/setup-envtest），只用于测试
     forbidigo:
       # 按类型匹配：p 对着“包名.标识符”匹配，pkg 对着导入路径匹配，别名改不掉。
       analyze-types: true

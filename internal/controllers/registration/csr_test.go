@@ -150,12 +150,16 @@ func TestValidateCSRRejects(t *testing.T) {
 			der[len(der)-1] ^= 0x01
 			return input{string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der})), goodPub, agentURI}
 		},
-		"not PEM":            func() input { return input{"MIIB", goodPub, agentURI} },
-		"certificate block":  func() input { return input{strings.Replace(goodCSR, "CERTIFICATE REQUEST", "CERTIFICATE", 2), goodPub, agentURI} },
-		"two CSR blocks":     func() input { return input{goodCSR + goodCSR, goodPub, agentURI} },
-		"trailing garbage":   func() input { return input{goodCSR + "junk", goodPub, agentURI} },
-		"public key garbage": func() input { return input{goodCSR, "-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n", agentURI} },
-		"too long":           func() input { return input{goodCSR + strings.Repeat(" ", MaxCSRLength), goodPub, agentURI} },
+		"not PEM": func() input { return input{"MIIB", goodPub, agentURI} },
+		"certificate block": func() input {
+			return input{strings.Replace(goodCSR, "CERTIFICATE REQUEST", "CERTIFICATE", 2), goodPub, agentURI}
+		},
+		"two CSR blocks":   func() input { return input{goodCSR + goodCSR, goodPub, agentURI} },
+		"trailing garbage": func() input { return input{goodCSR + "junk", goodPub, agentURI} },
+		"public key garbage": func() input {
+			return input{goodCSR, "-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n", agentURI}
+		},
+		"too long": func() input { return input{goodCSR + strings.Repeat(" ", MaxCSRLength), goodPub, agentURI} },
 		"PEM headers": func() input {
 			block, _ := pem.Decode([]byte(goodCSR))
 			block.Headers = map[string]string{"Proc-Type": "4,ENCRYPTED"}

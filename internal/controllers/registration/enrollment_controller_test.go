@@ -371,7 +371,9 @@ func TestTokenEnrollmentDenials(t *testing.T) {
 			reason: ReasonClusterIDMismatch,
 		},
 		"hub cluster": {
-			setup:  func(v *env) { v.f.setCluster(func(c *clusterv1alpha1.Cluster) { c.Spec.Type = clusterv1alpha1.ClusterTypeHub }) },
+			setup: func(v *env) {
+				v.f.setCluster(func(c *clusterv1alpha1.Cluster) { c.Spec.Type = clusterv1alpha1.ClusterTypeHub })
+			},
 			reason: clusterv1alpha1.EnrollmentReasonRejected,
 		},
 		"cluster removed": {

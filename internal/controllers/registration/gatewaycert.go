@@ -90,34 +90,34 @@ func (g *GatewayCertRotator) Start(ctx context.Context) error {
 type tunnelCertState struct {
 	// usable 为真表示证书由当前网关中间 CA 签发、身份是 matr:gateway、私钥成对、此刻在有效期内。
 	usable bool
-	// renewAt 是换新点（剩一半）；warnAt 是告警线（剩三分之一）。
+	// renewAt 是换新点（剩一半）；warnAt 是告警线（剩三分之一）。叶子解析得出就有，与签发者对不对无关：
+	// 网关此刻用的就是这张，它快到期而换不成时要告警。
 	renewAt, warnAt time.Time
 	problem         string
 }
 
-// assessTunnelCert 判定 Secret s 里的隧道客户端证书。
+// assessTunnelCert 判定 Secret s 里的隧道客户端证书；ca 为空（网关中间 CA 读不出）时只算时间点，不判定可用。
 func assessTunnelCert(s *corev1.Secret, ca *pki.CA, now time.Time) tunnelCertState {
 	certPEM, keyPEM := s.Data[pki.KeyTLSCert], s.Data[pki.KeyTLSKey]
-	if _, err := tls.X509KeyPair(certPEM, keyPEM); err != nil {
-		return tunnelCertState{problem: "certificate and key do not form a pair: " + err.Error()}
-	}
 	certs, err := pki.ParseCertsPEM(certPEM)
 	if err != nil {
 		return tunnelCertState{problem: err.Error()}
 	}
 	leaf := certs[0]
-	if err := leaf.CheckSignatureFrom(ca.Cert); err != nil {
-		return tunnelCertState{problem: "not issued by the current gateway intermediate CA"}
-	}
-	if kind, _, err := pki.IdentityFromCert(leaf); err != nil || kind != pki.KindGateway {
-		return tunnelCertState{problem: "not a matr:gateway certificate"}
-	}
 	life := leaf.NotAfter.Sub(leaf.NotBefore)
 	st := tunnelCertState{
 		renewAt: leaf.NotBefore.Add(life / 2),
 		warnAt:  leaf.NotAfter.Add(-life / 3),
 	}
 	switch {
+	case ca == nil:
+		st.problem = "the gateway intermediate CA is unavailable"
+	case leaf.CheckSignatureFrom(ca.Cert) != nil:
+		st.problem = "not issued by the current gateway intermediate CA"
+	case !isGatewayIdentity(leaf):
+		st.problem = "not a matr:gateway certificate"
+	case func() bool { _, err := tls.X509KeyPair(certPEM, keyPEM); return err != nil }():
+		st.problem = "certificate and key do not form a pair"
 	case now.Before(leaf.NotBefore):
 		st.problem = "not yet valid"
 	case !now.Before(leaf.NotAfter):
@@ -126,6 +126,11 @@ func assessTunnelCert(s *corev1.Secret, ca *pki.CA, now time.Time) tunnelCertSta
 		st.usable = true
 	}
 	return st
+}
+
+func isGatewayIdentity(c *x509.Certificate) bool {
+	kind, _, err := pki.IdentityFromCert(c)
+	return err == nil && kind == pki.KindGateway
 }
 
 // Rotate 检查一次，必要时签发新证书；返回距下一次检查的时长。
@@ -147,8 +152,8 @@ func (g *GatewayCertRotator) Rotate(ctx context.Context) (time.Duration, error) 
 
 	ca, caErr := loadCA(ctx, g.APIReader, pki.KindGateway)
 	var st tunnelCertState
-	if exists && caErr == nil {
-		st = assessTunnelCert(&s, ca, now)
+	if exists {
+		st = assessTunnelCert(&s, ca, now) // ca 读不出时为 nil，只算时间点
 		if st.usable && now.Before(st.renewAt) {
 			return st.renewAt.Sub(now), nil
 		}
@@ -159,9 +164,9 @@ func (g *GatewayCertRotator) Rotate(ctx context.Context) (time.Duration, error) 
 		leaf, err = g.issue(ctx, key, &s, exists, ca, now)
 	}
 	if err != nil {
-		if exists && st.usable && !now.Before(st.warnAt) && g.Recorder != nil {
+		if exists && !st.warnAt.IsZero() && !now.Before(st.warnAt) && g.Recorder != nil {
 			g.Recorder.Eventf(&s, nil, corev1.EventTypeWarning, EventTunnelCertNotRenewed, "Rotate",
-				"the gateway tunnel certificate expires at %s and could not be renewed: %v", st.warnAt.Format(time.RFC3339), err)
+				"the gateway tunnel certificate has less than a third of its lifetime left and could not be renewed: %v", err)
 		}
 		return 0, err
 	}

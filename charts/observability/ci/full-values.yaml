@@ -45,6 +45,9 @@ search:
   maxConcurrentRequests: 4
   maxUniqueTimeseries: 50000
   maxPointsPerTimeseries: 1000
+cardinality:
+  maxHourlySeries: 400000
+  maxDailySeries: 1200000
 maxInsertRequestSize: 33554432
 resources:
   requests:

@@ -31,7 +31,7 @@ VictoriaMetrics 单节点社区版 v1.158.0，作为将来的一方扩展 `obser
 
 | 对象 | 说明 |
 |---|---|
-| StatefulSet `observability-victoria-metrics` | 1 个副本；`-httpAuth.username=matr-gateway`（写死）与 `-httpAuth.password`（`file://`，后端会重读）、四个 `*AuthKey`（`file://`）、`-retentionPeriod`、`-search.*`、`-maxInsertRequestSize`、`-denyQueryTracing`、`-loggerFormat=json`；restricted 安全上下文、只读根文件系统、不挂 ServiceAccount 令牌 |
+| StatefulSet `observability-victoria-metrics` | 1 个副本；`-httpAuth.username=matr-gateway`（写死）与 `-httpAuth.password`（`file://`，后端会重读）、四个 `*AuthKey`（`file://`）、`-retentionPeriod`、`-search.*`、`-maxInsertRequestSize`、`-maxLabelsPerTimeseries=40`（与写入代理相同，写死）、序列基数的上限 `-storage.maxHourlySeries` 与 `-storage.maxDailySeries`、`-denyQueryTracing`、`-loggerFormat=json`；restricted 安全上下文、只读根文件系统、不挂 ServiceAccount 令牌 |
 | Service `observability-victoria-metrics` | **ClusterIP，写死，没有取值可改**，端口 8428 |
 | ServiceAccount `observability-victoria-metrics` | `automountServiceAccountToken: false` |
 | Role 与 RoleBinding `observability:gateway-backend-auth` | 网关的 ServiceAccount 对凭据 Secret 的 `get`，`resourceNames` 只列它（计划 §12.2.3） |
@@ -56,6 +56,7 @@ VictoriaMetrics 单节点社区版 v1.158.0，作为将来的一方扩展 `obser
 | `auth.existingSecret` / `adminKeysSecret` | `observability-backend-auth` / `observability-admin-keys` | 见“安装前提” |
 | `gateway.namespace` / `podLabels` / `serviceAccount` | `matr-platform` / `{app.kubernetes.io/name: matr-apiserver}` / `matr-apiserver` | 唯一的客户端；`podLabels` 不能为空 |
 | `search.*` | `30s`、8、100000、600 | 后端的查询上限 |
+| `cardinality.maxHourlySeries` / `maxDailySeries` | 200000 / 600000 | 后端最近一小时、最近一天里能写进来的不同序列数，所有集群合计的兜底（S15），不能关掉，每天的不小于每小时的。默认值按 1Gi 内存上限估，未压测；调大内存时按比例调大，网关的 `--observability-write-max-tracked-series` 不小于 `maxHourlySeries`。网关的写入代理另按集群限（每集群每小时默认 50000 条）并只留固定查询所用的指标 |
 
 ## 待补
 

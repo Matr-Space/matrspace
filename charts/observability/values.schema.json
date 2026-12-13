@@ -222,6 +222,26 @@
         }
       }
     },
+    "cardinality": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "maxHourlySeries",
+        "maxDailySeries"
+      ],
+      "properties": {
+        "maxHourlySeries": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "maxDailySeries": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        }
+      }
+    },
     "maxInsertRequestSize": {
       "type": "integer",
       "minimum": 1048576

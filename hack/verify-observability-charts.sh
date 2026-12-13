@@ -32,7 +32,7 @@
 #      - RBAC 规则与绑定逐字相同（网关只对凭据 Secret 有 get；vmagent 没有 nodes/proxy、没有 Secret）；
 #      - hub 侧不含 Secret（由引导钩子建，XK-6）；凭据、口令、authKey 都经 file:// 或 secretKeyRef 取自 Secret；
 #      - 后端与 vmagent 的参数与按取值算出的预期逐项相同，同名标志只出现一次（Go 的 flag 包让后出现的覆盖前面的），
-#        不覆盖 command、不设 env；
+#        不覆盖 command、不设 env；后端带序列基数的上限（-storage.maxHourlySeries、-storage.maxDailySeries，S15）；
 #      - vmagent 的 Pod 标签 app.kubernetes.io/instance: observability-cluster（gpu AM-6），写入中继的地址、受众与
 #        令牌挂载，抓取配置的任务集合、honor_labels: false、命名空间过滤与按声明端口去重。
 #   3. 取值的错误必须被模板自己拒绝（安装引擎跳过 values schema，组件 chart 契约第 9 条），有的用例还带
@@ -482,8 +482,14 @@ cat >"${CHECKER}/templates/check.yaml" <<'EOF'
 
 {{- if eq $id "StatefulSet/observability-victoria-metrics" -}}
 {{- if ne (toString (get $ps "automountServiceAccountToken")) "false" }}{{ $errs = append $errs (printf "[token] %s：后端不访问 Kubernetes API，不应挂载 ServiceAccount 令牌" $id) }}{{ end -}}
-{{- range $a := list "-httpAuth.username=matr-gateway" "-httpAuth.password=file:///etc/vm-auth/password" "-deleteAuthKey=file:///etc/vm-keys/delete" "-snapshotAuthKey=file:///etc/vm-keys/snapshot" "-forceMergeAuthKey=file:///etc/vm-keys/forceMerge" "-search.resetCacheAuthKey=file:///etc/vm-keys/resetCache" "-httpListenAddr=:8428" "-storageDataPath=/storage" "-denyQueryTracing" -}}
+{{- range $a := list "-httpAuth.username=matr-gateway" "-httpAuth.password=file:///etc/vm-auth/password" "-deleteAuthKey=file:///etc/vm-keys/delete" "-snapshotAuthKey=file:///etc/vm-keys/snapshot" "-forceMergeAuthKey=file:///etc/vm-keys/forceMerge" "-search.resetCacheAuthKey=file:///etc/vm-keys/resetCache" "-httpListenAddr=:8428" "-storageDataPath=/storage" "-denyQueryTracing" "-maxLabelsPerTimeseries=40" -}}
 {{- if not (has $a $args) }}{{ $errs = append $errs (printf "[backend] %s：缺少参数 %s" $id $a) }}{{ end -}}
+{{- end -}}
+{{- /* 序列基数的上限（S15）：后端是所有集群共用的，缺了它们一个集群就能撑满后端；取值随 values 变，这里只核对在不在且为正。 */ -}}
+{{- range $f := list "-storage.maxHourlySeries" "-storage.maxDailySeries" -}}
+{{- $found := false -}}
+{{- range $a := $args }}{{ if regexMatch (printf "^%s=[1-9][0-9]*$" (replace "." "\\." $f)) (toString $a) }}{{ $found = true }}{{ end }}{{ end -}}
+{{- if not $found }}{{ $errs = append $errs (printf "[backend] %s：缺少序列基数的上限 %s=<正整数>（S15）" $id $f) }}{{ end -}}
 {{- end -}}
 {{- $auth := get $vols (get $mounts "/etc/vm-auth" | default "") | default dict -}}
 {{- if ne (toJson (get $auth "secret")) (toJson (dict "secretName" $e.authSecret "defaultMode" 288 "items" (list (dict "key" "password" "path" "password")))) -}}
@@ -605,14 +611,15 @@ json_list() {
 # 后端与 vmagent 的预期参数，逐项、按顺序（statefulset.yaml、deployment.yaml）。随取值变的只有这几个位置参数，
 # 其余写死：模板里的参数改了，这里必须跟着改，检查器才会通过——这正是逐项核对的用意。
 # hub_args <retentionPeriod> <search.maxQueryDuration> <search.maxConcurrentRequests> <search.maxUniqueTimeseries>
-#          <search.maxPointsPerTimeseries> <maxInsertRequestSize>
+#          <search.maxPointsPerTimeseries> <maxInsertRequestSize> <cardinality.maxHourlySeries> <cardinality.maxDailySeries>
 hub_args() {
   json_list -storageDataPath=/storage "-retentionPeriod=$1" -httpListenAddr=:8428 -httpAuth.username=matr-gateway \
     -httpAuth.password=file:///etc/vm-auth/password -deleteAuthKey=file:///etc/vm-keys/delete \
     -snapshotAuthKey=file:///etc/vm-keys/snapshot -forceMergeAuthKey=file:///etc/vm-keys/forceMerge \
     -search.resetCacheAuthKey=file:///etc/vm-keys/resetCache "-search.maxQueryDuration=$2" \
     "-search.maxConcurrentRequests=$3" "-search.maxUniqueTimeseries=$4" "-search.maxPointsPerTimeseries=$5" \
-    -search.logSlowQueryDuration=10s "-maxInsertRequestSize=$6" -denyQueryTracing -loggerFormat=json
+    -search.logSlowQueryDuration=10s "-maxInsertRequestSize=$6" -maxLabelsPerTimeseries=40 \
+    "-storage.maxHourlySeries=$7" "-storage.maxDailySeries=$8" -denyQueryTracing -loggerFormat=json
 }
 # cluster_args <中继地址> <remoteWrite.flushInterval> <remoteWrite.maxBlockSize> <remoteWrite.maxDiskUsagePerURL>
 cluster_args() {
@@ -623,8 +630,8 @@ cluster_args() {
     -httpAuth.password=file:///etc/vmagent-auth/password -loggerFormat=json
 }
 # values.yaml 的默认值与 ci/full-values.yaml 里的取值。
-HUB_ARGS_DEFAULT="$(hub_args 15d 30s 8 100000 600 33554432)"
-HUB_ARGS_FULL="$(hub_args 30d 45s 4 50000 1000 33554432)"
+HUB_ARGS_DEFAULT="$(hub_args 15d 30s 8 100000 600 33554432 200000 600000)"
+HUB_ARGS_FULL="$(hub_args 30d 45s 4 50000 1000 33554432 400000 1200000)"
 CLUSTER_RW_DEFAULT="10s 2MiB 512MB"
 CLUSTER_RW_FULL="5s 1MiB 256MB"
 
@@ -868,7 +875,8 @@ spec:
 EOF
 selftest "hub 侧" "${OUT_DIR}/bad-hub.yaml" observability secret storage token backend -- \
   "hub 侧不应含 Secret" "claimRef" "标志 -httpAuth.username 出现了不止一次" "缺少参数 -httpAuth.username=matr-gateway" \
-  "缺少参数 -deleteAuthKey" "主容器不应有 env" "应当逐项是" "Pod 必须只有一个容器" -- \
+  "缺少参数 -deleteAuthKey" "缺少序列基数的上限 -storage.maxHourlySeries" "缺少序列基数的上限 -storage.maxDailySeries" \
+  "主容器不应有 env" "应当逐项是" "Pod 必须只有一个容器" -- \
   --set-string "expect.namespace=${HUB_NS}" --set-string "expect.registry=${REGISTRY}" \
   --set-string expect.image=x --set-string expect.objects=x --set-string expect.authSecret=observability-backend-auth \
   --set-string expect.adminKeysSecret=observability-admin-keys --set-string expect.storageMode=localPV \
@@ -1035,6 +1043,20 @@ expect_reject "保留期短于 24h" "retentionPeriod 必须不短于 24h" "${H}"
   --set "${REG}" --set storage.localPV.node=n1 --set retentionPeriod=12h
 expect_reject "拉取凭据的形式不对（跳过 schema）" "matrspace.imagePullSecrets 的每一项必须形如" "${H}" "${HUB_NS}" ${SKIP} \
   --set "${REG}" --set storage.localPV.node=n1 --set-json 'matrspace.imagePullSecrets=[{"nam":"x"}]'
+# 序列基数的上限（S15）不能关掉：VictoriaMetrics 把 0 当作不设、-1 当作不限。
+CARD_ERR="必须是 1 到 2147483647 之间的整数"
+expect_reject "每小时的序列上限为 0（跳过 schema）" "cardinality.maxHourlySeries ${CARD_ERR}" "${H}" "${HUB_NS}" ${SKIP} \
+  --set "${REG}" --set storage.localPV.node=n1 --set cardinality.maxHourlySeries=0
+expect_reject "每天的序列上限为 -1（跳过 schema）" "cardinality.maxDailySeries ${CARD_ERR}" "${H}" "${HUB_NS}" ${SKIP} \
+  --set "${REG}" --set storage.localPV.node=n1 --set cardinality.maxDailySeries=-1
+expect_reject "序列上限不是整数（跳过 schema）" "cardinality.maxHourlySeries ${CARD_ERR}" "${H}" "${HUB_NS}" ${SKIP} \
+  --set "${REG}" --set storage.localPV.node=n1 --set-string cardinality.maxHourlySeries=unlimited
+expect_reject "去掉序列上限（跳过 schema）" "cardinality 必须是含 maxHourlySeries 与 maxDailySeries 的表" "${H}" "${HUB_NS}" ${SKIP} \
+  --set "${REG}" --set storage.localPV.node=n1 --set cardinality=null
+expect_reject "每天的序列上限小于每小时的" "cardinality.maxDailySeries（100）必须不小于 cardinality.maxHourlySeries" "${H}" "${HUB_NS}" \
+  --set "${REG}" --set storage.localPV.node=n1 --set cardinality.maxDailySeries=100
+expect_reject "序列上限为 0（schema）" "cardinality/maxHourlySeries" "${H}" "${HUB_NS}" \
+  --set "${REG}" --set storage.localPV.node=n1 --set cardinality.maxHourlySeries=0
 expect_reject "未知的键（schema）" "bogus" "${H}" "${HUB_NS}" --set "${REG}" --set storage.localPV.node=n1 --set bogus=1
 expect_reject "平台块里未知的键（schema）" "bogus" "${H}" "${HUB_NS}" --set "${REG}" --set storage.localPV.node=n1 \
   --set matrspace.bogus=1

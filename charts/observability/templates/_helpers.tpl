@@ -212,4 +212,22 @@ imagePullSecrets:
 {{- if lt (int64 .Values.maxInsertRequestSize) 1048576 -}}
 {{- fail "maxInsertRequestSize 必须不小于 1048576（1 MiB）" -}}
 {{- end -}}
+{{- /*
+序列基数的上限（S15）：后端是所有集群共用的，不能关掉。VictoriaMetrics 把 -1 当作 2147483647（等于不限），0 当作不设，
+所以只接受 1 到 2147483647 之间的整数；每天的上限不小于每小时的（一天里的不同序列至少有一小时里的那么多）。
+取值来自 values 文件时是 float64，来自 --set 时是 int64，都按整数核对。
+*/ -}}
+{{- $card := .Values.cardinality -}}
+{{- if not (kindIs "map" $card) -}}
+{{- fail "cardinality 必须是含 maxHourlySeries 与 maxDailySeries 的表（后端的序列基数上限）" -}}
+{{- end -}}
+{{- range $k := list "maxHourlySeries" "maxDailySeries" -}}
+{{- $v := get $card $k -}}
+{{- if or (not (or (kindIs "float64" $v) (kindIs "int64" $v) (kindIs "int" $v))) (lt (float64 $v) 1.0) (gt (float64 $v) 2147483647.0) (ne (float64 $v) (float64 (int64 $v))) -}}
+{{- fail (printf "cardinality.%s 必须是 1 到 2147483647 之间的整数（后端是所有集群共用的，基数上限不能关掉）：%v" $k $v) -}}
+{{- end -}}
+{{- end -}}
+{{- if lt (int64 $card.maxDailySeries) (int64 $card.maxHourlySeries) -}}
+{{- fail (printf "cardinality.maxDailySeries（%v）必须不小于 cardinality.maxHourlySeries（%v）" $card.maxDailySeries $card.maxHourlySeries) -}}
+{{- end -}}
 {{- end -}}

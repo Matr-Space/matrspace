@@ -26,10 +26,16 @@ VictoriaMetrics 单节点（obs §5.1；决定 OB-1、OB-11）：1 个副本，�
   网关的凭据泄露也删不了数据。
 - 不挂 ServiceAccount 令牌，不用主机网络与主机端口；入站只有网关、出站全拒（networkpolicy.yaml）。
 
+写入的上限（S15）：-storage.maxHourlySeries 与 -storage.maxDailySeries 是所有集群合计的序列基数兜底（values.yaml 的
+cardinality；网关的写入代理另按集群限，internal/observability/write 的 cardinality.go）。-maxLabelsPerTimeseries 写死为
+40，与写入代理的 write.MaxLabelsPerSeries 相同：代理已经整条丢掉标签过多的序列，这里写明，后端的默认值变了也不会与
+代理不一致。
+
 参数一律经 quote 输出：取值里的换行不能多注入一条参数。Pod 模板里不放随版本或随渲染变化的内容
 （不加配置的校验和注解），阶段二接管同版本的发布时 Pod 不重建（RFC 0003 §12.3 第 4 条）。
 */ -}}
 {{- $st := .Values.storage -}}
+{{- $card := .Values.cardinality -}}
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -90,6 +96,9 @@ spec:
             - {{ printf "-search.maxPointsPerTimeseries=%d" (int64 .Values.search.maxPointsPerTimeseries) | quote }}
             - "-search.logSlowQueryDuration=10s"
             - {{ printf "-maxInsertRequestSize=%d" (int64 .Values.maxInsertRequestSize) | quote }}
+            - "-maxLabelsPerTimeseries=40"
+            - {{ printf "-storage.maxHourlySeries=%d" (int64 $card.maxHourlySeries) | quote }}
+            - {{ printf "-storage.maxDailySeries=%d" (int64 $card.maxDailySeries) | quote }}
             - "-denyQueryTracing"
             - "-loggerFormat=json"
           ports:

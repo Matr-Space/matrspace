@@ -28,8 +28,9 @@ limitations under the License.
 // 预先定下、只在管理员显式授权时执行的 C-02:permissive 与 C-03:disable，从不默认执行。
 //
 // 要装包的修复（S-01、C-02、T-01 的 chrony）只从离线软件源装：调用方用 supplychain/stage 的 ExtractOSRepo
-// 解出版本清单里本机的 osrepo 并生成源配置（PackageSource），这里写进临时目录、只启用这一个源、强制签名
-// 校验（gpgcheck=1、signed-by），装完删掉临时文件；不改系统的源配置（总体设计 4.10；RFC 0004 §6.2 O-03、O-04）。
+// 解出版本清单里本机的 osrepo 并生成源配置（PackageSource），这里按 supplychain §9.4 的形状核对（只指向解出
+// 的目录、只信清单里的厂商钥匙、gpgcheck=1 或 signed-by，没有放宽校验的选项），写进临时目录、只启用这一个源，
+// 装完删掉临时文件；不改系统的源配置（总体设计 4.10；RFC 0004 §6.2 O-03、O-04）。
 //
 // 写配置的修复只写平台自己的文件（/etc/sysctl.d/90-matrspace.conf、/etc/modules-load.d/90-matrspace.conf、
 // /etc/NetworkManager/conf.d/90-matrspace.conf），或在系统文件里只动平台的受管段（/etc/hosts 的

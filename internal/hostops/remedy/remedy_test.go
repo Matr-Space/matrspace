@@ -243,6 +243,17 @@ func rpmSim(installed map[string]bool, onInstall func(s *sim, pkgs []string)) fu
 	}
 }
 
+func rockyRepo() *PackageSource {
+	return &PackageSource{Name: "osrepo/rocky9.6", Format: FormatRPM, RepoDir: "/var/lib/matrspace/osrepo/rocky9.6",
+		VendorKeyring: "/etc/pki/rpm-gpg/RPM-GPG-KEY-Rocky-9", Config: []byte(rpmRepo)}
+}
+
+func ubuntuRepo() *PackageSource {
+	return &PackageSource{Name: "osrepo/ubuntu24.04", Format: FormatDeb, RepoDir: "/var/lib/matrspace/osrepo/ubuntu24.04",
+		VendorKeyring: "/usr/share/keyrings/ubuntu-archive-keyring.gpg",
+		Config:        []byte("deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg check-valid-until=no] file:/var/lib/matrspace/osrepo/ubuntu24.04 noble main\n")}
+}
+
 const rpmRepo = "[matrspace-osrepo]\nname=MatrSpace offline repository rocky9.6\nbaseurl=file:///var/lib/matrspace/osrepo/rocky9.6\nenabled=0\ngpgcheck=1\nrepo_gpgcheck=0\ngpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-Rocky-9\n"
 
 func TestBinariesFromOSRepoEL(t *testing.T) {
@@ -264,7 +275,7 @@ func TestBinariesFromOSRepoEL(t *testing.T) {
 		t.Fatalf("%+v %v", out[0], s.reg.order)
 	}
 
-	e.Packages = &PackageSource{Name: "osrepo/rocky9.6", Format: FormatRPM, Config: []byte(rpmRepo)}
+	e.Packages = rockyRepo()
 	out = apply(t, e, FixS01)
 	wantOutcomes(t, out, Applied)
 	it, ok := s.reg.has(KindPackage, "iproute-tc")
@@ -294,7 +305,7 @@ func TestContainerSELinux(t *testing.T) {
 	makeRocky(s)
 	s.write("sys/fs/selinux/enforce", "1\n")
 	s.handle = rpmSim(map[string]bool{}, nil)
-	e.Packages = &PackageSource{Name: "osrepo/rocky9.6", Format: FormatRPM, Config: []byte(rpmRepo)}
+	e.Packages = rockyRepo()
 	wantOutcomes(t, apply(t, e, FixC02), Applied)
 	if _, ok := s.reg.has(KindPackage, "container-selinux"); !ok {
 		t.Fatal("container-selinux 没有登记")
@@ -330,8 +341,7 @@ func TestBinariesFromOSRepoDebian(t *testing.T) {
 		}
 		return "", nil, false
 	}
-	e.Packages = &PackageSource{Name: "osrepo/ubuntu24.04", Format: FormatDeb,
-		Config: []byte("deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg check-valid-until=no] file:/var/lib/matrspace/osrepo/ubuntu24.04 noble main\n")}
+	e.Packages = ubuntuRepo()
 	wantOutcomes(t, apply(t, e, FixS01), Applied)
 	if _, ok := s.reg.has(KindPackage, "iptables"); !ok {
 		t.Fatal("iptables 没有登记")
@@ -339,22 +349,67 @@ func TestBinariesFromOSRepoDebian(t *testing.T) {
 }
 
 func TestCheckRepoConfig(t *testing.T) {
+	const (
+		repoDir = "/var/lib/matrspace/osrepo/rocky9.6"
+		rpmKey  = "/etc/pki/rpm-gpg/RPM-GPG-KEY-Rocky-9"
+		debDir  = "/var/lib/matrspace/osrepo/ubuntu24.04"
+		debKey  = "/usr/share/keyrings/ubuntu-archive-keyring.gpg"
+		debLine = "deb [signed-by=" + debKey + " check-valid-until=no] file:" + debDir + " noble main\n"
+	)
+	rpm := func(cfg string) PackageSource {
+		return PackageSource{Format: FormatRPM, RepoDir: repoDir, VendorKeyring: rpmKey, Config: []byte(cfg)}
+	}
+	deb := func(cfg string) PackageSource {
+		return PackageSource{Format: FormatDeb, RepoDir: debDir, VendorKeyring: debKey, Config: []byte(cfg)}
+	}
+	with := func(src PackageSource, f func(*PackageSource)) PackageSource { f(&src); return src }
 	for _, tc := range []struct {
-		src PackageSource
-		ok  bool
+		name string
+		src  PackageSource
+		ok   bool
 	}{
-		{PackageSource{Format: FormatRPM, Config: []byte(rpmRepo)}, true},
-		{PackageSource{Format: FormatRPM, Config: []byte(strings.Replace(rpmRepo, "gpgcheck=1", "gpgcheck=0", 1))}, false},
-		{PackageSource{Format: FormatRPM, Config: []byte(rpmRepo + "gpgcheck=0\n")}, false},
-		{PackageSource{Format: FormatRPM, Config: []byte("[other]\ngpgcheck=1\n")}, false},
-		{PackageSource{Format: FormatDeb, Config: []byte("deb [signed-by=/k check-valid-until=no] file:/r noble main\n")}, true},
-		{PackageSource{Format: FormatDeb, Config: []byte("deb [trusted=yes signed-by=/k] file:/r noble main\n")}, false},
-		{PackageSource{Format: FormatDeb, Config: []byte("deb [signed-by=/k] http://archive.example.test/ubuntu noble main\n")}, false},
-		{PackageSource{Format: FormatDeb, Config: []byte("deb file:/r noble main\n")}, false},
-		{PackageSource{Format: "apk"}, false},
+		{"rpm 合格", rpm(rpmRepo), true},
+		{"rpm 带注释与空行", rpm("# generated\n\n" + rpmRepo), true},
+		{"rpm 关掉 gpgcheck", rpm(strings.Replace(rpmRepo, "gpgcheck=1", "gpgcheck=0", 1)), false},
+		{"rpm 设两次 gpgcheck", rpm(rpmRepo + "gpgcheck=0\n"), false},
+		{"rpm 别的仓库名", rpm("[other]\ngpgcheck=1\n"), false},
+		{"rpm 两个仓库", rpm(rpmRepo + "[extra]\nbaseurl=file:///tmp/x\n"), false},
+		{"rpm 带 mirrorlist", rpm(rpmRepo + "mirrorlist=https://mirrors.example.test/list\n"), false},
+		{"rpm 带 metalink", rpm(rpmRepo + "metalink=https://mirrors.example.test/metalink\n"), false},
+		{"rpm dnf5 的 pkg_gpgcheck", rpm(rpmRepo + "pkg_gpgcheck=0\n"), false},
+		{"rpm 两个 baseurl", rpm(strings.Replace(rpmRepo, "baseurl=file://"+repoDir, "baseurl=file://"+repoDir+" https://mirror.example.test/", 1)), false},
+		{"rpm baseurl 不在解出的目录", rpm(strings.Replace(rpmRepo, repoDir, "/tmp/osrepo", 1)), false},
+		{"rpm baseurl 是网络地址", rpm(strings.Replace(rpmRepo, "file://"+repoDir, "https://mirror.example.test/rocky", 1)), false},
+		{"rpm 没有 baseurl", rpm(strings.Replace(rpmRepo, "baseurl=file://"+repoDir+"\n", "", 1)), false},
+		// gpgkey 指向源里的钥匙：dnf -y 会自动导入，制品给自己作保。
+		{"rpm gpgkey 指向源里的钥匙", rpm(strings.Replace(rpmRepo, "gpgkey=file://"+rpmKey, "gpgkey=file://"+repoDir+"/RPM-GPG-KEY", 1)), false},
+		{"rpm gpgkey 多一把", rpm(strings.Replace(rpmRepo, "gpgkey=file://"+rpmKey, "gpgkey=file://"+rpmKey+" file:///tmp/k", 1)), false},
+		{"rpm 没有 gpgkey", rpm(strings.Replace(rpmRepo, "gpgkey=file://"+rpmKey+"\n", "", 1)), false},
+		{"rpm 键在节之前", rpm("gpgcheck=1\n" + rpmRepo), false},
+		{"厂商钥匙在解出的目录里", with(rpm(strings.Replace(rpmRepo, rpmKey, repoDir+"/key", 1)), func(s *PackageSource) { s.VendorKeyring = repoDir + "/key" }), false},
+		{"厂商钥匙不是绝对路径", with(rpm(rpmRepo), func(s *PackageSource) { s.VendorKeyring = "key" }), false},
+		{"解出的目录不在 osrepo 下", with(rpm(strings.Replace(rpmRepo, repoDir, "/tmp/r", 1)), func(s *PackageSource) { s.RepoDir = "/tmp/r" }), false},
+		{"解出的目录是 osrepo 本身", with(rpm(rpmRepo), func(s *PackageSource) { s.RepoDir = OSRepoRoot }), false},
+		{"解出的目录不规范", with(rpm(rpmRepo), func(s *PackageSource) { s.RepoDir = OSRepoRoot + "/../x" }), false},
+
+		{"deb 合格", deb(debLine), true},
+		{"deb file:// 写法", deb(strings.Replace(debLine, "file:", "file://", 1)), true},
+		{"deb trusted=yes", deb(strings.Replace(debLine, "[", "[trusted=yes ", 1)), false},
+		{"deb allow-insecure", deb(strings.Replace(debLine, "[", "[allow-insecure=yes ", 1)), false},
+		{"deb allow-weak", deb(strings.Replace(debLine, "[", "[allow-weak=yes ", 1)), false},
+		{"deb allow-downgrade-to-insecure", deb(strings.Replace(debLine, "[", "[allow-downgrade-to-insecure=yes ", 1)), false},
+		{"deb signed-by 别的钥匙", deb(strings.Replace(debLine, debKey, "/var/lib/matrspace/osrepo/ubuntu24.04/key.gpg", 1)), false},
+		{"deb signed-by 两把钥匙", deb(strings.Replace(debLine, debKey, debKey+",/tmp/k.gpg", 1)), false},
+		{"deb 网络源", deb("deb [signed-by=" + debKey + "] http://archive.example.test/ubuntu noble main\n"), false},
+		{"deb 别的本地目录", deb("deb [signed-by=" + debKey + "] file:/tmp/r noble main\n"), false},
+		{"deb 没有选项", deb("deb file:" + debDir + " noble main\n"), false},
+		{"deb 没有组件", deb("deb [signed-by=" + debKey + "] file:" + debDir + " noble\n"), false},
+		{"deb-src", deb("deb-src [signed-by=" + debKey + "] file:" + debDir + " noble main\n"), false},
+		{"deb 空", deb("\n"), false},
+		{"未知格式", PackageSource{Format: "apk", RepoDir: repoDir, VendorKeyring: rpmKey}, false},
 	} {
 		if err := checkRepoConfig(&tc.src); (err == nil) != tc.ok {
-			t.Errorf("%q：%v", tc.src.Config, err)
+			t.Errorf("%s：%q：%v", tc.name, tc.src.Config, err)
 		}
 	}
 }
@@ -642,8 +697,7 @@ func TestTimeSync(t *testing.T) {
 
 	e.Check.Params.TimeSource = preflight.TimeSourceSite
 	e.TimeServers = []string{"192.0.2.50", "ntp.example.test"}
-	e.Packages = &PackageSource{Name: "osrepo/ubuntu24.04", Format: FormatDeb,
-		Config: []byte("deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg check-valid-until=no] file:/var/lib/matrspace/osrepo/ubuntu24.04 noble main\n")}
+	e.Packages = ubuntuRepo()
 	chrony := false
 	s.handle = func(s *sim, name string, args []string) (string, error, bool) {
 		line := strings.Join(append([]string{name}, args...), " ")

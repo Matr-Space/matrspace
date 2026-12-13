@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -208,41 +209,137 @@ func installPackages(ctx context.Context, e *Env, pe *preflight.Env, format stri
 	return need, nil
 }
 
-// checkRepoConfig 拒绝关掉签名校验的源配置：离线软件源强制签名校验（总体设计 4.10；O-04）。源配置由
-// supplychain/stage 生成，这里是第二道核对。
+// OSRepoRoot 是离线软件源解出的目录的上级（supplychain §9.4：baseurl=file:///var/lib/matrspace/osrepo/<id>）。
+const OSRepoRoot = "/var/lib/matrspace/osrepo"
+
+// rpmRepoKeys 是 .repo 里允许出现的键。用白名单而不是只查 gpgcheck：dnf 有别的写法能换掉源或信任（mirrorlist、
+// metalink 换源，dnf5 的 pkg_gpgcheck 是 gpgcheck 的别名，gpgkey 指向源里的钥匙时 dnf -y 会自动导入，等于
+// 制品给自己作保）。
+var rpmRepoKeys = []string{"name", "baseurl", "enabled", "gpgcheck", "repo_gpgcheck", "gpgkey", "metadata_expire", "skip_if_unavailable"}
+
+// debSourceOptions 是 deb 源行 [ ] 里允许的选项。trusted、allow-insecure、allow-weak、
+// allow-downgrade-to-insecure 都会放宽 apt 的签名校验，不在其中。
+var debSourceOptions = []string{"signed-by", "check-valid-until", "arch"}
+
+// checkRepoConfig 按 supplychain §9.4 的形状核对源配置：离线软件源强制签名校验（总体设计 4.10；O-04），而且
+// 只能用厂商的钥匙校验、只能从解出的目录装。源配置由 supplychain/stage 生成，这里是第二道核对。
 func checkRepoConfig(src *PackageSource) error {
-	c := strings.ToLower(string(src.Config))
+	if d := src.RepoDir; !strings.HasPrefix(d, "/") || path.Clean(d) != d || path.Dir(d) != OSRepoRoot {
+		return fmt.Errorf("osrepo directory %q is not a directory directly under %s", d, OSRepoRoot)
+	}
+	k := src.VendorKeyring
+	if !strings.HasPrefix(k, "/") || path.Clean(k) != k || k == "/" {
+		return fmt.Errorf("vendor keyring %q is not a clean absolute path", k)
+	}
+	if k == OSRepoRoot || strings.HasPrefix(k, OSRepoRoot+"/") {
+		return fmt.Errorf("vendor keyring %s is inside the extracted osrepo; the artifact cannot vouch for itself", k)
+	}
 	switch src.Format {
 	case FormatRPM:
-		section, sections, gpg := "", 0, 0
-		for l := range strings.SplitSeq(c, "\n") {
-			t := strings.TrimSpace(l)
-			if strings.HasPrefix(t, "[") && strings.HasSuffix(t, "]") {
-				section = t
-				sections++
-				continue
-			}
-			k, v, ok := strings.Cut(t, "=")
-			if !ok || strings.TrimSpace(k) != "gpgcheck" {
-				continue
-			}
-			if strings.TrimSpace(v) != "1" {
-				return errors.New("osrepo source configuration disables gpgcheck")
-			}
-			gpg++
-		}
-		if section != "[matrspace-osrepo]" || sections != 1 || gpg != 1 {
-			return errors.New("osrepo source configuration must define only matrspace-osrepo, with gpgcheck=1")
-		}
+		return checkRPMRepo(string(src.Config), src.RepoDir, k)
 	case FormatDeb:
-		for l := range strings.SplitSeq(strings.TrimSpace(c), "\n") {
-			if !strings.HasPrefix(l, "deb [") || !strings.Contains(l, "signed-by=") || strings.Contains(l, "trusted=yes") ||
-				!strings.Contains(l, "] file:") {
-				return errors.New("osrepo source lines must be local file: sources with signed-by and without trusted=yes")
+		return checkDebSources(string(src.Config), src.RepoDir, k)
+	}
+	return fmt.Errorf("unknown package format %q", src.Format)
+}
+
+func checkRPMRepo(config, repoDir, keyring string) error {
+	section := ""
+	sections := 0
+	vals := map[string]string{}
+	for l := range strings.SplitSeq(config, "\n") {
+		t := strings.TrimSpace(l)
+		switch {
+		case t == "" || strings.HasPrefix(t, "#") || strings.HasPrefix(t, ";"):
+			continue
+		case strings.HasPrefix(t, "[") && strings.HasSuffix(t, "]"):
+			section = t
+			sections++
+			continue
+		}
+		key, v, ok := strings.Cut(t, "=")
+		if !ok {
+			return fmt.Errorf("osrepo source configuration has a line that is not key=value: %q", t)
+		}
+		key, v = strings.ToLower(strings.TrimSpace(key)), strings.TrimSpace(v)
+		switch {
+		case section == "":
+			return errors.New("osrepo source configuration has options before the [matrspace-osrepo] section")
+		case key == "mirrorlist" || key == "metalink":
+			return fmt.Errorf("osrepo source configuration sets %s; only the local baseurl is allowed", key)
+		case !slices.Contains(rpmRepoKeys, key):
+			return fmt.Errorf("osrepo source configuration sets %s, which is not allowed", key)
+		}
+		if _, dup := vals[key]; dup {
+			return fmt.Errorf("osrepo source configuration sets %s more than once", key)
+		}
+		vals[key] = v
+	}
+	switch {
+	case section != "[matrspace-osrepo]" || sections != 1:
+		return errors.New("osrepo source configuration must define only matrspace-osrepo")
+	case vals["gpgcheck"] != "1":
+		return errors.New("osrepo source configuration must set gpgcheck=1")
+	case strings.TrimSuffix(vals["baseurl"], "/") != "file://"+repoDir:
+		return fmt.Errorf("osrepo source configuration must set baseurl=file://%s, not %q", repoDir, vals["baseurl"])
+	case vals["gpgkey"] != "file://"+keyring:
+		return fmt.Errorf("osrepo source configuration must set gpgkey=file://%s (the vendor key), not %q", keyring, vals["gpgkey"])
+	}
+	if r, ok := vals["repo_gpgcheck"]; ok && r != "0" && r != "1" {
+		return fmt.Errorf("osrepo source configuration has repo_gpgcheck=%q", r)
+	}
+	return nil
+}
+
+func checkDebSources(config, repoDir, keyring string) error {
+	n := 0
+	for l := range strings.SplitSeq(config, "\n") {
+		t := strings.TrimSpace(l)
+		if t == "" || strings.HasPrefix(t, "#") {
+			continue
+		}
+		n++
+		rest, ok := strings.CutPrefix(t, "deb ")
+		if !ok {
+			return fmt.Errorf("osrepo source line is not a deb line: %q", t)
+		}
+		rest = strings.TrimSpace(rest)
+		if !strings.HasPrefix(rest, "[") {
+			return fmt.Errorf("osrepo source line has no [signed-by=…] options: %q", t)
+		}
+		opts, rest, ok := strings.Cut(rest[1:], "]")
+		if !ok {
+			return fmt.Errorf("osrepo source line has an unclosed [ ]: %q", t)
+		}
+		signedBy := ""
+		for _, o := range strings.Fields(opts) {
+			key, v, ok := strings.Cut(o, "=")
+			if !ok || !slices.Contains(debSourceOptions, key) {
+				return fmt.Errorf("osrepo source line has option %q, which is not allowed", o)
+			}
+			if key == "signed-by" {
+				if signedBy != "" {
+					return errors.New("osrepo source line sets signed-by more than once")
+				}
+				signedBy = v
 			}
 		}
-	default:
-		return fmt.Errorf("unknown package format %q", src.Format)
+		if signedBy != keyring {
+			return fmt.Errorf("osrepo source line must be signed-by=%s (the vendor keyring), not %q", keyring, signedBy)
+		}
+		f := strings.Fields(rest)
+		if len(f) < 2 {
+			return fmt.Errorf("osrepo source line has no suite: %q", t)
+		}
+		if u := strings.TrimSuffix(f[0], "/"); u != "file:"+repoDir && u != "file://"+repoDir {
+			return fmt.Errorf("osrepo source line must use file:%s, not %q", repoDir, f[0])
+		}
+		if len(f) == 2 && !strings.HasSuffix(f[1], "/") {
+			return fmt.Errorf("osrepo source line has no components: %q", t)
+		}
+	}
+	if n == 0 {
+		return errors.New("osrepo source configuration has no deb lines")
 	}
 	return nil
 }

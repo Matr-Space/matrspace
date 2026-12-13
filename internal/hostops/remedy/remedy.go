@@ -90,13 +90,20 @@ type Registrar interface {
 }
 
 // PackageSource 是本机的离线软件源：调用方用 supplychain/stage.ExtractOSRepo 解出，RepoConfig 生成源配置。
+// 源配置按 supplychain §9.4 的形状核对（checkRepoConfig）：只能指向 RepoDir、只能信 VendorKeyring。
 type PackageSource struct {
 	// Name 是制品名，如 osrepo/rocky9.6，进消息。
 	Name string
 	// Format 是 rpm 或 deb。
 	Format string
-	// Config 是源配置：rpm 是 dnf 的 .repo 内容（仓库名 matrspace-osrepo，enabled=0，gpgcheck=1）；deb 是
-	// 一行或几行 “deb [signed-by=… check-valid-until=no] file:… <suite> <组件>”。
+	// RepoDir 是解出的软件源目录：OSRepoRoot 下的一级子目录，如 /var/lib/matrspace/osrepo/rocky9.6。
+	RepoDir string
+	// VendorKeyring 是校验包签名的厂商公钥或密钥环的绝对路径：已校验的版本清单里本机 osrepo 的 vendorKeyring
+	// （preflight.OSRepo；O-04 核对过它在主机上）。不能在 OSRepoRoot 之下：制品不能自带信任它自己的钥匙。
+	VendorKeyring string
+	// Config 是源配置：rpm 是 dnf 的 .repo 内容（[matrspace-osrepo]，baseurl=file://<RepoDir>，gpgcheck=1，
+	// gpgkey=file://<VendorKeyring>）；deb 是一行或几行
+	// “deb [signed-by=<VendorKeyring> check-valid-until=no] file:<RepoDir> <suite> <组件>”。
 	Config []byte
 }
 

@@ -87,13 +87,19 @@ func (p *TLSProbe) dial() func(ctx context.Context, network, address string) (ne
 	return d.DialContext
 }
 
-// checkTLSConfig 拒绝不做校验的配置：跳过校验而又没有自己的校验回调，N-03、N-11 就什么也证明不了。
+// checkTLSConfig 拒绝证明不了什么的配置：跳过校验而又没有自己的校验回调；或者没有给信任锚（RootCAs 为空）
+// 也没有回调——Go 这时按系统根证书校验，任何公共 CA 给 hub 名字签的证书都能让 N-03 通过，而 N-03 要证明的是
+// 入口信任锚（RFC 0002 §4.2 第 5 步、§4.3），N-11 要的是平台根 CA。
 func checkTLSConfig(c *tls.Config) error {
 	if c == nil {
 		return errors.New("no TLS configuration")
 	}
-	if c.InsecureSkipVerify && c.VerifyConnection == nil && c.VerifyPeerCertificate == nil {
+	custom := c.VerifyConnection != nil || c.VerifyPeerCertificate != nil
+	switch {
+	case c.InsecureSkipVerify && !custom:
 		return errors.New("TLS configuration skips verification")
+	case c.RootCAs == nil && !custom:
+		return errors.New("TLS configuration has no root CAs (it would trust the system roots instead of the pinned anchor)")
 	}
 	return nil
 }

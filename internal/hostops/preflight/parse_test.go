@@ -19,6 +19,7 @@ package preflight
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"net"
 	"net/http"
@@ -290,7 +291,8 @@ func TestTLSProbe(t *testing.T) {
 		t.Fatalf("返回 401 的仓库：%v", err)
 	}
 
-	untrusted := &tls.Config{ServerName: "example.com", MinVersion: tls.VersionTLS12}
+	// 信任锚是另一套（这里是空的证书池）：握手失败。
+	untrusted := &tls.Config{ServerName: "example.com", MinVersion: tls.VersionTLS12, RootCAs: x509.NewCertPool()}
 	bad := &TLSProbe{HubAddress: addr, HubTLS: untrusted, RegistryAddress: addr, RegistryTLS: untrusted}
 	if err := bad.DialHub(context.Background()); err == nil {
 		t.Error("不可信的证书应当失败")
@@ -304,6 +306,25 @@ func TestTLSProbe(t *testing.T) {
 	}
 	if err := (&TLSProbe{}).ProbeRegistry(context.Background()); err == nil {
 		t.Error("没有仓库地址应当报错")
+	}
+	// 没有信任锚：Go 会退回系统根证书，公共 CA 签的证书也能通过，所以连都不连就拒绝。
+	noDial := func(context.Context, string, string) (net.Conn, error) {
+		t.Error("没有信任锚的配置不应当去连")
+		return nil, errors.New("unexpected dial")
+	}
+	systemRoots := &tls.Config{ServerName: "example.com", MinVersion: tls.VersionTLS12}
+	sys := &TLSProbe{HubAddress: addr, HubTLS: systemRoots, RegistryAddress: addr, RegistryTLS: systemRoots, DialContext: noDial}
+	if err := sys.DialHub(context.Background()); err == nil || !strings.Contains(err.Error(), "no root CAs") {
+		t.Errorf("没有 RootCAs 的 hub 配置应当拒绝：%v", err)
+	}
+	if err := sys.ProbeRegistry(context.Background()); err == nil || !strings.Contains(err.Error(), "no root CAs") {
+		t.Errorf("没有 RootCAs 的仓库配置应当拒绝：%v", err)
+	}
+	// 自己做校验（回调里核对锚与服务端中间 CA）的配置可以不设 RootCAs。
+	pinned := systemRoots.Clone()
+	pinned.VerifyConnection = func(tls.ConnectionState) error { return nil }
+	if err := checkTLSConfig(pinned); err != nil {
+		t.Errorf("带校验回调的配置：%v", err)
 	}
 
 	ok := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))

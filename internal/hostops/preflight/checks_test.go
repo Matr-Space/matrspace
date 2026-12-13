@@ -89,6 +89,17 @@ func both(fns ...func(*fixture)) func(*fixture) {
 	}
 }
 
+// dataPaths 加挂载（mountinfo 的行）、建目录（各放一个文件）并声明数据目录（D-04）。
+func dataPaths(mounts string, files []string, dps ...DataPath) func(*fixture) {
+	return func(f *fixture) {
+		f.fs["proc/self/mountinfo"] = file(fixtureMounts + mounts)
+		for _, p := range files {
+			f.fs[p] = file("")
+		}
+		f.env.Params.DataPaths = dps
+	}
+}
+
 func set(name, content string) func(*fixture) {
 	return func(f *fixture) { f.fs[name] = file(content) }
 }
@@ -653,6 +664,54 @@ func TestDiskChecks(t *testing.T) {
 		})},
 		{name: "目录不存在", id: "D-04", status: StatusReject, contains: "does not exist",
 			mutate: func(f *fixture) { f.env.Params.DataPaths = []DataPath{{Path: "/srv/none", Class: DataLocalVolume}} }},
+		{name: "本地卷是挂载点", id: "D-04", status: StatusPass, mutate: dataPaths("31 22 252:3 / /data/vol rw - xfs /dev/vdc rw\n",
+			[]string{"data/vol/x"}, DataPath{"/data/vol", DataLocalVolume})},
+		// 回收清空本地卷目录的内容：系统目录、伪文件系统、平台自己的目录不能被声明为本地卷（RFC 0004 §11.2 路径校验）。
+		{name: "本地卷在 /proc", id: "D-04", status: StatusReject, contains: "/proc is under the system directory /proc",
+			mutate: dataPaths("", nil, DataPath{"/proc", DataLocalVolume})},
+		{name: "本地卷在 /sys 下", id: "D-04", status: StatusReject, contains: "under the system directory /sys",
+			mutate: dataPaths("", nil, DataPath{"/sys/fs/cgroup", DataLocalVolume})},
+		{name: "containerd 目录在 /run", id: "D-04", status: StatusReject, contains: "/run is under the system directory /run",
+			mutate: dataPaths("", nil, DataPath{"/run", DataContainerd})},
+		{name: "本地卷是 EFI 系统分区", id: "D-04", status: StatusReject, contains: "/boot/efi is under the system directory /boot",
+			mutate: dataPaths("31 22 252:2 / /boot/efi rw - vfat /dev/vda2 rw\n", []string{"boot/efi/EFI/x"}, DataPath{"/boot/efi", DataLocalVolume})},
+		{name: "本地卷是单独挂载的 /var/lib", id: "D-04", status: StatusReject, contains: "/var/lib is or contains /var/lib",
+			mutate: dataPaths("31 22 252:3 / /var/lib rw - ext4 /dev/vdc rw\n", []string{"var/lib/x"}, DataPath{"/var/lib", DataLocalVolume})},
+		{name: "本地卷是 /var/log", id: "D-04", status: StatusReject, contains: "contains /var/log",
+			mutate: dataPaths("31 22 252:3 / /var/log rw - ext4 /dev/vdc rw\n", []string{"var/log/x"}, DataPath{"/var/log", DataLocalVolume})},
+		{name: "本地卷是 /root", id: "D-04", status: StatusReject, contains: "contains /root",
+			mutate: dataPaths("31 22 252:3 / /root rw - ext4 /dev/vdc rw\n", []string{"root/x"}, DataPath{"/root", DataLocalVolume})},
+		{name: "本地卷是 agent 目录", id: "D-04", status: StatusReject, contains: "overlaps the agent directory /var/lib/matr-hostagent",
+			mutate: dataPaths("31 22 252:3 / /var/lib/matr-hostagent rw - ext4 /dev/vdc rw\n", []string{"var/lib/matr-hostagent/x"},
+				DataPath{"/var/lib/matr-hostagent", DataLocalVolume})},
+		{name: "本地卷在 agent 目录下", id: "D-04", status: StatusReject, contains: "overlaps the agent directory",
+			mutate: dataPaths("31 22 252:3 / /var/lib/matr-hostagent/identity rw - ext4 /dev/vdc rw\n", []string{"var/lib/matr-hostagent/identity/x"},
+				DataPath{"/var/lib/matr-hostagent/identity", DataLocalVolume})},
+		{name: "本地卷包含声明的 containerd 目录", id: "D-04", status: StatusReject, contains: "/data (LocalVolume) overlaps the containerd directory /data/containerd",
+			mutate: dataPaths("31 22 252:3 / /data rw - ext4 /dev/vdc rw\n32 31 252:4 / /data/containerd rw - ext4 /dev/vdd rw\n",
+				[]string{"data/containerd/x"}, DataPath{"/data/containerd", DataContainerd}, DataPath{"/data", DataLocalVolume})},
+		{name: "本地卷在标准 kubelet 目录下", id: "D-04", status: StatusReject, contains: "overlaps the kubelet directory /var/lib/kubelet",
+			mutate: dataPaths("31 22 252:3 / /var/lib/kubelet/pods rw - ext4 /dev/vdc rw\n", []string{"var/lib/kubelet/pods/x"},
+				DataPath{"/var/lib/kubelet/pods", DataLocalVolume})},
+		{name: "kubelet 目录在 containerd 目录下", id: "D-04", status: StatusReject, contains: "overlaps the containerd directory",
+			mutate: dataPaths("31 22 252:3 / /var/lib/containerd/kubelet rw - ext4 /dev/vdc rw\n", []string{"var/lib/containerd/kubelet/x"},
+				DataPath{"/var/lib/containerd/kubelet", DataKubelet})},
+		{name: "两个本地卷重叠", id: "D-04", status: StatusReject, contains: "/data/a/b overlaps the declared path /data/a",
+			mutate: dataPaths("31 22 252:3 / /data/a rw - ext4 /dev/vdc rw\n32 31 252:4 / /data/a/b rw - ext4 /dev/vdd rw\n",
+				[]string{"data/a/b/x"}, DataPath{"/data/a", DataLocalVolume}, DataPath{"/data/a/b", DataLocalVolume})},
+		{name: "containerd 声明两次", id: "D-04", status: StatusReject, contains: "Containerd is declared 2 times",
+			mutate: dataPaths("31 22 252:3 / /data/c1 rw - ext4 /dev/vdc rw\n32 22 252:4 / /data/c2 rw - ext4 /dev/vdd rw\n",
+				[]string{"data/c1/x", "data/c2/x"}, DataPath{"/data/c1", DataContainerd}, DataPath{"/data/c2", DataContainerd})},
+		{name: "本地卷在 tmpfs 上", id: "D-04", status: StatusReject, contains: "/mnt/scratch is on a tmpfs filesystem",
+			mutate: dataPaths("31 22 0:40 / /mnt/scratch rw - tmpfs tmpfs rw\n", []string{"mnt/scratch/x"}, DataPath{"/mnt/scratch", DataLocalVolume})},
+		{name: "本地卷在 overlay 上", id: "D-04", status: StatusReject, contains: "overlay filesystem",
+			mutate: dataPaths("31 22 0:41 / /mnt/ovl rw - overlay overlay rw\n", []string{"mnt/ovl/x"}, DataPath{"/mnt/ovl", DataLocalVolume})},
+		{name: "本地卷是符号链接", id: "D-04", status: StatusReject, contains: "/data/vol goes through the symbolic link /data/vol",
+			mutate: both(dataPaths("31 22 252:3 / /data/vol rw - ext4 /dev/vdc rw\n", []string{"srv/real/x"}, DataPath{"/data/vol", DataLocalVolume}),
+				func(f *fixture) { f.fs["data/vol"] = symlink("../srv/real") })},
+		{name: "本地卷的上级是符号链接", id: "D-04", status: StatusReject, contains: "goes through the symbolic link /data",
+			mutate: both(dataPaths("31 22 252:3 / /data/vol rw - ext4 /dev/vdc rw\n", []string{"srv/real/vol/x"}, DataPath{"/data/vol", DataLocalVolume}),
+				func(f *fixture) { f.fs["data"] = symlink("srv/real") })},
 
 		{name: "fsync 快", id: "D-05", prof: cp, status: StatusPass},
 		{name: "fsync 慢", id: "D-05", prof: cp, status: StatusWarn, code: "slow-fsync", mutate: func(f *fixture) {

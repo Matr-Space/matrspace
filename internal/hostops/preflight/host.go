@@ -281,8 +281,62 @@ func checkOverlay(ctx context.Context, e *Env) Result {
 	return pass(id, "overlay-ok", "overlay mount works on the filesystem of %s", d.Path)
 }
 
-// 不能作为声明数据目录的系统目录（RFC 0004 §6.2 D-04）。
-var systemDirs = []string{"/", "/etc", "/usr", "/var", "/boot", "/home"}
+// D-04 的路径规则（RFC 0004 §6.2 D-04 “任何路径本身都不能是 / /etc /usr /var /boot /home 这类系统目录”）。
+// D-04 也是 Reset(Reclaim) 在清空本地卷目录的内容之前再跑一次的安全闸（§11.2 “路径校验”，lifecycle §9.7），
+// 所以“这类系统目录”按清空它会毁掉什么来定，不只是六个确切的路径：
+//
+//   - systemDirs：本身不能是声明的目录（它们下面的独立挂载点可以，如 /home/data）。
+//   - forbiddenTrees：本身与其下都不能是：伪文件系统与运行时目录（/proc、/sys、/dev、/run）、引导分区（/boot，
+//     含 EFI 系统分区 /boot/efi）、系统配置与程序（/etc、/usr）。
+//   - protectedDirs：任何声明的目录都不能是它们或它们的上级（清空 /var/lib 会带走包数据库与 agent 身份）。
+//   - agentDir：任何声明的目录都不能与它重叠（agent 的身份、日志与安装清单在这里）。
+//   - 本地卷目录另外不能与 containerd、kubelet、etcd 的数据目录（标准的与声明的）以及别的声明目录重叠。
+var (
+	systemDirs     = []string{"/", "/etc", "/usr", "/var", "/home"}
+	forbiddenTrees = []string{"/proc", "/sys", "/dev", "/run", "/boot", "/etc", "/usr"}
+	protectedDirs  = []string{"/var/lib", "/var/log", "/root"}
+)
+
+// pseudoFSTypes 是伪文件系统或易失的文件系统：声明的数据目录不能在它们上面（数据不落盘，或清空它等于改内核
+// 与 systemd 的状态）。overlay 也在其中：数据目录在 overlay 上，不是一块真实的数据盘。
+var pseudoFSTypes = []string{"proc", "sysfs", "devtmpfs", "devpts", "tmpfs", "cgroup", "cgroup2", "efivarfs", "securityfs",
+	"bpf", "debugfs", "tracefs", "configfs", "overlay", "autofs", "nsfs", "pstore", "hugetlbfs", "mqueue", "fusectl", "binfmt_misc"}
+
+// pathAtOrUnder 报告 p 是否就是 dir 或在 dir 之下（两者都是干净的绝对路径）。
+func pathAtOrUnder(p, dir string) bool {
+	return dir == "/" || p == dir || strings.HasPrefix(p, dir+"/")
+}
+
+// overlaps 报告两个目录是否相同或一个在另一个之下。
+func overlaps(a, b string) bool { return pathAtOrUnder(a, b) || pathAtOrUnder(b, a) }
+
+// symlinkOnPath 返回 p 的各级路径里第一个是符号链接的（不存在的部分不看）；没有时返回空串。FS 不能读符号
+// 链接（没有实现 fs.ReadLinkFS）时报错：判断不了就不能放行。
+func symlinkOnPath(fsys fs.FS, p string) (string, error) {
+	if _, ok := fsys.(fs.ReadLinkFS); !ok {
+		return "", errors.New("the host filesystem view cannot report symbolic links")
+	}
+	cur := ""
+	for part := range strings.SplitSeq(strings.TrimPrefix(p, "/"), "/") {
+		cur = path.Join(cur, part)
+		st, err := fs.Lstat(fsys, cur)
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if st.Mode()&fs.ModeSymlink != 0 {
+			return "/" + cur, nil
+		}
+	}
+	return "", nil
+}
+
+// role 是数据目录用途对应的 D-01 角色名；本地卷没有。
+func (c DataPathClass) role() string {
+	return map[DataPathClass]string{DataContainerd: "containerd", DataKubelet: "kubelet", DataEtcd: "etcd"}[c]
+}
 
 func checkDataPaths(_ context.Context, e *Env) Result {
 	const id = "D-04"
@@ -294,19 +348,60 @@ func checkDataPaths(_ context.Context, e *Env) Result {
 		return failed(id, err)
 	}
 	standard := map[DataPathClass]string{DataContainerd: containerdDir, DataKubelet: kubeletDir, DataEtcd: etcdDir}
-	var bad []string
+	// occupied 是平台占用的目录：标准的与声明的 containerd、kubelet、etcd 数据目录与 agent 目录。
+	type use struct{ role, path string }
+	occupied := []use{{"containerd", containerdDir}, {"kubelet", kubeletDir}, {"etcd", etcdDir}, {"agent", agentDir}}
+	classCount := map[DataPathClass]int{}
 	for _, dp := range e.Params.DataPaths {
+		if r := dp.Class.role(); r != "" && strings.HasPrefix(dp.Path, "/") && path.Clean(dp.Path) == dp.Path {
+			occupied = append(occupied, use{r, dp.Path})
+		}
+		classCount[dp.Class]++
+	}
+	var bad []string
+	for _, c := range []DataPathClass{DataContainerd, DataKubelet, DataEtcd} {
+		if n := classCount[c]; n > 1 {
+			bad = append(bad, fmt.Sprintf("%s is declared %d times", c, n))
+		}
+	}
+	for i, dp := range e.Params.DataPaths {
 		p := dp.Path
-		switch {
-		case !strings.HasPrefix(p, "/") || path.Clean(p) != p:
+		if !strings.HasPrefix(p, "/") || path.Clean(p) != p {
 			bad = append(bad, fmt.Sprintf("%q is not a clean absolute path", p))
 			continue
-		case slices.Contains(systemDirs, p):
-			bad = append(bad, p+" is a system directory")
+		}
+		if dp.Class != DataLocalVolume && dp.Class.role() == "" {
+			bad = append(bad, fmt.Sprintf("%s has unknown class %q", p, dp.Class))
 			continue
 		}
-		std, isStd := standard[dp.Class]
-		if isStd && p == std {
+		if why := pathRuleViolation(p); why != "" {
+			bad = append(bad, why)
+			continue
+		}
+		if m, ok := hostops.MountFor(mounts, p); ok && slices.Contains(pseudoFSTypes, m.FSType) {
+			bad = append(bad, fmt.Sprintf("%s is on a %s filesystem (%s)", p, m.FSType, m.MountPoint))
+			continue
+		}
+		// 与平台占用的目录重叠：本地卷不能与任何一个重叠；containerd、kubelet、etcd 的目录不能与别的角色的重叠。
+		if j := slices.IndexFunc(occupied, func(u use) bool {
+			return (dp.Class == DataLocalVolume || u.role != dp.Class.role()) && overlaps(p, u.path)
+		}); j >= 0 {
+			bad = append(bad, fmt.Sprintf("%s (%s) overlaps the %s directory %s", p, dp.Class, occupied[j].role, occupied[j].path))
+			continue
+		}
+		if j := slices.IndexFunc(e.Params.DataPaths[:i], func(o DataPath) bool { return overlaps(p, o.Path) }); j >= 0 {
+			bad = append(bad, fmt.Sprintf("%s overlaps the declared path %s", p, e.Params.DataPaths[j].Path))
+			continue
+		}
+		if std, isStd := standard[dp.Class]; isStd && p == std {
+			continue
+		}
+		link, err := symlinkOnPath(e.fsys(), p)
+		if err != nil {
+			return failed(id, fmt.Errorf("check %s for symbolic links: %w", p, err))
+		}
+		if link != "" {
+			bad = append(bad, fmt.Sprintf("%s goes through the symbolic link %s", p, link))
 			continue
 		}
 		st, err := fs.Stat(e.fsys(), strings.TrimPrefix(p, "/"))
@@ -318,7 +413,7 @@ func checkDataPaths(_ context.Context, e *Env) Result {
 		switch dp.Class {
 		case DataContainerd, DataKubelet, DataEtcd:
 			if !mp {
-				bad = append(bad, fmt.Sprintf("%s (%s) is neither %s nor a mount point", p, dp.Class, std))
+				bad = append(bad, fmt.Sprintf("%s (%s) is neither %s nor a mount point", p, dp.Class, standard[dp.Class]))
 			}
 		case DataLocalVolume:
 			under := slices.ContainsFunc(e.Params.DataPrefixes, func(pre string) bool {
@@ -327,14 +422,31 @@ func checkDataPaths(_ context.Context, e *Env) Result {
 			if !mp && !under {
 				bad = append(bad, p+" (LocalVolume) is not a mount point or under a declared data prefix")
 			}
-		default:
-			bad = append(bad, fmt.Sprintf("%s has unknown class %q", p, dp.Class))
 		}
 	}
 	if len(bad) > 0 {
-		return reject(id, "data-path-invalid", "%s", list(bad, 3))
+		return reject(id, "data-path-invalid", "%s", list(bad, 3)).withDetails("invalid", strings.Join(bad, "\n"))
 	}
 	return pass(id, "data-paths-ok", "%d declared data paths are valid", len(e.Params.DataPaths))
+}
+
+// pathRuleViolation 按 systemDirs、forbiddenTrees、protectedDirs 判断一个干净的绝对路径；合格时返回空串。
+func pathRuleViolation(p string) string {
+	switch {
+	case slices.Contains(systemDirs, p):
+		return p + " is a system directory"
+	}
+	for _, d := range forbiddenTrees {
+		if pathAtOrUnder(p, d) {
+			return fmt.Sprintf("%s is under the system directory %s", p, d)
+		}
+	}
+	for _, d := range protectedDirs {
+		if pathAtOrUnder(d, p) {
+			return fmt.Sprintf("%s is or contains %s", p, d)
+		}
+	}
+	return ""
 }
 
 // D-05 的参数：100 次 8 KiB 写加 fdatasync，P99 < 10 ms（RFC 0004 §6.2 的初值，lifecycle §9.4）。

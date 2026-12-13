@@ -41,6 +41,9 @@ const (
 	ReasonSignatureUnavailable    = sigverify.ReasonSignatureUnavailable
 	ReasonSignatureInvalid        = sigverify.ReasonSignatureInvalid
 	ReasonReleaseIdentityMismatch = "ReleaseIdentityMismatch"
+	// ReasonReleaseNotOwned：同名 release 已经存在，却不是本 BundleDeployment 装的（例如 bootstrap 装的
+	// hub 侧 release），平台不接管它。
+	ReasonReleaseNotOwned = helmx.ReasonReleaseNotOwned
 
 	// Applied 条件。
 	ReasonApplied                 = "Applied"
@@ -59,6 +62,9 @@ const (
 	ReasonHelmFailed              = helmx.ReasonHelmFailed
 	ReasonRolledBack              = helmx.ReasonRolledBack
 	ReasonInventoryWriteFailed    = "InventoryWriteFailed"
+	// ReasonReleaseRecordChanged：release 的 Helm 记录里有平台没写过的内容（Record.ReleaseRecords），不按它
+	// 升级、纠正或卸载。也用在 Drifted 条件上。
+	ReasonReleaseRecordChanged = helmx.ReasonReleaseRecordChanged
 
 	// Ready 条件。
 	ReasonReady                = "Ready"
@@ -145,7 +151,7 @@ func ReasonFor(err error) string {
 // phaseFor 返回失败原因对应的阶段，以及它落在哪个条件上、条件的状态（实现规格 X3 §7.7 的表）。
 func phaseFor(reason string) (deliveryv1alpha1.BundleDeploymentPhase, string, metav1.ConditionStatus) {
 	switch reason {
-	case ReasonSignatureUnavailable, ReasonSignatureInvalid, ReasonReleaseIdentityMismatch, reasonChartInvalid:
+	case ReasonSignatureUnavailable, ReasonSignatureInvalid, ReasonReleaseIdentityMismatch, ReasonReleaseNotOwned, reasonChartInvalid:
 		return deliveryv1alpha1.BundleDeploymentFailed, ConditionVerified, metav1.ConditionFalse
 	case ReasonInstallerUnavailable, ReasonUnsupported:
 		return deliveryv1alpha1.BundleDeploymentHeld, deliveryv1alpha1.ConditionHeld, metav1.ConditionTrue

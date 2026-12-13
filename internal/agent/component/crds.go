@@ -19,7 +19,6 @@ package component
 import (
 	"context"
 
-	chart "helm.sh/helm/v4/pkg/chart/v2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"matrspace.com/matrspace/internal/delivery/helmx"
@@ -29,8 +28,16 @@ import (
 // 子 chart 的 crds/ 由平台以 matr-extension 先应用并等 Established，Helm 一律 SkipCRDs。存储版本被去掉
 // 时不写任何 CRD（CRDStoredVersionRemoved，RFC 0002 §6.7）。返回应用过的 CRD 名，记进 Record。CRD 不随
 // 卸载删除（总体设计 4.7 第 1 条）。
-func (e *Engine) applyCRDs(ctx context.Context, c client.Client, bundle string, ch *chart.Chart) ([]string, error) {
-	crds, err := helmx.CRDsFromChart(ch)
+//
+// 只应用 Helm 实际会带上的 CRD：按最终的 values 处理依赖之后，condition 或 tags 关掉的子 chart 的 crds/
+// 不算（helmx.EnabledCRDs；复核修正：否则关掉 gpu 里的 NFD 的集群，管理员自己装的 NFD CRD 会被强制接管）。
+// 处理依赖会就地改 chart，所以这里从 archive 另载一份，交给 Helm 的那一份保持原样。
+func (e *Engine) applyCRDs(ctx context.Context, c client.Client, bundle string, archive []byte, vals map[string]any) ([]string, error) {
+	ch, err := loadChartArchive(archive)
+	if err != nil {
+		return nil, err
+	}
+	crds, err := helmx.EnabledCRDs(ch, vals)
 	if err != nil {
 		return nil, failDefault(reasonChartInvalid, err)
 	}

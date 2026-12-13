@@ -36,3 +36,23 @@ func (e *Engine) ensureNamespace(ctx context.Context, c client.Client, rel helmx
 	}
 	return nil
 }
+
+// refreshNamespace 在不执行 Helm 时（输入不变的 Apply、漂移纠正）按当前的仓库配置与记录的 Pod 安全级别
+// 重写命名空间的标签与 matr-registry-pull：凭据轮换后组件的新 Pod 用新凭据拉镜像，被删的拉取凭据与被改
+// 的 Pod 安全标签补回来（复核修正）。只读本地的仓库配置（成员集群上是 matr-system/matr-registry），断连时
+// 照样能做。
+//
+// 仓库配置读不到时不动拉取凭据（EnsureNamespace 收到空凭据会删掉它），只记日志：下一次完整的应用会报
+// RegistryNotConfigured。psa 为空（记录里还没有）时什么也不做，免得按默认级别放宽命名空间。
+func (e *Engine) refreshNamespace(ctx context.Context, c client.Client, rel helmx.Release, psa, bd string) error {
+	if psa == "" {
+		return nil
+	}
+	_, pullSecret, err := e.o.Registry(ctx)
+	if err != nil {
+		e.o.Log.Info("registry configuration unavailable; namespace and pull secret not refreshed", "bundleDeployment", bd, "error", err.Error())
+		return nil
+	}
+	rel.PodSecurity = psa
+	return e.ensureNamespace(ctx, c, rel, pullSecret)
+}

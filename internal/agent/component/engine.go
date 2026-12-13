@@ -44,6 +44,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -113,7 +114,7 @@ func (s Side) String() string {
 // DefaultApplyOptions）。
 type ApplyOptions struct {
 	ForceConflicts bool `json:"forceConflicts"`
-	// DriftCorrection 为真时漂移检查发现缺失的对象会用同样的输入重新升级（决定 X3-D11）。
+	// DriftCorrection 为真时漂移检查发现缺失的对象会把部署着的那一版原样再应用一次（决定 X3-D11；helmx.Reapply）。
 	DriftCorrection bool `json:"driftCorrection"`
 	// DeletionPolicy 是 Delete 或 Orphan。
 	DeletionPolicy string `json:"deletionPolicy"`
@@ -168,6 +169,11 @@ type Request struct {
 	// Release 与 Namespace 是 spec.helm.releaseName 与 namespace；按决定 X3-D5 核对。
 	Release   string
 	Namespace string
+	// Side 是 Bundle 的一侧（Bundle 的 delivery.matrspace.com/side：cluster 或 hub）。非空时只接受这一侧的
+	// release 身份（决定 X3-D5：hub 侧的 (<名>, matr-ext-<名>) 只给 side: hub 的 Bundle）。为空时 hub 上两侧的
+	// 身份都接受；hub 写错时靠 release 记录上的 BundleDeployment 标签挡住 bootstrap 装的 release（见
+	// helmx.Options.OwnerBD）。拉取循环在 BundleDeployment 带上这一侧之后填它。
+	Side componentname.Side
 	// ValuesDigest 与 ValuesSecret 是 spec.helm.valuesDigest 与 valuesSecretRef。
 	ValuesDigest string
 	ValuesSecret string
@@ -195,7 +201,18 @@ type Record struct {
 	AppliedGeneration int64        `json:"appliedGeneration,omitempty"`
 	Options           ApplyOptions `json:"options"`
 	OptionsHash       string       `json:"optionsHash"`
-	HelmRevision      int32        `json:"helmRevision"`
+	// HelmRevision 是集群里部署着的 Helm 版本号（status.helmRevision）。
+	HelmRevision int32 `json:"helmRevision"`
+	// ReleaseRecords 是本 engine 最后一次 Helm 动作（安装、升级、失败回滚、漂移纠正）之后 release 各条 Helm
+	// 记录内容的摘要（helmx.RecordDigests）。Helm 的记录是 release 命名空间里的 Secret，能在那里建 Secret 的
+	// 人（例如组件工作负载的 ServiceAccount）都能写；Helm 又按记录里的清单与钩子以 matr-installer 的身份
+	// 建对象、删对象。所以升级、漂移纠正与卸载之前都要求现有记录的内容都在这里，否则报
+	// ReleaseRecordChanged、不动手（复核修正）。为空表示还没有可核对的记录（没执行过 Helm，或动作之后没
+	// 读回来），这时只核对 release 是不是本 BundleDeployment 装的。
+	ReleaseRecords []string `json:"releaseRecords,omitempty"`
+	// PodSecurity 是应用时 values 给的命名空间 Pod 安全级别。输入不变时与漂移纠正时按它重写命名空间标签；
+	// 为空时（还没应用成功过）不重写，免得按默认级别放宽。
+	PodSecurity string `json:"podSecurity,omitempty"`
 	// Verified 是本集群验签通过的 chart digest，新的在前，至多 20 个（RFC 0003 §4.5）。
 	Verified []string `json:"verified,omitempty"`
 	// CRDs 是这个组件应用过的 CRD 名（卸载时保留，只用于排查）。
@@ -212,6 +229,7 @@ func (r *Record) clone() *Record {
 	c := *r
 	c.Verified = slices.Clone(r.Verified)
 	c.CRDs = slices.Clone(r.CRDs)
+	c.ReleaseRecords = slices.Clone(r.ReleaseRecords)
 	c.InProgress = nil
 	return &c
 }
@@ -297,10 +315,23 @@ func (e *Engine) identity(req Request) (string, error) {
 	if err != nil {
 		return "", Fail(ReasonReleaseIdentityMismatch, err)
 	}
-	if _, err := componentname.CheckRelease(b, req.Release, req.Namespace, e.o.Side == SideHub); err != nil {
-		return "", Fail(ReasonReleaseIdentityMismatch, err)
+	if err := e.checkRelease(b, req.Release, req.Namespace, req.Side); err != nil {
+		return "", err
 	}
 	return b, nil
+}
+
+// checkRelease 核对 (release, namespace) 是 Bundle b 在本集群上允许的身份；side 非空时还必须是这一侧的。
+func (e *Engine) checkRelease(b, release, namespace string, side componentname.Side) error {
+	got, err := componentname.CheckRelease(b, release, namespace, e.o.Side == SideHub)
+	if err != nil {
+		return Fail(ReasonReleaseIdentityMismatch, err)
+	}
+	if side != "" && got != side {
+		return Fail(ReasonReleaseIdentityMismatch, fmt.Errorf("release %q in namespace %q is the %s-side identity of bundle %q, but the bundle is %s-side",
+			release, namespace, got, b, side))
+	}
+	return nil
 }
 
 func validateRequest(b string, req Request) error {
@@ -365,10 +396,10 @@ func (e *Engine) apply(ctx context.Context, req Request, prev *Record, st *apply
 	}
 	rel := helmx.Release{Extension: b, Name: req.Release, Namespace: req.Namespace}
 
-	// 2. 输入与上次相同、release 仍是那一版且已部署：不执行 Helm，只刷新健康（实现规格 X3 §7.3 第 2 步）。
-	// 这一步不需要 hub 与仓库，断连时照样成立。
-	if res, ok := e.noop(ctx, cfg, c, req, prev, rel, st); ok {
-		return res, nil
+	// 2. 输入与上次相同、release 仍是那一版且已部署：不执行 Helm，只对齐命名空间并刷新健康（实现规格 X3
+	// §7.3 第 2 步）。这一步不需要 hub 与仓库，断连时照样成立。
+	if res, ok, err := e.noop(ctx, cfg, c, req, prev, rel, st); ok {
+		return res, err
 	}
 
 	// 3. 取 chart。
@@ -409,22 +440,14 @@ func (e *Engine) apply(ctx context.Context, req Request, prev *Record, st *apply
 		return st.fail(err, rec), err
 	}
 	rel.PodSecurity = platform.PodSecurity
+	hopts := e.helmOptions(cfg, req.Name, platform.ImageRegistry, req.Options, rec.ReleaseRecords)
 
-	// 7. 命名空间与拉取凭据；8. CRD。
-	if err := e.ensureNamespace(ctx, c, rel, pullSecret); err != nil {
-		return st.fail(err, rec), err
-	}
-	crds, err := e.applyCRDs(ctx, c, b, ch)
-	if err != nil {
-		return st.fail(err, rec), err
-	}
-	rec.CRDs = crds
-
-	// 9. Helm。
-	hopts := e.helmOptions(cfg, req.Name, platform.ImageRegistry, req.Options)
+	// 7. release 的现状，在写命名空间与 CRD 之前看（复核修正）：卡在进行中（决定 X3-D12，HelmPending 时集群
+	// 一点都不动，管理员手工回滚时面对的还是原来的 CRD）、不是本 BundleDeployment 装的、或记录里有平台没写
+	// 过的内容（见 Record.ReleaseRecords）时都停在这里。
 	act, _, err := helmx.Plan(ctx, rel, hopts)
 	if err != nil {
-		err = e.explainPending(err, prev)
+		err = e.explainPending(failDefault(ReasonHelmFailed, err), prev)
 		if ReasonFor(err) == ReasonHelmPending && prev != nil && prev.InProgress != nil {
 			// 标记留着，直到集群管理员处理完、下一次动作成功：之后每次重试的消息都能说明是谁被打断的。
 			p := *prev.InProgress
@@ -432,6 +455,18 @@ func (e *Engine) apply(ctx context.Context, req Request, prev *Record, st *apply
 		}
 		return st.fail(err, rec), err
 	}
+
+	// 8. 命名空间与拉取凭据；9. CRD。
+	if err := e.ensureNamespace(ctx, c, rel, pullSecret); err != nil {
+		return st.fail(err, rec), err
+	}
+	crds, err := e.applyCRDs(ctx, c, b, archive, vals)
+	if err != nil {
+		return st.fail(err, rec), err
+	}
+	rec.CRDs = crds
+
+	// 10. Helm。
 	if e.o.Progress != nil {
 		mark := &InProgress{Action: string(act), StartedAt: metav1.NewTime(e.o.Now())}
 		if err := e.o.Progress(ctx, req.Name, mark); err != nil {
@@ -446,6 +481,10 @@ func (e *Engine) apply(ctx context.Context, req Request, prev *Record, st *apply
 			e.o.Log.Error(err, "clear in-progress marker", "bundleDeployment", req.Name)
 		}
 	}
+	if hres.Action != "" {
+		// 动作开始了（核对都已通过），不论成败都可能写了新的记录：记下现在的全部记录，下一次只认它们。
+		rec.ReleaseRecords = e.rebind(ctx, rel, hopts, req.Name)
+	}
 	if herr != nil {
 		var he *helmx.Error
 		if errors.As(herr, &he) && he.Reason == helmx.ReasonRolledBack {
@@ -457,11 +496,12 @@ func (e *Engine) apply(ctx context.Context, req Request, prev *Record, st *apply
 		return st.fail(err, rec), err
 	}
 
-	// 10. 记录与健康。
+	// 11. 记录与健康。
 	rec.ChartDigest, rec.ValuesDigest, rec.Revision = req.ChartDigest, req.ValuesDigest, req.Revision
 	rec.AppliedGeneration = req.Generation
 	rec.Options, rec.OptionsHash = req.Options, req.Options.hash()
 	rec.HelmRevision = int32(hres.Revision)
+	rec.PodSecurity = platform.PodSecurity
 	refs, err := helmx.ManifestObjects(hres.Manifest)
 	if err != nil {
 		e.o.Log.Error(err, "parse release manifest", "bundleDeployment", req.Name)
@@ -470,33 +510,51 @@ func (e *Engine) apply(ctx context.Context, req Request, prev *Record, st *apply
 	return st.applied(req, rec, h), nil
 }
 
-// noop 判断能否跳过 Helm：Record 的输入与 Request 相同，没有进行中的标记，release 最新一版就是记录里的
-// 那一版且是 deployed。
-func (e *Engine) noop(ctx context.Context, cfg *rest.Config, c client.Client, req Request, prev *Record, rel helmx.Release, st *applyStatus) (Result, bool) {
+// rebind 在本 engine 的一次 Helm 动作之后读回 release 的全部记录，返回它们的内容摘要（写进
+// Record.ReleaseRecords）。读不回来时返回 nil 并记日志：下一次只核对归属标签，不至于因为一次读失败把组件
+// 永远卡在 ReleaseRecordChanged 上。
+func (e *Engine) rebind(ctx context.Context, rel helmx.Release, o helmx.Options, bd string) []string {
+	ds, err := helmx.RecordDigests(context.WithoutCancel(ctx), rel, o)
+	if err != nil {
+		e.o.Log.Error(err, "read back release records after a Helm action; the next action only checks the owner label", "bundleDeployment", bd)
+		return nil
+	}
+	return ds
+}
+
+// noop 判断能否跳过 Helm：Record 的输入与 Request 相同，没有进行中的标记，release 的记录核对通过（见
+// Record.ReleaseRecords），最新一版就是记录里的那一版且是 deployed。跳过时照样按当前的仓库配置与记录的
+// Pod 安全级别对齐命名空间（refreshNamespace）：输入不变时也要跟上 matr-registry 的凭据轮换，补回被删的
+// matr-registry-pull 与被改的 Pod 安全标签（复核修正）。返回的 bool 为真时 Result 与错误就是这次 Apply 的结果。
+func (e *Engine) noop(ctx context.Context, cfg *rest.Config, c client.Client, req Request, prev *Record, rel helmx.Release, st *applyStatus) (Result, bool, error) {
 	if prev == nil || prev.InProgress != nil || prev.HelmRevision == 0 ||
 		prev.ChartDigest != req.ChartDigest || prev.ValuesDigest != req.ValuesDigest ||
 		prev.Release != req.Release || prev.Namespace != req.Namespace ||
 		prev.OptionsHash != req.Options.hash() {
-		return Result{}, false
+		return Result{}, false, nil
 	}
 	if e.o.Side == SideMember && !prev.verified(req.ChartDigest) {
-		return Result{}, false
+		return Result{}, false, nil
 	}
-	last, err := helmx.Latest(ctx, rel, e.helmOptions(cfg, req.Name, "", req.Options))
+	last, err := helmx.LatestChecked(ctx, rel, e.helmOptions(cfg, req.Name, "", req.Options, prev.ReleaseRecords))
 	if err != nil || last == nil || last.Info == nil || last.Info.Status != rcommon.StatusDeployed || last.Version != int(prev.HelmRevision) {
-		return Result{}, false
+		// 核对不过的情况交给完整的应用路径报告（它在动手之前停下）。
+		return Result{}, false, nil
+	}
+	refs, err := helmx.ManifestObjects(last.Manifest)
+	if err != nil {
+		return Result{}, false, nil
 	}
 	rec := prev.clone()
 	rec.Revision, rec.AppliedGeneration = req.Revision, req.Generation
 	st.verifiedCached()
-	refs, err := helmx.ManifestObjects(last.Manifest)
-	if err != nil {
-		return Result{}, false
+	if err := e.refreshNamespace(ctx, c, rel, prev.PodSecurity, req.Name); err != nil {
+		return st.fail(err, rec), true, err
 	}
 	h := e.health(ctx, c, rel.Namespace, refs, req.Options.HealthChecks)
 	res := st.applied(req, rec, h)
 	res.NoOp = true
-	return res, true
+	return res, true, nil
 }
 
 func (e *Engine) verify(ctx context.Context, req Request, b string, manifest ocispec.Descriptor, rec *Record, st *applyStatus) error {
@@ -533,35 +591,63 @@ func loadChartArchive(archive []byte) (*chart.Chart, error) {
 	return ch, nil
 }
 
-// explainPending 在 HelmPending 的消息里补上进行中标记：标记还在说明上一次是本 agent 自己在动作中途被打断。
+// explainPending 在 HelmPending 的消息里补上两件事：进行中标记还在时，说明上一次是本 agent 自己在动作中途
+// 被打断；平台已经记下了 release 的记录时（Record.ReleaseRecords），说明卡住的那一版记录（被打断的动作写的，
+// 平台没来得及记下）在 helm rollback 之后也要删掉，否则下一次报 ReleaseRecordChanged。
 func (e *Engine) explainPending(err error, prev *Record) error {
 	var he *helmx.Error
-	if !errors.As(err, &he) || he.Reason != helmx.ReasonHelmPending || prev == nil || prev.InProgress == nil {
+	if !errors.As(err, &he) || he.Reason != helmx.ReasonHelmPending || prev == nil {
 		return err
 	}
-	return Fail(ReasonHelmPending, fmt.Errorf("%w (this agent was interrupted during %s started at %s)",
-		err, prev.InProgress.Action, prev.InProgress.StartedAt.UTC().Format(time.RFC3339)))
+	var notes []string
+	if prev.InProgress != nil {
+		notes = append(notes, fmt.Sprintf("this agent was interrupted during %s started at %s",
+			prev.InProgress.Action, prev.InProgress.StartedAt.UTC().Format(time.RFC3339)))
+	}
+	if len(prev.ReleaseRecords) > 0 && he.Revision > 0 {
+		notes = append(notes, fmt.Sprintf("after a rollback also delete the record of revision %d (Secret sh.helm.release.v1.%s.v%d): "+
+			"the platform only acts on Helm records it wrote", he.Revision, prev.Release, he.Revision))
+	}
+	if len(notes) == 0 {
+		return err
+	}
+	return Fail(ReasonHelmPending, fmt.Errorf("%w (%s)", err, strings.Join(notes, "; ")))
 }
 
-// Delete 按删除策略清理一个正在删除的组件类 BundleDeployment（实现规格 X3 §7.6）。Delete 策略卸载
-// release、给命名空间打 uninstalled 标签、删拉取凭据；CRD、命名空间与 release 之外的对象保留。Orphan
-// 策略什么都不动。rec 为空（从没应用过或清单丢了）时按 req 的 release 卸载，release 不存在就什么也不做。
-// 两种情况下 release 身份都按决定 X3-D5 核对，hub 不能借删除卸载身份表以外的 release。返回 nil 后调用方
-// 删掉清单记录并移除终结器。
+// Delete 按删除策略清理一个正在删除的组件类 BundleDeployment（实现规格 X3 §7.6）。返回 nil 后调用方删掉
+// 清单记录并移除终结器。
+//
+//   - Orphan 策略什么都不动，也不看别的（复核修正：先看策略，身份不合规的 BD 不会因此删不掉）。
+//   - Delete 策略卸载 release、给命名空间打 uninstalled 标签、删拉取凭据；CRD、命名空间与 release 之外的
+//     对象保留。要卸载的 release 优先取记录里的（Apply 核对过身份之后才写进记录）；记录里没有时取 req 的，
+//     它的身份不合规（Apply 从不接受这样的 BD，集群里没有它装的东西）就什么也不做、返回 nil，免得这样的
+//     BD 永远删不掉。
+//   - 卸载之前核对 release 的记录（Record.ReleaseRecords 与 BundleDeployment 标签，见 helmx.Uninstall）：
+//     release 不是本 BD 装的（例如 bootstrap 装的同名 release）时不卸载、不动命名空间，返回 nil；记录里有
+//     平台没写过的内容时返回 ReleaseRecordChanged，等集群管理员处理（Helm 按记录删对象、跑 pre-delete 钩子）。
 func (e *Engine) Delete(ctx context.Context, req Request, rec *Record) error {
-	b, err := e.identity(req)
-	if err != nil {
-		return err
-	}
 	if req.Options.DeletionPolicy == DeletionPolicyOrphan {
 		return nil
 	}
-	rel := helmx.Release{Extension: b, Name: req.Release, Namespace: req.Namespace}
+	b, err := componentname.BundleFromBD(req.Name)
+	if err != nil {
+		e.o.Log.Info("bundle deployment name is not a component name; nothing was installed under it", "bundleDeployment", req.Name, "error", err.Error())
+		return nil
+	}
+	rel := helmx.Release{Extension: b}
+	var trusted []string
 	if rec != nil && rec.Release != "" {
-		if _, err := componentname.CheckRelease(b, rec.Release, rec.Namespace, e.o.Side == SideHub); err != nil {
-			return Fail(ReasonReleaseIdentityMismatch, err)
+		if err := e.checkRelease(b, rec.Release, rec.Namespace, ""); err != nil {
+			return err
 		}
-		rel.Name, rel.Namespace = rec.Release, rec.Namespace
+		rel.Name, rel.Namespace, trusted = rec.Release, rec.Namespace, rec.ReleaseRecords
+	} else {
+		if err := e.checkRelease(b, req.Release, req.Namespace, req.Side); err != nil {
+			e.o.Log.Info("release identity was never accepted; nothing was installed under this bundle deployment",
+				"bundleDeployment", req.Name, "error", err.Error())
+			return nil
+		}
+		rel.Name, rel.Namespace = req.Release, req.Namespace
 	}
 	cfg, c, err := e.installer(ctx)
 	if err != nil {
@@ -571,8 +657,13 @@ func (e *Engine) Delete(ctx context.Context, req Request, rec *Record) error {
 	if timeout <= 0 || timeout > helmx.MaxTimeout {
 		timeout = helmx.DefaultTimeout
 	}
-	o := e.helmOptions(cfg, req.Name, "", ApplyOptions{Timeout: timeout, HealthChecks: true})
+	o := e.helmOptions(cfg, req.Name, "", ApplyOptions{Timeout: timeout, HealthChecks: true}, trusted)
 	if err := helmx.Uninstall(ctx, rel, o); err != nil {
+		if helmx.ReasonOf(err) == helmx.ReasonReleaseNotOwned {
+			e.o.Log.Info("release was not installed by this bundle deployment; leaving it and its namespace alone",
+				"bundleDeployment", req.Name, "release", rel.String(), "error", err.Error())
+			return nil
+		}
 		return failDefault(ReasonHelmFailed, err)
 	}
 	if err := helmx.MarkUninstalled(ctx, c, rel); err != nil {

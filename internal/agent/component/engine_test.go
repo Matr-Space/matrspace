@@ -96,14 +96,24 @@ spec:
       openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}
 `
 
+// engNFDCRDName 是测试 chart 里一个默认关掉的子 chart（nfd，condition nfd.enabled）带的 CRD：它不该被应用
+// （复核修正：Helm 处理依赖之后才读 crds/）。
+const engNFDCRDName = "nodefeatures.nfd.e2e.matrspace.com"
+
 // engProbeChart 是测试用的组件 chart：ConfigMap、ClusterRole 与 ClusterRoleBinding、crds/ 下的 CRD 与一个
-// CR、一个镜像按平台规则引用的 CronJob（挂起，不跑）、一个 post-install/post-upgrade 钩子。envtest 没有
-// 控制器，这些对象在 kstatus 下都立即是 Current。
+// CR、一个镜像按平台规则引用的 CronJob（挂起，不跑）、一个 post-install/post-upgrade 钩子，以及一个按
+// condition 关掉的子 chart（带 CRD 与一个 ConfigMap）。envtest 没有控制器，这些对象在 kstatus 下都立即是
+// Current。
 func engProbeChart() map[string]string {
 	return map[string]string{
-		"e2e-probe/Chart.yaml":       "apiVersion: v2\nname: e2e-probe\nversion: 0.1.0\ntype: application\n",
-		"e2e-probe/values.yaml":      "message: hello\npause:\n  digest: " + engPauseImage + "\n",
-		"e2e-probe/crds/probes.yaml": engCRDv1alpha1,
+		"e2e-probe/Chart.yaml": "apiVersion: v2\nname: e2e-probe\nversion: 0.1.0\ntype: application\n" +
+			"dependencies:\n- name: nfd\n  version: 0.1.0\n  condition: nfd.enabled\n",
+		"e2e-probe/values.yaml":           "message: hello\npause:\n  digest: " + engPauseImage + "\nnfd:\n  enabled: false\n",
+		"e2e-probe/crds/probes.yaml":      engCRDv1alpha1,
+		"e2e-probe/charts/nfd/Chart.yaml": "apiVersion: v2\nname: nfd\nversion: 0.1.0\n",
+		"e2e-probe/charts/nfd/crds/nodefeatures.yaml": strings.NewReplacer("probes.e2e", "nodefeatures.nfd.e2e", "group: e2e.matrspace.com", "group: nfd.e2e.matrspace.com",
+			"{kind: Probe, listKind: ProbeList, plural: probes, singular: probe}", "{kind: NodeFeature, plural: nodefeatures}").Replace(engCRDv1alpha1),
+		"e2e-probe/charts/nfd/templates/cm.yaml": "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: nfd-config\n",
 		"e2e-probe/templates/configmap.yaml": `apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -330,9 +340,9 @@ func engAssertCond(t *testing.T, res component.Result, typ string, st metav1.Con
 	}
 }
 
-// TestApplyFailsBeforeTouchingTheCluster 覆盖 Apply 在写集群之前的各步（实现规格 X3 §7.3 第 1–6 步）：
-// matr-installer 的配置指向一个不可达的地址，任何一步漏过检查都会在写命名空间时报 NamespaceFailed，
-// 而不是期望的原因。
+// TestApplyFailsBeforeTouchingTheCluster 覆盖 Apply 在联系集群之前的各步（实现规格 X3 §7.3 第 1–6 步）：
+// matr-installer 的配置指向一个不可达的地址。Apply 第一次联系集群是读 release 的 Helm 记录（第 7 步，在写
+// 命名空间与 CRD 之前），任何一步漏过检查都会在那里报 HelmFailed，而不是期望的原因。
 func TestApplyFailsBeforeTouchingTheCluster(t *testing.T) {
 	ep := engLayout(t)
 	good := engChartArchive(t, engProbeChart())
@@ -495,7 +505,12 @@ func TestApplyFailsBeforeTouchingTheCluster(t *testing.T) {
 		}, nil, nil, deliveryv1alpha1.BundleDeploymentFailed, deliveryv1alpha1.ConditionApplied, component.ReasonValuesInvalid},
 		{"everything checks out until the cluster is contacted", func() component.Request {
 			return engRequest(engBundle, goodDigest, okDigest, okSecret, false)
-		}, nil, nil, deliveryv1alpha1.BundleDeploymentFailed, deliveryv1alpha1.ConditionApplied, component.ReasonNamespaceFailed},
+		}, nil, nil, deliveryv1alpha1.BundleDeploymentFailed, deliveryv1alpha1.ConditionApplied, component.ReasonHelmFailed},
+		{"side of the bundle does not match the identity", func() component.Request {
+			r := engRequest(engBundle, goodDigest, okDigest, okSecret, false)
+			r.Side = componentname.SideHub
+			return r
+		}, nil, nil, deliveryv1alpha1.BundleDeploymentFailed, component.ConditionVerified, component.ReasonReleaseIdentityMismatch},
 	} {
 		t.Run(tc.desc, func(t *testing.T) {
 			d := base()
@@ -576,6 +591,70 @@ func TestVerifiedDigestsAreNotVerifiedAgain(t *testing.T) {
 		t.Fatalf("verified digest checked again (%d calls)", calls)
 	}
 	engAssertCond(t, res, component.ConditionVerified, metav1.ConditionTrue, component.ReasonSignatureValid)
+}
+
+// TestDeleteWithoutAnInstalledIdentity：身份不合规的 BundleDeployment 从没被 Apply 接受过（Apply 在写集群之前
+// 就拒绝，记录里没有 release），删除时什么也不做、返回 nil，终结器才能移除（复核修正；kind C4 的 BD 带
+// helm.namespace: kube-system）。Orphan 策略不看身份。记录里有 release 时按记录卸载，记录被改坏时报错。
+func TestDeleteWithoutAnInstalledIdentity(t *testing.T) {
+	var installerCalls int
+	e, err := component.New(component.Options{
+		Side: component.SideMember,
+		Installer: func(context.Context) (*rest.Config, error) {
+			installerCalls++
+			return nil, errors.New("installer token unavailable")
+		},
+		Registry: func(context.Context) (string, []byte, error) { return engEndpoint, nil, nil },
+		Fetch: func(context.Context, string, string) (ocispec.Descriptor, []byte, error) {
+			return ocispec.Descriptor{}, nil, errors.New("not used")
+		},
+		Verify: func(context.Context, string, ocispec.Descriptor, string) error { return nil },
+		Values: func(context.Context, string) ([]byte, error) { return nil, errors.New("not used") },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dg := "sha256:" + strings.Repeat("c", 64)
+	vs, _ := componentname.ValuesSecretName(engBundle, dg)
+	kubeSystem := engRequest(engBundle, dg, dg, vs, false)
+	kubeSystem.Namespace = "kube-system"
+	badName := kubeSystem
+	badName.Name = "component.Bad"
+	orphan := kubeSystem
+	orphan.Options.DeletionPolicy = component.DeletionPolicyOrphan
+	orphan.Name = "not-a-component"
+	wrongSide := engRequest(engBundle, dg, dg, vs, false)
+	wrongSide.Side = componentname.SideHub
+	ctx := context.Background()
+	for _, tc := range []struct {
+		desc string
+		req  component.Request
+		rec  *component.Record
+	}{
+		{"kube-system namespace, empty record", kubeSystem, &component.Record{}},
+		{"kube-system namespace, no record", kubeSystem, nil},
+		{"record of a failed apply that never got past identity", kubeSystem, &component.Record{Bundle: ""}},
+		{"name is not a component name", badName, nil},
+		{"orphan policy ignores everything else", orphan, &component.Record{Release: "x", Namespace: "kube-system"}},
+		{"identity of the other side", wrongSide, nil},
+	} {
+		installerCalls = 0
+		if err := e.Delete(ctx, tc.req, tc.rec); err != nil {
+			t.Errorf("%s: Delete = %v, want nil", tc.desc, err)
+		}
+		if installerCalls != 0 {
+			t.Errorf("%s: Delete asked for the installer identity (Helm would have run)", tc.desc)
+		}
+	}
+	// 记录里的身份被改坏：不按它卸载，报错（Apply 只写核对过的身份，这只能是清单损坏）。
+	corrupt := &component.Record{Bundle: engBundle, Release: "e2e-probe-cluster", Namespace: "kube-system"}
+	if err := e.Delete(ctx, engRequest(engBundle, dg, dg, vs, false), corrupt); component.ReasonFor(err) != component.ReasonReleaseIdentityMismatch || installerCalls != 0 {
+		t.Fatalf("corrupt record: %v (installer calls %d)", err, installerCalls)
+	}
+	// 身份合规：要去卸载（取 matr-installer 的令牌）。
+	if err := e.Delete(ctx, engRequest(engBundle, dg, dg, vs, false), nil); component.ReasonFor(err) != component.ReasonInstallerUnavailable || installerCalls != 1 {
+		t.Fatalf("valid identity: %v (installer calls %d)", err, installerCalls)
+	}
 }
 
 func TestNewChecksSides(t *testing.T) {

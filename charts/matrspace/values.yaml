@@ -28,7 +28,7 @@ admission:
   # - 吊销 agent 证书：改 Cluster 的 spec.agent.certificatesNotBefore；
   # - 改特权档位：经网关改 spec.agent.privilegeProfile（集群控制器自己改不受影响）；
   # - 经控制台批准或拒绝 Enrollment：改 spec.decision。
-  # 这项附加信息只由网关加：请求带着有效的重新认证凭据（请求头 Matr-Reauth，与本次操作的摘要绑定）时才加。
+  # 这项附加信息由网关加：请求带着与本次操作绑定的有效重新认证凭据（请求头 Matr-Reauth）时才加（计划 P3.4）。
   # 带 system:masters 的请求（本地 matrctl 用 hub 的管理员 kubeconfig）不受这几条策略约束，不论取值。
   #
   # 默认为假，是决定 K-39 的退路：网关的重新认证（认证源的 /oauth/reauth 与质询，计划 P3.4）还没有实现，网关不会加这项
@@ -152,11 +152,11 @@ apiserver:
 # - 只在 hub 所在集群的受限 impersonation 不可用时才需要给，例如用 Helm 装在低于 1.36 的已有集群上（总体设计 7.1）。
 # 集群控制器还没有实现。随它补上这个取值，以及把它传给 matr-controller-manager 的方式；在此之前本 chart 没有这个取值。
 
-# TODO(实现，RFC 0002 §4.4，多集群规格 MC-02 与 MC-05，计划 P1.C)：补一个取值，给平台级的 agent 证书有效期，传给
+# TODO(实现，RFC 0002 §4.4，多集群规格 MC-02 与 MC-05)：补一个取值，给平台级的 agent 证书有效期，传给
 # matr-controller-manager 的 --agent-certificate-validity：7 天到 90 天，默认 30 天；单个集群可经 Cluster 的
 # spec.agent.certificateValidity 再缩短，不能加长。最长可容忍离线时间是有效期的一半（§4.4），改它要一并核对那里列出的几项。
 # 注册控制器已按这个范围核对配置，但 matr-controller-manager 还没有这个参数（进程参数在 internal/controllers.Options，
-# 注册控制器还不从那里取值），二进制拒绝未知参数，所以接上之前本 chart 没有这个取值，有效期一律是默认的 30 天。
+# 注册控制器还不从那里取值），二进制拒绝未知参数，所以接上之前本 chart 没有这个取值，平台值一律是默认的 30 天。
 
 controllerManager:
   # 多副本时靠选主只有一个副本在调谐。

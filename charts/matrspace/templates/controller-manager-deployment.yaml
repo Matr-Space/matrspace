@@ -18,7 +18,7 @@ matr-controller-manager：IAM、租户与 RBAC 编译、集群注册、扩展生
 命令行参数是与二进制约定的接口：--health-probe-bind-address、--metrics-bind-address、--leader-elect、--hub-cluster-name、
 --agent-namespace（internal/controllers.Options）。二进制拒绝未知参数，所以这里只传二进制已有的参数。
 指标端点是 HTTPS，经 TokenReview 认证、SubjectAccessReview 授权（controller-runtime 的 metrics filters）。
-TODO(实现，RFC 0002 §4.4，计划 P1.C)：二进制加上 --agent-certificate-validity 之后在这里传它，见 values.yaml 里
+TODO(实现，RFC 0002 §4.4，多集群规格 MC-05)：二进制加上 --agent-certificate-validity 之后在这里传它，见 values.yaml 里
 controllerManager 上方的说明；在此之前注册控制器取默认的 30 天。
 TODO(实现，RFC 0001 §9.3、RFC 0002 §8.1 表后与 §13.3，决定 H-7)：随集群控制器实现，把 hub 自身平台 Cluster 的
 spec.impersonation.mode 初值（Constrained 或 HubLegacyScoped）传给本组件，见 values.yaml 里 controllerManager 上方的说明。

@@ -56,8 +56,16 @@ const (
 )
 
 // 回收只删不建（心跳除外）：四类身份状态的 list、watch 与 delete，加上心跳对象的 create 与 patch。都只在
-// matr-identity 里用到，但 controller-gen 生成的是 ClusterRole（Makefile 只取 role.yaml 的第一份规则），
-// 这里与其余控制器一样写集群范围的标记。
+// matr-identity 里用到（缓存只含这一个命名空间，心跳也只写那里）。
+//
+// 与 MCP 规格 14.4 的出入：规格给 controller-manager 的是 matr-identity 里的 Role，下面两行标记生成的却是
+// 集群范围的规则（matr:controller-manager 这个 ClusterRole）。原因是生成链只认 ClusterRole：Makefile 把
+// config/rbac/controller-manager/role.yaml 从第一个 rules: 起整段抄进 chart，带 namespace= 的标记会在
+// role.yaml 里多出一份 Role 文档、把 chart 抄坏。先去掉标记则 controller-manager 写不了心跳，就绪检查
+// revocation-heartbeat 失败，整个组件不就绪。多出来的只是别的命名空间里这四类对象的权限（那里不该有这些
+// 对象，网关与索引也只认 matr-identity 里的）；matr-identity 里该有的删除权限本来就要给。收窄是后续：
+// chart 集成项在 controller-manager-rbac.yaml 加 matr-identity 的 Role 与 RoleBinding（或让 make generate
+// 支持 namespace= 标记），之后把这两行改成 namespace=matr-identity 或删掉。
 //
 // +kubebuilder:rbac:groups=iam.matrspace.com,resources=oauthauthorizationcodes;oauthpkcechallenges;oauthgrants,verbs=list;watch;delete
 // +kubebuilder:rbac:groups=iam.matrspace.com,resources=revocations,verbs=list;watch;delete;create;patch

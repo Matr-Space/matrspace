@@ -230,9 +230,12 @@ func TestQuotaOnEnvtest(t *testing.T) {
 		t.Fatalf("配额满时应 ErrListFull 并拒绝签发，得到 %v", err)
 	}
 
-	// 配额控制器的替身：按实际对象数改 used，腾出一格；软线上的撤销升级为 User 条目并合并掉 3 条单点条目。
+	// 配额控制器的替身：按实际对象数改 used，腾出一格；软线上的撤销升级为 User 条目并合并掉单点条目。合并
+	// 只删 creationTimestamp（apiserver 的时钟）早于 notBefore 1 秒加时钟偏差的条目，所以把写入方的时钟拨到
+	// 两分钟后，相当于这些条目是两分钟前写的。
 	setQuota(3, 3-1)
 	count = 3
+	w.Now = func() time.Time { return time.Now().Add(2 * time.Minute) }
 	if err := c.Delete(ctx, &iamv1alpha1.Revocation{ObjectMeta: metav1.ObjectMeta{
 		Name: iamv1alpha1.RevocationName(iamv1alpha1.RevocationSession, "sid-3"), Namespace: ns}}); err != nil {
 		t.Fatal(err)

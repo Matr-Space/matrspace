@@ -42,6 +42,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	iamv1alpha1 "matrspace.com/matrspace/api/iam/v1alpha1"
+	"matrspace.com/matrspace/internal/authserver/revocation"
 	"matrspace.com/matrspace/internal/authserver/revocation/heartbeat"
 	"matrspace.com/matrspace/internal/controllers"
 	"matrspace.com/matrspace/internal/envtestutil"
@@ -75,12 +76,12 @@ func identityObjectsAt(namespace string, now time.Time) []client.Object {
 			Consent: iamv1alpha1.OAuthConsent{Scopes: []string{"mcp:read"}, GrantedAt: at(-time.Hour)},
 		}}
 	}
-	revocation := func(name string, exp time.Duration) *iamv1alpha1.Revocation {
+	rvk := func(name string, exp time.Duration) *iamv1alpha1.Revocation {
 		return &iamv1alpha1.Revocation{ObjectMeta: meta(name), Spec: iamv1alpha1.RevocationSpec{
 			Type: iamv1alpha1.RevocationToken, Subject: name, ExpiresAt: at(exp),
 		}}
 	}
-	hb := revocation(heartbeat.Name, -time.Hour) // 心跳对象的 spec.expiresAt 早就过了，也不能删
+	hb := rvk(heartbeat.Name, -time.Hour) // 心跳对象的 spec.expiresAt 早就过了，也不能删
 	hb.Spec.Reason = iamv1alpha1.RevocationReasonHeartbeat
 	return []client.Object{
 		code("expired-code-unused", -time.Second, false),
@@ -91,9 +92,9 @@ func identityObjectsAt(namespace string, now time.Time) []client.Object {
 		grant("expired-grant-idle", -time.Second, 30*24*time.Hour),
 		grant("expired-grant-absolute", 7*24*time.Hour, -time.Second),
 		grant("live-grant", 7*24*time.Hour, 30*24*time.Hour),
-		revocation("expired-revocation", -time.Second),
-		revocation("live-revocation", time.Minute),
-		revocation("live-revocation-boundary", 0), // 正好到期的这一刻还不删（“已过”是严格的）
+		rvk("expired-revocation", -time.Second),
+		rvk("live-revocation", time.Minute),
+		rvk("live-revocation-boundary", 0), // 正好到期的这一刻还不删（“已过”是严格的）
 		hb,
 	}
 }
@@ -171,6 +172,40 @@ func TestSweepDeletesExpiredIdentityState(t *testing.T) {
 	// 再来一轮：没有可删的。
 	if swept, err := gc.Sweep(t.Context()); err != nil || swept != (Swept{}) {
 		t.Fatalf("第二轮 Sweep() = %+v, %v", swept, err)
+	}
+}
+
+// 回收与网关的时钟不必一致（决定 K-40 的心跳也不依赖它）：写入方写的撤销条目比凭据多留
+// revocation.RetentionGrace，controller-manager 的时钟比网关快、或验证方对 exp 留了宽限时，凭据刚过 exp
+// 的那段时间里回收不删它的撤销条目（否则登出的会话、用过的一次性凭据又能用）；过了宽限才删。
+func TestSweepKeepsRevocationsForRetentionGrace(t *testing.T) {
+	gc, c, _ := newFakeGC(t)
+	w := &revocation.Writer{Client: c, Now: func() time.Time { return gcNow }, Registerer: prometheus.NewRegistry()}
+	exp := gcNow.Add(10 * time.Minute) // 一枚访问令牌的自然到期
+	if err := w.RevokeRequest(t.Context(), revocation.Request{Type: iamv1alpha1.RevocationToken, Subject: "jti-1", ExpiresAt: exp,
+		Reason: iamv1alpha1.RevocationReasonClientRevoked}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.MarkUsed(t.Context(), "reauth-1", exp); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		at   time.Time
+		kept bool
+	}{
+		{"凭据刚到期", exp, true},
+		{"验证方的宽限之内", exp.Add(revocation.MaxVerifierLeeway), true},
+		{"宽限的最后一刻", exp.Add(revocation.RetentionGrace), true},
+		{"过了宽限", exp.Add(revocation.RetentionGrace + time.Second), false},
+	} {
+		gc.Now = func() time.Time { return tc.at }
+		if _, err := gc.Sweep(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if n := len(remaining(t, c, identityNS)); (n == 2) != tc.kept {
+			t.Fatalf("%s：剩 %d 条，期望保留 = %v", tc.name, n, tc.kept)
+		}
 	}
 }
 

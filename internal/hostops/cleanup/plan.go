@@ -44,10 +44,10 @@ const (
 // Tree 是 kubeadm reset 自己负责的一棵目录树（白名单里不经安装清单的那一部分，总体设计 4.5）。
 type Tree struct {
 	// Path 是树根。
-	Path string
+	Path string `json:"path"`
 	// UnmountBelow 表示树里的挂载点可以先卸载再删：kubelet 给 Pod 的卷做的挂载（kubeadm reset 同样卸载
 	// /var/lib/kubelet 下的挂载）。别的树里出现挂载点时不卸载，也不进到里面去删。
-	UnmountBelow bool
+	UnmountBelow bool `json:"unmountBelow,omitempty"`
 }
 
 // kubeadmTrees 是 kubeadm 拥有的目录树（lifecycle §9.7.6 的倒数第二步）。kubeadm reset 已经删了其中

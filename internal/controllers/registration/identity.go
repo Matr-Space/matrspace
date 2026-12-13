@@ -17,6 +17,7 @@ limitations under the License.
 package registration
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -160,20 +161,50 @@ func (id *identity) upsert(rec identityRecord) {
 	}
 }
 
-// syncIssued 让 Enrollment e 的那条记录与 e 的 status 一致：序列号与有效期取 status.certificate 里的叶子，首次见到
-// 的时刻取 status.firstSeenTime。记录已被更新的证书挤掉时不补回。返回记录是否有变化。
+// recordOf 返回 Enrollment 名为 name 的那条记录；没有（从未签过，或已被更新的证书挤掉）时 ok 为假。
+func (id *identity) recordOf(name string) (identityRecord, bool) {
+	i := slices.IndexFunc(id.records, func(r identityRecord) bool { return r.Enrollment == name })
+	if i < 0 {
+		return identityRecord{}, false
+	}
+	return id.records[i], true
+}
+
+// sameKey 报告证书 c 的公钥（SubjectPublicKeyInfo DER）与记录 r 里的是否逐字节相同。
+func (r identityRecord) sameKey(c *x509.Certificate) bool {
+	spki, err := singlePEM(r.PublicKeyPEM, "PUBLIC KEY")
+	return err == nil && bytes.Equal(spki, c.RawSubjectPublicKeyInfo)
+}
+
+// sameCertificate 报告证书 c 是不是记录 r 记的那一张：序列号、有效期与公钥都相同。
+func (r identityRecord) sameCertificate(c *x509.Certificate) bool {
+	return r.Serial == serialHex(c) && r.NotBefore.Equal(c.NotBefore) && r.NotAfter.Equal(c.NotAfter) && r.sameKey(c)
+}
+
+// syncIssued 让 Enrollment e 的那条记录与 e 的 status 一致：首次见到的时刻取 status.firstSeenTime；leaf（status.certificate
+// 里的叶子）不是记录里那一张时，序列号与有效期改取 leaf。记录已被更新的证书挤掉时不补回。返回记录是否有变化。
 //
-// 两个控制器副本同时处理同一个 Enrollment（选主切换的间隙）时，各自签出一张、先后写记录，status 里留下的是写
-// status 成功的那一张；这里按 status 改正记录，记录与 agent 实际拿到的证书因此总是一致。
+// 两个控制器副本同时处理同一个 Enrollment（选主切换的间隙）时，各自为同一个 CSR 签出一张、先后写记录，status 里
+// 留下的是写 status 成功的那一张；这里按 status 改正记录，记录与 agent 实际拿到的证书因此总是一致。
+//
+// status 是不可信的输入：网关对 enrollments/status 有写权限（写 firstSeenTime），失守的网关能把任意证书写进
+// status.certificate，也能另建一个与记录同名的 Enrollment、再把它的 status 写成 Issued。照抄的话，它就能把自己的
+// 公钥或任意的有效期写进记录，再凭这把钥匙续期、绕过吊销（RFC 0002 §4.4 第 4 步、§5.7）。所以 leaf 不是记录里那
+// 一张时，调用方必须先用 verifyIssuedLeaf 核对过它（EnrollmentReconciler.syncRecord）；公钥无论如何不取自 status：
+// 合法的改正签的是同一个 CSR，从不换钥匙，leaf 的公钥与记录不同时这里什么都不改。
 func (id *identity) syncIssued(e *clusterv1alpha1.Enrollment, leaf *x509.Certificate) bool {
 	i := slices.IndexFunc(id.records, func(r identityRecord) bool { return r.Enrollment == e.Name })
 	if i < 0 {
 		return false
 	}
 	want := id.records[i]
-	want.Serial = serialHex(leaf)
-	want.NotBefore, want.NotAfter = leaf.NotBefore.UTC(), leaf.NotAfter.UTC()
-	want.PublicKeySHA256, want.PublicKeyPEM = publicKeyFingerprint(leaf.RawSubjectPublicKeyInfo), publicKeyPEM(leaf.RawSubjectPublicKeyInfo)
+	if !want.sameCertificate(leaf) {
+		if !want.sameKey(leaf) {
+			return false
+		}
+		want.Serial = serialHex(leaf)
+		want.NotBefore, want.NotAfter = leaf.NotBefore.UTC(), leaf.NotAfter.UTC()
+	}
 	if want.FirstSeenTime == nil && e.Status.FirstSeenTime != nil {
 		t := e.Status.FirstSeenTime.UTC()
 		want.FirstSeenTime = &t

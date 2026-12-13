@@ -17,6 +17,7 @@ limitations under the License.
 package registration
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/x509"
@@ -94,4 +95,34 @@ func leafFromChain(chain string) (*x509.Certificate, error) {
 		return nil, err
 	}
 	return certs[0], nil
+}
+
+// verifyIssuedLeaf 核对 Enrollment 的 status 里那张与记录 rec 不同的叶子是不是唯一合法的情形：两个控制器副本为同一个
+// CSR 各签了一张，status 里留下的是另一个副本签的（identity.syncIssued）。那样的证书必然由当前的 agent 中间 CA ca
+// 签发、身份是 matr:agent:<clusterID>、公钥与记录里的逐字节相同；不满足任何一条，都说明 status 是别人写的（网关对
+// enrollments/status 有写权限），记录不能照它改。
+//
+// 只认当前的 agent 中间 CA：中间 CA 更换（RFC 0002 §4.7）之后旧 CA 签的叶子在这里验不过。两个副本恰好跨着一次更换
+// 各签一张几乎不会发生，发生了也只是记录里留着另一张的序列号与有效期（公钥相同，续期照常），宁可不改也不放宽。
+func verifyIssuedLeaf(ca *x509.Certificate, clusterID string, rec identityRecord, leaf *x509.Certificate) error {
+	if !rec.sameKey(leaf) {
+		return errors.New("its public key differs from the recorded one")
+	}
+	if !bytes.Equal(leaf.RawIssuer, ca.RawSubject) {
+		return errors.New("it is not issued by the current agent intermediate CA")
+	}
+	if err := leaf.CheckSignatureFrom(ca); err != nil {
+		return fmt.Errorf("it is not signed by the current agent intermediate CA: %w", err)
+	}
+	kind, id, err := pki.IdentityFromCert(leaf)
+	if err != nil {
+		return err
+	}
+	if want := pki.MachineURI(pki.KindAgent, clusterID); kind != pki.KindAgent || id != clusterID {
+		return fmt.Errorf("its identity is %s, want %s", leaf.URIs[0], want)
+	}
+	if !leaf.NotAfter.After(leaf.NotBefore) {
+		return errors.New("its validity period is empty")
+	}
+	return nil
 }

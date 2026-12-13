@@ -35,6 +35,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
@@ -227,7 +228,7 @@ func (r *EnrollmentReconciler) reconcileWithToken(ctx context.Context, e *cluste
 		return r.deny(ctx, e, now, d)
 	}
 	if !tok.consumedByMe {
-		if err := r.consume(ctx, tok.secret, e.Spec.RequestID); err != nil {
+		if err := r.consume(ctx, tok.secret, e.Spec.RequestID, publicKeyFingerprint(csr.RawSubjectPublicKeyInfo)); err != nil {
 			return ctrl.Result{}, err
 		}
 	}
@@ -344,13 +345,22 @@ func approvalMode(c *clusterv1alpha1.Cluster) clusterv1alpha1.RegistrationApprov
 
 // approvalHold 判断凭令牌的请求能不能自动批准；不能时返回 AwaitingApproval 的原因与说明（RFC 0002 §4.2 第 8 步、
 // §4.6 路径二第 3 步）。Manual 之外的原因同时写进说明，平台管理员批准时看得到。
+//
+// 吊销之后的第一次重新入网一律人工批准，Initial 也一样：“吊销并要求重新入网”针对的是私钥泄漏的怀疑，这时凭一枚
+// 令牌就自动签出新证书，等于把恢复交给了令牌的持有者（RFC 0002 §4.5、§4.6 路径二第 3 步）。签出生效时间不早于
+// certificatesNotBefore 的证书之后 revoked 不再成立，之后的请求照常按批准方式处理。
 func (r *EnrollmentReconciler) approvalHold(e *clusterv1alpha1.Enrollment, c *clusterv1alpha1.Cluster, id *identity) (string, string) {
 	type hold struct{ reason, msg string }
 	var holds []hold
-	if e.Spec.Type == clusterv1alpha1.EnrollmentRecovery && id.revoked(c) {
-		holds = append(holds, hold{ReasonClusterRevoked, "the cluster's certificates were revoked; recovery requires manual approval"})
+	if id.revoked(c) {
+		holds = append(holds, hold{ReasonClusterRevoked, "the cluster's certificates were revoked; re-enrollment requires manual approval"})
 	}
-	if reported := reportedUID(e); id.kubeSystemUID != "" && reported != id.kubeSystemUID {
+	switch reported := reportedUID(e); {
+	case reported == "":
+		// 首次入网没报 UID 就什么都记不下，之后的请求再也比不了（RFC 0002 §4.2 第 5 步 ④ 要求 agent 上报）；
+		// Automatic 时这个比对是看出“别的集群拿着泄漏的令牌冒充”的主要手段，所以不报不自动批准。
+		holds = append(holds, hold{ReasonKubeSystemUIDUnreported, "the agent did not report the kube-system UID of its cluster"})
+	case id.kubeSystemUID != "" && reported != id.kubeSystemUID:
 		holds = append(holds, hold{ReasonKubeSystemUIDChanged,
 			fmt.Sprintf("the reported kube-system UID %q differs from %q recorded at the first enrollment", reported, id.kubeSystemUID)})
 		if e.Status.Phase != clusterv1alpha1.EnrollmentPhaseAwaitingApproval { // 只在刚进入待批准时告警一次
@@ -493,10 +503,14 @@ func (r *EnrollmentReconciler) finish(ctx context.Context, e *clusterv1alpha1.En
 }
 
 // syncRecord 按 Issued 的 Enrollment 改正身份记录（identity.syncIssued）。
+//
+// status 是不可信的输入（见 syncIssued）：status 里的叶子不是记录里那一张时，先核对它是另一个副本为同一个 CSR 签的
+// （verifyIssuedLeaf）；核对不过即告警，记录一概不动。
 func (r *EnrollmentReconciler) syncRecord(ctx context.Context, e *clusterv1alpha1.Enrollment) error {
+	log := logf.FromContext(ctx)
 	leaf, err := leafFromChain(e.Status.Certificate)
 	if err != nil {
-		logf.FromContext(ctx).Info("issued enrollment carries an unparsable certificate", "error", err.Error())
+		log.Info("issued enrollment carries an unparsable certificate", "error", err.Error())
 		return nil
 	}
 	id, err := loadIdentity(ctx, r.APIReader, e.Namespace)
@@ -506,10 +520,51 @@ func (r *EnrollmentReconciler) syncRecord(ctx context.Context, e *clusterv1alpha
 	if err != nil {
 		return err
 	}
+	rec, ok := id.recordOf(e.Name)
+	if !ok {
+		return nil
+	}
+	if !rec.sameCertificate(leaf) {
+		trusted, err := r.trustIssuedLeaf(ctx, e, rec, leaf)
+		if err != nil || !trusted {
+			return err
+		}
+	}
 	if !id.syncIssued(e, leaf) {
 		return nil
 	}
 	return id.save(ctx, r.Client)
+}
+
+// trustIssuedLeaf 不经缓存读 Cluster 与 agent 中间 CA，用 verifyIssuedLeaf 核对 status 里那张与记录 rec 不同的叶子。
+// 核对不过时记日志、写 Warning 事件并返回假；Cluster 已不存在或中间 CA 还没发布时也返回假（核对不了就不改）。
+func (r *EnrollmentReconciler) trustIssuedLeaf(ctx context.Context, e *clusterv1alpha1.Enrollment, rec identityRecord, leaf *x509.Certificate) (bool, error) {
+	log := logf.FromContext(ctx)
+	name, _ := clusterOf(e.Namespace)
+	var c clusterv1alpha1.Cluster
+	switch err := r.APIReader.Get(ctx, client.ObjectKey{Name: name}, &c); {
+	case apierrors.IsNotFound(err):
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	ca, err := loadCA(ctx, r.APIReader, pki.KindAgent)
+	if errors.Is(err, errCANotPublished) {
+		log.Info("cannot verify the certificate in an issued enrollment's status", "error", err.Error())
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if err := verifyIssuedLeaf(ca.Cert, c.Spec.ClusterID, rec, leaf); err != nil {
+		log.Info("ignoring an untrusted certificate in an issued enrollment's status", "serial", serialHex(leaf),
+			"recordedSerial", rec.Serial, "reason", err.Error())
+		r.warn(&c, EventUntrustedCertificate,
+			"enrollment %s/%s carries certificate %s in its status, which does not match identity record %s: %v; the identity records were left unchanged",
+			e.Namespace, e.Name, serialHex(leaf), rec.Serial, err)
+		return false, nil
+	}
+	return true, nil
 }
 
 // deny 把 Enrollment 置为 Denied（终态）。
@@ -568,10 +623,20 @@ func (r *EnrollmentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		Named(ControllerName).
 		For(&clusterv1alpha1.Enrollment{}, builder.WithPredicates(predicate.NewPredicateFuncs(isAgentEnrollment))).
-		Watches(&clusterv1alpha1.Cluster{}, handler.EnqueueRequestsFromMapFunc(r.clusterEnrollments)).
+		Watches(&clusterv1alpha1.Cluster{}, handler.EnqueueRequestsFromMapFunc(r.clusterEnrollments), builder.WithPredicates(clusterChanged)).
 		WithOptions(controller.Options{MaxConcurrentReconciles: r.MaxConcurrentReconciles}).
 		Complete(r)
 }
+
+// clusterChanged 只放行会改变注册判断的 Cluster 事件：创建、删除、spec 变化（generation 加一）与进入删除。集群控制器
+// 随心跳与 Lease 改写 status，每次都把该集群未完结的 Enrollment（可能停在待批准好几天）与令牌重排一遍、各做几次
+// 不经缓存的读不划算；判断要看的批准方式、档位、类型、集群 ID 与吊销时刻都在 spec 里。Enrollment 控制器与令牌
+// 控制器共用。
+var clusterChanged = predicate.Or[client.Object](predicate.GenerationChangedPredicate{}, predicate.Funcs{
+	UpdateFunc: func(e event.UpdateEvent) bool {
+		return e.ObjectOld.GetDeletionTimestamp().IsZero() != e.ObjectNew.GetDeletionTimestamp().IsZero()
+	},
+})
 
 // isAgentEnrollment 滤掉主机的 Enrollment（matr-hosts 里，由主机注册控制器处理，计划 XK38）。
 func isAgentEnrollment(o client.Object) bool {

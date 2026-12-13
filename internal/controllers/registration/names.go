@@ -69,11 +69,14 @@ const (
 	// ReasonPrivilegeProfileMismatch：Automatic，但上报的档位与 spec.agent.privilegeProfile 不同（RFC 0002 §4.2
 	// 第 8 步）。
 	ReasonPrivilegeProfileMismatch = "PrivilegeProfileMismatch"
-	// ReasonClusterRevoked：恢复请求，而集群的证书已被吊销（spec.agent.certificatesNotBefore 晚于最后一张证书的
-	// 生效时间），一律人工批准（RFC 0002 §4.6 路径二第 3 步）。
+	// ReasonClusterRevoked：集群的证书已被吊销（spec.agent.certificatesNotBefore 晚于最后一张证书的生效时间），
+	// 吊销之后的第一次重新入网（Initial 或 Recovery）一律人工批准（RFC 0002 §4.5、§4.6 路径二第 3 步）。
 	ReasonClusterRevoked = "ClusterRevoked"
 	// ReasonKubeSystemUIDChanged：上报的 kube-system UID 与首次入网时记下的不同。
 	ReasonKubeSystemUIDChanged = "KubeSystemUIDChanged"
+	// ReasonKubeSystemUIDUnreported：请求没有上报 kube-system UID（CRD 里是可选字段，RFC 0002 §4.2 第 5 步 ④
+	// 要求 agent 上报）。不报就既比不了、首次入网时也记不下，不自动批准。
+	ReasonKubeSystemUIDUnreported = "KubeSystemUIDUnreported"
 	// ReasonKubeSystemUIDUnverified：自建集群，但注册控制器还读不到新集群的 kube-system UID（连接 (1) 的读取由
 	// 计划 P3.3 接上），不自动批准。
 	ReasonKubeSystemUIDUnverified = "KubeSystemUIDUnverified"
@@ -99,6 +102,11 @@ const (
 	EventKubeSystemUIDMismatch = "KubeSystemUIDMismatch"
 	EventKubeSystemUIDChanged  = "KubeSystemUIDChanged"
 	EventTunnelCertNotRenewed  = "GatewayTunnelCertificateNotRenewed"
+	// EventUntrustedCertificate：Issued 的 Enrollment 的 status 里有一张不是注册控制器为这条记录签的证书（status
+	// 被网关或别人改过）；身份记录不照它改。
+	EventUntrustedCertificate = "UntrustedEnrollmentCertificate"
+	// EventTokenReplayed：已被消费的令牌又被同一个请求 ID 带着另一把钥匙拿来入网（令牌明文泄漏，或网关失守）。
+	EventTokenReplayed = "EnrollmentTokenReplayed"
 )
 
 // 重排的间隔。

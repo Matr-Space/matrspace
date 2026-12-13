@@ -46,6 +46,14 @@ const (
 	// AnnotationConsumedBy 是消费了这枚令牌的请求 ID；为空表示未消费。只由注册控制器以带 resourceVersion
 	// 前置条件的更新写入。
 	AnnotationConsumedBy = "registration.matrspace.com/consumed-by"
+	// AnnotationConsumedByKey 是消费了这枚令牌的请求所提交的公钥：spec.publicKey 的 SubjectPublicKeyInfo DER 的
+	// "sha256:<64 位小写十六进制>"。与 AnnotationConsumedBy 在同一次更新里写入。
+	//
+	// 消费绑定到（请求 ID, 公钥）两者，而不只是请求 ID：请求 ID 不是秘密（写在 hub 上 Enrollment 的 spec 里），
+	// 只凭它认领“已被我消费”的话，拿到令牌明文的人在消费它的 Enrollment 被回收之后、令牌到期之前，用同一个
+	// 请求 ID 换一把自己的钥匙就能再签一张（失守的网关更可以随时另建一个同请求 ID 的 Enrollment），一次性就
+	// 落空了（RFC 0002 §4.2 第 7 步）。合法的 agent 重试用的是身份 Secret 里存着的同一把钥匙，不受影响。
+	AnnotationConsumedByKey = "registration.matrspace.com/consumed-by-key"
 	// AnnotationFailures 是比对失败的次数（十进制）；只由注册控制器写。
 	AnnotationFailures = "registration.matrspace.com/failures"
 
@@ -190,6 +198,9 @@ func RecordFromSecret(s *corev1.Secret) (Record, error) {
 
 // ConsumedBy 返回消费了令牌的请求 ID；未消费时为空。
 func ConsumedBy(s *corev1.Secret) string { return s.Annotations[AnnotationConsumedBy] }
+
+// ConsumedByKey 返回消费了令牌的请求所提交公钥的指纹（AnnotationConsumedByKey）；未消费时为空。
+func ConsumedByKey(s *corev1.Secret) string { return s.Annotations[AnnotationConsumedByKey] }
 
 // Failures 返回比对失败的次数。注解不存在时为 0；值不是非负十进制整数时返回错误（调用方按已作废处理：
 // 这个注解只由控制器写，写坏了说明有人动过它）。

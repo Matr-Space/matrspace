@@ -148,7 +148,8 @@ func TestTokenReconciler(t *testing.T) {
 		tok, s := issueToken(t, token.KindJoin, c, now.Add(-2*token.DefaultTTL), token.DefaultTTL)
 		e := tokenEnrollment(t, tok, clusterv1alpha1.EnrollmentInitial, requestID(1), newKey(t), clusterv1alpha1.PrivilegeProfileFull)
 		e.Status.Phase = clusterv1alpha1.EnrollmentPhaseAwaitingApproval
-		f := newTokenFixture(t, c, annotate(s, token.AnnotationConsumedBy, requestID(1)), e)
+		f := newTokenFixture(t, c, annotate(s, token.AnnotationConsumedBy, requestID(1),
+			token.AnnotationConsumedByKey, requestKeyFingerprint(e)), e)
 		if res := f.reconcile(tok.SecretName()); !f.exists(tok.SecretName()) || res.RequeueAfter != consumerRecheck {
 			t.Fatal("expired token was deleted while its enrollment awaits approval")
 		}
@@ -161,6 +162,19 @@ func TestTokenReconciler(t *testing.T) {
 		f.reconcile(tok.SecretName())
 		if f.exists(tok.SecretName()) {
 			t.Fatal("expired token was kept after its enrollment completed")
+		}
+	})
+	// 同请求 ID、另一把钥匙的 Enrollment 不是消费者（重放，会被拒绝），留不住到期的令牌。
+	t.Run("a replayed enrollment does not hold the token", func(t *testing.T) {
+		tok, s := issueToken(t, token.KindJoin, c, now.Add(-2*token.DefaultTTL), token.DefaultTTL)
+		consumer := tokenEnrollment(t, tok, clusterv1alpha1.EnrollmentInitial, requestID(1), newKey(t), clusterv1alpha1.PrivilegeProfileFull)
+		replay := tokenEnrollment(t, tok, clusterv1alpha1.EnrollmentInitial, requestID(1), newKey(t), clusterv1alpha1.PrivilegeProfileFull)
+		replay.Name += "x"
+		f := newTokenFixture(t, c, annotate(s, token.AnnotationConsumedBy, requestID(1),
+			token.AnnotationConsumedByKey, requestKeyFingerprint(consumer)), replay)
+		f.reconcile(tok.SecretName())
+		if f.exists(tok.SecretName()) {
+			t.Fatal("an enrollment with the consumer's request ID but another key kept the expired token")
 		}
 	})
 	t.Run("consumed token of a collected enrollment", func(t *testing.T) {
@@ -196,6 +210,23 @@ func TestTokenReconciler(t *testing.T) {
 			t.Fatal("token of a recreated cluster was kept")
 		}
 	})
+	// “吊销并要求重新入网”之后，之前签出的未用令牌一并作废；之后签出的照常保留；已消费的照常留到到期。
+	t.Run("revocation", func(t *testing.T) {
+		revoked := c.DeepCopy()
+		revoked.Spec.Agent.CertificatesNotBefore = &metav1.Time{Time: now.Add(-30 * time.Minute)}
+		before, s1 := issueToken(t, token.KindRecovery, revoked, now.Add(-time.Hour), token.DefaultTTL)
+		after, s2 := issueToken(t, token.KindJoin, revoked, now.Add(-10*time.Minute), token.DefaultTTL)
+		used, s3 := issueToken(t, token.KindJoin, revoked, now.Add(-2*time.Hour), token.DefaultTTL)
+		f := newTokenFixture(t, revoked, s1, s2, annotate(s3, token.AnnotationConsumedBy, requestID(1)))
+		for _, name := range []string{before.SecretName(), after.SecretName(), used.SecretName()} {
+			f.reconcile(name)
+		}
+		for name, want := range map[string]bool{before.SecretName(): false, after.SecretName(): true, used.SecretName(): true} {
+			if f.exists(name) != want {
+				t.Errorf("%s exists = %v, want %v", name, !want, want)
+			}
+		}
+	})
 	t.Run("malformed token secret", func(t *testing.T) {
 		_, s := issueToken(t, token.KindJoin, c, now, token.DefaultTTL)
 		s.Data[token.KeySecretHash] = []byte("plaintext")
@@ -217,4 +248,28 @@ func TestTokenReconciler(t *testing.T) {
 			t.Fatal("a host token was deleted")
 		}
 	})
+}
+
+// Cluster 的事件映射到该集群的令牌（吊销、删除之后及时回收），别的集群与主机令牌不在其中。
+func TestClusterTokens(t *testing.T) {
+	now := time.Date(2026, 12, 12, 8, 0, 0, 0, time.UTC)
+	c := testCluster(clusterv1alpha1.ApprovalManual)
+	other := c.DeepCopy()
+	other.Name, other.UID = "other", "other-uid"
+	mine1, s1 := issueToken(t, token.KindJoin, c, now, token.DefaultTTL)
+	mine2, s2 := issueToken(t, token.KindRecovery, c, now, token.DefaultTTL)
+	_, s3 := issueToken(t, token.KindJoin, other, now, token.DefaultTTL)
+	host := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Namespace: names.RegistrationNamespace, Name: "ht-0123456789",
+			Labels: map[string]string{token.LabelKind: "host", token.LabelCluster: c.Name}},
+		Type: "matrspace.com/host-enrollment-token",
+	}
+	f := newTokenFixture(t, c, s1, s2, s3, host)
+	got := map[string]bool{}
+	for _, req := range f.r.clusterTokens(f.ctx, c) {
+		got[req.Name] = true
+	}
+	if len(got) != 2 || !got[mine1.SecretName()] || !got[mine2.SecretName()] {
+		t.Fatalf("clusterTokens = %v, want %s and %s", got, mine1.SecretName(), mine2.SecretName())
+	}
 }

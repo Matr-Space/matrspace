@@ -27,6 +27,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	clusterv1alpha1 "matrspace.com/matrspace/api/cluster/v1alpha1"
 	"matrspace.com/matrspace/internal/rbac/names"
@@ -53,9 +54,31 @@ func deny(reason, format string, args ...any) *denial {
 type tokenCheck struct {
 	secret *corev1.Secret
 	record token.Record
-	// consumedByMe 为真表示令牌已被本请求消费（重排或重试），不再核对有效期与新旧：消费发生在有效期之内，人工批准
-	// 可能晚于令牌到期，令牌控制器在消费它的 Enrollment 完结之前不删它（TokenReconciler）。
+	// consumedByMe 为真表示令牌已被本请求（同一请求 ID、同一把钥匙）消费（重排或重试），不再核对有效期、新旧与
+	// 吊销时刻：消费发生在有效期之内，人工批准可能晚于令牌到期，令牌控制器在消费它的 Enrollment 完结之前不删它
+	// （TokenReconciler）。
 	consumedByMe bool
+}
+
+// requestKeyFingerprint 返回 Enrollment 提交的公钥（spec.publicKey 的 SubjectPublicKeyInfo DER）的指纹，与注解
+// token.AnnotationConsumedByKey 同一写法。spec.publicKey 不是单个 PUBLIC KEY 块时为空：这样的请求过不了 CSR 核对，
+// 也认领不了任何令牌。
+func requestKeyFingerprint(e *clusterv1alpha1.Enrollment) string {
+	if len(e.Spec.PublicKey) > MaxCSRLength {
+		return ""
+	}
+	spki, err := singlePEM(e.Spec.PublicKey, "PUBLIC KEY")
+	if err != nil {
+		return ""
+	}
+	return publicKeyFingerprint(spki)
+}
+
+// consumedByRequest 报告令牌 s 是否已被 e 这个请求消费：请求 ID 与公钥指纹都与消费记录相同。只比请求 ID 不够：
+// 请求 ID 不是秘密，见 token.AnnotationConsumedByKey。
+func consumedByRequest(s *corev1.Secret, e *clusterv1alpha1.Enrollment) bool {
+	fp := requestKeyFingerprint(e)
+	return token.ConsumedBy(s) == e.Spec.RequestID && fp != "" && token.ConsumedByKey(s) == fp
 }
 
 // checkToken 核对 Enrollment e 用的令牌（e 在集群 c 的命名空间里）。顺序有讲究：先比哈希，比对失败计入令牌的
@@ -90,14 +113,29 @@ func (r *EnrollmentReconciler) checkToken(ctx context.Context, e *clusterv1alpha
 			"the token was issued for another cluster"), nil
 	}
 	switch consumer := token.ConsumedBy(&s); {
-	case consumer == e.Spec.RequestID:
+	case consumer == "":
+	case consumedByRequest(&s, e):
 		return &tokenCheck{secret: &s, record: rec, consumedByMe: true}, nil, nil
-	case consumer != "":
+	case consumer == e.Spec.RequestID:
+		// 同一个请求 ID 换了一把钥匙：合法的 agent 重试用的是身份 Secret 里存着的同一把，这只能是拿到令牌明文的人
+		// 在消费它的 Enrollment 被回收之后重放，或者失守的网关另建了一个同请求 ID 的 Enrollment。
+		r.warn(c, EventTokenReplayed, "enrollment %s/%s reuses consumed token %s and request ID %s with a different public key",
+			e.Namespace, e.Name, rec.ID, e.Spec.RequestID)
+		return nil, deny(clusterv1alpha1.EnrollmentReasonTokenAlreadyUsed,
+			"the token has already been used by a request with this ID but a different public key"), nil
+	default:
 		return nil, deny(clusterv1alpha1.EnrollmentReasonTokenAlreadyUsed,
 			"the token has already been used by another request"), nil
 	}
 	if !now.Before(rec.ExpiresAt) {
 		return nil, deny(clusterv1alpha1.EnrollmentReasonTokenInvalid, "the token expired at %s", rec.ExpiresAt.Format(time.RFC3339)), nil
+	}
+	if issuedBeforeRevocation(rec, c) {
+		// “吊销并要求重新入网”之后，之前签出的未用令牌一并作废（RFC 0002 §4.5）：吊销针对的是泄漏的怀疑，这时还
+		// 在外面的令牌同样可疑。
+		return nil, deny(clusterv1alpha1.EnrollmentReasonTokenInvalid,
+			"the token was issued at %s, before the cluster's certificates were revoked (certificatesNotBefore %s); issue a new token",
+			rec.IssuedAt.Format(time.RFC3339), certificatesNotBefore(c).Format(time.RFC3339)), nil
 	}
 	// 计数注解写坏了按已满处理：它只由控制器写，写坏了说明有人动过它。
 	failures, ferr := token.Failures(&s)
@@ -148,14 +186,23 @@ func newerPeer(rec token.Record, s *corev1.Secret, peers []corev1.Secret) string
 	return ""
 }
 
-// consume 把令牌原子地标记为由请求 requestID 消费：更新带着读出时的 resourceVersion，并发的请求里只有一个写得进，
-// 其余得到 Conflict，重排后读到别人的请求 ID，按 TokenAlreadyUsed 拒绝（RFC 0002 §4.2 第 7 步）。
-func (r *EnrollmentReconciler) consume(ctx context.Context, s *corev1.Secret, requestID string) error {
+// issuedBeforeRevocation 报告令牌是否签发于集群 c 的 certificatesNotBefore 之前。certificatesNotBefore 按秒存
+// （metav1.Time），向下截断，所以吊销之后签出的令牌不会被误判。
+func issuedBeforeRevocation(rec token.Record, c *clusterv1alpha1.Cluster) bool {
+	cnb := certificatesNotBefore(c)
+	return cnb != nil && rec.IssuedAt.Before(*cnb)
+}
+
+// consume 把令牌原子地标记为由请求 requestID、公钥指纹 keyFingerprint 消费：更新带着读出时的 resourceVersion，并发
+// 的请求里只有一个写得进，其余得到 Conflict，重排后读到别人的消费记录，按 TokenAlreadyUsed 拒绝（RFC 0002 §4.2
+// 第 7 步）。两个注解在同一次更新里写入。
+func (r *EnrollmentReconciler) consume(ctx context.Context, s *corev1.Secret, requestID, keyFingerprint string) error {
 	cp := s.DeepCopy()
 	if cp.Annotations == nil {
 		cp.Annotations = map[string]string{}
 	}
 	cp.Annotations[token.AnnotationConsumedBy] = requestID
+	cp.Annotations[token.AnnotationConsumedByKey] = keyFingerprint
 	if err := r.Update(ctx, cp, client.FieldOwner(FieldManager)); err != nil {
 		return fmt.Errorf("consume token %s: %w", s.Name, err)
 	}
@@ -201,7 +248,8 @@ func deleteToken(ctx context.Context, c client.Client, s *corev1.Secret) error {
 
 // TokenReconciler 回收 matr-registration 里的 join token 与恢复令牌（多集群规格 MC-05“TokenReconciler”）：
 //
-//   - 未消费的：到期、失败满 MaxFailures 次、被同一集群同一种类的新令牌取代、Cluster 已不存在（或同名重建）时删除；
+//   - 未消费的：到期、失败满 MaxFailures 次、被同一集群同一种类的新令牌取代、Cluster 已不存在（或同名重建）、签发
+//     早于 Cluster 的 certificatesNotBefore（吊销之前签出）时删除；
 //   - 已消费的：到期之后、且消费它的 Enrollment 已完结（Issued、Denied 或已回收）时删除。到期不立即删，是因为人工
 //     批准可能晚于令牌到期，那个 Enrollment 每次处理都要重新读令牌核对消费记录。
 //
@@ -248,11 +296,11 @@ func (r *TokenReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		return ctrl.Result{}, deleteToken(ctx, r.Client, &s)
 	}
 
-	if consumer := token.ConsumedBy(&s); consumer != "" {
+	if token.ConsumedBy(&s) != "" {
 		if now.Before(rec.ExpiresAt) {
 			return ctrl.Result{RequeueAfter: rec.ExpiresAt.Sub(now)}, nil
 		}
-		pending, err := r.consumerPending(ctx, rec, consumer)
+		pending, err := r.consumerPending(ctx, &s, rec)
 		if err != nil {
 			return ctrl.Result{}, err
 		}
@@ -305,21 +353,42 @@ func (r *TokenReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	case string(c.UID) != rec.ClusterUID || !c.DeletionTimestamp.IsZero():
 		log.Info("deleting token of a removed cluster", "secret", s.Name, "cluster", rec.Cluster)
 		return ctrl.Result{}, deleteToken(ctx, r.Client, &s)
+	case issuedBeforeRevocation(rec, &c):
+		log.Info("deleting token issued before the cluster's certificates were revoked", "secret", s.Name, "cluster", rec.Cluster)
+		return ctrl.Result{}, deleteToken(ctx, r.Client, &s)
 	}
 	return ctrl.Result{RequeueAfter: rec.ExpiresAt.Sub(now)}, nil
 }
 
-// consumerPending 报告消费了令牌的那个 Enrollment 是否还没有完结。
-func (r *TokenReconciler) consumerPending(ctx context.Context, rec token.Record, requestID string) (bool, error) {
+// consumerPending 报告消费了令牌 s 的那个 Enrollment（同一请求 ID、同一把钥匙）是否还没有完结。
+func (r *TokenReconciler) consumerPending(ctx context.Context, s *corev1.Secret, rec token.Record) (bool, error) {
 	var list clusterv1alpha1.EnrollmentList
 	if err := r.Client.List(ctx, &list, client.InNamespace(clusterv1alpha1.NamespaceName(rec.Cluster))); err != nil {
 		return false, fmt.Errorf("list enrollments of cluster %s: %w", rec.Cluster, err)
 	}
 	for i := range list.Items {
 		e := &list.Items[i]
-		if e.Spec.TokenID == rec.ID && e.Spec.RequestID == requestID && !terminal(e) {
+		if e.Spec.TokenID == rec.ID && consumedByRequest(s, e) && !terminal(e) {
 			return true, nil
 		}
 	}
 	return false, nil
+}
+
+// clusterTokens 返回集群 o 的令牌（按集群标签，经令牌缓存）：Cluster 写了吊销时刻、进入删除或被删时及时回收，
+// 不等各自到期。
+func (r *TokenReconciler) clusterTokens(ctx context.Context, o client.Object) []reconcile.Request {
+	var list corev1.SecretList
+	if err := r.Tokens.List(ctx, &list, client.InNamespace(names.RegistrationNamespace),
+		client.MatchingLabels{token.LabelCluster: o.GetName()}); err != nil {
+		logf.FromContext(ctx).Error(err, "list tokens of cluster", "cluster", o.GetName())
+		return nil
+	}
+	out := make([]reconcile.Request, 0, len(list.Items))
+	for i := range list.Items {
+		if s := &list.Items[i]; token.IsTokenSecret(s) {
+			out = append(out, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(s)})
+		}
+	}
+	return out
 }

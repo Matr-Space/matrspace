@@ -141,15 +141,15 @@ func TestRecordSecretValidates(t *testing.T) {
 
 func TestAnnotations(t *testing.T) {
 	s := &corev1.Secret{}
-	if ConsumedBy(s) != "" {
-		t.Fatal("ConsumedBy of a fresh secret is not empty")
+	if ConsumedBy(s) != "" || ConsumedByKey(s) != "" {
+		t.Fatal("ConsumedBy or ConsumedByKey of a fresh secret is not empty")
 	}
 	if n, err := Failures(s); n != 0 || err != nil {
 		t.Fatalf("Failures of a fresh secret = %d, %v", n, err)
 	}
-	s.Annotations = map[string]string{AnnotationConsumedBy: "req", AnnotationFailures: "3"}
-	if ConsumedBy(s) != "req" {
-		t.Fatal("ConsumedBy")
+	s.Annotations = map[string]string{AnnotationConsumedBy: "req", AnnotationConsumedByKey: "sha256:ab", AnnotationFailures: "3"}
+	if ConsumedBy(s) != "req" || ConsumedByKey(s) != "sha256:ab" {
+		t.Fatal("ConsumedBy or ConsumedByKey")
 	}
 	if n, err := Failures(s); n != 3 || err != nil {
 		t.Fatalf("Failures = %d, %v", n, err)

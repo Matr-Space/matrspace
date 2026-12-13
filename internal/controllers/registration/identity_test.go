@@ -17,7 +17,14 @@ limitations under the License.
 package registration
 
 import (
+	"crypto"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"math/big"
+	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -182,6 +189,96 @@ func TestSyncIssued(t *testing.T) {
 	other := &clusterv1alpha1.Enrollment{ObjectMeta: metav1.ObjectMeta{Name: "displaced"}}
 	if id.syncIssued(other, winner) || len(id.records) != 1 {
 		t.Fatal("syncIssued added a record for an enrollment that has none")
+	}
+	// 公钥从不取自 status：另一把钥匙的证书（哪怕由 agent 中间 CA 签发）不改记录。
+	foreign, err := issueAgentCertificate(p.agent, &newKey(t).PublicKey, c, 90*24*time.Hour, now.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := id.records[0]
+	if id.syncIssued(e, foreign) || !recordsEqual(id.records[0], before) {
+		t.Fatalf("a certificate with another key changed the record: %+v", id.records[0])
+	}
+}
+
+// verifyIssuedLeaf 只认另一个副本为同一个 CSR 签的那一张：当前 agent 中间 CA 签发、本集群的 URI、与记录相同的公钥。
+func TestVerifyIssuedLeaf(t *testing.T) {
+	now := time.Date(2026, 12, 12, 8, 0, 0, 0, time.UTC)
+	p := newTestPKI(t, now)
+	c := testCluster(clusterv1alpha1.ApprovalAutomatic)
+	key := newKey(t)
+	recorded, err := issueAgentCertificate(p.agent, &key.PublicKey, c, pki.DefaultAgentValidity, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &clusterv1alpha1.Enrollment{ObjectMeta: metav1.ObjectMeta{Name: "prod-2-initial-0123456789"},
+		Spec: clusterv1alpha1.EnrollmentSpec{Type: clusterv1alpha1.EnrollmentInitial}}
+	record := newRecord(e, recorded, now)
+
+	// sign 用 parent 与 parentKey 给 pub 签一张带 uri 的叶子。
+	sign := func(parent *x509.Certificate, parentKey crypto.Signer, pub crypto.PublicKey, uri string, nb, na time.Time) *x509.Certificate {
+		t.Helper()
+		tmpl := &x509.Certificate{
+			SerialNumber: big.NewInt(now.UnixNano()), Subject: pkix.Name{CommonName: "matr:agent"},
+			NotBefore: nb, NotAfter: na, URIs: []*url.URL{mustURL(t, uri)},
+			KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		}
+		if parent == nil {
+			parent = tmpl
+		}
+		der, err := x509.CreateCertificate(rand.Reader, tmpl, parent, pub, parentKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cert, err := x509.ParseCertificate(der)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cert
+	}
+	twin, err := issueAgentCertificate(p.agent, &key.PublicKey, c, pki.DefaultAgentValidity, now.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherCluster := testCluster(clusterv1alpha1.ApprovalAutomatic)
+	otherCluster.Spec.ClusterID = "00000000-0000-4000-8000-000000000000"
+	wrongID, err := issueAgentCertificate(p.agent, &key.PublicKey, otherCluster, pki.DefaultAgentValidity, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attacker := newKey(t)
+	foreign, err := issueAgentCertificate(p.agent, &attacker.PublicKey, c, pki.DefaultAgentValidity, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	far := now.Add(365 * 24 * time.Hour)
+	// 签发者名写成 agent 中间 CA 的，签名却出自别的私钥。
+	posing := &x509.Certificate{RawSubject: p.agent.Cert.RawSubject, SubjectKeyId: p.agent.Cert.SubjectKeyId}
+	const (
+		keyDiffers = "public key differs"
+		notIssued  = "not issued by the current agent intermediate CA"
+		notSigned  = "not signed by the current agent intermediate CA"
+	)
+	for name, tc := range map[string]struct {
+		leaf    *x509.Certificate
+		wantErr string // 为空表示接受
+	}{
+		"the other replica's certificate":     {leaf: twin},
+		"the recorded certificate itself":     {leaf: recorded},
+		"self-signed with the attacker's key": {sign(nil, attacker, &attacker.PublicKey, agentURI, now.Add(time.Hour), far), keyDiffers},
+		"self-signed with the agent's key":    {sign(nil, key, &key.PublicKey, agentURI, now.Add(time.Hour), far), notIssued},
+		"agent CA, another key":               {foreign, keyDiffers},
+		"agent CA, another cluster ID":        {wrongID, "want " + agentURI},
+		"host CA, the agent's key":            {sign(p.host.Cert, p.host.Key, &key.PublicKey, agentURI, now, far), notIssued},
+		"agent CA name, another signer":       {sign(posing, p.gateway.Key, &key.PublicKey, agentURI, now, far), notSigned},
+	} {
+		err := verifyIssuedLeaf(p.agent.Cert, testClusterID, record, tc.leaf)
+		switch {
+		case tc.wantErr == "" && err != nil:
+			t.Errorf("%s: verifyIssuedLeaf = %v, want accepted", name, err)
+		case tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)):
+			t.Errorf("%s: verifyIssuedLeaf = %v, want an error containing %q", name, err, tc.wantErr)
+		}
 	}
 }
 

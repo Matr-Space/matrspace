@@ -84,7 +84,8 @@ var zotKeys = map[string]bool{
 	"http.accesscontrol.repositories.*.defaultpolicy[]":      true,
 	"http.accesscontrol.adminpolicy.users[]":                 true,
 	"http.accesscontrol.adminpolicy.actions[]":               true,
-	"log.level": true,
+	"http.compat[]": true,
+	"log.level":     true,
 }
 
 // leafKeys 列出 JSON 里每个叶子（含空数组、空对象）的键路径，按 zotKeys 的写法。
@@ -171,6 +172,7 @@ type renderedConfig struct {
 			}
 			AdminPolicy struct{ Users, Actions []string }
 		}
+		Compat []string
 	}
 	Log struct{ Level string }
 }
@@ -259,6 +261,11 @@ func TestRenderZotConfigPolicy(t *testing.T) {
 	}
 	if !slices.Equal(grants[ImportUser], []string{"read", "create", "update"}) || !slices.Equal(grants[ReaderUser], []string{"read"}) || len(grants) != 2 {
 		t.Errorf("grants = %v", grants)
+	}
+	// 上游镜像的 docker schema 2 manifest 原样推进来要这一项（决定 K-100、K-108）；缺了 zot 回 415，mirror push 失败。
+	// test/integration/supplychain 的 TestZotDockerSchema2Compat 在真实的 zot 上核对有它能推、没它被拒。
+	if !slices.Equal(h.Compat, []string{"docker2s2"}) {
+		t.Errorf("http.compat = %q, want [docker2s2] (docker schema 2 manifests of upstream images are stored as-is)", h.Compat)
 	}
 	if c.Log.Level != "debug" {
 		t.Errorf("log level = %q", c.Log.Level)

@@ -22,11 +22,15 @@ limitations under the License.
 // delete，保留策略不删未打标签的子清单与 referrer（总体设计 1.8“已发布的公共制品不删除”）。
 //
 // 配置的字段名对照 zot v2.1.24 的源码（pkg/api/config/config.go，经 viper 按不区分大小写的键读入）与
-// examples/config-policy.json、config-retention.json、config-tls.json。几处行为也按源码确认过：
+// examples/config-policy.json、config-retention.json、config-tls.json、config-docker-compat.json。几处行为也按源码
+// 确认过：
 //   - accessControl 取匹配的最长模式（pkg/api/authz.go），所以 <前缀>/** 的策略压过 ** 的空策略；
 //   - 保留策略里没有 keepTags 时 HasTagRetention 为假，标签不受保留规则影响；deleteUntagged 显式为 false 时
 //     不删未打标签的清单（多架构索引的子清单、referrer 都是未打标签的）；
-//   - htpasswd 只认 bcrypt、SHA-256/512 crypt，这里一律用 bcrypt（cost 10）。
+//   - htpasswd 只认 bcrypt、SHA-256/512 crypt，这里一律用 bcrypt（cost 10）；
+//   - 不写 http.compat 时只收 OCI 的 manifest 与 index，docker schema 2 manifest 与 manifest list 的 PUT 回 415
+//     （pkg/storage/common 的 IsSupportedMediaType）。上游镜像原样保留（决定 K-100），所以总是写 ["docker2s2"]
+//     （决定 K-108）；这在真实的 zot 上由 test/integration/supplychain 核对。
 //
 // 每次安装都重启服务，不依赖 zot 的热加载（实现规格 supplychain §13、§20 风险 4）。安装以 root 运行，只接管
 // 只有 root 能改的路径：配置与存储目录互不包含，上级目录归 root 且不可被别人写，目录与文件都不跟随符号链接，

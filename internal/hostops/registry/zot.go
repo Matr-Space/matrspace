@@ -81,6 +81,14 @@ const (
 	defaultGCInterval     = 24 * time.Hour
 	defaultRetentionDelay = 24 * time.Hour
 	defaultLogLevel       = "info"
+
+	// compatDockerSchema2 是 zot 接受 docker schema 2 manifest 与 manifest list 的开关（zot v2.1.24 pkg/compat 的
+	// DockerManifestV2SchemaV2，examples/config-docker-compat.json；决定 K-108）。版本里的上游镜像保留上游的 manifest
+	// 与 digest（决定 K-100），registry.k8s.io 的 coredns、etcd 等镜像的平台 manifest 就是 docker schema 2；不写这一项
+	// zot 对 application/vnd.docker.distribution.manifest.v2+json 的 PUT 回 415，install.sh 的 mirror push 推不进版本。
+	// zot 带着它时按原样存放这两种媒体类型，不转换、digest 不变；之后用 zot sync 同步的实例（决定 K-99）也要它，
+	// 否则 sync 拒收 docker 的媒体类型。它只放宽能存的媒体类型，不影响认证与访问控制。
+	compatDockerSchema2 = "docker2s2"
 )
 
 // PasswordFile 返回某个仓库用户的口令文件路径。
@@ -234,6 +242,8 @@ type (
 		TLS           zotTLS           `json:"tls"`
 		Auth          zotAuth          `json:"auth"`
 		AccessControl zotAccessControl `json:"accessControl"`
+		// Compat 总是 ["docker2s2"]（compatDockerSchema2 的说明）；不带 omitempty，渲染结果里一定有这一项。
+		Compat []string `json:"compat"`
 	}
 	zotTLS struct {
 		Cert string `json:"cert"`
@@ -266,7 +276,8 @@ type (
 //   - TLS 与 htpasswd 认证；没有 bearer 模式（旧的 bearer 会绕过 accessControl，调研 12 第 22 条）；
 //   - matr-import 在 <前缀>/** 上 read、create、update，matr-reader 只 read；任何路径都没有 delete，也没有
 //     管理员；其他路径一律拒绝（defaultPolicy 为空，匿名不可读）；
-//   - 回收开启，但保留策略对所有路径都不删未打标签的清单与 referrer，标签不设保留规则（不删标签）。
+//   - 回收开启，但保留策略对所有路径都不删未打标签的清单与 referrer，标签不设保留规则（不删标签）；
+//   - http.compat 为 ["docker2s2"]：上游镜像的 docker schema 2 manifest 与 manifest list 原样存放（决定 K-100、K-108）。
 //
 // 输出是确定的：同样的输入得到同样的字节，安装时据此判断配置有没有变、要不要重启。
 func RenderZotConfig(c ZotConfig) ([]byte, error) {
@@ -308,6 +319,7 @@ func RenderZotConfig(c ZotConfig) ([]byte, error) {
 				},
 				AdminPolicy: zotPolicy{Users: []string{}, Actions: []string{}},
 			},
+			Compat: []string{compatDockerSchema2},
 		},
 		Log: zotLog{Level: c.LogLevel},
 	}

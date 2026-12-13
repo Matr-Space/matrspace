@@ -557,7 +557,7 @@ WantedBy=multi-user.target
 ```
 - Readiness: `GET https://<addr>/v2/` → 401 without credentials and 200 with `matr-reader` (CA = `ca.crt`), 60 × 1 s.
 
-### 12.2 Config (`hostops/registry.RenderZotConfig`; field names per zot v2.1.24 `examples/config-policy.json`, `config-retention.json`, `config-tls.json`)
+### 12.2 Config (`hostops/registry.RenderZotConfig`; field names per zot v2.1.24 `examples/config-policy.json`, `config-retention.json`, `config-tls.json`, `config-docker-compat.json`)
 
 ```json
 {
@@ -584,11 +584,13 @@ WantedBy=multi-user.target
         "**": {"policies": [], "defaultPolicy": []}
       },
       "adminPolicy": {"users": [], "actions": []}
-    }
+    },
+    "compat": ["docker2s2"]
   },
   "log": {"level": "info"}
 }
 ```
+- `http.compat: ["docker2s2"]` added by DR K-108 (2026-12-13, checkpoint 1): without it zot v2.1.24 accepts only OCI manifests and indexes and answers 415 to a docker schema 2 manifest or docker manifest list PUT. Upstream images keep their upstream manifests and digests (K-100), and several pinned in `hack/release/images.lock` (coredns, etcd) are docker manifest lists with docker schema 2 children, so `mirror push` of the release into the built-in registry failed. With the key zot stores both media types as-is (no conversion, digest unchanged); authentication, `accessControl` and retention are unaffected. Pinned by the golden file and `test/integration/supplychain` (real zot, rendered config unmodified).
 - No `delete` on platform paths (1.8 "已发布的公共制品不删除"); retention never deletes untagged children or referrers (closes validation 10 §8's untested GC gap — tested in §17.2). `matrspace-internal/supportbundles/**` and `matrspace-backups/etcd/**` paths (RFC 0002 §14, RFC 0004 §13.1) are added by the specs that introduce those writers; not in v0.3.0.
 - No legacy bearer mode (research 12 #22: bypasses `accessControl`).
 - Port 5000/TCP added to the hub preflight port list; hosts must reach it (firewall: the C-03 remediation of the host-prep spec opens it).

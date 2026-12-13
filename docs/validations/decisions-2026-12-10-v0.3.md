@@ -135,7 +135,7 @@
 
 ---
 
-## 四、采纳的规格级决定（K-70–K-107）
+## 四、采纳的规格级决定（K-70–K-108）
 
 计划 §9“From the specs”列的、各规格自己提出的取舍，去重后逐条记下。已由上文覆盖的不再编号：租户规格的 C1、C2、C3、C5、C7、C8 与 `globalRoleSubjects` 见 K-47，删除用户见 K-46；MCP 规格的 C2 见 K-5，C4 见 K-18，`/oauth/reauth` 见 K-39。
 
@@ -208,6 +208,14 @@
 | K-105 | P0.5b 复核：租户规格 §3 要求四种角色**与 `RoleTemplate`** 都加“DNS 标签、至多 63 个字符”的名字规则，但扩展带的 RoleTemplate 名是 `<扩展名>.<名>`（RFC 0003 §10.1），带点 | 四种角色照规格加；`RoleTemplate` 不加，名字只受 Kubernetes 对象名本身的 DNS 子域名限制（至多 253 个字符，角色 `spec.templates` 的各项同此上限）。RFC 0001 §10.2 把角色名限为 DNS 标签只为给组名一个长度上限；模板只在 hub 上展平进角色，名字既不进组名，也不进成员集群的对象名。扩展带的模板名以 `<扩展名>.` 开头这一条 CRD 校验不了（对象根上的 CEL 只能读 `metadata.name` 与 `generateName`，读不到标签），照 RFC 0003 §7.6 由扩展控制器与 hub 上对带 `extension.matrspace.com/name` 标签的 RoleTemplate 的准入策略核对，随扩展框架做 | RFC 0001 §10.2；RFC 0003 §7.6、§10.1 | 租户规格 §3（已同步改） |
 | K-106 | P0.6 复核：内置目录的 `env-view` 比租户规格 §5 列的多两项读（get、list、watch）：`replicationcontrollers` 与 `metrics.k8s.io` 的 `pods`。`env-edit`、`env-admin` 照抄 `env-view`，所以 WorkspaceRole viewer、admin 与三种 ProjectRole 都带上了；`builtin` 的测试要求 `env-view` 等于命名空间内的非敏感只读，把它固定了下来，规格里却没有记这条出入 | 照目录现状：`env-view` 定义为 `ceiling.HubNonSensitive` 里能在命名空间内授予的部分（按 `ceiling.Namespaced` 判断）加 `namespaces` 的 get，随非敏感清单增减，`builtin` 的测试双向比对。两项都是非敏感的读，都在 `Namespaced` 之内（K-76 已把它们加进租户上限）。理由：alpha 在环境命名空间里给只读组绑的是 Kubernetes 内置的 `view`，它含 `replicationcontrollers`，装了 metrics-server 时还经聚合标签含 `metrics.k8s.io` 的 `pods`（`kubectl top pod`），裁回规格的清单就比 alpha 少；`cluster-view`、MCP 内核默认策略与 `env-view` 用同一张表，不再另维护一份命名空间级的清单。未采用：裁回 §5 的清单、测试改为子集检查 | 租户规格 §5；K-76；RFC 0002 附录 B.9（“初值，随内置角色模板的实际需要增减”） | 租户规格 §5（已同步改） |
 | K-107 | P0.6 复核：hub console 上限的平台组规则改为逐个列资源（K-18）之后，子资源也一并没了。alpha 的 `resources: ["*"]` 覆盖各平台资源的 `status`，新表只列顶层资源；K-18 只说去掉身份状态，这一处收窄没有记下。表的原注释还写“平台资源的 status 只由控制器写、不经 `/apis`”，与 RFC 0001 §6.10 清单“AI”行的 `approvalrequests/status`（批准人经控制台写批准记录，§13）不合 | v0.3.0 的 console 上限有意不含平台资源的任何子资源。内核 CRD 的子资源只有 `status`，v0.3.0 里由控制器与网关以自身身份写；控制台与 `matrctl` 都不经 `/apis` 写子资源（已核对），v0.3.0 没有审批流，不受影响。审批流随 v0.6 落地（MCP 规格 §22 推迟项）时，`ceiling.PlatformResource` 加子资源字段，`approvalrequests` 列上 `status`，生成的上限随之多出这一项；批准记录的其余约束照 RFC 0001 §13 由准入策略管。`ceiling` 的测试钉住：上限里没有子资源与通配，也不覆盖任何内核资源的 `status`。表的注释已改正 | RFC 0001 §6.10、§9.2、§13；K-18 | RFC 0001 §9.2（并入第六节 RFC 0001 第 12 条） |
+
+### 检查点 1 补的决定（K-108 起，2026-12-13）
+
+批次 1 合入后，检查点 1 的复核（供应链集成测试第一次在真实的 zot v2.1.24 上运行）找出的、要改规格写法的地方。照“要改先写决定”（决定 H-11）记在这里，相关规格同步改，改处注明决定编号。
+
+| # | 事项 | 决定 | 依据 | 影响的文档 |
+|---|---|---|---|---|
+| K-108 | 检查点 1 复核：hub 内置仓库收不下 docker 格式的上游镜像。供应链规格 §12.2 的 zot 配置（`registry.RenderZotConfig` 照它写）没有 `http.compat`；zot v2.1.24 不带它时只收 OCI 的 manifest 与 index（`pkg/storage/common` 的 `IsSupportedMediaType`），对 docker schema 2 manifest（`application/vnd.docker.distribution.manifest.v2+json`）与 docker manifest list 的 PUT 回 415。K-100 让上游镜像保留上游规范名、以规范名导入并钉住，版本里存的就是上游的 manifest 与 digest：`hack/release/images.lock` 里 `registry.k8s.io/coredns/coredns:v1.14.2` 与 `registry.k8s.io/etcd:3.6.8-0` 钉住的都是 docker manifest list，linux/amd64 的子项是 docker schema 2 manifest（2026-12-13 核对 registry.k8s.io 的应答）。照原配置，install.sh 第 5 步把版本 `mirror push` 进内置仓库时在第一个这样的镜像上失败，版本清单推不进去。`test/integration/supplychain` 在真实的 zot 上复现了 415 | 内置仓库的配置在 `http` 下加 `"compat": ["docker2s2"]`（zot v2.1.24 的键，见其 `examples/config-docker-compat.json`），总是写，不做开关。<br>• zot 带它时按原样存放 docker schema 2 manifest 与 manifest list，不转换，digest 不变，平台的签名与版本清单里的 digest 照样对得上；<br>• 它只放宽能存的媒体类型，认证、`accessControl` 与保留策略都不变，能推送的仍只有 `matr-import`；<br>• K-99 之后用 zot sync 同步的实例同样要它（不带时 sync 拒收 docker 的媒体类型）。<br>测试：`internal/hostops/registry` 的金样与逐项核对固定这一项，键白名单加 `http.compat[]`；集成测试从未经改动的渲染结果启动 zot，docker schema 2 manifest 能推进去并原样读回，去掉这一项时 415。<br>未采用：发版时把上游镜像转成 OCI 格式（digest 随之改变，与 `images.lock` 钉住的上游 digest、K-100 的“以规范名导入并钉住”都不再一致） | K-99；K-100；zot v2.1.24 的 `pkg/compat`、`pkg/storage/common` | 供应链规格 §12.2（已同步改） |
 
 ---
 

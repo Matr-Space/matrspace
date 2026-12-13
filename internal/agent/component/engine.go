@@ -82,11 +82,13 @@ const (
 	DeletionPolicyOrphan = "Orphan"
 )
 
+// Request 里 chart 引用的写法。名字带 request 前缀：fetch.go（工作项 X3-W2）在同一个包里另有 chartDigestRE
+// 与 repositoryRE，写法相同，两份各自核对自己的输入，合并后不重名。
 var (
-	chartDigestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
-	// chartRepositoryRE 与 BundleDeployment 的 spec.source.oci.repository 的 CRD 校验相同（实现规格 X3 §4.2）：
+	requestChartDigestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	// requestRepositoryRE 与 BundleDeployment 的 spec.source.oci.repository 的 CRD 校验相同（实现规格 X3 §4.2）：
 	// 相对路径，没有 ..、冒号与 @，取 chart 时不会跳出本集群仓库的前缀。
-	chartRepositoryRE = regexp.MustCompile(`^[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*$`)
+	requestRepositoryRE = regexp.MustCompile(`^[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*$`)
 )
 
 // Side 是 engine 运行在哪一侧。
@@ -232,7 +234,7 @@ type Options struct {
 	Installer func(ctx context.Context) (*rest.Config, error)
 	// Registry 返回本集群的仓库端点 host[:port]/<前缀> 与拉取凭据（.dockerconfigjson 的内容，可为空）。
 	// 成员集群上来自 agent 安装时写的 matr-system/matr-registry，hub 上由 matr-release 合成（决定 X3-D10）。
-	// 没有配置时返回 Fail(ReasonRegistryNotConfigured, …)；其他错误也按这个原因报告。
+	// 没有配置时返回原因为 RegistryNotConfigured 的错误（Fail）；其他错误也按这个原因报告。
 	Registry func(ctx context.Context) (endpoint string, pullSecret []byte, err error)
 	// Fetch 按 digest 从本集群仓库取 chart 制品，返回制品 manifest 的描述符（验签的 subject）与 chart 层的
 	// 内容（application/vnd.cncf.helm.chart.content.v1.tar+gzip）。媒体类型与大小由实现核对。错误默认归为
@@ -302,11 +304,11 @@ func (e *Engine) identity(req Request) (string, error) {
 }
 
 func validateRequest(b string, req Request) error {
-	if !chartDigestRE.MatchString(req.ChartDigest) {
-		return Fail(ReasonChartInvalid, fmt.Errorf("chart digest %q is not sha256:<64 hex>", req.ChartDigest))
+	if !requestChartDigestRE.MatchString(req.ChartDigest) {
+		return Fail(reasonChartInvalid, fmt.Errorf("chart digest %q is not sha256:<64 hex>", req.ChartDigest))
 	}
-	if len(req.Repository) > 255 || !chartRepositoryRE.MatchString(req.Repository) {
-		return Fail(ReasonChartInvalid, fmt.Errorf("chart repository %q is not a relative repository path", req.Repository))
+	if len(req.Repository) > 255 || !requestRepositoryRE.MatchString(req.Repository) {
+		return Fail(reasonChartInvalid, fmt.Errorf("chart repository %q is not a relative repository path", req.Repository))
 	}
 	if err := componentname.CheckValuesSecret(b, req.ValuesDigest, req.ValuesSecret); err != nil {
 		return Fail(ReasonValuesInvalid, err)
@@ -375,18 +377,18 @@ func (e *Engine) apply(ctx context.Context, req Request, prev *Record, st *apply
 		err = errors.New("the registry endpoint is empty")
 	}
 	if err != nil {
-		err = failDefault(ReasonRegistryNotConfigured, err)
+		err = failDefault(reasonRegistryNotConfigured, err)
 		return st.fail(err, rec), err
 	}
 	manifest, archive, err := e.o.Fetch(ctx, req.Repository, req.ChartDigest)
 	if err == nil && manifest.Digest.String() != req.ChartDigest {
-		err = Fail(ReasonChartInvalid, fmt.Errorf("registry returned %s for %s", manifest.Digest, req.ChartDigest))
+		err = Fail(reasonChartInvalid, fmt.Errorf("registry returned %s for %s", manifest.Digest, req.ChartDigest))
 	}
 	if err == nil && len(archive) > maxChartLayerBytes {
-		err = Fail(ReasonChartInvalid, fmt.Errorf("chart layer is %d bytes, more than %d", len(archive), maxChartLayerBytes))
+		err = Fail(reasonChartInvalid, fmt.Errorf("chart layer is %d bytes, more than %d", len(archive), maxChartLayerBytes))
 	}
 	if err != nil {
-		err = failDefault(ReasonChartFetchFailed, err)
+		err = failDefault(reasonChartFetchFailed, err)
 		return st.fail(err, rec), err
 	}
 
@@ -519,14 +521,14 @@ func (e *Engine) verify(ctx context.Context, req Request, b string, manifest oci
 func loadChartArchive(archive []byte) (*chart.Chart, error) {
 	ch, err := loader.LoadArchive(bytes.NewReader(archive))
 	if err != nil {
-		return nil, Fail(ReasonChartInvalid, fmt.Errorf("load chart: %w", err))
+		return nil, Fail(reasonChartInvalid, fmt.Errorf("load chart: %w", err))
 	}
 	if ch.Metadata == nil || ch.Metadata.APIVersion != chart.APIVersionV2 {
 		v := ""
 		if ch.Metadata != nil {
 			v = ch.Metadata.APIVersion
 		}
-		return nil, Fail(ReasonChartInvalid, fmt.Errorf("chart apiVersion is %q, want %q (component chart contract rule 1)", v, chart.APIVersionV2))
+		return nil, Fail(reasonChartInvalid, fmt.Errorf("chart apiVersion is %q, want %q (component chart contract rule 1)", v, chart.APIVersionV2))
 	}
 	return ch, nil
 }

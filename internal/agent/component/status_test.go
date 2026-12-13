@@ -47,12 +47,12 @@ func TestStatusMappingTable(t *testing.T) {
 		ReasonSignatureUnavailable:    failedVerified,
 		ReasonSignatureInvalid:        failedVerified,
 		ReasonReleaseIdentityMismatch: failedVerified,
-		ReasonChartInvalid:            failedVerified,
+		reasonChartInvalid:            failedVerified,
 		ReasonValuesDigestMismatch:    failedApplied,
 		ReasonValuesInvalid:           failedApplied,
 		ReasonValuesUnavailable:       failedApplied,
-		ReasonRegistryNotConfigured:   failedApplied,
-		ReasonChartFetchFailed:        failedApplied,
+		reasonRegistryNotConfigured:   failedApplied,
+		reasonChartFetchFailed:        failedApplied,
 		ReasonPostRenderRejected:      failedApplied,
 		ReasonCRDStoredVersionRemoved: failedApplied,
 		ReasonCRDNotEstablished:       failedApplied,
@@ -98,8 +98,8 @@ func TestReasonFor(t *testing.T) {
 		{fmt.Errorf("error while running post render on files: %w", &helmx.PostRenderError{Rule: helmx.RejectImageNotPinned}), ReasonPostRenderRejected},
 		{verifyFailure(fmt.Errorf("x: %w", sigverify.ErrSignatureInvalid)), ReasonSignatureInvalid},
 		{verifyFailure(sigverify.ErrSignatureUnavailable), ReasonSignatureUnavailable},
-		{verifyFailure(errors.New("dial tcp: i/o timeout")), ReasonChartFetchFailed},
-		{failDefault(ReasonHelmFailed, Fail(ReasonChartInvalid, nil)), ReasonChartInvalid},
+		{verifyFailure(errors.New("dial tcp: i/o timeout")), reasonChartFetchFailed},
+		{failDefault(ReasonHelmFailed, Fail(reasonChartInvalid, nil)), reasonChartInvalid},
 	} {
 		if got := ReasonFor(tc.err); got != tc.want {
 			t.Errorf("ReasonFor(%v) = %q, want %q", tc.err, got, tc.want)

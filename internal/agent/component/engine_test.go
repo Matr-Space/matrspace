@@ -54,6 +54,13 @@ const (
 	engBundle     = "e2e-probe"
 )
 
+// 取 chart 与仓库配置失败时的两个原因。本包导出它们的是工作项 X3-W2 的 fetch.go 与 registry.go（engine
+// 用同值的未导出名字，见 status.go），这里按条件原因的字面值核对。
+const (
+	engReasonChartFetchFailed      = "ChartFetchFailed"
+	engReasonRegistryNotConfigured = "RegistryNotConfigured"
+)
+
 var engEpoch = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 
 const engCRDv1alpha1 = `apiVersion: apiextensions.k8s.io/v1
@@ -387,12 +394,12 @@ func TestApplyFailsBeforeTouchingTheCluster(t *testing.T) {
 		}, nil, nil, deliveryv1alpha1.BundleDeploymentFailed, component.ConditionVerified, component.ReasonReleaseIdentityMismatch},
 		{"chart digest not sha256", func() component.Request {
 			return engRequest(engBundle, "sha256:abc", okDigest, okSecret, false)
-		}, nil, nil, deliveryv1alpha1.BundleDeploymentFailed, component.ConditionVerified, component.ReasonChartInvalid},
+		}, nil, nil, deliveryv1alpha1.BundleDeploymentFailed, component.ConditionVerified, helmx.ReasonChartInvalid},
 		{"repository escapes the prefix", func() component.Request {
 			r := engRequest(engBundle, goodDigest, okDigest, okSecret, false)
 			r.Repository = "../other/charts"
 			return r
-		}, nil, nil, deliveryv1alpha1.BundleDeploymentFailed, component.ConditionVerified, component.ReasonChartInvalid},
+		}, nil, nil, deliveryv1alpha1.BundleDeploymentFailed, component.ConditionVerified, helmx.ReasonChartInvalid},
 		{"values secret of another bundle", func() component.Request {
 			return engRequest(engBundle, goodDigest, otherBundleDigest, otherBundleSecret, false)
 		}, nil, nil, deliveryv1alpha1.BundleDeploymentFailed, deliveryv1alpha1.ConditionApplied, component.ReasonValuesInvalid},
@@ -412,33 +419,33 @@ func TestApplyFailsBeforeTouchingTheCluster(t *testing.T) {
 			d.registry = func(context.Context) (string, []byte, error) {
 				return "", nil, errors.New("secret matr-registry not found")
 			}
-		}, nil, deliveryv1alpha1.BundleDeploymentFailed, deliveryv1alpha1.ConditionApplied, component.ReasonRegistryNotConfigured},
+		}, nil, deliveryv1alpha1.BundleDeploymentFailed, deliveryv1alpha1.ConditionApplied, engReasonRegistryNotConfigured},
 		{"empty registry endpoint", func() component.Request {
 			return engRequest(engBundle, goodDigest, okDigest, okSecret, false)
 		}, func(d *deps) {
 			d.registry = func(context.Context) (string, []byte, error) { return "", nil, nil }
-		}, nil, deliveryv1alpha1.BundleDeploymentFailed, deliveryv1alpha1.ConditionApplied, component.ReasonRegistryNotConfigured},
+		}, nil, deliveryv1alpha1.BundleDeploymentFailed, deliveryv1alpha1.ConditionApplied, engReasonRegistryNotConfigured},
 		{"fetch fails", func() component.Request {
 			return engRequest(engBundle, goodDigest, okDigest, okSecret, false)
 		}, func(d *deps) {
 			d.fetch = func(context.Context, string, string) (ocispec.Descriptor, []byte, error) {
 				return ocispec.Descriptor{}, nil, errors.New("connection refused")
 			}
-		}, nil, deliveryv1alpha1.BundleDeploymentFailed, deliveryv1alpha1.ConditionApplied, component.ReasonChartFetchFailed},
+		}, nil, deliveryv1alpha1.BundleDeploymentFailed, deliveryv1alpha1.ConditionApplied, engReasonChartFetchFailed},
 		{"fetch reports a typed reason", func() component.Request {
 			return engRequest(engBundle, goodDigest, okDigest, okSecret, false)
 		}, func(d *deps) {
 			d.fetch = func(context.Context, string, string) (ocispec.Descriptor, []byte, error) {
-				return ocispec.Descriptor{}, nil, component.Fail(component.ReasonChartInvalid, errors.New("two chart layers"))
+				return ocispec.Descriptor{}, nil, component.Fail(helmx.ReasonChartInvalid, errors.New("two chart layers"))
 			}
-		}, nil, deliveryv1alpha1.BundleDeploymentFailed, component.ConditionVerified, component.ReasonChartInvalid},
+		}, nil, deliveryv1alpha1.BundleDeploymentFailed, component.ConditionVerified, helmx.ReasonChartInvalid},
 		{"registry returns another digest", func() component.Request {
 			return engRequest(engBundle, goodDigest, okDigest, okSecret, false)
 		}, func(d *deps) {
 			d.fetch = func(ctx context.Context, repo, _ string) (ocispec.Descriptor, []byte, error) {
 				return f.fetch(ctx, repo, v1Digest)
 			}
-		}, nil, deliveryv1alpha1.BundleDeploymentFailed, component.ConditionVerified, component.ReasonChartInvalid},
+		}, nil, deliveryv1alpha1.BundleDeploymentFailed, component.ConditionVerified, helmx.ReasonChartInvalid},
 		{"signature unavailable", func() component.Request {
 			return engRequest(engBundle, goodDigest, okDigest, okSecret, false)
 		}, func(d *deps) {
@@ -455,13 +462,13 @@ func TestApplyFailsBeforeTouchingTheCluster(t *testing.T) {
 			return engRequest(engBundle, goodDigest, okDigest, okSecret, false)
 		}, func(d *deps) {
 			d.verify = func(context.Context, string, ocispec.Descriptor, string) error { return errors.New("i/o timeout") }
-		}, nil, deliveryv1alpha1.BundleDeploymentFailed, deliveryv1alpha1.ConditionApplied, component.ReasonChartFetchFailed},
+		}, nil, deliveryv1alpha1.BundleDeploymentFailed, deliveryv1alpha1.ConditionApplied, engReasonChartFetchFailed},
 		{"not a chart archive", func() component.Request {
 			return engRequest(engBundle, notTar, okDigest, okSecret, false)
-		}, nil, nil, deliveryv1alpha1.BundleDeploymentFailed, component.ConditionVerified, component.ReasonChartInvalid},
+		}, nil, nil, deliveryv1alpha1.BundleDeploymentFailed, component.ConditionVerified, helmx.ReasonChartInvalid},
 		{"chart apiVersion v1", func() component.Request {
 			return engRequest(engBundle, v1Digest, okDigest, okSecret, false)
-		}, nil, nil, deliveryv1alpha1.BundleDeploymentFailed, component.ConditionVerified, component.ReasonChartInvalid},
+		}, nil, nil, deliveryv1alpha1.BundleDeploymentFailed, component.ConditionVerified, helmx.ReasonChartInvalid},
 		{"values secret missing", func() component.Request {
 			d := "sha256:" + strings.Repeat("a", 64)
 			name, _ := componentname.ValuesSecretName(engBundle, d)

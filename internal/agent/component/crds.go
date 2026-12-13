@@ -32,7 +32,7 @@ import (
 func (e *Engine) applyCRDs(ctx context.Context, c client.Client, bundle string, ch *chart.Chart) ([]string, error) {
 	crds, err := helmx.CRDsFromChart(ch)
 	if err != nil {
-		return nil, failDefault(ReasonChartInvalid, err)
+		return nil, failDefault(reasonChartInvalid, err)
 	}
 	if len(crds) == 0 {
 		return nil, nil

@@ -41,14 +41,11 @@ const (
 	ReasonSignatureUnavailable    = sigverify.ReasonSignatureUnavailable
 	ReasonSignatureInvalid        = sigverify.ReasonSignatureInvalid
 	ReasonReleaseIdentityMismatch = "ReleaseIdentityMismatch"
-	ReasonChartInvalid            = helmx.ReasonChartInvalid
 
 	// Applied 条件。
 	ReasonApplied                 = "Applied"
 	ReasonInProgress              = "InProgress"
 	ReasonWaitingForDependency    = "WaitingForDependency"
-	ReasonRegistryNotConfigured   = "RegistryNotConfigured"
-	ReasonChartFetchFailed        = "ChartFetchFailed"
 	ReasonValuesDigestMismatch    = "ValuesDigestMismatch"
 	ReasonValuesInvalid           = "ValuesInvalid"
 	ReasonValuesUnavailable       = "ValuesUnavailable"
@@ -78,6 +75,16 @@ const (
 	ReasonCorrected      = "Corrected"
 	ReasonNoDrift        = "NoDrift"
 	ReasonReleaseMissing = "ReleaseMissing"
+)
+
+// 取 chart 与仓库配置的三个原因由 fetch.go 与 registry.go（工作项 X3-W2，与本文件同包）导出为
+// ReasonChartInvalid、ReasonChartFetchFailed 与 ReasonRegistryNotConfigured。本包这里用同值的未导出名字：
+// 两个工作项各自能编译，合并后也不重名（复核发现两边导出同名常量，合并即编译失败）。X3-W2 合入主干之后，
+// 这三行改用它的名字并删掉。ChartInvalid 也是 helmx 的原因（crds/ 不合规时由它报）。
+const (
+	reasonChartInvalid          = helmx.ReasonChartInvalid
+	reasonChartFetchFailed      = "ChartFetchFailed"
+	reasonRegistryNotConfigured = "RegistryNotConfigured"
 )
 
 // 状态字段的上限（RFC 0002 §6.3：状态总大小不超过 16 KiB）。
@@ -120,7 +127,7 @@ func verifyFailure(err error) error {
 	if r := sigverify.Reason(err); r != "" {
 		return Fail(r, err)
 	}
-	return failDefault(ReasonChartFetchFailed, err)
+	return failDefault(reasonChartFetchFailed, err)
 }
 
 // ReasonFor 返回错误链上的条件原因；没有时为空。
@@ -138,7 +145,7 @@ func ReasonFor(err error) string {
 // phaseFor 返回失败原因对应的阶段，以及它落在哪个条件上、条件的状态（实现规格 X3 §7.7 的表）。
 func phaseFor(reason string) (deliveryv1alpha1.BundleDeploymentPhase, string, metav1.ConditionStatus) {
 	switch reason {
-	case ReasonSignatureUnavailable, ReasonSignatureInvalid, ReasonReleaseIdentityMismatch, ReasonChartInvalid:
+	case ReasonSignatureUnavailable, ReasonSignatureInvalid, ReasonReleaseIdentityMismatch, reasonChartInvalid:
 		return deliveryv1alpha1.BundleDeploymentFailed, ConditionVerified, metav1.ConditionFalse
 	case ReasonInstallerUnavailable, ReasonUnsupported:
 		return deliveryv1alpha1.BundleDeploymentHeld, deliveryv1alpha1.ConditionHeld, metav1.ConditionTrue

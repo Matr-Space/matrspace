@@ -76,6 +76,12 @@ type fakeHost struct {
 	mounts []Mount
 	// busy 的挂载点普通卸载失败（EBUSY）；stuck 的连懒卸载也失败。
 	busy, stuck map[string]bool
+	// hang 的挂载点卸载时一直不返回（服务端不可达的 hard NFS），直到通道关闭，然后报 EBUSY。
+	hang map[string]chan struct{}
+
+	// verified 记下 Env.VerifyLocalVolumes 收到的路径；verifyErr 是它返回的错误。
+	verified  [][]string
+	verifyErr error
 }
 
 type fakeLink struct {
@@ -97,12 +103,20 @@ func newFakeHost(t *testing.T) *fakeHost {
 		missing: map[string]bool{}, failures: map[string]string{}, flaky: map[string]int{},
 		qdiscs: map[string]string{}, routes: map[string]int{}, tables: map[string]bool{},
 		ipt:  map[string]map[string]*fakeTable{},
-		busy: map[string]bool{}, stuck: map[string]bool{},
+		busy: map[string]bool{}, stuck: map[string]bool{}, hang: map[string]chan struct{}{},
 	}
 }
 
 func (h *fakeHost) env() Env {
-	return Env{Root: h.root, Exec: h, Mounter: fakeMounter{h}}
+	return Env{Root: h.root, Exec: h, Mounter: fakeMounter{h}, VerifyLocalVolumes: h.verifyLocalVolumes}
+}
+
+// verifyLocalVolumes 是调用方的 D-04 再校验（主机 agent 接到预检）：记下参数，返回 verifyErr。
+func (h *fakeHost) verifyLocalVolumes(_ context.Context, paths []string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.verified = append(h.verified, paths)
+	return h.verifyErr
 }
 
 // write 在主机树里写一个文件（目录按需建）。
@@ -242,10 +256,8 @@ func (h *fakeHost) Run(ctx context.Context, c Command) (Output, error) {
 			return fail("connect: connection refused")
 		}
 	}
-	for prefix, stderr := range h.failures {
-		if strings.HasPrefix(c.String(), prefix) {
-			return fail(stderr)
-		}
+	if stderr, failing := h.failing(c.String()); failing {
+		return fail(stderr)
 	}
 	args := strings.Join(c.Args, " ")
 	switch c.Name {
@@ -255,11 +267,7 @@ func (h *fakeHost) Run(ctx context.Context, c Command) (Output, error) {
 		if args != "reset -f --cleanup-tmp-dir" {
 			h.violation("unexpected kubeadm %s", args)
 		}
-		// kubeadm reset 删它生成的文件（其余的由清理删）。
-		for _, p := range []string{"/etc/kubernetes/admin.conf", "/etc/kubernetes/kubelet.conf", "/etc/kubernetes/manifests/kube-apiserver.yaml"} {
-			_ = os.Remove(filepath.Join(h.root, p))
-		}
-		return ok("[reset] done\n")
+		return h.kubeadmReset()
 	case "systemctl":
 		return h.systemctl(args)
 	case ctrBinary:
@@ -282,6 +290,78 @@ func (h *fakeHost) Run(ctx context.Context, c Command) (Output, error) {
 	}
 	h.violation("unexpected command %s", c)
 	return fail("unknown command")
+}
+
+// failing 返回 failures 里与命令 cmd（Command.String()）匹配的一项。
+func (h *fakeHost) failing(cmd string) (string, bool) {
+	for prefix, stderr := range h.failures {
+		if strings.HasPrefix(cmd, prefix) {
+			return stderr, true
+		}
+	}
+	return "", false
+}
+
+// kubeadmReset 照 kubeadm reset 的 cleanup-node 阶段（cmd/kubeadm/app/cmd/phases/reset/cleanupnode.go）
+// 改变主机：先停 kubelet（停不下只告警，照样往下做）；解析 /var/lib/kubelet 的符号链接，逐个卸载它下面
+// 的挂载点（普通卸载，读 /proc/mounts 的每一行）；有一个卸不掉时这一阶段报错，什么都不删；都卸掉了就
+// 清空 /var/lib/kubelet、/etc/kubernetes/manifests、/etc/kubernetes/pki（目录本身留下），删 kubeadm 写的
+// kubeconfig。它不知道哪些是本地卷：本地卷落在 /var/lib/kubelet 里，目录里的数据被删，挂载的被卸载、
+// 挂载点被删（所以 BuildPlan 拒绝那样的本地卷，TestRunReentryKeepsLocalVolumeData）。etcd 的数据目录与
+// /etc/kubernetes/tmp 不模拟：前者要先从集群摘除成员，后者测试里没有。
+func (h *fakeHost) kubeadmReset() (Output, error) {
+	if _, failing := h.failing("systemctl stop " + kubeletUnit); !failing {
+		h.kubeletActive = false
+	}
+	rootReal, err := filepath.EvalSymlinks(h.root)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	kubeletReal, err := filepath.EvalSymlinks(filepath.Join(h.root, kubeletDir))
+	if err == nil {
+		dir := "/" + strings.TrimPrefix(filepath.ToSlash(strings.TrimPrefix(kubeletReal, rootReal)), "/")
+		var failed []string
+		for _, m := range slices.Clone(h.mounts) {
+			if !strings.HasPrefix(m.Point, dir+"/") {
+				continue
+			}
+			// hang：真的 kubeadm 卡在这里，直到它的时限（DefaultKubeadmResetTimeout）到了被杀掉。
+			if h.stuck[m.Point] || h.busy[m.Point] || h.hang[m.Point] != nil {
+				failed = append(failed, m.Point)
+				continue
+			}
+			for j := len(h.mounts) - 1; j >= 0; j-- {
+				if h.mounts[j].Point == m.Point {
+					h.mounts = slices.Delete(h.mounts, j, j+1)
+					break
+				}
+			}
+		}
+		if len(failed) > 0 {
+			return fail(`error execution phase cleanup-node: could not unmount mounted directories in "/var/lib/kubelet": failed to unmount ` + strings.Join(failed, ", "))
+		}
+		h.cleanDir(kubeletReal)
+	}
+	for _, d := range []string{"/etc/kubernetes/manifests", "/etc/kubernetes/pki"} {
+		h.cleanDir(filepath.Join(h.root, d))
+	}
+	for _, f := range []string{"admin.conf", "super-admin.conf", "kubelet.conf", "bootstrap-kubelet.conf", "controller-manager.conf", "scheduler.conf"} {
+		_ = os.Remove(filepath.Join(h.root, "/etc/kubernetes", f))
+	}
+	return ok("[reset] Deleting contents of directories: [/etc/kubernetes/manifests /var/lib/kubelet /etc/kubernetes/pki]\n")
+}
+
+// cleanDir 删目录里的东西、留下目录（kubeadm 的 CleanDir：os.RemoveAll 每一项，会跨文件系统）。
+func (h *fakeHost) cleanDir(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+			h.t.Fatal(err)
+		}
+	}
 }
 
 func (h *fakeHost) crictl(args string) (Output, error) {
@@ -608,8 +688,13 @@ func (m fakeMounter) Mounts() ([]Mount, error) {
 func (m fakeMounter) Unmount(target string, detach bool) error {
 	h := m.h
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	h.cmds = append(h.cmds, Command{Name: "umount2", Args: []string{target, strconv.FormatBool(detach)}})
+	if ch := h.hang[target]; ch != nil {
+		h.mu.Unlock()
+		<-ch
+		return fmt.Errorf("unmount %s: %w", target, syscall.EBUSY)
+	}
+	defer h.mu.Unlock()
 	i := slices.IndexFunc(h.mounts, func(mt Mount) bool { return mt.Point == target })
 	if i < 0 {
 		return fmt.Errorf("unmount %s: %w", target, syscall.EINVAL)

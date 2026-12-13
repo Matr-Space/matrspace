@@ -271,9 +271,9 @@ func TestBuildPlanRejects(t *testing.T) {
 			return Options{Semantics: Reentry, Manifest: nodeManifest(t,
 				inventory.Item{Kind: inventory.KindFile, Path: "/etc/kubernetes/node-feature-discovery/features.d/matr", Category: inventory.NodeConfig, Op: "ApplyNodeConfig#9"})}
 		}},
-		{"kubelet data inside a local volume", func(t *testing.T) Options {
-			return Options{Semantics: Reclaim, LocalVolumes: []string{"/var/lib/kubelet/local/vol1"}, Manifest: nodeManifest(t,
-				inventory.Item{Kind: inventory.KindDir, Path: "/var/lib/kubelet/local/vol1/cache", Category: inventory.KubeletData, Op: "Bootstrap#7"})}
+		{"CNI data inside a local volume", func(t *testing.T) Options {
+			return Options{Semantics: Reclaim, LocalVolumes: []string{"/var/lib/cilium/local/vol1"}, Manifest: nodeManifest(t,
+				inventory.Item{Kind: inventory.KindDir, Path: "/var/lib/cilium/local/vol1/cache", Category: inventory.CNI, Op: "Bootstrap#7"})}
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -285,13 +285,32 @@ func TestBuildPlanRejects(t *testing.T) {
 	}
 }
 
-// TestBuildPlanLocalVolumeUnderKubelet：lc §9.7.6 “/var/lib/kubelet（声明的本地卷路径除外）”：本地卷可以
-// 声明在 kubelet 目录里，它进 Keep，删树时跳过。
-func TestBuildPlanLocalVolumeUnderKubelet(t *testing.T) {
-	for _, sem := range []Semantics{Reentry, Reclaim} {
-		p := mustPlan(t, Options{Semantics: sem, Manifest: nodeManifest(t), LocalVolumes: []string{"/var/lib/kubelet/local/vol1"}})
-		if !slices.Contains(p.Keep, "/var/lib/kubelet/local/vol1") {
-			t.Errorf("%s: Keep = %v", sem, p.Keep)
+// TestBuildPlanRejectsLocalVolume：本地卷落在系统目录、包管理器与 systemd 的状态、SSH 目录、agent、
+// containerd、etcd、kubelet 的目录里时，两种语义都拒绝（重入也查：本地卷进 Keep，声明错了会让清理跳过
+// 整棵树，回收则会清空它）。
+//
+// /var/lib/kubelet 里的本地卷不能接受：Run 在白名单的删树之前运行 kubeadm reset，它的 cleanup-node
+// 阶段卸载 /var/lib/kubelet 下的每一个挂载点再清空整个目录，Keep 管不到（lc §9.7.6 的“声明的本地卷
+// 路径除外”做不到，已报给计划负责人与 X1-2）。TestRunKubeadmResetEmptiesKubeletDir 在假主机上演示。
+func TestBuildPlanRejectsLocalVolume(t *testing.T) {
+	for _, lv := range []string{
+		"/var/lib/kubelet", "/var/lib/kubelet/local/vol1", "/var/lib/kubelet/pods/uid-1/volumes/x",
+		"/var/lib/dpkg", "/var/lib/rpm/vol", "/var/lib/apt/lists", "/var/lib/dnf/vol", "/var/lib/yum/vol", "/var/lib/systemd/vol",
+		"/root", "/root/data", "/root/.ssh", "/home/alice/.ssh", "/data/.ssh/keys", "/opt/cni", "/opt/cni/bin",
+		"/var/lib/etcd/vol", "/var/log/vol", "/usr/local", "/usr/local/data", "/srv", "/mnt",
+	} {
+		for _, sem := range []Semantics{Reentry, Reclaim} {
+			p, err := BuildPlan(Options{Semantics: sem, Manifest: nodeManifest(t), LocalVolumes: []string{lv}})
+			if !errors.Is(err, ErrInvalidPlan) || p != nil {
+				t.Errorf("%s with local volume %s: BuildPlan returned a plan (%v) or a different error %v; want ErrInvalidPlan", sem, lv, p != nil, err)
+			}
+		}
+	}
+	// 合规的写法：挂载点或池的数据前缀下（RFC 0004 附录的示例）、家目录下的数据目录、/opt 下驱动的目录。
+	for _, lv := range []string{"/data/local-volumes", "/data/vol1", "/home/alice/data", "/opt/local-path-provisioner", "/mnt/disk1", "/srv/pv", "/var/lib/local-volumes"} {
+		p := mustPlan(t, Options{Semantics: Reclaim, Manifest: nodeManifest(t), LocalVolumes: []string{lv}})
+		if !slices.Equal(p.LocalVolumes, []string{lv}) || !slices.Contains(p.Keep, lv) {
+			t.Errorf("%s: LocalVolumes = %v, Keep = %v", lv, p.LocalVolumes, p.Keep)
 		}
 	}
 }

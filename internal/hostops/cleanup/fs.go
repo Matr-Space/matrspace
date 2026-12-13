@@ -27,6 +27,8 @@ import (
 	"strings"
 	"syscall"
 
+	"golang.org/x/sys/unix"
+
 	"matrspace.com/matrspace/internal/hostagent/inventory"
 )
 
@@ -143,9 +145,12 @@ func (r *remover) hasSkipBelow(p string) bool {
 //
 //   - rp 在 skip 的子树里：不动。
 //   - rp 不是目录（文件、符号链接、设备）：删它本身；符号链接不跟随。
-//   - 下面没有 skip 的子树：keepRoot 为假时连同目录一起删（os.RemoveAll 用 openat/unlinkat，不跟随
-//     符号链接）；为真时只删里面的东西，目录本身留下（挂载点、本地卷）。
+//   - 下面没有 skip 的子树：keepRoot 为假时连同目录一起删（removeAllSameFS：openat/unlinkat，不跟随
+//     符号链接，不进到别的挂载里）；为真时只删里面的东西，目录本身留下（挂载点、本地卷）。
 //   - 下面有 skip 的子树：逐项往下删，经过的目录都留下。
+//
+// 进入的每一个目录都要与 rp 在同一个挂载里（rp 本身是挂载点时就是那个挂载）：调用方已经按挂载表把
+// 树里已知的挂载点卸载或放进 skip，再遇到别的挂载只能是读挂载表之后才出现的，不进去。
 func (r *remover) removeAll(rp string, keepRoot bool) error {
 	if r.skipped(rp) {
 		return nil
@@ -161,18 +166,44 @@ func (r *remover) removeAll(rp string, keepRoot bool) error {
 		if keepRoot {
 			return fmt.Errorf("%s is not a directory", rp)
 		}
-		if err := os.Remove(r.fs.os(rp)); err != nil && !missing(err) {
+		return r.removeFile(rp)
+	}
+	root, err := dirMount(r.fs.os(rp))
+	if errors.Is(err, unix.ENOENT) {
+		return nil
+	}
+	if err != nil {
+		return &fs.PathError{Op: "open", Path: rp, Err: err}
+	}
+	return r.removeDir(rp, keepRoot, root)
+}
+
+func (r *remover) removeFile(rp string) error {
+	if err := os.Remove(r.fs.os(rp)); err != nil && !missing(err) {
+		return err
+	}
+	r.removed = append(r.removed, rp)
+	return nil
+}
+
+// removeDir 删目录 rp（keepRoot 为真或下面有 skip 的子树时只删里面的东西），它与它下面的目录都要在
+// 挂载 root 里。
+func (r *remover) removeDir(rp string, keepRoot bool, root mountID) error {
+	if !keepRoot && !r.hasSkipBelow(rp) {
+		if err := removeAllSameFS(r.fs.os(rp), rp, root); err != nil {
 			return err
 		}
 		r.removed = append(r.removed, rp)
 		return nil
 	}
-	if !keepRoot && !r.hasSkipBelow(rp) {
-		if err := os.RemoveAll(r.fs.os(rp)); err != nil {
-			return err
-		}
-		r.removed = append(r.removed, rp)
+	id, err := dirMount(r.fs.os(rp))
+	switch {
+	case errors.Is(err, unix.ENOENT):
 		return nil
+	case err != nil:
+		return &fs.PathError{Op: "open", Path: rp, Err: err}
+	case !id.same(root):
+		return errOtherMount(rp)
 	}
 	names, err := r.fs.entries(rp)
 	if err != nil {
@@ -180,12 +211,162 @@ func (r *remover) removeAll(rp string, keepRoot bool) error {
 	}
 	var errs []error
 	for _, n := range names {
-		if err := r.removeAll(filepath.Join(rp, n), false); err != nil {
+		p := filepath.Join(rp, n)
+		if r.skipped(p) {
+			continue
+		}
+		fi, err := r.fs.lstat(p)
+		switch {
+		case err != nil:
+			errs = append(errs, err)
+		case fi == nil:
+		case !fi.IsDir():
+			if err := r.removeFile(p); err != nil {
+				errs = append(errs, err)
+			}
+		default:
+			if err := r.removeDir(p, false, root); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func errOtherMount(p string) error {
+	return fmt.Errorf("%s is on another mount (it was not in the mount table when removal started); not removed", p)
+}
+
+// dirMount 返回目录 dir（本进程里的路径，最后一段不跟随符号链接）所在的挂载。
+func dirMount(dir string) (mountID, error) {
+	fd, err := openDirNoFollow(unix.AT_FDCWD, dir)
+	if err != nil {
+		return mountID{}, err
+	}
+	defer func() { _ = unix.Close(fd) }()
+	return mountIdentityOf(fd)
+}
+
+// removeAllSameFS 删目录 dir（本进程里的路径；name 是给错误消息用的主机路径）连同里面的东西，不跨出
+// 挂载 root。删目录树之前读的挂载表只是那一刻的快照：之后才出现的挂载点（例如没有停下的 kubelet 在
+// /var/lib/kubelet/pods 下新挂上的 CSI、NFS 卷或本地卷的绑定挂载）os.RemoveAll 会删进去。这里每一层
+// 目录都经 openat（O_NOFOLLOW|O_DIRECTORY）打开，按 mountIdentityOf 核对在 root 里（Linux 上比挂载 ID，
+// 同一文件系统的绑定挂载也认得出；别处比设备号）；不在的不进去、不删，报错。打开之后才叠到这个目录上
+// 的挂载也删不进去：描述符指向底下的那个目录，删的是它里面的东西，最后删挂载点时内核报 EBUSY。
+// 符号链接只删链接本身。
+func removeAllSameFS(dir, name string, root mountID) error {
+	fd, err := openDirNoFollow(unix.AT_FDCWD, dir)
+	if errors.Is(err, unix.ENOENT) {
+		return nil
+	}
+	if err != nil {
+		return &fs.PathError{Op: "open", Path: name, Err: err}
+	}
+	id, err := mountIdentityOf(fd)
+	if err != nil {
+		_ = unix.Close(fd)
+		return &fs.PathError{Op: "stat", Path: name, Err: err}
+	}
+	if !id.same(root) {
+		_ = unix.Close(fd)
+		return errOtherMount(name)
+	}
+	if err := removeContents(fd, name, root); err != nil {
+		return err
+	}
+	if err := unix.Rmdir(dir); err != nil && !errors.Is(err, unix.ENOENT) {
+		return &fs.PathError{Op: "rmdir", Path: name, Err: err}
+	}
+	return nil
+}
+
+// removeContents 删目录描述符 fd 里的全部东西（不跨出挂载 root），并关闭 fd。
+func removeContents(fd int, name string, root mountID) error {
+	f := os.NewFile(uintptr(fd), name)
+	defer func() { _ = f.Close() }()
+	entries, err := f.Readdirnames(-1)
+	if err != nil {
+		return &fs.PathError{Op: "readdir", Path: name, Err: err}
+	}
+	var errs []error
+	for _, e := range entries {
+		p := path.Join(name, e)
+		var st unix.Stat_t
+		if err := unix.Fstatat(fd, e, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			if !errors.Is(err, unix.ENOENT) {
+				errs = append(errs, &fs.PathError{Op: "lstat", Path: p, Err: err})
+			}
+			continue
+		}
+		if st.Mode&unix.S_IFMT != unix.S_IFDIR {
+			if err := unix.Unlinkat(fd, e, 0); err != nil && !errors.Is(err, unix.ENOENT) {
+				errs = append(errs, &fs.PathError{Op: "unlink", Path: p, Err: err})
+			}
+			continue
+		}
+		if err := removeSubdir(fd, e, p, root); err != nil {
 			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
 }
+
+// removeSubdir 删目录 parent 里名为 e 的子目录（p 是它的主机路径），它不在挂载 root 里时不进去。
+func removeSubdir(parent int, e, p string, root mountID) error {
+	fd, err := openDirNoFollow(parent, e)
+	if errors.Is(err, unix.ENOENT) {
+		return nil
+	}
+	if err != nil {
+		return &fs.PathError{Op: "open", Path: p, Err: err}
+	}
+	id, err := mountIdentityOf(fd)
+	if err != nil {
+		_ = unix.Close(fd)
+		return &fs.PathError{Op: "stat", Path: p, Err: err}
+	}
+	if !id.same(root) {
+		_ = unix.Close(fd)
+		return errOtherMount(p)
+	}
+	if err := removeContents(fd, p, root); err != nil {
+		return err
+	}
+	if err := unix.Unlinkat(parent, e, unix.AT_REMOVEDIR); err != nil && !errors.Is(err, unix.ENOENT) {
+		return &fs.PathError{Op: "rmdir", Path: p, Err: err}
+	}
+	return nil
+}
+
+// openDirNoFollow 打开目录（相对于 dirfd），最后一段是符号链接或不是目录时失败。
+func openDirNoFollow(dirfd int, name string) (int, error) {
+	for {
+		fd, err := unix.Openat(dirfd, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if !errors.Is(err, unix.EINTR) {
+			return fd, err
+		}
+	}
+}
+
+// mountID 标识一个目录所在的挂载：设备号，以及（Linux 5.8 起 statx 给出时）挂载 ID。
+type mountID struct {
+	dev uint64
+	// mnt 是挂载 ID；hasMnt 为假时读不到。
+	mnt    uint64
+	hasMnt bool
+}
+
+// same 表示两个目录在同一个挂载里：两边都有挂载 ID 时只比它（btrfs 的子卷设备号不同，挂载相同；同一
+// 文件系统的绑定挂载设备号相同，挂载不同），否则比设备号。
+func (a mountID) same(b mountID) bool {
+	if a.hasMnt && b.hasMnt {
+		return a.mnt == b.mnt
+	}
+	return a.dev == b.dev
+}
+
+// mountIdentityOf 返回目录描述符所在的挂载（mountIdentity；测试替换它来模拟中途出现的挂载点）。
+var mountIdentityOf = mountIdentity
 
 // mountsUnder 返回在 rp 之下（不含 rp 本身）的挂载点，最深的在前；rootIsMount 表示 rp 本身是挂载点。
 func mountsUnder(mounts []Mount, rp string) (below []string, rootIsMount bool) {

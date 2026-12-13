@@ -115,6 +115,12 @@ type Env struct {
 	OnChange func(Change)
 	// Progress 报告步骤（可以为空）。
 	Progress func(step Step, message string)
+	// VerifyLocalVolumes 在回收清空本地卷之前按预检 D-04 再校验一次声明的本地卷（RFC 0004 §11.2
+	// “路径校验”，lc §9.7.6：挂载点、独立的卷组或池的数据前缀下，不是系统目录），参数是 Plan.LocalVolumes。
+	// 回收必填（主机 agent 的 Reset 操作接到预检的 D-04，X1-3b），重入不调用。为空或返回错误时 Run 返回
+	// ErrInvalidPlan，什么都不做：本地卷的路径来自 hub（Host.spec.storage），本包的静态规则
+	// （checkLocalVolume）只是第二道防线，判断不了一个目录是不是挂载点或卷组。
+	VerifyLocalVolumes func(ctx context.Context, paths []string) error
 	// PodRemovalTimeout、KubeadmResetTimeout、CommandTimeout、ProbeRetryInterval 为零时取默认值。
 	PodRemovalTimeout   time.Duration
 	KubeadmResetTimeout time.Duration
@@ -208,11 +214,21 @@ func (r *Report) Summary() string {
 // 只记说明。kubelet 停下之后再删一遍 Pod：补测 S1 的记录里，清理第 4 版在 Rocky 9 与 Debian 13 上
 // 留下了已停止的 Pod 沙箱（rc 两台、dc 一台），因为第一遍删的时候 kubelet 还在重建静态 Pod。
 //
+// 回收时先经 Env.VerifyLocalVolumes 按 D-04 再校验本地卷，通不过就什么都不做。kubelet 或容器可能还在
+// （StopKubelet、RemoveContainers 失败，或 kubelet 仍在运行）时，/var/lib/kubelet 里的删除与本地卷的
+// 清空不做、记为失败：kubelet 会在读挂载表之后再挂上卷，删目录树就会删进去；容器还在时租户可能正往
+// 本地卷里写。
+//
 // 返回的错误只表示输入不合规（什么都没做）；清理的结果在 Report 里（Report.Err）。
 func Run(ctx context.Context, env Env, plan *Plan) (*Report, error) {
 	r, err := newRunner(env, plan)
 	if err != nil {
 		return nil, err
+	}
+	if plan.Semantics == Reclaim {
+		if err := r.env.VerifyLocalVolumes(ctx, slices.Clone(plan.LocalVolumes)); err != nil {
+			return nil, fmt.Errorf("%w: local volumes failed the D-04 re-check: %w", ErrInvalidPlan, err)
+		}
 	}
 	return r.run(ctx), nil
 }
@@ -226,6 +242,8 @@ type runner struct {
 	treeSkip []string
 	report   *Report
 	cur      *StepResult
+	// workloadSteps 是失败了的 StopKubelet、RemoveContainers：之后 kubelet 与容器可能还在（见 workloadsGone）。
+	workloadSteps []Step
 }
 
 func newRunner(env Env, plan *Plan) (*runner, error) {
@@ -237,6 +255,9 @@ func newRunner(env Env, plan *Plan) (*runner, error) {
 	}
 	if env.Exec == nil {
 		return nil, fmt.Errorf("%w: Env.Exec is required", ErrInvalidPlan)
+	}
+	if plan.Semantics == Reclaim && env.VerifyLocalVolumes == nil {
+		return nil, fmt.Errorf("%w: Env.VerifyLocalVolumes is required for Reclaim (D-04 re-check)", ErrInvalidPlan)
 	}
 	if env.Root == "" || !filepath.IsAbs(env.Root) {
 		return nil, fmt.Errorf("%w: root %q is not an absolute path", ErrInvalidPlan, env.Root)
@@ -313,6 +334,9 @@ func (r *runner) run(ctx context.Context) *Report {
 				return r.report
 			}
 			r.cur.Error = err.Error()
+			if s.step == StepStopKubelet || s.step == StepRemoveContainers {
+				r.workloadSteps = append(r.workloadSteps, s.step)
+			}
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -607,13 +631,13 @@ func (r *runner) listLinks(ctx context.Context) ([]Link, error) {
 }
 
 // bpffs 删 bpffs 里登记的钉住对象与目录（在卸下 tc 与 XDP 之后，顺序同 cilium-dbg post-uninstall-cleanup）。
-func (r *runner) bpffs(context.Context) error {
-	return r.removeTargets(r.plan.BPF)
+func (r *runner) bpffs(ctx context.Context) error {
+	return r.removeTargets(ctx, r.plan.BPF)
 }
 
 // mounts 卸载登记的挂载点（如 Cilium 的 /run/cilium/cgroupv2）。卸不掉时它所在的目录在后面的步骤里
 // 不会被删进去（删目录树从不进到挂载点里）。
-func (r *runner) mounts(context.Context) error {
+func (r *runner) mounts(ctx context.Context) error {
 	if len(r.plan.Mounts) == 0 {
 		return nil
 	}
@@ -635,7 +659,7 @@ func (r *runner) mounts(context.Context) error {
 			}
 		}
 		for _, p := range points {
-			if err := r.unmountAll(p); err != nil {
+			if err := r.unmountAll(ctx, p, false); err != nil {
 				errs = append(errs, err)
 				continue
 			}
@@ -653,14 +677,32 @@ func mountMatches(pattern, point string) bool {
 	return filepath.Dir(pattern) == filepath.Dir(point) && matchName(filepath.Base(pattern), filepath.Base(point))
 }
 
-// unmountAll 卸载挂载点 p，直到挂载表里不再有它（叠加的挂载要卸多次）：先普通卸载，失败（EBUSY）时
-// 懒卸载（MNT_DETACH，挂载立即从路径上摘下），至多 maxUnmountAttempts 次。
-func (r *runner) unmountAll(p string) error {
+// unmountAll 卸载挂载点 p，直到挂载表里不再有它（叠加的挂载要卸多次），至多 maxUnmountAttempts 次。
+//
+// detachOnly 为假时（登记的挂载点，如 Cilium 的 cgroup2）每次先普通卸载，失败（EBUSY）时懒卸载
+// （MNT_DETACH，挂载立即从路径上摘下）。为真时（kubelet 给 Pod 的卷挂载，/var/lib/kubelet 下）直接懒
+// 卸载：那里可能是服务端已经不可达的 hard NFS 卷，普通卸载会在内核里等服务端；懒卸载不等，摘下之后
+// 删掉的只是底下的空挂载点目录，卷里的数据不受影响（kubeadm reset 同样只是把它们摘掉）。
+//
+// 一次卸载超时（见 unmount）或 ctx 取消就不再试：再调用只会多一个卡在内核里的调用。
+func (r *runner) unmountAll(ctx context.Context, p string, detachOnly bool) error {
 	var last error
 	for range maxUnmountAttempts {
-		if err := r.env.Mounter.Unmount(p, false); err != nil {
-			if err2 := r.env.Mounter.Unmount(p, true); err2 != nil {
-				last = errors.Join(err, err2)
+		var err error
+		if !detachOnly {
+			err = r.unmount(ctx, p, false)
+		}
+		if detachOnly || (err != nil && !errors.Is(err, errUnmountTimeout) && ctx.Err() == nil) {
+			if err2 := r.unmount(ctx, p, true); err2 != nil {
+				err = errors.Join(err, err2)
+			} else {
+				err = nil
+			}
+		}
+		if err != nil {
+			last = err
+			if errors.Is(err, errUnmountTimeout) || ctx.Err() != nil {
+				return fmt.Errorf("%s is not unmounted: %w", p, err)
 			}
 		}
 		table, err := r.env.Mounter.Mounts()
@@ -675,6 +717,27 @@ func (r *runner) unmountAll(p string) error {
 		return fmt.Errorf("%s is still mounted after %d attempts: %w", p, maxUnmountAttempts, last)
 	}
 	return fmt.Errorf("%s is still mounted after %d attempts", p, maxUnmountAttempts)
+}
+
+// errUnmountTimeout 表示一次卸载在 CommandTimeout 之内没有返回。
+var errUnmountTimeout = errors.New("did not return in time")
+
+// unmount 卸载一次，时限为 CommandTimeout。umount2(2) 不看 ctx，也不像 kubeadm reset 那样是可以杀掉的
+// 子进程：卡住的一次调用会让 Reset 永远停在这一步，主机一直是 Releasing。超时算这次卸载失败（调用方
+// 跳过这棵子树并报失败）；那次调用留在后台的 goroutine 里，内核返回之后退出。
+func (r *runner) unmount(ctx context.Context, p string, detach bool) error {
+	done := make(chan error, 1)
+	go func() { done <- r.env.Mounter.Unmount(p, detach) }()
+	t := time.NewTimer(r.env.CommandTimeout)
+	defer t.Stop()
+	select {
+	case err := <-done:
+		return err
+	case <-t.C:
+		return fmt.Errorf("unmount %s (detach %v): %w within %s", p, detach, errUnmountTimeout, r.env.CommandTimeout)
+	case <-ctx.Done():
+		return fmt.Errorf("unmount %s: %w", p, ctx.Err())
+	}
 }
 
 // families 是策略路由的两个地址族。平台只用 IPv4（Cilium 的 IPv6 关着）；IPv6 那一遍尽力而为，主机关了
@@ -843,8 +906,8 @@ func (r *runner) listAddresses(ctx context.Context) ([]Address, error) {
 
 // cniFiles 删 CNI 登记的文件与目录（/var/run/cilium、/var/lib/cilium、/opt/cni/bin/cilium-cni、sysctl
 // 覆盖文件、/etc/cni/net.d 下 Cilium 写的配置与 .cilium_bak）。/etc/cni/net.d 里别的文件不动。
-func (r *runner) cniFiles(context.Context) error {
-	return r.removeTargets(r.plan.CNIFiles)
+func (r *runner) cniFiles(ctx context.Context) error {
+	return r.removeTargets(ctx, r.plan.CNIFiles)
 }
 
 // iptables 删登记的链与 kubelet 的链（见 iptables.go）。
@@ -901,9 +964,15 @@ func (r *runner) legacyTablesPresent(procNames string) bool {
 
 // kubeadmFiles 删 kubeadm 拥有的目录树（跳过 /etc/kubernetes/matrspace、node-feature-discovery 与本地卷；
 // /var/lib/kubelet 下 kubelet 的卷挂载先卸载）与登记的节点配置，去掉 /etc/hosts 里登记要删的那一段。
-func (r *runner) kubeadmFiles(context.Context) error {
+// kubelet 或容器可能还在时（workloadsGone），/var/lib/kubelet 那棵树与登记在它下面的项不删、记为失败。
+func (r *runner) kubeadmFiles(ctx context.Context) error {
 	var errs []error
+	kubeletErr := r.workloadsGone(ctx)
 	for _, t := range r.plan.Trees {
+		if t.Path == kubeletDir && kubeletErr != nil {
+			errs = append(errs, fmt.Errorf("%s not removed: %w", t.Path, kubeletErr))
+			continue
+		}
 		rp, err := r.fs.real(t.Path)
 		if err != nil {
 			errs = append(errs, err)
@@ -922,11 +991,22 @@ func (r *runner) kubeadmFiles(context.Context) error {
 			errs = append(errs, fmt.Errorf("%s is a symbolic link; cleanup does not follow it", t.Path))
 			continue
 		}
-		if err := r.removeTree(rp, t.UnmountBelow, false, r.treeSkip); err != nil {
+		if err := r.removeTree(ctx, rp, t.UnmountBelow, false, r.treeSkip); err != nil {
 			errs = append(errs, err)
 		}
 	}
-	if err := r.removeTargets(r.plan.NodeFiles); err != nil {
+	nodeFiles := r.plan.NodeFiles
+	if kubeletErr != nil {
+		nodeFiles = nil
+		for _, t := range r.plan.NodeFiles {
+			if under(t.Path, kubeletDir) {
+				errs = append(errs, fmt.Errorf("%s not removed: %w", t.Path, kubeletErr))
+				continue
+			}
+			nodeFiles = append(nodeFiles, t)
+		}
+	}
+	if err := r.removeTargets(ctx, nodeFiles); err != nil {
 		errs = append(errs, err)
 	}
 	if r.plan.HostsBlock {
@@ -935,6 +1015,30 @@ func (r *runner) kubeadmFiles(context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// workloadsGone 核对 kubelet 与容器都已不在，之后才删 /var/lib/kubelet 里的东西、清空本地卷：
+// StopKubelet 与 RemoveContainers 都没有失败，而且 kubelet 现在不在运行（systemctl is-active）。删目录树
+// 只在开始时读一次挂载表，还在运行的 kubelet 可能随后在 /var/lib/kubelet/pods 下挂上 CSI、NFS 或本地卷
+// 的绑定挂载，删目录树就会删进去（重入时丢掉租户的数据）；容器还在时租户可能正往本地卷里写，回收
+// 清空的同时又写进新的东西。不满足时返回原因：这一部分不做，Reset 失败，主机上的东西留到下一次 Reset。
+func (r *runner) workloadsGone(ctx context.Context) error {
+	if len(r.workloadSteps) > 0 {
+		names := make([]string, 0, len(r.workloadSteps))
+		for _, s := range r.workloadSteps {
+			names = append(names, string(s))
+		}
+		return fmt.Errorf("not run: kubelet or containers may still be present (%s failed)", strings.Join(names, ", "))
+	}
+	out, err := r.exec(ctx, 0, nil, "systemctl", "is-active", kubeletUnit)
+	state := strings.TrimSpace(string(out.Stdout))
+	switch state {
+	case "inactive", "failed", "unknown":
+		return nil
+	case "":
+		return fmt.Errorf("not run: cannot tell whether kubelet is stopped: %w", err)
+	}
+	return fmt.Errorf("not run: kubelet is %s", truncate(state, 32))
 }
 
 func (r *runner) removeHostsBlock() error {
@@ -997,7 +1101,7 @@ func (r *runner) images(ctx context.Context) error {
 // stagedArtifacts 删登记的已落盘制品（只在回收时；之后的下一次认领之前会重新 StageArtifacts，决定 L-28）。
 // 它们在 agent 的数据目录里，那是 Keep 的一项：这里只对 artifacts/ 之下的路径放开这一项，身份、状态、
 // 安装清单与审计照样不进去。
-func (r *runner) stagedArtifacts(context.Context) error {
+func (r *runner) stagedArtifacts(ctx context.Context) error {
 	data, err := r.fs.real(agentDataDir)
 	if err != nil {
 		return err
@@ -1006,13 +1110,20 @@ func (r *runner) stagedArtifacts(context.Context) error {
 	if err != nil {
 		return err
 	}
-	return r.removeTargetsExempt(r.plan.StagedArtifacts, data, artifacts)
+	return r.removeTargetsExempt(ctx, r.plan.StagedArtifacts, data, artifacts)
 }
 
-// localVolumes 删声明的本地卷目录里的内容（只在回收时），目录本身留下。调用方之前已按 D-04 校验过；
-// 这里另核对目录存在、不是符号链接、真实路径同样满足 checkLocalVolume，任何一项不满足都不删这一卷。
-// 卷里的挂载点不进去（报失败）。
-func (r *runner) localVolumes(context.Context) error {
+// localVolumes 删声明的本地卷目录里的内容（只在回收时），目录本身留下。Run 开始之前已经经
+// VerifyLocalVolumes 按 D-04 校验过；这里另核对目录存在、不是符号链接、真实路径同样满足 checkLocalVolume，
+// 任何一项不满足都不删这一卷。卷里的挂载点不进去（报失败）。kubelet 或容器可能还在时（workloadsGone）
+// 一卷都不清。
+func (r *runner) localVolumes(ctx context.Context) error {
+	if len(r.plan.LocalVolumes) == 0 {
+		return nil
+	}
+	if err := r.workloadsGone(ctx); err != nil {
+		return fmt.Errorf("local volumes not wiped: %w", err)
+	}
 	var errs []error
 	for _, lv := range r.plan.LocalVolumes {
 		rp, err := r.fs.real(lv)
@@ -1037,7 +1148,7 @@ func (r *runner) localVolumes(context.Context) error {
 			continue
 		}
 		skip := slices.DeleteFunc(slices.Clone(r.keep), func(k string) bool { return k == rp })
-		if err := r.removeTree(rp, false, true, skip); err != nil {
+		if err := r.removeTree(ctx, rp, false, true, skip); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -1056,13 +1167,13 @@ func (r *runner) restartContainerd(ctx context.Context) error {
 
 // removeTargets 删一组登记的路径：文件（模式只匹配文件，目录不删）与目录（连同内容，跳过保留的子树与
 // 挂载点）。
-func (r *runner) removeTargets(targets []PathTarget) error {
-	return r.removeTargetsExempt(targets, "", "")
+func (r *runner) removeTargets(ctx context.Context, targets []PathTarget) error {
+	return r.removeTargetsExempt(ctx, targets, "", "")
 }
 
 // removeTargetsExempt 同 removeTargets；另外，真实路径严格在 within 之下的项不受 Keep 里的 exempt 一项
 // 约束（回收删 agent 数据目录 artifacts/ 下的制品）。
-func (r *runner) removeTargetsExempt(targets []PathTarget, exempt, within string) error {
+func (r *runner) removeTargetsExempt(ctx context.Context, targets []PathTarget, exempt, within string) error {
 	var errs []error
 	for _, t := range targets {
 		paths, err := r.fs.expand(t.Path)
@@ -1099,7 +1210,7 @@ func (r *runner) removeTargetsExempt(targets []PathTarget, exempt, within string
 				}
 				r.changed(EventFileDelete, "", rp)
 			default:
-				if err := r.removeTree(rp, false, false, keep); err != nil {
+				if err := r.removeTree(ctx, rp, false, false, keep); err != nil {
 					errs = append(errs, err)
 				}
 			}
@@ -1109,9 +1220,10 @@ func (r *runner) removeTargetsExempt(targets []PathTarget, exempt, within string
 }
 
 // removeTree 删目录树 rp（真实路径），不进到 skip 里的子树与挂载点里：unmountBelow 为真时先卸载树里的
-// 挂载点，卸不掉的跳过并报失败；为假时树里的挂载点一律跳过并报失败。rp 本身是挂载点时只删里面的东西。
-// 挂载表读不出时不删。
-func (r *runner) removeTree(rp string, unmountBelow, keepRoot bool, skip []string) error {
+// 挂载点（直接懒卸载，见 unmountAll），卸不掉的跳过并报失败；为假时树里的挂载点一律跳过并报失败。rp 本身
+// 是挂载点时只删里面的东西。挂载表读不出时不删。挂载表只在开始时读一次，之后才出现的挂载点由删除本身
+// 挡住（removeAllSameFS 不进到别的挂载里）。
+func (r *runner) removeTree(ctx context.Context, rp string, unmountBelow, keepRoot bool, skip []string) error {
 	table, err := r.env.Mounter.Mounts()
 	if err != nil {
 		return fmt.Errorf("%s not removed: %w", rp, err)
@@ -1128,7 +1240,7 @@ func (r *runner) removeTree(rp string, unmountBelow, keepRoot bool, skip []strin
 			rm.skip = append(rm.skip, m)
 			continue
 		}
-		if err := r.unmountAll(m); err != nil {
+		if err := r.unmountAll(ctx, m, true); err != nil {
 			errs = append(errs, err)
 			rm.skip = append(rm.skip, m)
 			continue

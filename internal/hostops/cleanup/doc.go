@@ -29,14 +29,22 @@ limitations under the License.
 //     与跳到它们的规则（iptables-restore --noflush 一次提交）；/etc/cni/net.d 不再 rm -rf *，只删 Cilium
 //     写的配置与 .cilium_bak；tc 过滤器按优先级与句柄逐个删，XDP 只卸名字匹配的程序；VIP 取自状态文件，
 //     不是常量。
-//   - 删目录树从不进到挂载点里（读挂载表，/var/lib/kubelet 下 kubelet 的卷挂载先卸载，别处的挂载点跳过
-//     并报失败），也不进到保留的子树里：/etc/kubernetes/matrspace、node-feature-discovery 的特征目录与
-//     containerd 的配置片段目录（计划 XK27）、agent 的目录、声明的本地卷。符号链接不跟随。
+//   - 删目录树从不进到挂载点里（读挂载表，/var/lib/kubelet 下 kubelet 的卷挂载先懒卸载，别处的挂载点
+//     跳过并报失败；删的时候逐层经 openat 核对挂载 ID，读挂载表之后才出现的挂载点也不进去），也不进到
+//     保留的子树里：/etc/kubernetes/matrspace、node-feature-discovery 的特征目录与 containerd 的配置片段
+//     目录（计划 XK27）、agent 的目录、声明的本地卷。符号链接不跟随。一次卸载有 CommandTimeout 的时限，
+//     卡住的 NFS 卷不会让 Reset 停在那里。
+//   - kubelet 或容器可能还在时（StopKubelet、RemoveContainers 失败，或 kubelet 仍在运行），不删
+//     /var/lib/kubelet 里的东西、不清空本地卷，Reset 失败。
+//   - 本地卷不能在 /var/lib/kubelet 里：kubeadm reset 的 cleanup-node 阶段卸载并清空那里，Keep 管不到
+//     （BuildPlan 拒绝；与 lc §9.7.6 “声明的本地卷路径除外”的写法不同，见 localVolumeForbidden）。回收
+//     清空本地卷之前，Run 要求调用方经 Env.VerifyLocalVolumes 按预检 D-04 再校验一次。
 //
 // 用法（主机 agent 的 Reset 操作，X1-3b）：
 //
 //	plan, err := cleanup.BuildPlan(cleanup.Options{Semantics: …, Manifest: m, LocalVolumes: …, VIPs: …})
-//	report, err := cleanup.Run(ctx, cleanup.Env{Root: "/", Exec: cleanup.OSExecutor{}, OnChange: journal…}, plan)
+//	report, err := cleanup.Run(ctx, cleanup.Env{Root: "/", Exec: cleanup.OSExecutor{}, OnChange: journal…,
+//	    VerifyLocalVolumes: preflight D-04…}, plan)
 //	if report.Err() == nil {
 //	    // 解除绑定（state.ClearBinding），注销 plan.Unregister()；回收时另清掉 state.Staged。
 //	}

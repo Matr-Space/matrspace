@@ -18,9 +18,22 @@ limitations under the License.
 
 package cleanup
 
-import "fmt"
+import (
+	"fmt"
+
+	"golang.org/x/sys/unix"
+)
 
 // 主机 agent 只在 Linux 上运行；别的系统上编译本包是为了开发机上跑测试（测试用假的 Mounter）。
 func unmount(target string, _ bool) error {
 	return fmt.Errorf("unmount %s: only supported on Linux", target)
+}
+
+// mountIdentity 在开发机上只比设备号（没有挂载 ID）。
+func mountIdentity(fd int) (mountID, error) {
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return mountID{}, err
+	}
+	return mountID{dev: uint64(st.Dev)}, nil
 }

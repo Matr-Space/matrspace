@@ -19,8 +19,11 @@ limitations under the License.
 package cleanup
 
 import (
+	"errors"
 	"fmt"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 // umountNoFollow 是 umount2(2) 的 UMOUNT_NOFOLLOW（include/linux/fs.h，自 Linux 2.6.34）：target 的最后
@@ -36,4 +39,27 @@ func unmount(target string, detach bool) error {
 		return fmt.Errorf("unmount %s: %w", target, err)
 	}
 	return nil
+}
+
+// mountIdentity 用 statx(2) 读目录描述符的设备号与挂载 ID（STATX_MNT_ID，Linux 5.8 起；一级系统的内核都
+// 更新）。挂载 ID 让同一文件系统的绑定挂载也认得出：kubelet 给 Pod 的本地卷做的绑定挂载与本地卷在同一个
+// 设备上，只比设备号认不出。内核不给挂载 ID 时只比设备号。
+func mountIdentity(fd int) (mountID, error) {
+	var stx unix.Statx_t
+	err := unix.Statx(fd, "", unix.AT_EMPTY_PATH|unix.AT_SYMLINK_NOFOLLOW, unix.STATX_TYPE|unix.STATX_MNT_ID, &stx)
+	if errors.Is(err, unix.ENOSYS) {
+		var st unix.Stat_t
+		if err := unix.Fstat(fd, &st); err != nil {
+			return mountID{}, err
+		}
+		return mountID{dev: st.Dev}, nil
+	}
+	if err != nil {
+		return mountID{}, err
+	}
+	id := mountID{dev: unix.Mkdev(stx.Dev_major, stx.Dev_minor)}
+	if stx.Mask&unix.STATX_MNT_ID != 0 {
+		id.mnt, id.hasMnt = stx.Mnt_id, true
+	}
+	return id, nil
 }

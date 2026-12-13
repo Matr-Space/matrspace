@@ -97,6 +97,9 @@ func TestRunReentry(t *testing.T) {
 	if !h.exists("/etc/kubernetes/matrspace") {
 		t.Error("/etc/kubernetes/matrspace was removed")
 	}
+	if h.verified != nil {
+		t.Errorf("Reentry ran the local-volume re-check: %v", h.verified)
+	}
 
 	// 容器与 Pod：第一遍删完 kubelet 又重建了静态 Pod 的沙箱，停 kubelet 之后的第二遍删掉它们。
 	if len(h.sandboxes) != 0 || len(h.containers) != 0 || len(h.ctrContainers) != 0 || h.kubeletActive {
@@ -212,7 +215,7 @@ func TestRunReentry(t *testing.T) {
 }
 
 // TestRunReclaim：回收另删登记的镜像、已落盘的制品与本地卷里的内容（目录本身与挂载留下）；没登记的
-// 镜像与制品、agent 的状态照样留下。
+// 镜像与制品、agent 的状态、白名单之外的文件照样留下。本地卷先经调用方的 D-04 再校验。
 func TestRunReclaim(t *testing.T) {
 	h := ciliumNode(t)
 	rep, _ := runPlan(t, h, mustPlan(t, nodeOptions(t, Reclaim)))
@@ -220,6 +223,31 @@ func TestRunReclaim(t *testing.T) {
 		t.Fatalf("Reset(Reclaim) failed: %v\nsteps: %+v", err, rep.Steps)
 	}
 	assertNoViolations(t, h)
+	if len(h.verified) != 1 || !slices.Equal(h.verified[0], []string{testLocalVol}) {
+		t.Errorf("VerifyLocalVolumes calls = %v", h.verified)
+	}
+	// 白名单之外的文件：回收多出的几步（镜像、制品、本地卷）也不碰它们。只有本地卷里的内容与登记的
+	// 制品 sha256-1111 例外。计划 XK27 的两处点名核对：GPU 的特征文件与容器工具包的配置片段。
+	for _, p := range []string{"/etc/kubernetes/node-feature-discovery/features.d/gpu", "/etc/containerd/conf.d/99-nvidia.toml"} {
+		if _, ok := foreignFiles[p]; !ok {
+			t.Fatalf("foreignFiles lacks the XK27 path %s", p)
+		}
+	}
+	for p, content := range foreignFiles {
+		if strings.HasPrefix(p, testLocalVol+"/") || strings.HasPrefix(p, "/var/lib/matr-hostagent/artifacts/sha256-1111/") {
+			continue
+		}
+		if !h.exists(p) {
+			t.Errorf("%s removed by Reclaim", p)
+			continue
+		}
+		if got := h.read(p); got != content {
+			t.Errorf("%s changed by Reclaim: %q", p, got)
+		}
+	}
+	if got := h.read("/etc/hosts"); got != hostsFile {
+		t.Errorf("/etc/hosts changed (the managed block is a PreflightFix): %q", got)
+	}
 	if !slices.Equal(h.images, []string{"docker.io/library/site-tool:1"}) {
 		t.Errorf("images = %v", h.images)
 	}
@@ -346,6 +374,158 @@ func TestRunKubeletVolumeStaysMounted(t *testing.T) {
 	if !slices.Contains(rep.Residue, Finding{Check: "tree", Name: bind}) {
 		t.Errorf("residue = %v", rep.Residue)
 	}
+	// kubelet 的卷挂载直接懒卸载（不先做可能卡在服务端上的普通卸载），每次一次调用。
+	var calls []string
+	for _, c := range h.commands() {
+		if strings.HasPrefix(c, "umount2 "+bind+" ") {
+			calls = append(calls, c)
+		}
+	}
+	if len(calls) != maxUnmountAttempts || slices.ContainsFunc(calls, func(c string) bool { return !strings.HasSuffix(c, " true") }) {
+		t.Errorf("unmount calls for the kubelet volume: %q", calls)
+	}
+}
+
+// TestRunKubeletVolumeUnmountHangs：服务端不可达的 NFS 卷卸载时一直不返回：那一次卸载在 CommandTimeout
+// 后算失败，不再重试，这棵子树跳过，Reset 失败而不是卡住（主机不会一直停在 Releasing）。
+func TestRunKubeletVolumeUnmountHangs(t *testing.T) {
+	h := ciliumNode(t)
+	bind := "/var/lib/kubelet/pods/uid-1/volumes/kubernetes.io~local-volume/pv-a"
+	release := make(chan struct{})
+	h.hang[bind] = release
+	t.Cleanup(func() { close(release) })
+	done := make(chan *Report, 1)
+	go func() {
+		rep, _ := runPlan(t, h, mustPlan(t, nodeOptions(t, Reentry)), func(e *Env) { e.CommandTimeout = 100 * time.Millisecond })
+		done <- rep
+	}()
+	var rep *Report
+	select {
+	case rep = <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run hangs on an unmount that never returns")
+	}
+	if !errors.Is(rep.Err(), ErrStepFailed) || !errors.Is(rep.Err(), ErrResidue) {
+		t.Fatalf("Err = %v", rep.Err())
+	}
+	if got := h.read(bind + "/data.db"); got != "precious (seen through the bind mount)\n" {
+		t.Errorf("data under the hanging mount: %q", got)
+	}
+	for _, s := range rep.Steps {
+		if s.Step == StepKubeadmFiles && !strings.Contains(s.Error, "did not return in time") {
+			t.Errorf("KubeadmFiles error = %q", s.Error)
+		}
+	}
+	n := 0
+	for _, c := range h.commands() {
+		if strings.HasPrefix(c, "umount2 "+bind+" ") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("%d unmount calls after a timeout, want 1", n)
+	}
+}
+
+// TestRunWorkloadsStillPresent：kubelet 停不下、容器删不掉，或 kubelet 在停下之后又被启动时，
+// /var/lib/kubelet 里的东西与本地卷都不删（kubelet 可能在读挂载表之后再挂上卷；容器可能正往本地卷里写），
+// 记为失败；别的树照样删。kubeadm reset 在这些用例里都失败（例如 API 不可达，它在 preflight 就停下），
+// 不然它已经清空了 /var/lib/kubelet，看不出白名单这一步做了什么。
+func TestRunWorkloadsStillPresent(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		prep func(h *fakeHost, e *Env)
+		want string
+	}{
+		{"kubelet does not stop", func(h *fakeHost, _ *Env) {
+			h.failures["systemctl stop kubelet.service"] = "Failed to stop kubelet.service: Access denied"
+		}, "StopKubelet failed"},
+		{"containers remain", func(h *fakeHost, _ *Env) {
+			h.failures["/usr/local/bin/ctr --namespace k8s.io containers delete orphan-0001"] = "ctr: cannot delete a non stopped container"
+		}, "RemoveContainers failed"},
+		{"kubelet started again", func(h *fakeHost, e *Env) {
+			e.Progress = func(step Step, _ string) {
+				if step == StepKubeadmFiles {
+					h.mu.Lock()
+					h.kubeletActive = true
+					h.mu.Unlock()
+				}
+			}
+		}, "kubelet is active"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := ciliumNode(t)
+			h.failures["/usr/local/bin/kubeadm reset"] = "error execution phase preflight: couldn't create a Kubernetes client"
+			rep, _ := runPlan(t, h, mustPlan(t, nodeOptions(t, Reclaim)), func(e *Env) { tc.prep(h, e) })
+			if !errors.Is(rep.Err(), ErrStepFailed) {
+				t.Fatalf("Err = %v", rep.Err())
+			}
+			if !h.exists("/var/lib/kubelet/config.yaml") || !h.exists("/var/lib/kubelet/pods/uid-1/etc-hosts") {
+				t.Error("/var/lib/kubelet was removed while kubelet or containers may still be present")
+			}
+			if got := h.read(testLocalVol + "/pv-a/data.db"); got != "precious\n" {
+				t.Errorf("local volume wiped while kubelet or containers may still be present: %q", got)
+			}
+			if h.exists("/var/lib/etcd") || h.exists("/run/kubeadm") {
+				t.Error("the other kubeadm trees were kept")
+			}
+			for _, s := range rep.Steps {
+				switch s.Step {
+				case StepKubeadmFiles:
+					if !strings.Contains(s.Error, "/var/lib/kubelet not removed: not run") || !strings.Contains(s.Error, tc.want) {
+						t.Errorf("KubeadmFiles error = %q", s.Error)
+					}
+				case StepLocalVolumes:
+					if !strings.Contains(s.Error, "local volumes not wiped: not run") || !strings.Contains(s.Error, tc.want) {
+						t.Errorf("LocalVolumes error = %q", s.Error)
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestRunReentryKeepsLocalVolumeData：重入不动本地卷（RFC 0004 §11.2 “重入：本地卷的数据目录不动”，§11.3
+// 不变量 3），目录里的数据与挂载都留下。BuildPlan 接受的位置都在假主机上跑一遍重入；/var/lib/kubelet 里的
+// 会被 kubeadm reset 的 cleanup-node 卸载、清空（fakeHost 照它的行为），所以 BuildPlan 必须拒绝：把
+// /var/lib/kubelet 从 localVolumeForbidden 里去掉，这个用例就会因为数据丢失而失败。
+func TestRunReentryKeepsLocalVolumeData(t *testing.T) {
+	for _, tc := range []struct {
+		lv      string
+		mounted bool
+	}{
+		{lv: "/data/vol2"},
+		{lv: "/var/lib/local-volumes/vol2", mounted: true},
+		{lv: "/var/lib/kubelet/local/vol2"},
+		{lv: "/var/lib/kubelet/local/vol3", mounted: true},
+	} {
+		t.Run(tc.lv, func(t *testing.T) {
+			h := ciliumNode(t)
+			h.write(tc.lv+"/pv-b/data.db", "precious\n")
+			if tc.mounted {
+				h.mounts = append(h.mounts, Mount{Point: tc.lv, FSType: "xfs"})
+			}
+			o := nodeOptions(t, Reentry)
+			o.LocalVolumes = append(o.LocalVolumes, tc.lv)
+			p, err := BuildPlan(o)
+			if err != nil {
+				if under(tc.lv, kubeletDir) && errors.Is(err, ErrInvalidPlan) {
+					return // 拒绝是对的（TestBuildPlanRejectsLocalVolume）；接受了就会在下面丢数据
+				}
+				t.Fatal(err)
+			}
+			rep, _ := runPlan(t, h, p)
+			if err := rep.Err(); err != nil {
+				t.Fatalf("Reset(Reentry): %v", err)
+			}
+			if !h.exists(tc.lv+"/pv-b/data.db") || h.read(tc.lv+"/pv-b/data.db") != "precious\n" {
+				t.Errorf("Reentry lost the data in local volume %s", tc.lv)
+			}
+			if tc.mounted && !slices.Contains(h.mountPoints(), tc.lv) {
+				t.Errorf("Reentry unmounted local volume %s", tc.lv)
+			}
+		})
+	}
 }
 
 // TestRunForeignMountInCNIDir：CNI 目录里出现别人的挂载点时不卸载、不删进去。
@@ -365,9 +545,12 @@ func TestRunForeignMountInCNIDir(t *testing.T) {
 	}
 }
 
-// TestRunTreeIsSymlink：kubelet 的目录是指向别处的符号链接时（D-04 不接受），不跟随、不删链接。
+// TestRunTreeIsSymlink：kubelet 的目录是指向别处的符号链接时（D-04 不接受），白名单的删树不跟随、不删
+// 链接。kubeadm reset 自己会跟随（它用 EvalSymlinks 解析 /var/lib/kubelet，清空链接指向的目录，fakeHost
+// 照此模拟），这里让它失败，只看白名单这一步；这样的主机预检 D-04 就拒绝了。
 func TestRunTreeIsSymlink(t *testing.T) {
 	h := ciliumNode(t)
+	h.failures["/usr/local/bin/kubeadm reset"] = "error execution phase preflight: couldn't create a Kubernetes client"
 	h.write("/srv/kubelet/config.yaml", "x\n")
 	if err := removeHostPath(h, "/var/lib/kubelet"); err != nil {
 		t.Fatal(err)
@@ -540,6 +723,11 @@ func TestRunRejectsBadInput(t *testing.T) {
 		{"no executor", Env{Root: h.root}, p},
 		{"relative root", Env{Root: "host", Exec: h}, p},
 		{"unknown semantics", h.env(), &Plan{Semantics: "Wipe"}},
+		{"Reclaim without the D-04 re-check", Env{Root: h.root, Exec: h, Mounter: fakeMounter{h}}, mustPlan(t, nodeOptions(t, Reclaim))},
+		{"local volumes fail the D-04 re-check", Env{Root: h.root, Exec: h, Mounter: fakeMounter{h},
+			VerifyLocalVolumes: func(_ context.Context, paths []string) error {
+				return errors.New("D-04: " + paths[0] + " is not a mount point, a volume group or under the pool's data prefix")
+			}}, mustPlan(t, nodeOptions(t, Reclaim))},
 	} {
 		if rep, err := Run(context.Background(), tc.env, tc.p); !errors.Is(err, ErrInvalidPlan) || rep != nil {
 			t.Errorf("%s: Run = %v, %v", tc.name, rep, err)
@@ -547,6 +735,9 @@ func TestRunRejectsBadInput(t *testing.T) {
 	}
 	if len(h.commands()) != 0 {
 		t.Errorf("commands ran: %v", h.commands())
+	}
+	if got := h.read(testLocalVol + "/pv-a/data.db"); got != "precious\n" {
+		t.Errorf("local volume touched: %q", got)
 	}
 }
 

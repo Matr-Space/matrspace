@@ -50,11 +50,15 @@ type Tree struct {
 	UnmountBelow bool `json:"unmountBelow,omitempty"`
 }
 
+// kubeletDir 是 kubelet 的根目录：kubeadmTrees 里唯一 UnmountBelow 的一棵，本地卷不能在它里面
+// （localVolumeForbidden），kubelet 或容器可能还在时 Run 不删它（workloadsGone）。
+const kubeletDir = "/var/lib/kubelet"
+
 // kubeadmTrees 是 kubeadm 拥有的目录树（lifecycle §9.7.6 的倒数第二步）。kubeadm reset 已经删了其中
 // 它生成的文件；这里把剩下的连同目录一起删，保留的子树见 Plan.Keep 与 platformConfigDir。
 var kubeadmTrees = []Tree{
 	{Path: "/etc/kubernetes"},
-	{Path: "/var/lib/kubelet", UnmountBelow: true},
+	{Path: kubeletDir, UnmountBelow: true},
 	{Path: "/var/lib/etcd"},
 	{Path: "/run/kubeadm"},
 	{Path: "/run/cluster-api"},
@@ -137,8 +141,9 @@ type Plan struct {
 	// StagedArtifacts 是要删的已落盘制品（只在回收时）。
 	StagedArtifacts []PathTarget `json:"stagedArtifacts,omitempty"`
 	// LocalVolumes 是声明的本地卷目录（Host.spec.storage.dataPaths 里 class 为 LocalVolume 的路径）。
-	// 两种语义下都不删目录本身、删树时都跳过；回收时删它们里面的内容（Run 之前调用方先按 D-04 再
-	// 校验一次，RFC 0004 §11.2 “路径校验”）。
+	// 两种语义下都不删目录本身、删树时都跳过；回收时删它们里面的内容（Run 先经 Env.VerifyLocalVolumes
+	// 按 D-04 再校验一次，RFC 0004 §11.2 “路径校验”）。不能在 /var/lib/kubelet 里：kubeadm reset 会清空
+	// 那里（见 localVolumeForbidden）。
 	LocalVolumes []string `json:"localVolumes,omitempty"`
 	// Keep 是清理从不进入的子树：node-feature-discovery 与 containerd 的配置片段目录（XK27）、agent
 	// 的目录、本地卷。删除项不能落在它们里面。
@@ -183,8 +188,9 @@ func (s Semantics) removes(c inventory.Category) bool {
 // 修复、宿主包、agent 与节点运行时从不删。删除的项按种类分进各组（接口、规则、挂载、文件……）。
 //
 // 输入不合规时返回 ErrInvalidPlan，不给出部分计划：清单违反规则、语义未知、本地卷不是规范路径或落在
-// 系统目录里（checkLocalVolume）、VIP 不是单播 IPv4、删除项落在 Keep 的子树里，或者登记了清理不认识的“种类 × 类别”
-// 组合（例如要删的类别里登记了 systemd 单元）。宁可整个 Reset 失败，也不静默漏删或多删。
+// 系统目录、/var/lib/kubelet 这类子树里（checkLocalVolume）、VIP 不是单播 IPv4、删除项落在 Keep 的
+// 子树里，或者登记了清理不认识的“种类 × 类别”组合（例如要删的类别里登记了 systemd 单元）。宁可整个
+// Reset 失败，也不静默漏删或多删。
 func BuildPlan(o Options) (*Plan, error) {
 	bad := func(format string, a ...any) (*Plan, error) {
 		return nil, fmt.Errorf("%w: %s", ErrInvalidPlan, fmt.Sprintf(format, a...))
@@ -312,7 +318,7 @@ func (p *Plan) addNetRule(id string) error {
 
 // checkNotKept 拒绝落在 Keep 子树里的删除项。安装清单的位置规则已经挡住了 agent 的目录（回收时
 // artifacts/ 下的制品除外）与系统目录；这里再挡一次，另加 XK27 的两个目录与本地卷：本地卷可能声明在
-// 登记位置之下（例如 /var/lib/kubelet 里），清单的规则不知道它们。
+// 登记位置之下（例如 /var/lib/cilium 里），清单的规则不知道它们。
 func (p *Plan) checkNotKept(path string) error {
 	literal := path
 	if i := strings.IndexByte(path, '*'); i >= 0 {
@@ -405,22 +411,39 @@ func netnsName(p string) (string, bool) {
 // bpffsRoot 是 bpffs 的挂载点。
 const bpffsRoot = "/sys/fs/bpf"
 
-// localVolumeForbidden 是本地卷不能落在其中的子树：内核与系统的目录、主机 agent 的目录、containerd 的
-// 数据目录。回收会删本地卷里的全部内容，声明错一个路径就会删掉这些东西。
+// localVolumeForbidden 是本地卷不能落在其中的子树。回收会删本地卷里的全部内容，声明错一个路径就会删掉
+// 这些东西；重入时本地卷进 Keep，但有的子树别的程序会整片清掉，Keep 管不到：
+//
+//   - 内核与系统的目录、包管理器与 systemd 的状态（/var/lib/dpkg、rpm、apt、dnf、yum、systemd）、root
+//     的家目录、CNI 插件目录：与安装清单不能登记的系统目录（inventory 的 protectedPaths）同一批，回收
+//     清空其中任何一处，主机就坏了或者登不上了。
+//   - 主机 agent 的目录、containerd 与 etcd 的数据目录。
+//   - /var/lib/kubelet：kubeadm reset 的 cleanup-node 阶段卸载它下面的每一个挂载点，再清空整个目录
+//     （“Deleting contents of directories: [… /var/lib/kubelet …]”），不知道哪些是本地卷。声明在这里的
+//     本地卷，重入时目录里的数据被删掉，是挂载点的被卸载、挂载点目录被删，之后的 Pod 写到根文件系统上
+//     （违反 RFC 0004 §11.2 “重入：本地卷的数据目录不动”与 §11.3 不变量 3）。lc §9.7.6 的
+//     “/var/lib/kubelet（声明的本地卷路径除外）”因此不成立，已报给计划负责人与 X1-2（D-04）。
 var localVolumeForbidden = []string{
-	"/bin", "/boot", "/dev", "/etc", "/lib", "/lib32", "/lib64", "/libx32", "/proc", "/run", "/sbin", "/sys", "/usr",
-	"/var/run", "/var/log", "/var/lib/containerd", "/var/lib/etcd", agentDataDir,
+	"/bin", "/boot", "/dev", "/etc", "/lib", "/lib32", "/lib64", "/libx32", "/proc", "/root", "/run", "/sbin", "/sys", "/usr",
+	"/opt/cni", "/var/run", "/var/log",
+	"/var/lib/apt", "/var/lib/dnf", "/var/lib/dpkg", "/var/lib/rpm", "/var/lib/systemd", "/var/lib/yum",
+	"/var/lib/containerd", "/var/lib/etcd", kubeletDir, agentDataDir,
 }
 
 // localVolumeSystemDirs 是本地卷不能等于的目录（它们下面另有可用的子目录，例如 /home/<用户>/data）。
 var localVolumeSystemDirs = []string{
-	"/home", "/media", "/mnt", "/opt", "/root", "/srv", "/tmp", "/var", "/var/lib", "/var/tmp", "/var/cache",
-	"/var/spool", "/var/mail", "/var/lib/kubelet", "/opt/cni", "/usr/local",
+	"/home", "/media", "/mnt", "/opt", "/srv", "/tmp", "/var", "/var/lib", "/var/tmp", "/var/cache",
+	"/var/spool", "/var/mail", "/usr/local",
 }
 
-// checkLocalVolume 是回收前对本地卷路径本身的检查（D-04 里不必读主机就能判的一半，作为第二道防线；
-// 调用方在回收前已经按预检 D-04 完整地校验过，RFC 0004 §11.2）。Run 另在主机上核对目录存在、不是
-// 符号链接、解析出的真实路径同样满足这些规则。
+// localVolumeForbiddenNames 是本地卷路径里不能出现的一段：用户的 SSH 目录（/home/<用户>/.ssh）在家目录
+// 下，按前缀挡不住。
+var localVolumeForbiddenNames = []string{".ssh"}
+
+// checkLocalVolume 是对本地卷路径本身的检查：D-04 里不必读主机就能判的一半（RFC 0004 §6.2），另加上面
+// 几处别的程序会整片清掉的子树。它是第二道防线：回收之前 Run 经 Env.VerifyLocalVolumes 要求调用方按
+// 预检 D-04 完整地再校验一次（挂载点、卷组或池的数据前缀，RFC 0004 §11.2 “路径校验”），并在主机上
+// 核对目录存在、不是符号链接、解析出的真实路径同样满足这些规则。
 func checkLocalVolume(p string) error {
 	for _, d := range localVolumeSystemDirs {
 		if p == d {
@@ -430,6 +453,11 @@ func checkLocalVolume(p string) error {
 	for _, d := range localVolumeForbidden {
 		if under(p, d) {
 			return fmt.Errorf("inside %s, which is never a local volume", d)
+		}
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if slices.Contains(localVolumeForbiddenNames, seg) {
+			return fmt.Errorf("contains %s, which is never a local volume", seg)
 		}
 	}
 	return nil

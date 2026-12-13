@@ -22,8 +22,9 @@ limitations under the License.
 //
 // 单集群模式下，网关经拨号接口的本地实现接到同一份处理代码（RFC 0002 §13.1）。
 //
-// TODO(RFC 0002 §9.5)：内层 TLS 的终结（agent 以自己的证书作服务端证书，只接受网关中间 CA 签发的
-// gateway 类型客户端证书），随隧道实现补上（RFC 0002 §9.2 (a)，决定 B-1）。
+// 内层 TLS 不在本包终结：远端隧道的 agent 一侧（internal/tunnel/remote 的 Connector，RFC 0002 §9.2 (a)，
+// 决定 B-1）用 internal/tunnel/inner 的服务端配置终结它——agent 以自己的证书作服务端证书，只接受网关中间 CA
+// 签发的 matr:gateway 客户端证书——握手通过之后的请求才交给这里的处理器。本包因此只按路径分派。
 package endpoint
 
 import (

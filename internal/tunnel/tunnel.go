@@ -77,8 +77,8 @@ type SessionEvent struct {
 // SessionRegistry 记录哪些集群在哪个网关副本上有会话。它由网关自己维护，不依赖隧道库提供
 // 查询（RFC 0002 §9.1）。
 //
-// TODO(RFC 0002 §9.3)：多副本下经包装层自建的 peer 链路订阅登记表（先全量，再逐条增减），链路断开时
-// 清掉（决定 B-2）。
+// 多副本时，远端隧道（internal/tunnel/remote）经包装层自建的 peer 链路订阅别的副本的登记表：先全量，
+// 再逐条增减，链路断开时清掉该副本的登记（RFC 0002 §9.3，决定 B-2；peering 在 v0.3.0 默认不启用）。
 type SessionRegistry interface {
 	// Connected 报告该集群当前是否有会话（本副本或 peer 上）。
 	Connected(id ClusterID) bool
@@ -90,16 +90,17 @@ type SessionRegistry interface {
 //
 // 三种实现（RFC 0002 §9.1）：
 //
-//   - (a) 内嵌 rancher/remotedialer（按决定 B-1 采用）；
-//   - (b) 独立部署 apiserver-network-proxy，网关只导入 konnectivity-client（决定 B-1 未采用）；
+//   - (a) 内嵌 rancher/remotedialer（按决定 B-1 采用）：internal/tunnel/remote 的 Server，只用库的会话层，
+//     WebSocket、心跳、会话表与 peering 由包装层做（RFC 0002 §9.2、§9.3）；
+//   - (b) 独立部署 apiserver-network-proxy，网关只导入 konnectivity-client（决定 B-1 未采用，不引入）；
 //   - 本地实现：单集群模式下 hub 自己这个集群，返回进程内的连接（RFC 0002 §13.1），
 //     在 internal/tunnel/local。
 //
 // tunneltest 包另有供测试注入故障的内存实现。
 //
-// TODO(RFC 0002 §9.2 (a)、§9.3)：按决定 B-1 实现 (a)；引入 remotedialer 之前先按决定 C-3 把 Go 升到
-// 1.27.3 以上。不引入 konnectivity-client。
-// TODO(RFC 0002 §9.5)：两层 TLS（外层 agent 证书定会话身份，内层网关到 agent 的端到端加密）。
+// 远端隧道是两层 TLS（RFC 0002 §9.5）：外层由 agent 证书定会话的集群身份（remote.Server 只从这张客户端
+// 证书取集群 ID，不看 agent 自报的标识）；内层是网关到 agent 的端到端加密（internal/tunnel/inner：网关
+// 以 matr:gateway 证书作客户端、核对 agent 证书的集群 ID），隧道服务端与副本间转发只搬运密文。
 type Tunnel interface {
 	Dialer
 	SessionRegistry
@@ -109,10 +110,12 @@ type Tunnel interface {
 // （internal/agent/endpoint 的 /k8s、/query、/healthz）。Serve 一直运行到 ctx 取消或会话无法恢复；
 // 断线重连由实现负责。
 //
-// 本地实现（internal/tunnel/local）把 h 直接接到进程内的网关拨号器，用于单集群模式。
+// 两种实现：
 //
-// TODO(RFC 0002 §9.2 (a))：拨向 hub 的实现，按决定 B-1 取 (a)，随实现补上。
-// TODO(RFC 0002 §9.5)：外层以 agent 证书认证会话，内层以 agent 证书作服务端证书终结网关的 TLS。
+//   - 远端隧道（internal/tunnel/remote 的 Connector，决定 B-1 取 (a)）：拨向 hub，外层以 agent 证书认证会话，
+//     拨入的流先由内层 TLS 终结（agent 证书作服务端证书，只接受网关中间 CA 签发的 matr:gateway 客户端证书，
+//     RFC 0002 §9.5），再交给 h；断开后按退避重连（RFC 0002 §9.7）。
+//   - 本地实现（internal/tunnel/local）把 h 直接接到进程内的网关拨号器，用于单集群模式。
 type Connector interface {
 	Serve(ctx context.Context, h http.Handler) error
 }

@@ -428,6 +428,12 @@ const (
 
 	// AnnotationMCPPolicy 记在 system.impersonation 上，值为 MCPPolicyRef 的结果（K37）。
 	AnnotationMCPPolicy = "iam.matrspace.com/mcp-policy"
+	// AnnotationOwnerClaim 记在 Hub 类型集群的 system.impersonation 里每个 RoleBinding
+	// matr:impersonator:console:environment 上，值是该环境命名空间的 NamespaceClaim UID，即命名空间的
+	// LabelNamespaceOwner 应有的值。system.impersonation 由系统类应用器应用、不经租户同步器的归属规则，应用器
+	// 要在活的命名空间归属等于它时才建或更新这条绑定（RFC 0002 §13.3 ③：成员角色 impersonator 的全部写只能
+	// 落在平台拥有的环境命名空间里）。编译器与系统类渲染器都写它。
+	AnnotationOwnerClaim = "matrspace.com/owner-claim"
 )
 
 // authorizedClusterLabelPrefix 见 AuthorizedClusterLabel。

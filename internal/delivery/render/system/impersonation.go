@@ -134,10 +134,13 @@ func renderImpersonation(in Input) []*unstructured.Unstructured {
 		}
 	}
 	if in.Profile == tenant.ProfileHub {
+		// 每条绑定带命名空间应有的归属（names.AnnotationOwnerClaim）：系统类应用器不经租户同步器的归属规则，
+		// 要据此在命名空间不归平台时不建这条全部写的绑定（RFC 0002 §13.3 ③）。
 		env := names.ImpersonatorRole(names.SideMember, names.ChannelConsole, names.ImpersonatorEnvironment)
+		owners := environmentOwners(in.Tenant)
 		for _, ns := range slices.Sorted(slices.Values(in.Tenant.HubEnvironmentNamespaces)) {
 			out = append(out, toUnstructured(&rbacv1.RoleBinding{
-				ObjectMeta: metav1.ObjectMeta{Name: env, Namespace: ns},
+				ObjectMeta: metav1.ObjectMeta{Name: env, Namespace: ns, Annotations: map[string]string{names.AnnotationOwnerClaim: owners[ns]}},
 				RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: env},
 				Subjects:   []rbacv1.Subject{subjectSA(names.ChannelConsole)},
 			}, rbacv1.SchemeGroupVersion.String(), "RoleBinding"))

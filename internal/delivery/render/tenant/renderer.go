@@ -137,7 +137,8 @@ type Output struct {
 	// matr:impersonator:<通道>:groups:<分片>（决定 K-25），两个通道的清单相同。
 	ImpersonationGroups map[string][]string
 	// HubEnvironmentNamespaces 只对 Hub 档：本集群上的环境命名空间。系统渲染器在每个里写 RoleBinding
-	// matr:impersonator:console:environment（RFC 0002 §13.3 ③）。集成计划 §3.4 原写的是现成的 RoleBinding
+	// matr:impersonator:console:environment（RFC 0002 §13.3 ③），注解 names.AnnotationOwnerClaim 取该命名空间在
+	// Workspaces 里的归属标签，所以每个都必须是某个分片里带归属的命名空间（Validate 核对）。集成计划 §3.4 原写的是现成的 RoleBinding
 	// 对象；改成命名空间名，是因为这条绑定给 impersonator 授的是该命名空间里的全部写，它的形状只该有一处
 	// 决定（系统渲染器），渲染器的实现只需给出“哪些命名空间”。
 	HubEnvironmentNamespaces []string

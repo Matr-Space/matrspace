@@ -51,6 +51,7 @@ import (
 	clusterv1alpha1 "matrspace.com/matrspace/api/cluster/v1alpha1"
 	deliveryv1alpha1 "matrspace.com/matrspace/api/delivery/v1alpha1"
 	"matrspace.com/matrspace/internal/delivery/render/tenant"
+	"matrspace.com/matrspace/internal/rbac/names"
 )
 
 // ErrInvalidInput 表示 Render 的输入不合格：档位与集群类型不符，或租户渲染结果、MCP 上限、保留命名空间名单
@@ -64,7 +65,8 @@ type Input struct {
 	Cluster *clusterv1alpha1.Cluster
 	// Profile 是它的档位，必须等于 tenant.ProfileOf(Cluster)。
 	Profile tenant.Profile
-	// Tenant 是租户渲染器的结果，这里用到 AdminObjects、ImpersonationGroups 与 HubEnvironmentNamespaces。
+	// Tenant 是租户渲染器的结果，这里用到 AdminObjects、ImpersonationGroups 与 HubEnvironmentNamespaces；Hub 档
+	// 另从 Workspaces 里取每个环境命名空间的归属（names.AnnotationOwnerClaim），所以那里必须有它们。
 	Tenant tenant.Output
 	// MCPCeiling 是本集群 mcp 通道的上限：mcpceiling.Compile(生效策略, 成员集群) 的结果（K-24、K-37）。为空
 	// 时 matr:impersonator:mcp:ceiling 没有规则，mcp 通道在本集群一律 403。Hub 档必须为空：hub 上的这个
@@ -157,10 +159,31 @@ func validateInput(in Input) error {
 	if err := tenant.ValidateHubEnvironmentNamespaces(in.Tenant.HubEnvironmentNamespaces); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidInput, err)
 	}
+	owners := environmentOwners(in.Tenant)
+	for _, ns := range in.Tenant.HubEnvironmentNamespaces {
+		if owners[ns] == "" {
+			return fmt.Errorf("%w: hub environment namespace %q is not a namespace with an owner in any workspace shard", ErrInvalidInput, ns)
+		}
+	}
 	if err := validateMCPCeiling(in.MCPCeiling); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidInput, err)
 	}
 	return validateReserved(in.ReservedNamespaces)
+}
+
+// environmentOwners 返回租户结果里各企业空间分片的命名空间到其归属标签（NamespaceClaim 的 UID）的映射。
+// Hub 档的环境绑定按它带上 names.AnnotationOwnerClaim。
+func environmentOwners(t tenant.Output) map[string]string {
+	out := map[string]string{}
+	for _, s := range t.Workspaces {
+		for _, u := range s.Objects {
+			if u == nil || u.GetNamespace() != "" || u.GroupVersionKind().String() != "/v1, Kind=Namespace" {
+				continue
+			}
+			out[u.GetName()] = u.GetLabels()[names.LabelNamespaceOwner]
+		}
+	}
+	return out
 }
 
 // validateReserved 检查追加的保留命名空间：名字是 DNS 标签，前缀只有小写字母、数字与连字符。两者都要原样

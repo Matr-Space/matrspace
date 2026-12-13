@@ -149,7 +149,9 @@ const (
 // 环境的命名空间里拿到 impersonate-on 写，违反 RFC 0002 §13.3 ③。所以应用器要在活的命名空间的
 // matrspace.com/owner 等于这个值时才建或更新绑定，否则报这个对象失败（跟进项：P2.7 的进程内系统应用器）。
 // 编译器看不到成员集群上活的命名空间，只能把归属带过去。
-const AnnotationOwnerClaim = "matrspace.com/owner-claim"
+//
+// 名字与系统类渲染器写的同一条绑定共用 names.AnnotationOwnerClaim。
+const AnnotationOwnerClaim = names.AnnotationOwnerClaim
 
 // reservedNamespace 报告 ns 是不是保留命名空间（RFC 0001 §10.5 第 2 条的固定部分；管理员在参数对象里追加的
 // 名单由准入策略执行，编译器看不到）。

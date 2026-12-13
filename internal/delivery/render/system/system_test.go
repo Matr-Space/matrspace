@@ -26,6 +26,7 @@ import (
 	"strings"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -119,6 +120,13 @@ func fixtureInput(t testing.TB, p tenant.Profile) Input {
 	}
 	if p == tenant.ProfileHub {
 		in.Tenant.HubEnvironmentNamespaces = []string{"shop-web-prod", "shop-web-dev"}
+		// 环境命名空间在企业空间分片里，带声明的 UID（系统类渲染器只取命名空间与它的归属）。
+		shard := tenant.WorkspaceShard{Workspace: "shop", WorkspaceUID: "uid-ws-shop"}
+		for _, ns := range in.Tenant.HubEnvironmentNamespaces {
+			shard.Objects = append(shard.Objects, toU(t, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns,
+				Labels: map[string]string{names.LabelNamespaceOwner: "uid-claim-" + ns}}}, "v1", "Namespace"))
+		}
+		in.Tenant.Workspaces = []tenant.WorkspaceShard{shard}
 	}
 	return in
 }
@@ -452,6 +460,12 @@ func TestRenderRejects(t *testing.T) {
 		}},
 		{"hub environment in kube-system", tenant.ProfileHub, func(in *Input) {
 			in.Tenant.HubEnvironmentNamespaces = append(in.Tenant.HubEnvironmentNamespaces, "kube-system")
+		}},
+		{"hub environment outside the shards", tenant.ProfileHub, func(in *Input) {
+			in.Tenant.HubEnvironmentNamespaces = append(in.Tenant.HubEnvironmentNamespaces, "monitoring")
+		}},
+		{"hub environment namespace without an owner", tenant.ProfileHub, func(in *Input) {
+			in.Tenant.Workspaces[0].Objects[0].SetLabels(nil)
 		}},
 		{"mcp ceiling with impersonate:user-info", tenant.ProfileFull, func(in *Input) {
 			in.MCPCeiling = append(in.MCPCeiling, rbacv1.PolicyRule{APIGroups: []string{"authentication.k8s.io"}, Resources: []string{"groups"}, Verbs: []string{"impersonate:user-info"}})

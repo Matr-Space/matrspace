@@ -994,8 +994,18 @@ func (r *runner) images(ctx context.Context) error {
 }
 
 // stagedArtifacts 删登记的已落盘制品（只在回收时；之后的下一次认领之前会重新 StageArtifacts，决定 L-28）。
+// 它们在 agent 的数据目录里，那是 Keep 的一项：这里只对 artifacts/ 之下的路径放开这一项，身份、状态、
+// 安装清单与审计照样不进去。
 func (r *runner) stagedArtifacts(context.Context) error {
-	return r.removeTargets(r.plan.StagedArtifacts)
+	data, err := r.fs.real(agentDataDir)
+	if err != nil {
+		return err
+	}
+	artifacts, err := r.fs.real(agentArtifactsDir)
+	if err != nil {
+		return err
+	}
+	return r.removeTargetsExempt(r.plan.StagedArtifacts, data, artifacts)
 }
 
 // localVolumes 删声明的本地卷目录里的内容（只在回收时），目录本身留下。调用方之前已按 D-04 校验过；
@@ -1046,6 +1056,12 @@ func (r *runner) restartContainerd(ctx context.Context) error {
 // removeTargets 删一组登记的路径：文件（模式只匹配文件，目录不删）与目录（连同内容，跳过保留的子树与
 // 挂载点）。
 func (r *runner) removeTargets(targets []PathTarget) error {
+	return r.removeTargetsExempt(targets, "", "")
+}
+
+// removeTargetsExempt 同 removeTargets；另外，真实路径严格在 within 之下的项不受 Keep 里的 exempt 一项
+// 约束（回收删 agent 数据目录 artifacts/ 下的制品）。
+func (r *runner) removeTargetsExempt(targets []PathTarget, exempt, within string) error {
 	var errs []error
 	for _, t := range targets {
 		paths, err := r.fs.expand(t.Path)
@@ -1054,7 +1070,11 @@ func (r *runner) removeTargets(targets []PathTarget) error {
 			continue
 		}
 		for _, rp := range paths {
-			if slices.ContainsFunc(r.keep, func(k string) bool { return under(rp, k) }) {
+			keep := r.keep
+			if exempt != "" && strictlyUnder(rp, within) {
+				keep = slices.DeleteFunc(slices.Clone(r.keep), func(k string) bool { return k == exempt })
+			}
+			if slices.ContainsFunc(keep, func(k string) bool { return under(rp, k) }) {
 				errs = append(errs, fmt.Errorf("%s resolves to %s inside a kept location; not removed", t.Path, rp))
 				continue
 			}
@@ -1078,7 +1098,7 @@ func (r *runner) removeTargets(targets []PathTarget) error {
 				}
 				r.changed(EventFileDelete, "", rp)
 			default:
-				if err := r.removeTree(rp, false, false, r.keep); err != nil {
+				if err := r.removeTree(rp, false, false, keep); err != nil {
 					errs = append(errs, err)
 				}
 			}

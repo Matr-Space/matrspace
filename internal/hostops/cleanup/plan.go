@@ -180,8 +180,8 @@ func (s Semantics) removes(c inventory.Category) bool {
 // etcd 与 kubelet 数据、CNI、平台写入的节点配置两种语义都删；镜像与已落盘的制品只在回收时删；预检
 // 修复、宿主包、agent 与节点运行时从不删。删除的项按种类分进各组（接口、规则、挂载、文件……）。
 //
-// 输入不合规时返回 ErrInvalidPlan，不给出部分计划：清单违反规则、语义未知、本地卷不是规范路径（回收时
-// 另有位置规则）、VIP 不是单播 IPv4、删除项落在 Keep 的子树里，或者登记了清理不认识的“种类 × 类别”
+// 输入不合规时返回 ErrInvalidPlan，不给出部分计划：清单违反规则、语义未知、本地卷不是规范路径或落在
+// 系统目录里（checkLocalVolume）、VIP 不是单播 IPv4、删除项落在 Keep 的子树里，或者登记了清理不认识的“种类 × 类别”
 // 组合（例如要删的类别里登记了 systemd 单元）。宁可整个 Reset 失败，也不静默漏删或多删。
 func BuildPlan(o Options) (*Plan, error) {
 	bad := func(format string, a ...any) (*Plan, error) {
@@ -202,10 +202,9 @@ func BuildPlan(o Options) (*Plan, error) {
 		if !filepath.IsAbs(lv) || filepath.Clean(lv) != lv || lv == "/" {
 			return bad("local volume %q is not a clean absolute path", lv)
 		}
-		if o.Semantics == Reclaim {
-			if err := checkLocalVolume(lv); err != nil {
-				return bad("local volume %q: %v", lv, err)
-			}
+		// 重入也查：本地卷进 Keep，一个声明成 /var 的本地卷会让清理跳过整棵树（D-04 本来就拒绝它）。
+		if err := checkLocalVolume(lv); err != nil {
+			return bad("local volume %q: %v", lv, err)
 		}
 		p.LocalVolumes = append(p.LocalVolumes, lv)
 	}

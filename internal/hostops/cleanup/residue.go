@@ -341,7 +341,7 @@ func (r *runner) collect(ctx context.Context) *Snapshot {
 }
 
 // collectPaths 记下计划里要删而仍在的路径：登记的文件与目录、kubeadm 目录树里除保留的子树之外剩下的
-// 项、回收时本地卷里剩下的项。
+// 项、回收时本地卷里剩下的项。目录树里的挂载点（没卸掉的）本身算剩下的一项，不往里看。
 func (r *runner) collectPaths(s *Snapshot, probeErr func(error)) {
 	targets := slices.Concat(r.plan.BPF, r.plan.CNIFiles, r.plan.NodeFiles)
 	if r.plan.Semantics == Reclaim {
@@ -363,13 +363,21 @@ func (r *runner) collectPaths(s *Snapshot, probeErr func(error)) {
 			}
 		}
 	}
+	var points []string
+	table, err := r.env.Mounter.Mounts()
+	if err != nil {
+		probeErr(err)
+	}
+	for _, m := range table {
+		points = append(points, m.Point)
+	}
 	for _, t := range r.plan.Trees {
 		rp, err := r.fs.real(t.Path)
 		if err != nil {
 			probeErr(err)
 			continue
 		}
-		left, err := r.leftovers(rp, r.treeSkip)
+		left, err := r.leftovers(rp, r.treeSkip, points)
 		if err != nil {
 			probeErr(err)
 		}
@@ -385,7 +393,7 @@ func (r *runner) collectPaths(s *Snapshot, probeErr func(error)) {
 				continue
 			}
 			skip := slices.DeleteFunc(slices.Clone(r.keep), func(k string) bool { return k == rp })
-			left, err := r.leftovers(rp, skip)
+			left, err := r.leftovers(rp, skip, points)
 			if err != nil {
 				probeErr(err)
 			}
@@ -396,9 +404,10 @@ func (r *runner) collectPaths(s *Snapshot, probeErr func(error)) {
 	}
 }
 
-// leftovers 返回目录 rp 里除 skip 子树之外剩下的项：没有 skip 子树的项本身就是残留；含有 skip 子树的
-// 目录往下找。rp 不存在或不是目录时没有残留（不是目录的树根由 path 一类报告）。
-func (r *runner) leftovers(rp string, skip []string) ([]string, error) {
+// leftovers 返回目录 rp 里除 skip 子树之外剩下的项：挂载点（mounts 里的）本身算一项、不往里看；
+// 含有 skip 子树或挂载点的目录往下找；别的项本身就是残留。rp 不存在或不是目录时没有残留（不是目录的
+// 树根由 path 一类报告）。
+func (r *runner) leftovers(rp string, skip, mounts []string) ([]string, error) {
 	rm := remover{fs: r.fs, skip: skip}
 	fi, err := r.fs.lstat(rp)
 	if err != nil || fi == nil || !fi.IsDir() || rm.skipped(rp) {
@@ -413,8 +422,10 @@ func (r *runner) leftovers(rp string, skip []string) ([]string, error) {
 		p := filepath.Join(rp, n)
 		switch {
 		case rm.skipped(p):
-		case rm.hasSkipBelow(p):
-			sub, err := r.leftovers(p, skip)
+		case slices.Contains(mounts, p):
+			out = append(out, p)
+		case rm.hasSkipBelow(p) || slices.ContainsFunc(mounts, func(m string) bool { return strictlyUnder(m, p) }):
+			sub, err := r.leftovers(p, skip, mounts)
 			if err != nil {
 				return out, err
 			}

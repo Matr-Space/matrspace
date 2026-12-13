@@ -1,0 +1,120 @@
+## host-1 2026-11-17T13:04:02Z
+### 清理
+iptables-legacy CILIUM_ 规则（清理前）：0
+iptables CILIUM_ 规则（清理前）：0
+iptables KUBE-/cali- 规则（清理前）：8
+== 2026-11-17T13:03:24Z cleanup done
+无 /etc/kubernetes
+无 /var/lib/kubelet
+无 /var/lib/etcd
+残留 /etc/cni/net.d: 0 项
+无 /var/lib/calico
+kubelet: inactive
+容器: 0 个；Pod 沙箱: 0 个
+接口: 
+iptables KUBE-/cali- 规则: 0
+nft 表: table ip mangle table ip filter table ip6 mangle table ip nat table ip6 nat table ip6 filter table ip raw 
+VIP: 0
+### Cilium
+Cilium 接口: 
+Cilium bpffs: 0 个目录；tc/globals 下 cilium_ map 0 个
+Cilium cgroup2 挂载: 0
+无 /var/run/cilium
+无 /var/lib/cilium
+无 /opt/cni/bin/cilium-cni
+无 /etc/cni/net.d/05-cilium.conflist
+无 /etc/sysctl.d/99-zzz-override_cilium.conf
+Cilium 路由规则（表 2004/2005）: 0；表内路由 0/0
+iptables CILIUM_ 规则: nft 0，legacy 0
+tc 过滤器（cil_）: 0
+网络命名空间: 
+## host-2 2026-11-17T13:04:05Z
+### 清理
+iptables-legacy CILIUM_ 规则（清理前）：0
+iptables CILIUM_ 规则（清理前）：0
+iptables KUBE-/cali- 规则（清理前）：0
+== 2026-11-17T13:03:50Z cleanup done
+无 /etc/kubernetes
+无 /var/lib/kubelet
+无 /var/lib/etcd
+残留 /etc/cni/net.d: 0 项
+无 /var/lib/calico
+kubelet: inactive
+容器: 0 个；Pod 沙箱: 1 个
+接口: 
+iptables KUBE-/cali- 规则: 0
+nft 表: table ip mangle table ip filter table ip6 mangle table ip nat table ip6 nat table ip6 filter table ip raw 
+VIP: 0
+### Cilium
+Cilium 接口: 
+Cilium bpffs: 0 个目录；tc/globals 下 cilium_ map 0 个
+Cilium cgroup2 挂载: 0
+无 /var/run/cilium
+无 /var/lib/cilium
+无 /opt/cni/bin/cilium-cni
+无 /etc/cni/net.d/05-cilium.conflist
+无 /etc/sysctl.d/99-zzz-override_cilium.conf
+Cilium 路由规则（表 2004/2005）: 0；表内路由 0/0
+iptables CILIUM_ 规则: nft 0，legacy 0
+tc 过滤器（cil_）: 0
+网络命名空间: 
+## host-3 2026-11-17T13:04:07Z
+### 清理
+iptables-legacy CILIUM_ 规则（清理前）：0
+iptables CILIUM_ 规则（清理前）：42
+iptables KUBE-/cali- 规则（清理前）：8
+== 2026-11-17T13:03:34Z cleanup done
+无 /etc/kubernetes
+无 /var/lib/kubelet
+无 /var/lib/etcd
+残留 /etc/cni/net.d: 0 项
+无 /var/lib/calico
+kubelet: inactive
+容器: 0 个；Pod 沙箱: 0 个
+接口: 
+iptables KUBE-/cali- 规则: 0
+nft 表: table ip mangle table ip filter table ip6 mangle table ip nat table ip6 nat table ip6 filter table ip raw 
+VIP: 0
+### Cilium
+Cilium 接口: 
+Cilium bpffs: 0 个目录；tc/globals 下 cilium_ map 0 个
+Cilium cgroup2 挂载: 0
+无 /var/run/cilium
+无 /var/lib/cilium
+无 /opt/cni/bin/cilium-cni
+无 /etc/cni/net.d/05-cilium.conflist
+无 /etc/sysctl.d/99-zzz-override_cilium.conf
+Cilium 路由规则（表 2004/2005）: 0；表内路由 0/0
+iptables CILIUM_ 规则: nft 0，legacy 0
+tc 过滤器（cil_）: 0
+网络命名空间: 
+## host-4 2026-11-17T13:04:09Z
+### 清理
+iptables-legacy CILIUM_ 规则（清理前）：0
+iptables CILIUM_ 规则（清理前）：0
+iptables KUBE-/cali- 规则（清理前）：0
+== 2026-11-17T13:03:03Z cleanup done
+无 /etc/kubernetes
+无 /var/lib/kubelet
+无 /var/lib/etcd
+残留 /etc/cni/net.d: 0 项
+无 /var/lib/calico
+kubelet: inactive
+容器: 0 个；Pod 沙箱: 0 个
+接口: 
+iptables KUBE-/cali- 规则: 0
+nft 表: table ip mangle table ip filter table ip nat table ip6 mangle table ip6 nat table ip6 filter table ip raw 
+VIP: 0
+### Cilium
+Cilium 接口: 
+Cilium bpffs: 0 个目录；tc/globals 下 cilium_ map 0 个
+Cilium cgroup2 挂载: 0
+无 /var/run/cilium
+无 /var/lib/cilium
+无 /opt/cni/bin/cilium-cni
+无 /etc/cni/net.d/05-cilium.conflist
+无 /etc/sysctl.d/99-zzz-override_cilium.conf
+Cilium 路由规则（表 2004/2005）: 0；表内路由 0/0
+iptables CILIUM_ 规则: nft 0，legacy 0
+tc 过滤器（cil_）: 0
+网络命名空间: 

@@ -1,0 +1,3 @@
+# hostcheck 的输出逐字保存：空列表的行（“接口: ”“网络命名空间: ”）与 nft 表一行的末尾带空格，不能被编辑器删掉。
+[*.txt]
+trim_trailing_whitespace = false

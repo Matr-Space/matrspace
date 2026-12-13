@@ -90,8 +90,8 @@ const maxTrackedSeriesLimit = 1 << 22
 type seriesLimiter struct {
 	perCluster int
 	global     int64
-	// seed 是哈希的随机密钥，每个进程一个：客户端算不出两条标签集合不同、哈希却相同的序列，没法让
-	// 新序列冒充窗口里已有的序列绕过预算。
+	// seed 是哈希的随机密钥，每个写入代理启动时随机生成：客户端算不出两条标签集合不同、哈希却相同的
+	// 序列，没法让新序列冒充窗口里已有的序列绕过预算。
 	seed maphash.Seed
 	// tracked 是所有集群的窗口里记着的序列数合计，不超过 global。
 	tracked atomic.Int64

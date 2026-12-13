@@ -100,9 +100,13 @@ const (
 	// DropNotInCatalog：指标名不在白名单里（固定查询目录引用的指标名加 up，见 AllowedMetricNames）。
 	// 只有写入代理按白名单筛（S15），导出的 Rewrite 不筛。
 	DropNotInCatalog
-	// DropCardinality：本集群这一小时的序列预算或所有集群合计的序列上限用完了，这是一条新序列
-	// （见 Limits.MaxClusterSeriesPerHour 与 Limits.MaxTrackedSeries；S15）。只有写入代理会这样丢。
+	// DropCardinality：本集群这个小时窗口或天窗口的序列预算、或所有集群合计的序列上限用完了，这是
+	// 一条新序列（见 Limits.MaxClusterSeriesPerHour、Limits.MaxClusterSeriesPerDay 与
+	// Limits.MaxTrackedSeries；S15）。只有写入代理会这样丢。
 	DropCardinality
+	// DropSeriesTooLarge：改写后标签部分超过 MaxSeriesLabelBytes（S15）。只有写入代理会这样丢，导出的
+	// Rewrite 只按每个标签 4 KiB 查。
+	DropSeriesTooLarge
 
 	// NumDropReasons 是原因的个数。
 	NumDropReasons
@@ -125,6 +129,8 @@ func (r DropReason) String() string {
 		return "not_in_catalog"
 	case DropCardinality:
 		return "cardinality"
+	case DropSeriesTooLarge:
+		return "series_too_large"
 	}
 	return "unknown"
 }
@@ -170,8 +176,9 @@ var (
 // 的序列数超过它就返回 ErrTooManySeries，这在分配输出之前就查出来。报文不合法时返回 ErrMalformed。
 // 输出里每条序列恰好有一个 cluster_id，值就是 clusterID；对输出再调一次 Rewrite 得到相同的字节。
 //
-// Rewrite 只改写标签，不按策略筛：写入代理另外只留指标名在白名单里的序列（DropNotInCatalog），再按
-// 每集群的序列预算筛（DropCardinality），见 Proxy.write（S15）。
+// Rewrite 只改写标签，不按策略筛：写入代理另外只留指标名在白名单里、标签部分不超过
+// MaxSeriesLabelBytes 的序列（DropNotInCatalog、DropSeriesTooLarge），再按每集群的序列预算筛
+// （DropCardinality），见 Proxy.write（S15）。
 //
 // 内存：输出只分配一次，大小是 outputBound 算出的上限（输入长度加每条可能留下的序列至多变长的
 // 字节数），改写过程中不再扩容；另外只有至多 MaxLabelsPerSeries 个标签的切片头。写入代理按这个上限
@@ -250,13 +257,13 @@ func outputBound(n, growable int, clusterID string) int {
 	return n + growable*seriesGrowth(clusterID)
 }
 
-// rewrite 是 Rewrite 的主体：clusterID 已检查过，out 是按 outputBound 预先分配的空切片。allow 不为
-// 空时只留指标名在里面的序列，其余计入 DropNotInCatalog（写入代理用；Rewrite 传 nil）。
-func rewrite(uncompressed []byte, clusterID string, out []byte, allow metricAllowlist) ([]byte, Stats, error) {
+// rewrite 是 Rewrite 的主体：clusterID 已检查过，out 是按 outputBound 预先分配的空切片。policy 不为
+// nil 时另按它筛（写入代理用，见 proxyPolicy；Rewrite 传 nil）。
+func rewrite(uncompressed []byte, clusterID string, out []byte, policy *proxyPolicy) ([]byte, Stats, error) {
 	var st Stats
 	rw := rewriter{
 		clusterID: label{name: []byte(backend.ClusterIDLabel), value: []byte(clusterID)},
-		allow:     allow,
+		policy:    policy,
 		// 至多记 MaxLabelsPerSeries 个，再插一个 cluster_id：一次分配，之后不扩容。
 		kept: make([]label, 0, MaxLabelsPerSeries+1),
 	}
@@ -297,9 +304,9 @@ type label struct{ name, value []byte }
 // rewriter 在序列之间复用切片，免得每条序列都分配。
 type rewriter struct {
 	clusterID label
-	// allow 不为空时是指标名的白名单。
-	allow metricAllowlist
-	kept  []label
+	// policy 不为 nil 时是写入代理另加的筛选。
+	policy *proxyPolicy
+	kept   []label
 }
 
 // seriesFlags 是解析一条序列时顺带做的检查，按标签逐个累计。
@@ -309,7 +316,7 @@ type seriesFlags struct {
 	invalidName  bool // 有不合法的标签名
 	invalidValue bool // 有不合法的标签值
 	tooMany      bool // 留下的标签超过 MaxLabelsPerSeries，后面的没有记下
-	unlisted     bool // 有 __name__ 的值不在白名单里
+	unlisted     bool // 有 __name__ 的值不在白名单里（只在 policy 不为 nil 时查）
 }
 
 // appendSeries 解析一条 TimeSeries，改写后追加到 out；序列被丢掉时 out 不变。
@@ -368,10 +375,16 @@ func (rw *rewriter) appendSeries(out, ts []byte, st *Stats) ([]byte, error) {
 	i, _ := slices.BinarySearchFunc(rw.kept, rw.clusterID, compareLabels)
 	rw.kept = slices.Insert(rw.kept, i, rw.clusterID)
 
-	size := rawSize
+	labelsSize := 0
 	for _, l := range rw.kept {
-		size += protowire.SizeTag(fieldTimeSeriesLabels) + protowire.SizeBytes(labelSize(l))
+		labelsSize += protowire.SizeTag(fieldTimeSeriesLabels) + protowire.SizeBytes(labelSize(l))
 	}
+	// 写入代理的标签字节数上限（S15）：量的正是下面写出的标签部分，也就是 nextSeries 取出的那一段。
+	if rw.policy != nil && labelsSize > rw.policy.maxLabelBytes {
+		st.Dropped[DropSeriesTooLarge]++
+		return out, nil
+	}
+	size := rawSize + labelsSize
 	out = protowire.AppendTag(out, fieldWriteRequestTimeseries, protowire.BytesType)
 	out = protowire.AppendVarint(out, uint64(size))
 	for _, l := range rw.kept {
@@ -408,7 +421,7 @@ func (rw *rewriter) observe(l label, f *seriesFlags) {
 	}
 	if string(l.name) == metricNameLabel {
 		f.hasName = true
-		if rw.allow != nil && !rw.allow.allows(l.value) {
+		if rw.policy != nil && !rw.policy.allow.allows(l.value) {
 			f.unlisted = true
 		}
 	}
@@ -426,10 +439,10 @@ func (rw *rewriter) observe(l label, f *seriesFlags) {
 }
 
 // check 按固定的先后给出丢弃的原因：缺 __name__、标签名不合法、标签值不合法、指标名不在白名单里、
-// 标签名重复、标签过多。前四项在解析时已逐个标签查过；重复只在记下的标签里查（就地排序），标签多到
-// 没有全记下的序列若在记下的部分里没有重复，原因记为标签过多——反正都要丢。白名单排在排序之前：
-// 采集器平常送来的序列里多数不在白名单里（kubelet 的 container_*、vmagent 自己的 scrape_*），不必为
-// 它们排序。
+// 标签名重复、标签过多（写入代理的标签部分过大在插入 cluster_id 之后才查，排在这些之后）。前四项在
+// 解析时已逐个标签查过；重复只在记下的标签里查（就地排序），标签多到没有全记下的序列若在记下的部分
+// 里没有重复，原因记为标签过多——反正都要丢。白名单排在排序之前：采集器平常送来的序列里多数不在
+// 白名单里（kubelet 的 container_*、vmagent 自己的 scrape_*），不必为它们排序。
 func (rw *rewriter) check(f seriesFlags) (DropReason, bool) {
 	switch {
 	case !f.hasName:

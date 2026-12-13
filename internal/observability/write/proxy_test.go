@@ -224,10 +224,15 @@ func TestLimitsValidate(t *testing.T) {
 		func(l *Limits) { l.MaxInFlightPerCluster = 0 },
 		func(l *Limits) { l.MemoryBudgetBytes = 0 },
 		func(l *Limits) { l.MaxClusterSeriesPerHour = 0 },
+		func(l *Limits) { l.MaxClusterSeriesPerDay = 0 },
 		func(l *Limits) { l.MaxTrackedSeries = -1 },
 		func(l *Limits) { l.Burst = l.MaxBodyBytes - 1 },
 		// 一个集群的序列预算超过合计的上限：合计先用完，单集群的预算形同虚设。
 		func(l *Limits) { l.MaxClusterSeriesPerHour = l.MaxTrackedSeries + 1 },
+		// 一个集群用满两个预算要占小时与天各一份，合计放不下也一样（S15）。
+		func(l *Limits) { l.MaxTrackedSeries = l.MaxClusterSeriesPerHour + l.MaxClusterSeriesPerDay - 1 },
+		// 每天的预算小于每小时的：小时窗口里的序列总在天窗口里，小时预算永远用不满。
+		func(l *Limits) { l.MaxClusterSeriesPerDay = l.MaxClusterSeriesPerHour - 1 },
 		// 合计的上限大到序列预算的哈希表能吃掉网关的大半内存。
 		func(l *Limits) { l.MaxTrackedSeries = maxTrackedSeriesLimit + 1 },
 		// 最大的请求放不进内存预算：它会永远等不到预留。
@@ -263,14 +268,21 @@ func TestLimitsValidate(t *testing.T) {
 	if d := DefaultLimits(); d.maxRequestCost() > d.MemoryBudgetBytes || d.MemoryBudgetBytes > 128<<20 {
 		t.Errorf("default budget %d, largest request %d", d.MemoryBudgetBytes, d.maxRequestCost())
 	}
-	// 合计的上限可以取到最大值；默认的序列预算记满时哈希表不到 9 MiB（S15，Limits 的说明）。
+	// 合计的上限可以取到最大值，恰好放得下一个集群的两个预算也合法；默认的序列预算记满时，哈希表
+	// 每条至多约 22 字节，合计约 21 MiB（S15，Limits 的说明）。
 	l = DefaultLimits()
 	l.MaxTrackedSeries = maxTrackedSeriesLimit
 	if err := l.Validate(); err != nil {
 		t.Errorf("tracked series at its maximum: %v", err)
 	}
-	if d := DefaultLimits(); seriesSetBound(d.MaxTrackedSeries)/2 > 9<<20 {
-		t.Errorf("a full default series budget holds %d bytes of hash tables", seriesSetBound(d.MaxTrackedSeries)/2)
+	l = DefaultLimits()
+	l.MaxClusterSeriesPerDay = l.MaxClusterSeriesPerHour
+	l.MaxTrackedSeries = 2 * l.MaxClusterSeriesPerHour
+	if err := l.Validate(); err != nil {
+		t.Errorf("tracked series equal to one cluster's budgets: %v", err)
+	}
+	if d := DefaultLimits(); seriesSetBound(d.MaxTrackedSeries)/2 > 22*int64(d.MaxTrackedSeries) || 22*int64(d.MaxTrackedSeries) > 22<<20 {
+		t.Errorf("a full default series budget holds up to %d bytes of hash tables", 22*int64(d.MaxTrackedSeries))
 	}
 }
 

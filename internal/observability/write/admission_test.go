@@ -129,7 +129,7 @@ func realisticBody(t testing.TB) []byte {
 // TestReservationCoversAllocations：一个请求从读完请求体起分配的全部内存（解压、改写、编码、复制，
 // 连同读请求体的缓冲）不超过它从预算里预留的最大字节数。预算因此限住的是真实的内存，不是估计。
 // 量的是 TotalAlloc（累计分配，不减回收），比任一时刻存活的内存更严。序列预算的哈希表跨请求存在、
-// 由 MaxTrackedSeries 另外限住（S15），它这次长出来的字节单独核对：不超过 seriesSetBound 给出的上限。
+// 由 MaxTrackedSeries 另外限住（S15），它这次长出来的字节单独核对：不超过两个窗口的 seriesSetBound 之和。
 func TestReservationCoversAllocations(t *testing.T) {
 	l := DefaultLimits()
 	cases := []struct {
@@ -161,8 +161,9 @@ func TestReservationCoversAllocations(t *testing.T) {
 				t.Fatalf("result = %+v", res)
 			}
 			tracker := p.series.allocated.Load()
-			if bound := seriesSetBound(res.series.clusterSeries); tracker > bound {
-				t.Fatalf("the series budget allocated %d bytes for %d series, over its bound %d", tracker, res.series.clusterSeries, bound)
+			if bound := seriesSetBound(res.series.hourSeries) + seriesSetBound(res.series.daySeries); tracker > bound {
+				t.Fatalf("the series budget allocated %d bytes for %d+%d series, over its bound %d",
+					tracker, res.series.hourSeries, res.series.daySeries, bound)
 			}
 			alloc := int64(after.TotalAlloc-before.TotalAlloc) - tracker
 			t.Logf("body %d bytes, allocated %d (plus %d for the series budget), reserved %d (at most %d before the series count)",

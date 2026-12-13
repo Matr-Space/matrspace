@@ -46,11 +46,12 @@ var (
 		Name: "matr_observability_write_dropped_total",
 		Help: "Series dropped by the write proxy, by reason.",
 	}, []string{"reason"})
-	// trackedSeries 是各集群的序列预算窗口里合计记着的序列数（S15，规格之外加的一项）：接近
-	// Limits.MaxTrackedSeries 时所有集群的新序列都会被丢掉，告警规则可以提前看到。
+	// trackedSeries 是各集群序列预算的小时窗口与天窗口里合计记着的序列数（一条序列在两个窗口里各算
+	// 一次；S15，规格之外加的一项）：接近 Limits.MaxTrackedSeries 时所有集群的新序列都会被丢掉，告警
+	// 规则可以提前看到。每个网关副本各报各的。
 	trackedSeries = prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: "matr_observability_write_tracked_series",
-		Help: "Distinct series tracked in the per-cluster hourly series budgets, summed over clusters.",
+		Help: "Series tracked in the per-cluster hourly and daily series budgets of this gateway, summed over windows and clusters.",
 	})
 )
 

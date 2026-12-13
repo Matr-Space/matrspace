@@ -100,6 +100,12 @@ func dataPaths(mounts string, files []string, dps ...DataPath) func(*fixture) {
 	}
 }
 
+// addModulesDep 在夹具内核的 modules.dep 末尾加几行。
+func addModulesDep(f *fixture, lines string) {
+	p := "lib/modules/" + fixtureKernel + "/modules.dep"
+	f.fs[p] = file(string(f.fs[p].Data) + lines)
+}
+
 func set(name, content string) func(*fixture) {
 	return func(f *fixture) { f.fs[name] = file(content) }
 }
@@ -367,7 +373,25 @@ func TestSoftwareChecks(t *testing.T) {
 		}},
 		{name: "网络栈按需加载的模块", id: "S-06", status: StatusPass, mutate: func(f *fixture) {
 			f.fs["proc/modules"] = file(string(f.fs["proc/modules"].Data) + "xt_conntrack 1 0 - Live 0\nnf_conntrack 1 0 - Live 0\nip_tables 1 0 - Live 0\n")
+			addModulesDep(f, "kernel/net/netfilter/xt_conntrack.ko.zst: kernel/net/netfilter/nf_conntrack.ko.zst kernel/net/netfilter/x_tables.ko.zst\n"+
+				"kernel/net/netfilter/nf_conntrack.ko.zst:\nkernel/net/ipv4/netfilter/ip_tables.ko.zst: kernel/net/netfilter/x_tables.ko.zst\n")
 		}},
+		// 名字像网络栈的模块，modules.dep 解析不到内核包自带的树里：照常报告。
+		{name: "名字像网络栈的外来模块", id: "S-06", status: StatusWarn, code: "persistence-diff", contains: "modules +nf_backdoor, xt_conntrack, xt_rootkit",
+			mutate: func(f *fixture) {
+				f.fs["proc/modules"] = file(string(f.fs["proc/modules"].Data) + "xt_rootkit 1 0 - Live 0\nnf_backdoor 1 0 - Live 0\nxt_conntrack 1 0 - Live 0\nnf_conntrack 1 0 - Live 0\n")
+				addModulesDep(f, "extra/nf_backdoor.ko:\nupdates/dkms/xt_conntrack.ko.zst: kernel/net/netfilter/nf_conntrack.ko.zst\nkernel/net/netfilter/nf_conntrack.ko.zst:\n")
+			}},
+		{name: "名字族在内核树的别处", id: "S-06", status: StatusWarn, contains: "modules +nf_odd",
+			mutate: func(f *fixture) {
+				f.fs["proc/modules"] = file(string(f.fs["proc/modules"].Data) + "nf_odd 1 0 - Live 0\n")
+				addModulesDep(f, "kernel/drivers/misc/nf_odd.ko.zst:\n")
+			}},
+		{name: "没有 modules.dep 时名字族也报告", id: "S-06", status: StatusWarn, contains: "modules +nf_conntrack",
+			mutate: func(f *fixture) {
+				f.fs["proc/modules"] = file(string(f.fs["proc/modules"].Data) + "nf_conntrack 1 0 - Live 0\n")
+				delete(f.fs, "lib/modules/"+fixtureKernel+"/modules.dep")
+			}},
 		{name: "修复写的开机加载模块", id: "S-06", status: StatusPass, mutate: func(f *fixture) {
 			f.fs["proc/modules"] = file(string(f.fs["proc/modules"].Data) + "dummy_mod 1 0 - Live 0\n")
 			f.fs["etc/modules-load.d/90-matrspace.conf"] = file("# x\ndummy-mod\n")

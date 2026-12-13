@@ -290,17 +290,18 @@ func fileDigest(fsys fs.FS, name string) (string, error) {
 // kubeadm 自己写的静态 Pod 清单（由 kubeadm reset 负责，不登记进安装清单；RFC 0004 §11.2）。
 var kubeadmStaticPods = []string{"etcd.yaml", "kube-apiserver.yaml", "kube-controller-manager.yaml", "kube-scheduler.yaml"}
 
-// 平台的网络栈运行时由内核按需加载的模块族（iptables、nftables、conntrack、隧道、veth、网桥）：基线之后
-// 出现它们不是持久化迹象。按名字前缀或全名比对。
+// 平台的网络栈运行时由内核按需加载的模块（iptables、nftables、conntrack、隧道、veth、网桥）：基线之后出现
+// 它们不是持久化迹象。只凭名字不够（xt_rootkit、nf_backdoor 这样的名字谁都能起；RFC 0004 §6.2 S-06 比的
+// 是“基线减安装清单”，防的是跨集群复用），所以另要运行内核的 modules.dep 把它解析到内核包自带的树里：
+// 名字族（expectedModulePrefixes）必须在 kernel/net/ 或 kernel/drivers/net/ 下，全名（expectedModules）
+// 必须在 kernel/ 下；extra/、updates/（DKMS 与第三方模块）以及 modules.dep 里没有的（insmod 从别处加载
+// 的）都照常报告。平台与 CNI 内核配置组里列出的模块按名字放过（K-04 要求它们加载）。
 var expectedModulePrefixes = []string{"nf_", "nft_", "xt_", "iptable_", "ip6table_", "ip_set", "ebt", "ebtable_"}
 var expectedModules = []string{"x_tables", "ip_tables", "ip6_tables", "nfnetlink", "nf_tables", "veth", "vxlan", "udp_tunnel",
 	"ip6_udp_tunnel", "bridge", "stp", "llc", "overlay", "br_netfilter", "tun", "geneve", "cls_bpf", "sch_ingress", "act_bpf", "libcrc32c"}
 
-func (e *Env) expectedModule(m string) bool {
+func (e *Env) expectedModule(m string, paths map[string]string) bool {
 	m = normalizeModule(m)
-	if slices.Contains(expectedModules, m) || slices.ContainsFunc(expectedModulePrefixes, func(p string) bool { return strings.HasPrefix(m, p) }) {
-		return true
-	}
 	for _, g := range e.kernelGroups() {
 		for _, o := range g.Options {
 			if o.Module != "" && normalizeModule(o.Module) == m {
@@ -308,7 +309,63 @@ func (e *Env) expectedModule(m string) bool {
 			}
 		}
 	}
-	return false
+	p, ok := paths[m]
+	if !ok || !strings.HasPrefix(p, "kernel/") {
+		return false
+	}
+	if slices.Contains(expectedModules, m) {
+		return true
+	}
+	return slices.ContainsFunc(expectedModulePrefixes, func(pre string) bool { return strings.HasPrefix(m, pre) }) &&
+		(strings.HasPrefix(p, "kernel/net/") || strings.HasPrefix(p, "kernel/drivers/net/"))
+}
+
+// modulePaths 返回运行内核的 modules.dep 里每个模块的路径，相对 lib/modules/<版本>/（如
+// kernel/net/netfilter/xt_conntrack.ko.zst）。同名模块 depmod 只列 modprobe 会加载的那一个（updates/ 优先
+// 于 kernel/），所以这就是这个名字实际对应的文件。没有 modules.dep 时返回空表：什么都解析不到，按名字族
+// 也不放过。老格式里的绝对路径去掉 lib/modules/<版本>/ 前缀。
+func (e *Env) modulePaths() (map[string]string, error) {
+	return memoize(e, "module-paths", func() (map[string]string, error) {
+		rel, err := e.kernelRelease()
+		if err != nil {
+			return nil, err
+		}
+		fsys := e.fsys()
+		data, err := hostops.ReadFileLimit(fsys, moduleDir(fsys, rel)+"/modules.dep", 32<<20)
+		if errors.Is(err, fs.ErrNotExist) {
+			return map[string]string{}, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read modules.dep: %w", err)
+		}
+		out := map[string]string{}
+		add := func(p string, primary bool) {
+			p = strings.TrimPrefix(p, "/")
+			for _, pre := range []string{"lib/modules/" + rel + "/", "usr/lib/modules/" + rel + "/"} {
+				p = strings.TrimPrefix(p, pre)
+			}
+			base := path.Base(p)
+			i := strings.Index(base, ".ko")
+			if i <= 0 {
+				return
+			}
+			name := normalizeModule(base[:i])
+			if _, seen := out[name]; primary || !seen {
+				out[name] = path.Clean(p)
+			}
+		}
+		for line := range strings.SplitSeq(string(data), "\n") {
+			key, deps, ok := strings.Cut(strings.TrimSpace(line), ":")
+			if !ok || key == "" {
+				continue
+			}
+			add(key, true)
+			for _, d := range strings.Fields(deps) {
+				add(d, false)
+			}
+		}
+		return out, nil
+	})
 }
 
 // manifestModules 是安装清单登记的开机加载配置（ModulesLoad）里列的模块。
@@ -401,6 +458,10 @@ func checkPersistence(ctx context.Context, e *Env) Result {
 		}
 	}
 	ownModules := e.manifestModules()
+	paths, err := e.modulePaths()
+	if err != nil {
+		return failed(id, err)
+	}
 	baseModules := map[string]bool{}
 	for _, m := range e.Params.Baseline.Modules {
 		baseModules[normalizeModule(m)] = true
@@ -408,7 +469,7 @@ func checkPersistence(ctx context.Context, e *Env) Result {
 	var newModules []string
 	for _, m := range modules {
 		n := normalizeModule(m)
-		if !baseModules[n] && !ownModules[n] && !e.expectedModule(n) {
+		if !baseModules[n] && !ownModules[n] && !e.expectedModule(n, paths) {
 			newModules = append(newModules, m)
 		}
 	}

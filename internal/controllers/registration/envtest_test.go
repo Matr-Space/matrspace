@@ -25,6 +25,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -32,6 +33,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -47,6 +49,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	clusterv1alpha1 "matrspace.com/matrspace/api/cluster/v1alpha1"
+	clustercontroller "matrspace.com/matrspace/internal/controllers/cluster"
 	"matrspace.com/matrspace/internal/envtestutil"
 	"matrspace.com/matrspace/internal/pki"
 	"matrspace.com/matrspace/internal/rbac/names"
@@ -54,16 +57,20 @@ import (
 	"matrspace.com/matrspace/internal/scheme"
 )
 
-// envtest：真实的 kube-apiserver（RBAC 开着）与内核 CRD。注册控制器的 Manager 以 matr-controller-manager 的身份运行，
-// 只有它在生产里的权限：
+// envtest：真实的 kube-apiserver（RBAC 与 ValidatingAdmissionPolicy 都开着）与内核 CRD。权限与准入策略取自 chart 的
+// 渲染结果，不在测试里另抄一份：
 //
-//   - 集群级：config/rbac/controller-manager/role.yaml（由 +kubebuilder:rbac 标记生成）；
-//   - 固定命名空间与集群命名空间里的 Role、ClusterRole matr:controller-manager:cluster-ns：照 chart 的
-//     templates/multicluster-rbac.yaml（计划 P1.1 前半所有）逐行写在 controllerManagerRBAC 里。集群命名空间里的
-//     RoleBinding matr:controller-manager 在生产里由集群控制器建，这里由测试建。
+//   - 集群级：config/rbac/controller-manager/role.yaml（由 +kubebuilder:rbac 标记生成）与它的绑定；
+//   - 固定命名空间与集群命名空间里的 Role、ClusterRole matr:controller-manager:cluster-ns、网关的权限，以及多集群的
+//     准入策略（matr-enrollment-writes、matr-registration-secrets、matr-cluster-namespace-guard 等）：chart 的
+//     templates/multicluster-rbac.yaml 与 admission-multicluster.yaml 的渲染结果
+//     internal/controllers/cluster/testdata/multicluster.yaml（那边的 TestChartTestdataUpToDate 核对它与 chart 一致）。
+//     集群命名空间里的 RoleBinding matr:controller-manager 与身份 Secret 在生产里由集群控制器建，这里由测试建。
 //
-// 这样测试同时证明控制器在最小权限下能跑：令牌、中间 CA、身份 Secret 一律不经缓存按名字读；令牌 Secret 的 informer 只在
-// matr-registration 里 list/watch。准入策略在 chart 的 admission-multicluster.yaml 里（P1.1 前半），由那边的 envtest 覆盖。
+// 注册控制器的 Manager 以 matr-controller-manager 的身份运行，网关的写（令牌 Secret、Enrollment）以 matr-apiserver
+// 的身份发，平台管理员的批准与拒绝经控制台的会话身份发：测试因此同时证明控制器在最小权限下能跑（令牌、中间 CA、
+// 身份 Secret 一律不经缓存按名字读；令牌 Secret 的 informer 只在 matr-registration 里 list/watch），它与网关的每一次
+// 写都过得了准入策略。
 
 type envHarness struct {
 	t      *testing.T
@@ -137,63 +144,132 @@ func startEnv(t *testing.T) *envHarness {
 		names.GatewayCertsNamespace} {
 		h.create(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}})
 	}
-	h.applyFile(filepath.Join(envtestutil.RootDir(t), "config", "rbac", "controller-manager", "role.yaml"))
-	for _, o := range controllerManagerRBAC() {
-		h.create(o)
-	}
+	root := envtestutil.RootDir(t)
+	h.applyFile(filepath.Join(root, "config", "rbac", "controller-manager", "role.yaml"))
+	h.create(&rbacv1.ClusterRoleBinding{
+		ObjectMeta: metav1.ObjectMeta{Name: "matr:controller-manager"},
+		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "matr:controller-manager"},
+		Subjects:   []rbacv1.Subject{{Kind: "ServiceAccount", Namespace: testPlatformNS, Name: names.ServiceAccountControllerManager}},
+	})
+	h.applyFile(filepath.Join(root, chartRender))
+	// 平台管理员与探测用的身份在生产里经 hub 的 RBAC 编译器拿到写权限；这里给一个测试组，准入策略之前先过 RBAC。
+	h.create(&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: testWriters}, Rules: []rbacv1.PolicyRule{{
+		APIGroups: []string{"*"}, Resources: []string{"*"},
+		Verbs: []string{"get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"},
+	}}})
+	h.create(&rbacv1.ClusterRoleBinding{
+		ObjectMeta: metav1.ObjectMeta{Name: testWriters},
+		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: testWriters},
+		Subjects:   []rbacv1.Subject{{Kind: "Group", APIGroup: rbacv1.GroupName, Name: testWriters}},
+	})
 	// matrctl pki publish 写进 hub 的公开与私密材料。
 	h.create(h.pki.rootConfigMap())
 	for _, ca := range []*pki.CA{h.pki.agent, h.pki.host, h.pki.gateway} {
 		h.create(caSecret(t, ca))
 	}
+	h.waitForPolicies()
 	return h
 }
 
-// controllerManagerRBAC 是 chart 给 matr-controller-manager 的多集群权限（templates/multicluster-rbac.yaml）与集群级
-// ClusterRole 的绑定。
-func controllerManagerRBAC() []client.Object {
-	cm := rbacv1.Subject{Kind: "ServiceAccount", Namespace: testPlatformNS, Name: names.ServiceAccountControllerManager}
-	all := []string{"get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"}
-	objs := []client.Object{
-		&rbacv1.ClusterRoleBinding{
-			ObjectMeta: metav1.ObjectMeta{Name: "matr:controller-manager"},
-			RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "matr:controller-manager"},
-			Subjects:   []rbacv1.Subject{cm},
-		},
-		&rbacv1.ClusterRole{
-			ObjectMeta: metav1.ObjectMeta{Name: names.RoleControllerManagerClusterNS},
-			Rules: []rbacv1.PolicyRule{
-				{APIGroups: []string{""}, Resources: []string{"secrets", "configmaps", "serviceaccounts", "resourcequotas"}, Verbs: all},
-				{APIGroups: []string{"rbac.authorization.k8s.io"}, Resources: []string{"rolebindings"}, Verbs: all},
-				{APIGroups: []string{"coordination.k8s.io"}, Resources: []string{"leases"}, Verbs: all},
-				{APIGroups: []string{"delivery.matrspace.com"}, Resources: []string{"bundledeployments"}, Verbs: all},
-				{APIGroups: []string{"delivery.matrspace.com"}, Resources: []string{"bundledeployments/finalizers"}, Verbs: []string{"update"}},
-				{APIGroups: []string{"cluster.matrspace.com"}, Resources: []string{"clusterreports", "enrollments"}, Verbs: all},
-			},
-		},
+// chartRender 是 chart 里多集群两个模板的渲染结果（相对仓库根目录），由集群控制器的测试维护：改了模板之后照那边
+// chart_test.go 的说明重新渲染，这里跟着用新的。
+const chartRender = "internal/controllers/cluster/testdata/multicluster.yaml"
+
+// testWriters 是测试里给平台管理员与探测身份加的组（见 startEnv）。
+const testWriters = "test:writers"
+
+// requester 是一个请求身份（经 impersonation 发请求，RBAC 与准入策略看到的就是它的用户名、组与附加信息）。
+type requester struct {
+	user   string
+	groups []string
+	extra  map[string][]string
+}
+
+func serviceAccountRequester(ns, name string) requester {
+	return requester{user: "system:serviceaccount:" + ns + ":" + name,
+		groups: []string{"system:serviceaccounts", "system:serviceaccounts:" + ns, "system:authenticated"}}
+}
+
+var (
+	// asControllerManager 是 matr-controller-manager（注册控制器的 Manager 用它）。
+	asControllerManager = serviceAccountRequester(testPlatformNS, names.ServiceAccountControllerManager)
+	// asGateway 是网关 matr-apiserver：建令牌 Secret 与 Enrollment（多集群规格 MC-06）。
+	asGateway = serviceAccountRequester(testPlatformNS, names.ServiceAccountAPIServer)
+	// asConsoleAdmin 是经控制台、带会话凭据的平台管理员：只有它（与控制器）能写 Enrollment 的 spec.decision。
+	asConsoleAdmin = requester{user: "matr:proxy",
+		groups: []string{names.Authenticated, names.GlobalGroup("platform-admin"), testWriters, "system:authenticated"},
+		extra: map[string][]string{"matrspace.com/channel": {"console"}, "matrspace.com/credential": {"session"},
+			"matrspace.com/path": {"hub"}}}
+	// asWriter 是有 RBAC 写权限、却不是平台组件的用户：准入策略应当拒绝它。
+	asWriter = requester{user: "alice", groups: []string{testWriters, "system:authenticated"}}
+)
+
+// impersonating 返回以 id 身份发请求的 rest 配置。测试里构造 impersonation 不受产品代码的门禁（.golangci.yml 的
+// forbidigo，RFC 0001 §5.1 第 3 点）约束。
+func impersonating(cfg *rest.Config, id requester) *rest.Config {
+	c := rest.CopyConfig(cfg)
+	c.Impersonate = rest.ImpersonationConfig{UserName: id.user, Groups: id.groups, Extra: id.extra} //nolint:forbidigo // 测试以 impersonation 模拟各身份，见上
+	return c
+}
+
+// as 返回以 id 身份发请求的客户端。
+func (h *envHarness) as(id requester) client.Client {
+	h.t.Helper()
+	c, err := client.New(impersonating(h.cfg, id), client.Options{Scheme: h.scheme})
+	if err != nil {
+		h.t.Fatal(err)
 	}
-	role := func(ns, name string, rules ...rbacv1.PolicyRule) {
-		objs = append(objs,
-			&rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name}, Rules: rules},
-			&rbacv1.RoleBinding{
-				ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name},
-				RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: name},
-				Subjects:   []rbacv1.Subject{cm},
-			})
+	return c
+}
+
+// createAs 以 id 身份建对象。
+func (h *envHarness) createAs(id requester, obj client.Object) {
+	h.t.Helper()
+	if err := h.as(id).Create(h.ctx, obj); err != nil {
+		h.t.Fatalf("create %T %s as %s: %v", obj, obj.GetName(), id.user, err)
 	}
-	read := []string{"get", "list", "watch"}
-	role(names.PKINamespace, "matr:controller-manager:pki",
-		rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"secrets"}, Verbs: read, ResourceNames: []string{"matr-ca-agent", "matr-ca-gateway", "matr-ca-host"}},
-		rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"configmaps"}, Verbs: read, ResourceNames: []string{pki.ConfigMapRootCA}})
-	role(names.RegistrationNamespace, "matr:controller-manager:registration",
-		rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"secrets"}, Verbs: all})
-	role(names.GatewayCertsNamespace, "matr:controller-manager:gateway-certs",
-		rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"secrets"}, Verbs: []string{"create"}},
-		rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"secrets"}, Verbs: []string{"get", "list", "watch", "update", "patch"}, ResourceNames: []string{pki.SecretGatewayTunnelTLS}})
-	role(testPlatformNS, "matr:controller-manager:pki-public",
-		rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"configmaps"}, Verbs: []string{"create"}},
-		rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"configmaps"}, Verbs: []string{"get", "list", "watch", "update", "patch"}, ResourceNames: []string{pki.ConfigMapPKIPublic}})
-	return objs
+}
+
+// deniedBy 报告 err 是不是准入策略 policy 的拒绝。
+func deniedBy(err error, policy string) bool {
+	return err != nil && strings.Contains(err.Error(), "ValidatingAdmissionPolicy '"+policy+"'")
+}
+
+// waitForPolicies 等注册控制器与网关的写会碰到的几条准入策略生效（apiserver 经 informer 装载策略，创建之后要过一会儿
+// 才拦得住）：每条用一个预期被它拒绝的试运行请求探测，没有副作用。不等的话，控制器早期的写可能在策略生效之前溜过去，
+// 测试就证明不了它们过得了准入。
+func (h *envHarness) waitForPolicies() {
+	h.t.Helper()
+	probeNS := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: clusterv1alpha1.NamespaceName("probe"),
+		Labels: map[string]string{clusterv1alpha1.LabelClusterName: "probe", clusterv1alpha1.LabelClusterID: "probe"}}}
+	plainNS := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "probe-plain"}}
+	h.create(probeNS)
+	h.create(plainNS)
+	probe := func(ns string) *clusterv1alpha1.Enrollment {
+		return &clusterv1alpha1.Enrollment{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "probe"},
+			Spec: clusterv1alpha1.EnrollmentSpec{Type: clusterv1alpha1.EnrollmentRecoveryWindow,
+				Subject:   clusterv1alpha1.EnrollmentSubject{Kind: clusterv1alpha1.SubjectAgent, ClusterID: "probe"},
+				ExpiresAt: &metav1.Time{Time: time.Now().Add(time.Hour)}}}
+	}
+	w := h.as(asWriter)
+	dry := client.DryRunAll
+	for policy, try := range map[string]func() error{
+		"matr-enrollment-writes":    func() error { return w.Create(h.ctx, probe(probeNS.Name), dry) },
+		"matr-enrollment-placement": func() error { return w.Create(h.ctx, probe(plainNS.Name), dry) },
+		"matr-registration-secrets": func() error {
+			return w.Create(h.ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: names.RegistrationNamespace, Name: "probe"}}, dry)
+		},
+		"matr-cluster-namespace-guard": func() error {
+			return w.Create(h.ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: probeNS.Name, Name: "probe"}}, dry)
+		},
+	} {
+		h.eventually("wait for policy "+policy, time.Minute, func() error {
+			if err := try(); !deniedBy(err, policy) {
+				return fmt.Errorf("probe not denied by %s yet: %w", policy, err)
+			}
+			return nil
+		})
+	}
 }
 
 func (h *envHarness) create(obj client.Object) {
@@ -252,14 +328,15 @@ func (h *envHarness) addCluster(name string, mut func(*clusterv1alpha1.Cluster))
 // Enrollment 控制器（模拟选主切换间隙里的第二个副本）。
 func (h *envHarness) startManager(second bool) {
 	h.t.Helper()
-	cfg := rest.CopyConfig(h.cfg)
-	// 以 impersonation 扮成 matr-controller-manager：RBAC 看到的就是它的用户名与组。测试里构造 impersonation 不受
-	// 产品代码的门禁（.golangci.yml 的 forbidigo，RFC 0001 §5.1 第 3 点）约束。
-	cfg.Impersonate = rest.ImpersonationConfig{ //nolint:forbidigo // 测试以 impersonation 模拟 matr-controller-manager，见上
-		UserName: "system:serviceaccount:" + testPlatformNS + ":" + names.ServiceAccountControllerManager,
-		Groups:   []string{"system:serviceaccounts", "system:serviceaccounts:" + testPlatformNS, "system:authenticated"},
-	}
-	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
+	h.startManagerWith(second, nil)
+}
+
+// startManagerWith 同 startManager，起之前先用 mut 改配置。Manager 在当前（子）测试结束时停下。
+func (h *envHarness) startManagerWith(second bool, mut func(*Options)) {
+	h.t.Helper()
+	t := h.t
+	// 以 impersonation 扮成 matr-controller-manager：RBAC 与准入策略看到的就是它的用户名与组。
+	mgr, err := ctrl.NewManager(impersonating(h.cfg, asControllerManager), ctrl.Options{
 		Scheme:                 h.scheme,
 		Metrics:                metricsserver.Options{BindAddress: "0"},
 		HealthProbeBindAddress: "0",
@@ -273,6 +350,9 @@ func (h *envHarness) startManager(second bool) {
 	o.MaxConcurrentReconciles = 8
 	o.PublishInterval = 200 * time.Millisecond
 	o.GatewayCertCheckInterval = 500 * time.Millisecond
+	if mut != nil {
+		mut(&o)
+	}
 	setup := Setup
 	if second {
 		setup = SetupEnrollmentReconciler
@@ -283,15 +363,15 @@ func (h *envHarness) startManager(second bool) {
 	ctx, cancel := context.WithCancel(h.ctx)
 	done := make(chan error, 1)
 	go func() { done <- mgr.Start(ctx) }()
-	h.t.Cleanup(func() {
+	t.Cleanup(func() {
 		cancel()
 		select {
 		case err := <-done:
 			if err != nil {
-				h.t.Errorf("Manager 退出时返回错误：%v", err)
+				t.Errorf("Manager 退出时返回错误：%v", err)
 			}
 		case <-time.After(30 * time.Second):
-			h.t.Error("Manager 在 30 秒内没有退出")
+			t.Error("Manager 在 30 秒内没有退出")
 		}
 	})
 }
@@ -348,6 +428,45 @@ func (h *envHarness) deleteAndWait(e *clusterv1alpha1.Enrollment) {
 	})
 }
 
+// runQuotaController 代替 kube-controller-manager 的配额控制器写 ns 里配额的用量：envtest 没有它，配额准入在
+// status.hard 为空时把配额管着的对象一律拒掉，删除对象也不会自己扣回用量。先同步写一次，之后每 200 毫秒按命名空间里
+// 实有的 Enrollment 数改写，直到当前（子）测试结束。
+func (h *envHarness) runQuotaController(ns string) {
+	h.t.Helper()
+	write := func() error {
+		var q corev1.ResourceQuota
+		if err := h.admin.Get(h.ctx, client.ObjectKey{Namespace: ns, Name: clustercontroller.ResourceQuotaName}, &q); err != nil {
+			return err
+		}
+		var list clusterv1alpha1.EnrollmentList
+		if err := h.admin.List(h.ctx, &list, client.InNamespace(ns)); err != nil {
+			return err
+		}
+		q.Status.Hard = q.Spec.Hard.DeepCopy()
+		q.Status.Used = corev1.ResourceList{
+			clustercontroller.EnrollmentQuotaResource: *resource.NewQuantity(int64(len(list.Items)), resource.DecimalSI),
+		}
+		return h.admin.Status().Update(h.ctx, &q)
+	}
+	if err := write(); err != nil {
+		h.t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(h.ctx)
+	done := make(chan struct{})
+	h.t.Cleanup(func() { cancel(); <-done })
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(200 * time.Millisecond):
+				_ = write() // 与配额准入的写冲突时下一轮再写
+			}
+		}
+	}()
+}
+
 func (h *envHarness) tokenSecret(tok token.Token) (*corev1.Secret, error) {
 	var s corev1.Secret
 	err := h.admin.Get(h.ctx, client.ObjectKey{Namespace: names.RegistrationNamespace, Name: tok.SecretName()}, &s)
@@ -369,7 +488,7 @@ func TestRegistrationEnvtest(t *testing.T) {
 			t.Fatal(err)
 		}
 		tok, ts := issueToken(t, token.KindJoin, &cur, time.Now(), token.DefaultTTL)
-		h.create(ts)
+		h.createAs(asGateway, ts)
 		const n = 100
 		enrollments := make([]*clusterv1alpha1.Enrollment, n)
 		for i := range n {
@@ -380,7 +499,8 @@ func TestRegistrationEnvtest(t *testing.T) {
 		var wg sync.WaitGroup
 		errs := make(chan error, n)
 		for _, e := range enrollments {
-			wg.Go(func() { errs <- h.admin.Create(h.ctx, e) })
+			gw := h.as(asGateway)
+			wg.Go(func() { errs <- gw.Create(h.ctx, e) })
 		}
 		wg.Wait()
 		close(errs)
@@ -389,19 +509,26 @@ func TestRegistrationEnvtest(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		// 被拒的（TokenAlreadyUsed）只留 UnauthenticatedDenialRetention 就被回收：每个只在第一次看到终态时记下，之后
+		// 不再读。
 		var issued []*clusterv1alpha1.Enrollment
+		final := map[string]bool{}
 		h.eventually("all 100 enrollments complete", 2*time.Minute, func() error {
-			issued = issued[:0]
 			pending := 0
 			for _, e := range enrollments {
+				if final[e.Name] {
+					continue
+				}
 				got := h.enrollment(e)
 				switch got.Status.Phase {
 				case clusterv1alpha1.EnrollmentPhaseIssued:
 					issued = append(issued, got)
+					final[e.Name] = true
 				case clusterv1alpha1.EnrollmentPhaseDenied:
 					if got.Status.Reason != clusterv1alpha1.EnrollmentReasonTokenAlreadyUsed {
 						return fmt.Errorf("enrollment %s denied with %s: %s", got.Name, got.Status.Reason, got.Status.Message)
 					}
+					final[e.Name] = true
 				default:
 					pending++
 				}
@@ -445,11 +572,11 @@ func TestRegistrationEnvtest(t *testing.T) {
 		var cur clusterv1alpha1.Cluster
 		_ = h.admin.Get(h.ctx, client.ObjectKeyFromObject(c), &cur)
 		tok, ts := issueToken(t, token.KindJoin, &cur, time.Now(), token.DefaultTTL)
-		h.create(ts)
+		h.createAs(asGateway, ts)
 		key := newKey(t)
 		e := tokenEnrollment(t, tok, clusterv1alpha1.EnrollmentInitial, requestID(1), key, clusterv1alpha1.PrivilegeProfileFull)
 		e.Spec.Subject.ClusterID = cur.Spec.ClusterID
-		h.create(e)
+		h.createAs(asGateway, e)
 		got := h.waitPhase(e, clusterv1alpha1.EnrollmentPhaseAwaitingApproval)
 		if got.Status.Reason != ReasonManualApproval {
 			t.Fatalf("reason %s", got.Status.Reason)
@@ -460,7 +587,7 @@ func TestRegistrationEnvtest(t *testing.T) {
 			t.Fatalf("a Manual enrollment moved on without approval: %+v, decision %s", got.Status, got.Spec.Decision)
 		}
 		got.Spec.Decision = clusterv1alpha1.DecisionApproved
-		if err := h.admin.Update(h.ctx, got); err != nil {
+		if err := h.as(asConsoleAdmin).Update(h.ctx, got); err != nil {
 			t.Fatal(err)
 		}
 		if issued := h.waitPhase(e, clusterv1alpha1.EnrollmentPhaseIssued); issued.Status.Certificate == "" {
@@ -478,10 +605,10 @@ func TestRegistrationEnvtest(t *testing.T) {
 		var cur clusterv1alpha1.Cluster
 		_ = h.admin.Get(h.ctx, client.ObjectKeyFromObject(c), &cur)
 		tok, ts := issueToken(t, token.KindJoin, &cur, time.Now(), token.DefaultTTL)
-		h.create(ts)
+		h.createAs(asGateway, ts)
 		e := tokenEnrollment(t, tok, clusterv1alpha1.EnrollmentInitial, requestID(1), newKey(t), clusterv1alpha1.PrivilegeProfileRestricted)
 		e.Spec.Subject.ClusterID = cur.Spec.ClusterID
-		h.create(e)
+		h.createAs(asGateway, e)
 		got := h.waitPhase(e, clusterv1alpha1.EnrollmentPhaseDenied)
 		if got.Status.Reason != clusterv1alpha1.EnrollmentReasonRestrictedProfileNotAvailable {
 			t.Fatalf("reason %s", got.Status.Reason)
@@ -499,12 +626,12 @@ func TestRegistrationEnvtest(t *testing.T) {
 		var cur clusterv1alpha1.Cluster
 		_ = h.admin.Get(h.ctx, client.ObjectKeyFromObject(c), &cur)
 		tok, ts := issueToken(t, token.KindJoin, &cur, time.Now(), token.DefaultTTL)
-		h.create(ts)
+		h.createAs(asGateway, ts)
 		key := newKey(t)
 		submit := func(k *ecdsa.PrivateKey) *clusterv1alpha1.Enrollment {
 			e := tokenEnrollment(t, tok, clusterv1alpha1.EnrollmentInitial, requestID(1), k, clusterv1alpha1.PrivilegeProfileFull)
 			e.Spec.Subject.ClusterID = cur.Spec.ClusterID
-			h.create(e)
+			h.createAs(asGateway, e)
 			return e
 		}
 		first := submit(key)
@@ -531,7 +658,7 @@ func TestRegistrationEnvtest(t *testing.T) {
 		var cur clusterv1alpha1.Cluster
 		_ = h.admin.Get(h.ctx, client.ObjectKeyFromObject(c), &cur)
 		early, ts := issueToken(t, token.KindRecovery, &cur, time.Now().Add(-time.Minute), token.DefaultTTL)
-		h.create(ts)
+		h.createAs(asGateway, ts)
 		time.Sleep(500 * time.Millisecond) // 令牌控制器先处理一遍（未到期，留着）
 		if _, err := h.tokenSecret(early); err != nil {
 			t.Fatalf("token before the revocation: %v", err)
@@ -547,7 +674,7 @@ func TestRegistrationEnvtest(t *testing.T) {
 			return nil
 		})
 		later, ts2 := issueToken(t, token.KindRecovery, &cur, time.Now().Add(time.Second), token.DefaultTTL)
-		h.create(ts2)
+		h.createAs(asGateway, ts2)
 		time.Sleep(500 * time.Millisecond)
 		if _, err := h.tokenSecret(later); err != nil {
 			t.Fatalf("token issued after the revocation: %v", err)
@@ -561,12 +688,12 @@ func TestRegistrationEnvtest(t *testing.T) {
 		var cur clusterv1alpha1.Cluster
 		_ = h.admin.Get(h.ctx, client.ObjectKeyFromObject(c), &cur)
 		tok, ts := issueToken(t, token.KindJoin, &cur, time.Now(), token.DefaultTTL)
-		h.create(ts)
+		h.createAs(asGateway, ts)
 		for i := range token.MaxFailures {
 			e := tokenEnrollment(t, tok, clusterv1alpha1.EnrollmentInitial, requestID(i+1), newKey(t), clusterv1alpha1.PrivilegeProfileFull)
 			e.Spec.Subject.ClusterID = cur.Spec.ClusterID
 			e.Spec.TokenSecretHash = token.HashSecret(fmt.Sprintf("guess-%d", i))
-			h.create(e)
+			h.createAs(asGateway, e)
 			if got := h.waitPhase(e, clusterv1alpha1.EnrollmentPhaseDenied); got.Status.Reason != clusterv1alpha1.EnrollmentReasonTokenMismatch {
 				t.Fatalf("reason %s", got.Status.Reason)
 			}
@@ -586,9 +713,9 @@ func TestRegistrationEnvtest(t *testing.T) {
 		var cur clusterv1alpha1.Cluster
 		_ = h.admin.Get(h.ctx, client.ObjectKeyFromObject(c), &cur)
 		old, s1 := issueToken(t, token.KindJoin, &cur, time.Now().Add(-time.Minute), token.DefaultTTL)
-		h.create(s1)
+		h.createAs(asGateway, s1)
 		fresh, s2 := issueToken(t, token.KindJoin, &cur, time.Now(), token.DefaultTTL)
-		h.create(s2)
+		h.createAs(asGateway, s2)
 		h.eventually("older token deleted", 30*time.Second, func() error {
 			if _, err := h.tokenSecret(old); !apierrors.IsNotFound(err) {
 				return fmt.Errorf("older token still exists (%w)", err)
@@ -597,6 +724,181 @@ func TestRegistrationEnvtest(t *testing.T) {
 		})
 		if _, err := h.tokenSecret(fresh); err != nil {
 			t.Fatalf("newer token: %v", err)
+		}
+	})
+
+	// 检查点 1 的复核 S4/S7：不知道令牌的人塞进来的 Enrollment 占不住续期的位置。集群命名空间的 Enrollment 配额
+	// （clusterv1alpha1.MaxEnrollmentsPerCluster）由入网与续期共用；网关为任何写得出令牌格式的请求建 Enrollment。
+	// 拒绝之后留 1 小时的话，十个凭不存在的令牌的请求就把配额占满一小时，agent 的续期建不出来。现在这类拒绝只留
+	// UnauthenticatedDenialRetention：先证明配额确实挡住了续期，再看它们被回收、续期照常签发。
+	t.Run("junk enrollments do not block a renewal", func(t *testing.T) {
+		h.t = t
+		c := h.addCluster("quota", nil)
+		var cur clusterv1alpha1.Cluster
+		if err := h.admin.Get(h.ctx, client.ObjectKeyFromObject(c), &cur); err != nil {
+			t.Fatal(err)
+		}
+		ns := clusterv1alpha1.NamespaceName(c.Name)
+		h.create(&corev1.ResourceQuota{
+			ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: clustercontroller.ResourceQuotaName},
+			Spec: corev1.ResourceQuotaSpec{Hard: corev1.ResourceList{
+				clustercontroller.EnrollmentQuotaResource: *resource.NewQuantity(clusterv1alpha1.MaxEnrollmentsPerCluster, resource.DecimalSI),
+			}},
+		})
+		h.runQuotaController(ns)
+		gw := h.as(asGateway)
+
+		// agent 先正常入网，拿到证书（私钥 k0）；完结 1 小时后控制器回收它，这里由测试删掉。
+		tok, ts := issueToken(t, token.KindJoin, &cur, time.Now(), token.DefaultTTL)
+		h.createAs(asGateway, ts)
+		k0 := newKey(t)
+		initial := tokenEnrollment(t, tok, clusterv1alpha1.EnrollmentInitial, requestID(1), k0, clusterv1alpha1.PrivilegeProfileFull)
+		initial.Spec.Subject.ClusterID = cur.Spec.ClusterID
+		h.createAs(asGateway, initial)
+		h.waitPhase(initial, clusterv1alpha1.EnrollmentPhaseIssued)
+		h.deleteAndWait(initial)
+
+		// 配额那么多个凭不存在的令牌的请求：网关照建（它读不到令牌 Secret），控制器拒为 TokenInvalid。
+		junk := make([]*clusterv1alpha1.Enrollment, clusterv1alpha1.MaxEnrollmentsPerCluster)
+		for i := range junk {
+			fake := token.Token{Kind: token.KindJoin, Cluster: c.Name, ID: fmt.Sprintf("junk%06d", i)}
+			e := tokenEnrollment(t, fake, clusterv1alpha1.EnrollmentInitial, requestID(100+i), newKey(t), clusterv1alpha1.PrivilegeProfileFull)
+			e.Spec.Subject.ClusterID = cur.Spec.ClusterID
+			h.eventually("create junk enrollment "+e.Name, 30*time.Second, func() error { return gw.Create(h.ctx, e.DeepCopy()) })
+			junk[i] = e
+		}
+		for _, e := range junk {
+			if got := h.waitPhase(e, clusterv1alpha1.EnrollmentPhaseDenied); got.Status.Reason != clusterv1alpha1.EnrollmentReasonTokenInvalid {
+				t.Fatalf("junk enrollment %s denied with %s", e.Name, got.Status.Reason)
+			}
+		}
+		// 这里只有主 Manager（默认的一分钟保留期）：配额满着，续期建不出来。
+		k1 := newKey(t)
+		renewal := renewalEnrollmentFor(t, c.Name, cur.Spec.ClusterID, requestID(2), k0, k1)
+		if err := gw.Create(h.ctx, renewal.DeepCopy()); !apierrors.IsForbidden(err) || !strings.Contains(err.Error(), "exceeded quota") {
+			t.Fatalf("with %d junk enrollments the renewal was not stopped by the quota: %v", len(junk), err)
+		}
+
+		// 再起一个只跑 Enrollment 控制器的副本，没通过核对的拒绝只留两秒（生产里一分钟），测试不必等满一分钟。
+		h.startManagerWith(true, func(o *Options) { o.UnauthenticatedDenialRetention = 2 * time.Second })
+		h.eventually("junk enrollments collected", time.Minute, func() error {
+			var list clusterv1alpha1.EnrollmentList
+			if err := h.admin.List(h.ctx, &list, client.InNamespace(ns)); err != nil {
+				return err
+			}
+			if len(list.Items) > 0 {
+				return fmt.Errorf("%d enrollments left", len(list.Items))
+			}
+			return nil
+		})
+		h.eventually("renewal admitted", 30*time.Second, func() error { return gw.Create(h.ctx, renewal.DeepCopy()) })
+		if got := h.waitPhase(renewal, clusterv1alpha1.EnrollmentPhaseIssued); got.Status.Certificate == "" {
+			t.Fatal("renewal issued without a certificate")
+		}
+	})
+
+	// 检查点 1 的复核 S5（控制器一侧）：Manual 时到达、停在待批准的请求，Cluster 改成 Automatic 之后仍要平台管理员
+	// 经控制台明确批准。改批准方式由准入策略另管（chart 一侧）；这里以 hub 管理员改，只看控制器不追溯。
+	t.Run("switching approval to Automatic is not retroactive", func(t *testing.T) {
+		h.t = t
+		c := h.addCluster("flip", func(c *clusterv1alpha1.Cluster) {
+			c.Spec.Registration.Approval = clusterv1alpha1.ApprovalManual
+		})
+		var cur clusterv1alpha1.Cluster
+		if err := h.admin.Get(h.ctx, client.ObjectKeyFromObject(c), &cur); err != nil {
+			t.Fatal(err)
+		}
+		tok, ts := issueToken(t, token.KindJoin, &cur, time.Now(), token.DefaultTTL)
+		h.createAs(asGateway, ts)
+		e := tokenEnrollment(t, tok, clusterv1alpha1.EnrollmentInitial, requestID(1), newKey(t), clusterv1alpha1.PrivilegeProfileFull)
+		e.Spec.Subject.ClusterID = cur.Spec.ClusterID
+		h.createAs(asGateway, e)
+		if got := h.waitPhase(e, clusterv1alpha1.EnrollmentPhaseAwaitingApproval); got.Status.Reason != ReasonManualApproval {
+			t.Fatalf("reason %s", got.Status.Reason)
+		}
+
+		cur.Spec.Registration.Approval = clusterv1alpha1.ApprovalAutomatic
+		if err := h.admin.Update(h.ctx, &cur); err != nil {
+			t.Fatal(err)
+		}
+		// 控制器经 Cluster 的 watch 重新判断，说明里写明为什么仍在等。
+		var got *clusterv1alpha1.Enrollment
+		h.eventually("re-evaluated after the approval change", 30*time.Second, func() error {
+			got = h.enrollment(e)
+			if !strings.Contains(got.Status.Message, "does not approve requests that were already waiting") {
+				return fmt.Errorf("%s/%s: %s, decision %s", got.Status.Phase, got.Status.Reason, got.Status.Message, got.Spec.Decision)
+			}
+			return nil
+		})
+		if got.Status.Phase != clusterv1alpha1.EnrollmentPhaseAwaitingApproval || got.Spec.Decision != clusterv1alpha1.DecisionPending ||
+			got.Status.Certificate != "" {
+			t.Fatalf("switching to Automatic moved a waiting request on: %s/%s, decision %s", got.Status.Phase, got.Status.Reason, got.Spec.Decision)
+		}
+		got.Spec.Decision = clusterv1alpha1.DecisionApproved
+		if err := h.as(asConsoleAdmin).Update(h.ctx, got); err != nil {
+			t.Fatal(err)
+		}
+		h.waitPhase(e, clusterv1alpha1.EnrollmentPhaseIssued)
+	})
+
+	// 检查点 1 的复核 S2 与 S3：平台管理员经控制台拒绝的请求，回收之后按同一个名字重建（改报记录里的 UID）也不再受理；
+	// 待批准的说明里没有 UID。令牌上的消费记录与结果只有注册控制器写得了：网关连更新令牌 Secret 的权限都没有。
+	t.Run("an administrator's denial is final", func(t *testing.T) {
+		h.t = t
+		c := h.addCluster("denied", nil)
+		var cur clusterv1alpha1.Cluster
+		if err := h.admin.Get(h.ctx, client.ObjectKeyFromObject(c), &cur); err != nil {
+			t.Fatal(err)
+		}
+		jt, js := issueToken(t, token.KindJoin, &cur, time.Now(), token.DefaultTTL)
+		h.createAs(asGateway, js)
+		first := tokenEnrollment(t, jt, clusterv1alpha1.EnrollmentInitial, requestID(1), newKey(t), clusterv1alpha1.PrivilegeProfileFull)
+		first.Spec.Subject.ClusterID = cur.Spec.ClusterID
+		h.createAs(asGateway, first)
+		h.waitPhase(first, clusterv1alpha1.EnrollmentPhaseIssued) // 记下 kube-system UID
+
+		rt, rs := issueToken(t, token.KindRecovery, &cur, time.Now(), token.DefaultTTL)
+		h.createAs(asGateway, rs)
+		attacker := newKey(t)
+		const wrongUID = "99999999-0000-4000-8000-000000000000"
+		submit := func(uid string) *clusterv1alpha1.Enrollment {
+			e := tokenEnrollment(t, rt, clusterv1alpha1.EnrollmentRecovery, requestID(2), attacker, clusterv1alpha1.PrivilegeProfileFull)
+			e.Spec.Subject.ClusterID = cur.Spec.ClusterID
+			e.Spec.Reported.KubeSystemUID = uid
+			h.createAs(asGateway, e)
+			return e
+		}
+		imp := submit(wrongUID)
+		got := h.waitPhase(imp, clusterv1alpha1.EnrollmentPhaseAwaitingApproval)
+		if got.Status.Reason != ReasonKubeSystemUIDChanged {
+			t.Fatalf("reason %s", got.Status.Reason)
+		}
+		if strings.Contains(got.Status.Message, testKubeSystem) || strings.Contains(got.Status.Message, wrongUID) {
+			t.Fatalf("the hold message carries a kube-system UID: %q", got.Status.Message)
+		}
+		got.Spec.Decision = clusterv1alpha1.DecisionDenied
+		if err := h.as(asConsoleAdmin).Update(h.ctx, got); err != nil {
+			t.Fatal(err)
+		}
+		if d := h.waitPhase(imp, clusterv1alpha1.EnrollmentPhaseDenied); d.Status.Reason != clusterv1alpha1.EnrollmentReasonRejected {
+			t.Fatalf("reason %s", d.Status.Reason)
+		}
+		s, err := h.tokenSecret(rt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if token.OutcomeOf(s) != token.OutcomeDenied || token.ConsumedByUID(s) != string(got.UID) {
+			t.Fatalf("token record: outcome %q, consumer %q (enrollment %s)", token.OutcomeOf(s), token.ConsumedByUID(s), got.UID)
+		}
+		s.Annotations[token.AnnotationOutcome] = string(token.OutcomeIssued)
+		if err := h.as(asGateway).Update(h.ctx, s); !apierrors.IsForbidden(err) {
+			t.Fatalf("the gateway rewrote the token record: %v", err)
+		}
+		h.deleteAndWait(imp) // 生产里完结 1 小时后由控制器回收
+
+		again := submit(testKubeSystem)
+		if d := h.waitPhase(again, clusterv1alpha1.EnrollmentPhaseDenied); d.Status.Reason != clusterv1alpha1.EnrollmentReasonTokenAlreadyUsed {
+			t.Fatalf("the re-created request was denied with %s: %s", d.Status.Reason, d.Status.Message)
 		}
 	})
 

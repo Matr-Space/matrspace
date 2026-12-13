@@ -190,18 +190,24 @@ func tokenEnrollment(t testing.TB, tok token.Token, typ clusterv1alpha1.Enrollme
 // renewalEnrollment 是 agent 用 current（当前证书的私钥）为新私钥 next 申请续期时网关建的 Enrollment。
 func renewalEnrollment(t testing.TB, requestID string, current, next *ecdsa.PrivateKey) *clusterv1alpha1.Enrollment {
 	t.Helper()
+	return renewalEnrollmentFor(t, testClusterName, testClusterID, requestID, current, next)
+}
+
+// renewalEnrollmentFor 同 renewalEnrollment，集群由名字与集群 ID 给出（envtest 里每个用例一个集群）。
+func renewalEnrollmentFor(t testing.TB, cluster, clusterID, requestID string, current, next *ecdsa.PrivateKey) *clusterv1alpha1.Enrollment {
+	t.Helper()
 	csrPEM, pubPEM := makeCSR(t, next, csrTemplate())
 	block, _ := pem.Decode([]byte(csrPEM))
-	name := token.RenewalEnrollmentName(testClusterName, testClusterID, requestID)
+	name := token.RenewalEnrollmentName(cluster, clusterID, requestID)
 	proof, err := token.SignProof(current, block.Bytes, name)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return &clusterv1alpha1.Enrollment{
-		ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: name},
+		ObjectMeta: metav1.ObjectMeta{Namespace: clusterv1alpha1.NamespaceName(cluster), Name: name},
 		Spec: clusterv1alpha1.EnrollmentSpec{
 			Type:      clusterv1alpha1.EnrollmentRenewal,
-			Subject:   clusterv1alpha1.EnrollmentSubject{Kind: clusterv1alpha1.SubjectAgent, ClusterID: testClusterID},
+			Subject:   clusterv1alpha1.EnrollmentSubject{Kind: clusterv1alpha1.SubjectAgent, ClusterID: clusterID},
 			RequestID: requestID,
 			PublicKey: pubPEM,
 			CSR:       csrPEM,

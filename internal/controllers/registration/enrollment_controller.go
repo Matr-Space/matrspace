@@ -139,8 +139,10 @@ func (r *EnrollmentReconciler) reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, nil
 	}
 
+	// Cluster 不经缓存读：缓存滞后时刚建的 Cluster 会被当成不存在而终态拒绝，刚写的吊销时刻
+	// （certificatesNotBefore）也会被错过。Enrollment 不多，每次多一次 get 不贵。
 	var c clusterv1alpha1.Cluster
-	switch err := r.Get(ctx, client.ObjectKey{Name: name}, &c); {
+	switch err := r.APIReader.Get(ctx, client.ObjectKey{Name: name}, &c); {
 	case apierrors.IsNotFound(err):
 		return r.deny(ctx, &e, now, deny(ReasonClusterRemoved, "cluster %s does not exist", name))
 	case err != nil:

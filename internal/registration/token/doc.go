@@ -43,8 +43,8 @@ limitations under the License.
 //
 // # 供密钥扫描用的正则
 //
-// Patterns 列出每种前缀的扫描正则（RE2 语法，Go regexp、GitHub secret scanning 的自定义模式、gitleaks 都
-// 能用），测试核对本包生成的令牌都能被它命中。join token、恢复令牌与主机令牌的密文是 32 字节的 base64url，
+// Patterns 列出每种前缀的扫描正则（RE2 语法，Go regexp 与 gitleaks 可直接用；别的扫描器按各自的语法转写），
+// 测试核对本包生成的令牌都能被它命中、且不被别种凭据的正则命中。join token、恢复令牌与主机令牌的密文是 32 字节的 base64url，
 // 最后一个字符只编码 4 个有效比特、低 2 位恒为 0，所以总是字母或数字，结尾的 \b 不会漏掉以 - 或 _ 结尾的
 // 令牌；刷新令牌的密文长度不定、结尾可能是 - 或 _，正则不带结尾的 \b。
 //

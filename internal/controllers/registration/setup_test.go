@@ -54,6 +54,12 @@ func TestDefaultOptions(t *testing.T) {
 			o.AgentCertificateValidity = 6 * 24 * time.Hour
 		},
 		"negative workers": func(o *Options) { o.MaxConcurrentReconciles = -1 },
+		"no short retention": func(o *Options) {
+			o.UnauthenticatedDenialRetention = 0
+		},
+		"short retention longer than the retention": func(o *Options) {
+			o.UnauthenticatedDenialRetention = EnrollmentRetention + time.Second
+		},
 	} {
 		o := DefaultOptions()
 		mut(&o)

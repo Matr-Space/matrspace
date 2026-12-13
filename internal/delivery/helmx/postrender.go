@@ -22,8 +22,10 @@ import (
 	"regexp"
 	"strings"
 
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/cli-runtime/pkg/resource"
 	"sigs.k8s.io/kustomize/kyaml/kio"
 	kyaml "sigs.k8s.io/kustomize/kyaml/yaml"
 )
@@ -38,8 +40,10 @@ const (
 	RejectNamespaceViolation = "NamespaceViolation"
 	// RejectImageNotPinned：Pod 模板里的镜像不是 <matrspace.imageRegistry>/…@sha256:<digest>（契约第 3 条）。
 	RejectImageNotPinned = "ImageNotPinned"
-	// RejectListObject：渲染结果里有 List 类对象。kubectl 的资源构造器会把 List 展开，里面的对象就绕过了
-	// 上面几条检查，所以组件 chart 不得用它（契约第 2–4 条的补充）。
+	// RejectListObject：渲染结果里有按列表解码的文档。Helm 用 kubectl 的资源构造器（Unstructured().Flatten()）
+	// 建对象，unstructured.UnstructuredJSONScheme 把任何带顶层 items 字段的文档都当作列表，不管 kind 写的
+	// 是什么（kind: ConfigMap 加 items 也一样），再把每一项当作独立的对象应用；这些项就绕过了上面几条
+	// 检查，所以组件 chart 不得出现这样的文档（契约第 2–4 条的补充）。
 	RejectListObject = "ListObject"
 )
 
@@ -71,8 +75,13 @@ func (e *PostRenderError) Error() string {
 // §12.3 第 4 条）。
 //
 // Helm 4 默认的 PostRenderStrategyCombined 把钩子与普通模板合成一个流交给它，所以钩子对象同样受检查
-// （RFC 0003 附录 A 第 8 条）。读写用 Helm 自己合流时用的 kyaml：除了加的两个标签，其余字段与注解
+// （RFC 0003 附录 A 第 8 条）。加标签用 Helm 自己合流时用的 kyaml：除了加的两个标签，其余字段与注解
 // 原样保留，其中 Helm 拆回文件要用的 postrenderer.helm.sh/postrender-filename 注解一定要留着。
+//
+// 检查不看 kyaml 读到的样子，而是把加完标签的输出按 Helm 建对象的同一条路径解码（cli-runtime 的资源
+// 构造器 Unstructured().Stream()：YAMLOrJSONDecoder 切文档、转成 JSON、UnstructuredJSONScheme 解码），
+// 在解出来的对象上检查。两个解析器对同一段 YAML 的理解可以不同（顶层 items 字段让文档变成列表、合并键
+// << 带进来的 namespace 等），检查必须落在 Helm 真正要应用的那一份上。
 type PostRenderer struct {
 	// Extension 是扩展名（Bundle 名）。
 	Extension string
@@ -117,64 +126,79 @@ func (p *PostRenderer) Run(in *bytes.Buffer) (*bytes.Buffer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("post-renderer: parse rendered manifests: %w", err)
 	}
-	imageRE := ImagePattern(p.ImageRegistry)
-	var violations violationSet
 	for _, n := range nodes {
 		if n.IsNilOrEmpty() {
 			continue
 		}
-		meta, err := n.GetMeta()
-		if err != nil {
-			return nil, fmt.Errorf("post-renderer: read object metadata: %w", err)
-		}
-		gv, err := schema.ParseGroupVersion(meta.APIVersion)
-		if err != nil {
-			return nil, fmt.Errorf("post-renderer: %s %q: %w", meta.Kind, meta.Name, err)
-		}
-		gk := schema.GroupKind{Group: gv.Group, Kind: meta.Kind}
-		id := objectID(gk, meta.Namespace, meta.Name)
-		switch {
-		case meta.Kind == "":
-			return nil, fmt.Errorf("post-renderer: object %q has no kind", meta.Name)
-		case gk == schema.GroupKind{Group: "apiextensions.k8s.io", Kind: "CustomResourceDefinition"}:
-			violations.add(RejectCRDInTemplates, id)
-			continue
-		case gk == schema.GroupKind{Kind: "Namespace"}:
-			violations.add(RejectNamespaceObject, id)
-			continue
-		case strings.HasSuffix(meta.Kind, "List") && n.Field("items") != nil:
-			violations.add(RejectListObject, id)
-			continue
-		}
-		if meta.Namespace != "" && meta.Namespace != p.Namespace {
-			violations.add(RejectNamespaceViolation, id)
-		}
-		if path, ok := podSpecPaths[gk]; ok {
-			obj, err := n.Map()
-			if err != nil {
-				return nil, fmt.Errorf("post-renderer: %s: %w", id, err)
-			}
-			for _, bad := range unpinnedImages(obj, path, imageRE) {
-				violations.add(RejectImageNotPinned, id+" "+bad)
-			}
-		}
 		if err := n.PipeE(kyaml.SetLabel(LabelExtensionName, p.Extension)); err != nil {
-			return nil, fmt.Errorf("post-renderer: label %s: %w", id, err)
+			return nil, fmt.Errorf("post-renderer: label rendered object: %w", err)
 		}
 		if p.Owner != "" {
 			if err := n.PipeE(kyaml.SetLabel(LabelOwner, p.Owner)); err != nil {
-				return nil, fmt.Errorf("post-renderer: label %s: %w", id, err)
+				return nil, fmt.Errorf("post-renderer: label rendered object: %w", err)
 			}
 		}
-	}
-	if err := violations.err(); err != nil {
-		return nil, err
 	}
 	out, err := kio.StringAll(nodes)
 	if err != nil {
 		return nil, fmt.Errorf("post-renderer: write manifests: %w", err)
 	}
+	if err := p.check(out); err != nil {
+		return nil, err
+	}
 	return bytes.NewBufferString(out), nil
+}
+
+// check 按 Helm 建对象的路径解码 manifests（见 PostRenderer 的说明），检查契约第 2–4 条。解码失败时返回
+// 普通错误：Helm 建对象时同样会失败，这样的输出不能交出去。
+func (p *PostRenderer) check(manifests string) error {
+	infos, err := resource.NewLocalBuilder().
+		ContinueOnError().
+		Unstructured().
+		Stream(strings.NewReader(manifests), "post-render").
+		Do().
+		Infos()
+	if err != nil {
+		return fmt.Errorf("post-renderer: decode rendered manifests as Helm does: %w", err)
+	}
+	imageRE := ImagePattern(p.ImageRegistry)
+	var violations violationSet
+	for _, info := range infos {
+		if meta.IsListType(info.Object) {
+			gvk := info.Object.GetObjectKind().GroupVersionKind()
+			violations.add(RejectListObject, objectID(gvk.GroupKind(), info.Namespace, info.Name))
+			continue
+		}
+		u, ok := info.Object.(*unstructured.Unstructured)
+		if !ok {
+			return fmt.Errorf("post-renderer: unexpected decoded object %T", info.Object)
+		}
+		p.checkObject(u, imageRE, &violations)
+	}
+	return violations.err()
+}
+
+// checkObject 检查一个解码后的对象。种类按 GroupKind 认：没写 apiVersion 的文档 Helm 按核心组映射
+// （kind: Namespace 照样是命名空间），GroupKind 一样能认出来。
+func (p *PostRenderer) checkObject(u *unstructured.Unstructured, imageRE *regexp.Regexp, violations *violationSet) {
+	gk := u.GroupVersionKind().GroupKind()
+	id := objectID(gk, u.GetNamespace(), u.GetName())
+	switch gk {
+	case schema.GroupKind{Group: "apiextensions.k8s.io", Kind: "CustomResourceDefinition"}:
+		violations.add(RejectCRDInTemplates, id)
+		return
+	case schema.GroupKind{Kind: "Namespace"}:
+		violations.add(RejectNamespaceObject, id)
+		return
+	}
+	if ns := u.GetNamespace(); ns != "" && ns != p.Namespace {
+		violations.add(RejectNamespaceViolation, id)
+	}
+	if path, ok := podSpecPaths[gk]; ok {
+		for _, bad := range unpinnedImages(u.Object, path, imageRE) {
+			violations.add(RejectImageNotPinned, id+" "+bad)
+		}
+	}
 }
 
 // unpinnedImages 返回 PodSpec 里不匹配 re 的容器镜像，形如 container <名>: <镜像>。

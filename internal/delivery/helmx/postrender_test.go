@@ -20,10 +20,12 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/cli-runtime/pkg/resource"
 	"sigs.k8s.io/kustomize/kyaml/kio"
 )
 
@@ -83,6 +85,32 @@ items:
     name: kube-public
 `
 
+// configMapWithItems 是复核时实测能经 helmx.InstallOrUpgrade 装进集群的形状：kind 是 ConfigMap，顶层却有
+// items，Helm 把三项逐个应用。
+const configMapWithItems = `apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: carrier
+items:
+- apiVersion: v1
+  kind: Namespace
+  metadata:
+    name: evil-ns
+- apiVersion: v1
+  kind: ConfigMap
+  metadata:
+    name: evil-cm
+    namespace: kube-system
+- apiVersion: v1
+  kind: Pod
+  metadata:
+    name: evil-pod
+    namespace: default
+  spec:
+    containers:
+    - {name: c, image: "docker.io/library/busybox:latest"}
+`
+
 func TestPostRendererRejects(t *testing.T) {
 	for _, tc := range []struct {
 		desc string
@@ -112,6 +140,14 @@ spec: {}
 		{"typed list", RejectListObject, []string{
 			doc("x/templates/cm.yaml", "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: c\n"),
 			doc("x/templates/list.yaml", "apiVersion: v1\nkind: ConfigMapList\nmetadata:\n  name: l\nitems: []\n")}},
+		// Helm 的解码器只看顶层有没有 items：kind 写成 ConfigMap 也按列表展开，里面的 Namespace、别的命名空间的
+		// 对象与没钉 digest 的镜像都会被应用。整个文档拒绝。
+		{"ConfigMap carrying items", RejectListObject, []string{doc("x/templates/cm.yaml", configMapWithItems)}},
+		{"ConfigMap carrying items: null", RejectListObject, []string{doc("x/templates/cm.yaml", "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: c\nitems: null\n")}},
+		// YAML 合并键带进来的 namespace：kyaml 读 metadata 时看不到它，Helm 解码后的对象上有。
+		{"namespace through a merge key", RejectNamespaceViolation, []string{doc("x/templates/cm.yaml", "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: c\n  <<: {namespace: kube-system}\n")}},
+		// 没写 apiVersion 的 Namespace 由 Helm 按核心组映射，照样是命名空间。
+		{"Namespace without apiVersion", RejectNamespaceObject, []string{doc("x/templates/ns.yaml", "kind: Namespace\nmetadata:\n  name: other\n")}},
 		{"init container in a CronJob", RejectImageNotPinned, []string{doc("x/templates/cj.yaml", fmt.Sprintf(`apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -276,39 +312,59 @@ func TestPostRendererRequiresIdentity(t *testing.T) {
 	}
 }
 
-// FuzzPostRenderer：渲染结果来自 chart（已验签，但仍是外来内容）。不变式：不 panic；接受时输出里每个对象
-// 都带扩展标签，且没有 Namespace、CRD 与 List。
+// FuzzPostRenderer：渲染结果来自 chart（成员集群上已验签，hub 上不验签，都按外来内容对待）。不变式：不
+// panic；接受时，把输出按 Helm 建对象的路径（cli-runtime 的资源构造器 Unstructured().Flatten()，Helm 的
+// kube.Client.Build 用的就是它）解码，得到的每个对象都不是 Namespace 或 CRD、没有落在 release 命名空间
+// 之外、Pod 模板的镜像都钉在仓库与 digest 上，并且带扩展标签。断言读的是 Helm 的解码结果，不是后渲染器
+// 自己用的 kyaml：两者对同一段 YAML 的理解不同时，这里能看出来。
 func FuzzPostRenderer(f *testing.F) {
 	f.Add(deployment("d", pinned("registry.k8s.io/pause")))
 	f.Add(doc("x/templates/ns.yaml", "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: other\n"))
 	f.Add("apiVersion: v1\nkind: List\nitems: []\n")
+	f.Add(configMapWithItems)
+	f.Add("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: c\n  <<: {namespace: kube-system}\n")
 	f.Add("---\n---\n")
 	f.Add("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: [x\n")
+	r := testRenderer()
+	imageRE := ImagePattern(r.ImageRegistry)
 	f.Fuzz(func(t *testing.T, in string) {
 		out, err := testRenderer().Run(bytes.NewBufferString(in))
 		if err != nil {
 			return
 		}
-		nodes, err := kio.ParseAll(out.String())
+		infos, err := resource.NewLocalBuilder().ContinueOnError().Unstructured().Flatten().
+			Stream(strings.NewReader(out.String()), "fuzz").Do().Infos()
 		if err != nil {
-			t.Fatalf("output does not parse: %v\n%s", err, out)
+			t.Fatalf("accepted output does not decode the way Helm decodes it: %v\n%s", err, out)
 		}
-		for _, n := range nodes {
-			if n.IsNilOrEmpty() {
-				continue
+		for _, info := range infos {
+			u, ok := info.Object.(*unstructured.Unstructured)
+			if !ok {
+				t.Fatalf("accepted output decodes to %T", info.Object)
 			}
-			meta, err := n.GetMeta()
-			if err != nil {
-				continue
+			gvk := u.GroupVersionKind()
+			switch {
+			case gvk.Group == "" && gvk.Kind == "Namespace":
+				t.Fatalf("accepted a Namespace %q", u.GetName())
+			case gvk.Group == "apiextensions.k8s.io" && gvk.Kind == "CustomResourceDefinition":
+				t.Fatalf("accepted a CRD %q", u.GetName())
 			}
-			switch meta.Kind {
-			case "Namespace", "CustomResourceDefinition":
-				if meta.APIVersion == "v1" || strings.HasPrefix(meta.APIVersion, "apiextensions.k8s.io/") {
-					t.Fatalf("accepted %s/%s", meta.APIVersion, meta.Kind)
+			if ns := u.GetNamespace(); ns != "" && ns != r.Namespace {
+				t.Fatalf("accepted %s %q in namespace %q", gvk.Kind, u.GetName(), ns)
+			}
+			if path, ok := podSpecPaths[gvk.GroupKind()]; ok {
+				for _, list := range []string{"initContainers", "containers", "ephemeralContainers"} {
+					cs, _, _ := unstructured.NestedSlice(u.Object, append(slices.Clone(path), list)...)
+					for _, c := range cs {
+						image, _, _ := unstructured.NestedString(c.(map[string]any), "image")
+						if !imageRE.MatchString(image) {
+							t.Fatalf("accepted %s %q with image %q", gvk.Kind, u.GetName(), image)
+						}
+					}
 				}
 			}
-			if meta.Labels[LabelExtensionName] != "e2e-probe" {
-				t.Fatalf("object %s %q not labeled: %v", meta.Kind, meta.Name, meta.Labels)
+			if u.GetLabels()[LabelExtensionName] != r.Extension {
+				t.Fatalf("object %s %q not labeled: %v", gvk.Kind, u.GetName(), u.GetLabels())
 			}
 		}
 	})

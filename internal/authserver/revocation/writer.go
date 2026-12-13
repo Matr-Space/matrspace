@@ -385,9 +385,9 @@ func (w *Writer) writeUser(ctx context.Context, user Request, need time.Time) (*
 			return &existing, nil
 		}
 		taken = append(taken, obj.Name)
-		user.NotBefore = obj.Spec.NotBefore.Time.Add(time.Second)
+		user.NotBefore = obj.Spec.NotBefore.Add(time.Second)
 	}
-	return nil, fmt.Errorf("User revocation names %v are taken by entries that do not cover this revocation", taken)
+	return nil, fmt.Errorf("names %v for the User revocation are taken by entries that do not cover this revocation", taken)
 }
 
 // compact 删除该用户已被 User 条目 user 覆盖的条目（单点的 Session、Grant、Token，以及更早、更短的
@@ -441,13 +441,13 @@ func (w *Writer) compact(ctx context.Context, uid string, user *iamv1alpha1.Revo
 //     升级之后、合并列出之前才写的、撤的是 notBefore 之后签发的凭据的条目）不删，删了等于取消撤销。
 //     creationTimestamp 为零（不该发生）时不删。更早的 User 条目直接比 notBefore。
 func coveredBy(r, u *iamv1alpha1.Revocation) bool {
-	if u.Spec.Type != iamv1alpha1.RevocationUser || u.Spec.NotBefore == nil || r.Spec.ExpiresAt.Time.After(u.Spec.ExpiresAt.Time) {
+	if u.Spec.Type != iamv1alpha1.RevocationUser || u.Spec.NotBefore == nil || r.Spec.ExpiresAt.After(u.Spec.ExpiresAt.Time) {
 		return false
 	}
 	nb := u.Spec.NotBefore.Time
 	switch r.Spec.Type {
 	case iamv1alpha1.RevocationUser:
-		return r.Spec.Subject == u.Spec.Subject && r.Spec.NotBefore != nil && !r.Spec.NotBefore.Time.After(nb)
+		return r.Spec.Subject == u.Spec.Subject && r.Spec.NotBefore != nil && !r.Spec.NotBefore.After(nb)
 	case iamv1alpha1.RevocationSession, iamv1alpha1.RevocationGrant, iamv1alpha1.RevocationToken:
 		return !r.CreationTimestamp.IsZero() && !r.CreationTimestamp.Add(time.Second+MaxClockSkew).After(nb)
 	}

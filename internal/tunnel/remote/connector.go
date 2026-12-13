@@ -234,8 +234,10 @@ func (c *Connector) Serve(parent context.Context, h http.Handler) error {
 	}()
 	// exit 是 ctx 取消之后 Serve 的返回值：parent 取消是正常退出；否则是内层服务停了。
 	exit := func() error {
-		if parent.Err() != nil {
+		select {
+		case <-parent.Done():
 			return nil
+		default:
 		}
 		<-srvDone
 		c.o.Log.Error(srvErr, "Inner TLS server for tunnel requests stopped; closing the tunnel session")

@@ -49,7 +49,7 @@ helm install matrspace charts/matrspace \
 | matr-controller-manager | 8081 | 健康检查（HTTP）：`/healthz`、`/readyz` | `--health-probe-bind-address` |
 | matr-controller-manager | 8443 | 指标（HTTPS，经 TokenReview 认证、SubjectAccessReview 授权）：`/metrics`。抓取方绑定 ClusterRole `matr:metrics-reader`；Service `matr-controller-manager-metrics` 默认不建（`controllerManager.metrics.service.enabled`） | `--metrics-bind-address` |
 
-其余参数：`--leader-elect`（控制器管理器，取 `controllerManager.leaderElection`）；`--tls-cert-file`、`--tls-private-key-file`（网关，配置了证书时传，路径为 `/etc/matrspace/tls/tls.crt` 与 `tls.key`，Secret 以 `0440` 挂载）；`--insecure-serve-plaintext`（只在 `apiserver.tls.insecurePlaintext` 为 true 时）；`--external-url`（取 `apiserver.externalURL`）。参数一律经 `quote` 输出。两个组件的 `/tmp` 是 emptyDir，上限 `tmpSizeLimit`（默认 64Mi）。
+其余参数：`--leader-elect`（控制器管理器，取 `controllerManager.leaderElection`）；`--agent-certificate-validity`（控制器管理器，取 `controllerManager.agentCertificateValidity`）；`--tls-cert-file`、`--tls-private-key-file`（网关，配置了证书时传，路径为 `/etc/matrspace/tls/tls.crt` 与 `tls.key`，Secret 以 `0440` 挂载）；`--insecure-serve-plaintext`（只在 `apiserver.tls.insecurePlaintext` 为 true 时）；`--external-url`（取 `apiserver.externalURL`）。参数一律经 `quote` 输出。两个组件的 `/tmp` 是 emptyDir，上限 `tmpSizeLimit`（默认 64Mi）。
 
 ## 为什么 CRD 不在 crds/ 目录
 
@@ -76,6 +76,8 @@ helm install matrspace charts/matrspace \
 | `controllerManager.metrics.service.enabled` | `false` | 是否建指标的 Service |
 | `tmpSizeLimit` | `64Mi` | `/tmp` 的 emptyDir 上限 |
 | `controllerManager.leaderElection` | `true` | 选主 |
+| `controllerManager.agentCertificateValidity` | `720h` | 平台级的 agent 证书有效期，传 `--agent-certificate-validity`；只收整小时，`168h`–`2160h`（7–90 天，schema 校验）。单个集群可经 `spec.agent.certificateValidity` 再缩短；最长可容忍离线时间是它的一半（RFC 0002 §4.4） |
+| `admission.requireReauth` | `false` | 为真时，经网关吊销 agent 证书、改特权档位、把批准方式改成 `Automatic`、批准或拒绝 Enrollment 另要求本次操作的重新认证（附加信息 `matrspace.com/reauth=true`，RFC 0001 §6.10）。默认假是决定 K-39 的退路：网关的重新认证（计划 P3.4）落地前设为真，这些操作经网关一律被拒；P3.4 落地后默认改为真。本地管理员（`system:masters`、`kubeadm:cluster-admins`，决定 XK-48）不受约束；网关签发 join 令牌与恢复令牌的端点不论取值都只收会话（决定 K-17） |
 | `rbac.create` | `true` | 是否创建两个组件的 RBAC。controller-manager 的集群规则取自生成的 `files/controller-manager-rules.yaml`；另有 ClusterRole `matr:metrics-reader` |
 | `<组件>.resources` | 请求 100m / 128Mi，内存上限 512Mi | 总体设计 3.2 的目标：两个 Deployment 空载内存合计不超过 1 GiB |
 

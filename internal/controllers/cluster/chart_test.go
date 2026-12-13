@@ -18,7 +18,9 @@ package cluster
 
 import (
 	"bytes"
+	"encoding/json"
 	"flag"
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
@@ -28,6 +30,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -35,6 +38,7 @@ import (
 
 	clusterv1alpha1 "matrspace.com/matrspace/api/cluster/v1alpha1"
 	"matrspace.com/matrspace/internal/envtestutil"
+	"matrspace.com/matrspace/internal/pki"
 )
 
 // 内核 chart 里多集群的两个模板（admission-multicluster.yaml、multicluster-rbac.yaml）在 envtest 里以渲染结果
@@ -327,5 +331,85 @@ func TestEnrollmentStatusPolicyCoversAllFields(t *testing.T) {
 	}
 	if n := strings.Count(unchanged, " == oldObject.?status.?"); n != len(want) {
 		t.Errorf("the policy compares %d status fields, EnrollmentStatus has %d besides firstSeenTime", n, len(want))
+	}
+}
+
+// chartValues 读内核 chart 的 values.yaml 或 ci 下的一份取值文件。
+func chartValues(t *testing.T, rel string) map[string]any {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(envtestutil.RootDir(t), "charts", "matrspace", rel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v map[string]any
+	if err := yaml.Unmarshal(data, &v); err != nil {
+		t.Fatalf("%s: %v", rel, err)
+	}
+	return v
+}
+
+// TestAgentCertificateValidityValue 核对 controllerManager.agentCertificateValidity 与注册控制器、internal/pki 一致：默认值
+// 等于 pki.DefaultAgentValidity；schema 的模式恰好收 [pki.MinAgentValidity, pki.MaxAgentValidity] 里的整小时，且都能被
+// Go 的 time.ParseDuration 解析（--agent-certificate-validity 是 Go 的时长）；ci/full-values.yaml 给一个合法的非默认值。
+func TestAgentCertificateValidityValue(t *testing.T) {
+	cm, _ := chartValues(t, "values.yaml")["controllerManager"].(map[string]any)
+	def, _ := cm["agentCertificateValidity"].(string)
+	if d, err := time.ParseDuration(def); err != nil || d != pki.DefaultAgentValidity {
+		t.Fatalf("default agentCertificateValidity %q = %v (%v), want %v", def, d, err, pki.DefaultAgentValidity)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(envtestutil.RootDir(t), "charts", "matrspace", "values.schema.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema struct {
+		Properties struct {
+			ControllerManager struct {
+				Required   []string `json:"required"`
+				Properties struct {
+					AgentCertificateValidity struct {
+						Type    string `json:"type"`
+						Pattern string `json:"pattern"`
+					} `json:"agentCertificateValidity"`
+				} `json:"properties"`
+			} `json:"controllerManager"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(raw, &schema); err != nil {
+		t.Fatal(err)
+	}
+	cms := schema.Properties.ControllerManager
+	if !slices.Contains(cms.Required, "agentCertificateValidity") || cms.Properties.AgentCertificateValidity.Type != "string" {
+		t.Fatalf("controllerManager.agentCertificateValidity must be a required string: %+v", cms)
+	}
+	re := regexp.MustCompile(cms.Properties.AgentCertificateValidity.Pattern)
+	for h := range 3000 {
+		v := fmt.Sprintf("%dh", h)
+		d := time.Duration(h) * time.Hour
+		want := d >= pki.MinAgentValidity && d <= pki.MaxAgentValidity
+		if got := re.MatchString(v); got != want {
+			t.Errorf("schema accepts %s = %v, want %v", v, got, want)
+		}
+	}
+	for _, v := range []string{"", "720", "30d", "720h0m0s", "0720h", "720H", " 720h", "720h ", "-720h", "720.5h", "43200m"} {
+		if re.MatchString(v) {
+			t.Errorf("schema accepts %q", v)
+		}
+	}
+
+	full, _ := chartValues(t, filepath.Join("ci", "full-values.yaml"))["controllerManager"].(map[string]any)
+	if v, _ := full["agentCertificateValidity"].(string); v == def || !re.MatchString(v) {
+		t.Errorf("ci/full-values.yaml must set a valid non-default agentCertificateValidity, got %q", v)
+	}
+}
+
+// TestAgentCertificateValidityRendered 渲染 controller-manager 的 Deployment，核对取值原样传给
+// --agent-certificate-validity（参数加引号）。没有 helm 时跳过，同 TestChartTestdataUpToDate。
+func TestAgentCertificateValidityRendered(t *testing.T) {
+	for values, want := range map[string]string{"minimal-values.yaml": "720h", "full-values.yaml": "336h"} {
+		out := helmTemplate(t, values, "templates/controller-manager-deployment.yaml")
+		if line := `- "--agent-certificate-validity=` + want + `"`; !strings.Contains(string(out), line) {
+			t.Errorf("%s: the deployment does not pass %s:\n%s", values, line, out)
+		}
 	}
 }

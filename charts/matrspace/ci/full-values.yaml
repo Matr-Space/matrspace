@@ -54,6 +54,7 @@ apiserver:
 controllerManager:
   replicas: 2
   leaderElection: true
+  agentCertificateValidity: 336h
   metrics:
     service:
       enabled: true

@@ -273,6 +273,9 @@
     "controllerManager": {
       "type": "object",
       "additionalProperties": false,
+      "required": [
+        "agentCertificateValidity"
+      ],
       "properties": {
         "replicas": {
           "type": "integer",
@@ -280,6 +283,11 @@
         },
         "leaderElection": {
           "type": "boolean"
+        },
+        "agentCertificateValidity": {
+          "description": "整小时，168h 到 2160h（7 到 90 天），传给 --agent-certificate-validity",
+          "type": "string",
+          "pattern": "^(16[89]|1[7-9][0-9]|[2-9][0-9]{2}|1[0-9]{3}|20[0-9]{2}|21[0-5][0-9]|2160)h$"
         },
         "image": {
           "$ref": "#/definitions/image"

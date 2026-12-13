@@ -10,8 +10,10 @@
 make test-integration-supplychain        # 先 make cosign，再 go test -tags integration ./test/integration/supplychain/... -v
 ```
 
-要 docker（Linux 容器；Docker Desktop、colima 都行）。第一次运行要拉两个镜像；zot 的回收用例至少等 4 分钟，整套
-在 CI 上约 6–8 分钟。docker 不可用、找不到 cosign 时用例跳过；设 `MATR_REQUIRE_INTEGRATION=1` 时改为失败（CI 设了）。
+要 docker（Linux 容器；Docker Desktop、colima 都行）。第一次运行要拉两个镜像。zot 的回收用例最费时：至少等 4 分钟，
+还要等平台那边每个仓库都在内容满 1 分钟之后被回收扫过一次（zot 一轮扫描里每个仓库之前有至多 30 秒的随机延迟，十几个
+仓库一轮要几分钟），本地实测 5–6.5 分钟，上限 15 分钟；其余用例与它并行，整套本地约 6.5 分钟。docker 不可用、找不到 cosign 时用例跳过；设
+`MATR_REQUIRE_INTEGRATION=1` 时改为失败（CI 设了）。
 
 | 环境变量 | 默认 | 说明 |
 |---|---|---|
@@ -43,7 +45,7 @@ docker rm -f -v $(docker ps -aq --filter label=com.matrspace.test=supplychain-in
 | `TestMirrorPushVerify` | 夹具版本（基础包与两个离线软件源包，含 docker schema 2 的上游镜像、系统镜像包 index、SBOM 与签名）经 `mirror.Push` 推进 zot 与 distribution，再深度 `mirror.Verify`：zot 上用只读的 `matr-reader`，签名经 Referrers API 找到；distribution 上经回退标签。重复推送不上传；仓库作为源推回 layout 也核对通过 |
 | `TestExtMirrorChain` | 样例扩展（顶层 index 加五个子项）在 zot 上由平台的 Go 签名器签名，经 `oci.MirrorRepository` zot → distribution → zot 往返，每一跳顶层 digest 不变、子项齐全、签名按目标能力存放并验签通过 |
 | `TestCosignInterop` | 双向互通（§6，决定 K-94），zot 与 distribution 各一遍，三种 subject（OCI 镜像、OCI index、docker schema 2 镜像）：Go 签名器签 → `cosign verify` 通过、换钥匙失败；`cosign sign` → `sigverify` 通过（谓词类型、来源）、换钥匙为 SignatureInvalid；钥匙格式两个方向（`sign.GenerateKey` 的加密私钥给 cosign 用，`cosign generate-key-pair` 的私钥给 `sign.LoadKey` 用）；`SHA256SUMS` 的 bundle 与 DER 签名（`cosign verify-blob`、`cosign sign-blob` → `sigverify.VerifyBlob`、`openssl dgst`） |
-| `TestZotRetentionGC` | 渲染的配置只把 `gcDelay`、`gcInterval`、`retention.delay` 缩到 1 分钟，推送后约 4 分钟：版本里的每个 manifest、index 子项、referrer 与 blob 都还在，深度核对通过；未打标签的 manifest、被抢走标签的 index 与它的子项也还在。对照组（同样的配置去掉保留策略）里后面这些被回收；两边无引用的 blob 都被回收，证明回收确实在跑 |
+| `TestZotRetentionGC` | 渲染的配置只把 `gcDelay`、`gcInterval`、`retention.delay` 缩到 1 分钟。推送后至少 4 分钟、且 zot 日志表明每个仓库都在最后一次写入满 1 分钟之后被回收处理过：版本里的每个 manifest、index 子项、referrer 与 blob（回收前走图得到的完整清单）都还在，深度核对通过；未打标签的 manifest、被抢走标签的 index 与它的子项也还在。对照组（同样的配置去掉保留策略）里后面这些被回收；两边无引用的 blob 都被回收，证明回收确实在跑 |
 | `TestZotRenderedConfig` | 渲染的配置在 zot 上的认证与访问控制：匿名与错误口令 401（Basic 质询），`matr-reader` 只读、`matr-import` 读写 `matrspace/**`，两者都不能删除、碰不到前缀之外 |
 | `TestZotDockerSchema2Compat` | 不带 `http.compat ["docker2s2"]` 时 zot 对 docker schema 2 manifest 回 415（见下） |
 

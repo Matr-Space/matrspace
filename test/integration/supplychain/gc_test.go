@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -39,17 +40,79 @@ import (
 )
 
 // zot 回收的时间参数（实现规格 supplychain §17.2）：回收延迟、回收周期与保留策略的延迟都是 1 分钟，推送之后至少等
-// gcSurvivalWait 再核对。zot 每个仓库的回收任务另有至多 30 秒的随机延迟（zot v2.1.24 pkg/storage/gc 的
-// MaxSchedulerDelay 默认值），所以 4 分钟里至少跑过两轮、每一样东西都已超过延迟。
+// gcSurvivalWait 再核对。
+//
+// 只等固定的时间不够：zot v2.1.24 的回收按轮扫描全部仓库，一轮里逐个仓库提交任务，每个任务之前有至多 30 秒的随机
+// 延迟（pkg/storage/gc 的 GCTaskGenerator，MaxSchedulerDelay 默认 30 秒，配置文件里改不了），一轮扫完之后再隔
+// gcInterval 开始下一轮。版本有十几个仓库，一轮要几分钟，推送时正在进行的那一轮可能在内容满 1 分钟之前就扫过了
+// 某些仓库。所以存活的核对还要等到平台那边的每个仓库都在“最后一次写入 + 延迟”之后被回收处理过一次（zot 每处理完
+// 一个仓库记一行 garbage collected blobs，带仓库名与时间），这时 zot 会删的东西都已经删了。
 const (
 	gcDelay        = time.Minute
 	gcSurvivalWait = 4 * time.Minute
-	// gcDeadline 是等对照组删掉预期内容的上限：到这时还没删，说明回收根本没跑，存活的结论就没有意义，用例失败。
-	gcDeadline = 8 * time.Minute
+	// gcDeadline 是等上面这些条件的上限：本地实测 5–6.5 分钟就都满足（最坏要等推送时那一轮扫完、隔 1 分钟再扫一轮），
+	// 到这时还不满足，说明回收没有按配置运行，存活的结论就没有意义，用例失败。
+	gcDeadline = 15 * time.Minute
 	gcPoll     = 10 * time.Second
 	// gcRepo 是额外内容所在的仓库（前缀之下，受 matrspace/** 的保留策略管）。
 	gcRepo = "gc/extras"
+	// zotGCDoneMessage 是 zot 处理完一个仓库时的日志（pkg/storage/gc deleteUnreferencedBlobs，删了 0 个也记）。
+	zotGCDoneMessage = "garbage collected blobs"
 )
+
+// zotLogLine 是 zot 的 JSON 日志里用到的字段。
+type zotLogLine struct {
+	Time       time.Time `json:"time"`
+	Message    string    `json:"message"`
+	Repository string    `json:"repository"`
+	Method     string    `json:"method"`
+	StatusCode int       `json:"statusCode"`
+}
+
+// zotLogs 解析容器的日志，跳过不是 JSON 的行。
+func zotLogs(t testing.TB, c *container) []zotLogLine {
+	t.Helper()
+	var out []zotLogLine
+	for line := range strings.Lines(c.logs(t)) {
+		var l zotLogLine
+		if json.Unmarshal([]byte(line), &l) == nil && !l.Time.IsZero() {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// lastWrite 是 zot 日志里最后一次成功写入（PUT、POST、PATCH）的时间，按容器里的时钟——zot 判断内容是否超过延迟用的
+// 也是这个时钟（文件的修改时间），宿主机与 Docker 虚拟机的时钟差不影响结论。
+func lastWrite(lines []zotLogLine) time.Time {
+	var last time.Time
+	for _, l := range lines {
+		switch l.Method {
+		case http.MethodPut, http.MethodPost, http.MethodPatch:
+			if l.StatusCode >= 200 && l.StatusCode < 300 && l.Time.After(last) {
+				last = l.Time
+			}
+		}
+	}
+	return last
+}
+
+// unswept 返回 repos 里还没有在 after 之后被回收处理过的仓库。
+func unswept(lines []zotLogLine, repos []string, after time.Time) []string {
+	done := map[string]bool{}
+	for _, l := range lines {
+		if l.Message == zotGCDoneMessage && l.Time.After(after) {
+			done[l.Repository] = true
+		}
+	}
+	var out []string
+	for _, r := range repos {
+		if !done[r] {
+			out = append(out, r)
+		}
+	}
+	return out
+}
 
 // gcExtras 是推进去观察回收的额外内容，都在 <前缀>/gc/extras 里，内容带随机字节、互不共用 blob：
 //   - untagged：只按 digest 推、不打标签、不在任何 index 里的镜像 manifest；
@@ -229,10 +292,10 @@ func exists(t testing.TB, ep oci.Endpoint, n node) bool {
 }
 
 // TestZotRetentionGC：按实现规格 §12.2 渲染的配置（registry.RenderZotConfig，只把回收延迟、周期与保留延迟缩到 1 分钟）
-// 下，推送之后约 4 分钟，matrspace/** 下的每个 manifest、index 子项、referrer（签名与 SBOM）与 blob 都还在，版本照样
-// 深度核对通过（实现规格 §17.2 第 4 条；补上验证 10 §8 没测的回收）。同时跑一个对照组：同样的配置去掉保留策略
-// （zot 的默认：删除未打标签的 manifest），同样的内容推进去——
-//   - 对照组里未打标签的 manifest、被抢走标签的 index 与它的子项都被回收：这正是保留策略存在的原因，也证明 4 分钟
+// 下，推送之后至少 4 分钟、且每个仓库都在内容满 1 分钟之后被回收处理过一次时，matrspace/** 下的每个 manifest、
+// index 子项、referrer（签名与 SBOM）与 blob 都还在，版本照样深度核对通过（实现规格 §17.2 第 4 条；补上验证 10 §8
+// 没测的回收）。同时跑一个对照组：同样的配置去掉保留策略（zot 的默认：删除未打标签的 manifest），同样的内容推进去——
+//   - 对照组里未打标签的 manifest、被抢走标签的 index 与它的子项都被回收：这正是保留策略存在的原因，也证明这段时间
 //     里回收确实跑过，否则“都还在”的结论没有意义；
 //   - 两边那个没有任何引用的 blob 都被回收：平台的配置下回收同样在跑，存活的东西不是因为回收没开。
 //
@@ -297,7 +360,20 @@ func TestZotRetentionGC(t *testing.T) {
 	}
 	oursOrphan := node{gcRepo, oursX.orphan, "unreferenced blob"}
 
-	// 等：对照组删掉预期内容、平台这边删掉无引用的 blob，且距推送已满 gcSurvivalWait。
+	// 平台这边要被回收处理过的仓库：清单里出现的每一个（含 gc/extras）。
+	var repos []string
+	for _, n := range before {
+		if full := ours.prefix + "/" + n.repo; !slices.Contains(repos, full) {
+			repos = append(repos, full)
+		}
+	}
+	slices.Sort(repos)
+	written := lastWrite(zotLogs(t, ours.c))
+	if written.IsZero() {
+		t.Fatal("no successful write in the zot log; cannot tell when the content was pushed")
+	}
+
+	// 等：对照组删掉预期内容；平台这边删掉无引用的 blob、每个仓库在最后一次写入满延迟之后被处理过；距推送满 gcSurvivalWait。
 	for {
 		var pending []string
 		for _, n := range gone {
@@ -308,16 +384,21 @@ func TestZotRetentionGC(t *testing.T) {
 		if exists(t, oursEP, oursOrphan) {
 			pending = append(pending, "ours: "+oursOrphan.via)
 		}
+		for _, r := range unswept(zotLogs(t, ours.c), repos, written.Add(gcDelay)) {
+			pending = append(pending, "ours: GC pass over "+r)
+		}
 		elapsed := time.Since(pushedAt)
 		if len(pending) == 0 && elapsed >= gcSurvivalWait {
 			break
 		}
 		if elapsed > gcDeadline {
-			t.Fatalf("after %s zot has not collected: %s; GC is not running, so survival proves nothing", elapsed.Round(time.Second), strings.Join(pending, ", "))
+			t.Fatalf("after %s zot has not done: %s; GC is not running as configured, so survival proves nothing",
+				elapsed.Round(time.Second), strings.Join(pending, ", "))
 		}
 		time.Sleep(gcPoll)
 	}
-	t.Logf("checking survival %s after the last push", time.Since(pushedAt).Round(time.Second))
+	t.Logf("checking survival %s after the last push; all %d repositories were garbage-collected after their content aged past %s",
+		time.Since(pushedAt).Round(time.Second), len(repos), gcDelay)
 
 	// 平台的配置：清单里的每一样都还在（无引用的 blob 不在清单里）。
 	var missing []string
@@ -341,11 +422,6 @@ func TestZotRetentionGC(t *testing.T) {
 		t.Logf("control: deep verify of the release after GC: %v", err)
 	} else {
 		t.Log("control: deep verify of the release after GC passed (zot keeps tagged content and referrers whose subject exists)")
-	}
-
-	// 回收在平台的配置下也确实处理过平台的仓库（zot 每处理一个仓库记一行 garbage collected blobs）。
-	if logs := ours.c.logs(t); !strings.Contains(logs, "garbage collected blobs") {
-		t.Fatal("zot with the rendered config logged no garbage collection run")
 	}
 }
 

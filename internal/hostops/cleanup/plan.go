@@ -17,7 +17,9 @@ limitations under the License.
 package cleanup
 
 import (
+	"bytes"
 	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -344,6 +346,37 @@ func (p *Plan) normalize() {
 		slices.SortFunc(*t, func(a, b PathTarget) int { return cmp.Compare(a.Path, b.Path) })
 		*t = slices.CompactFunc(*t, func(a, b PathTarget) bool { return a.Path == b.Path })
 	}
+}
+
+// Validate 核对计划与它记下的登记项一致：用 Removed 与 Kept 重新生成一份计划，必须与这一份完全相同。
+// Run 不信任传进来的计划（它可能被调用方改过，或者是从别处读回的）：只有每一项删除都出自合规的登记项
+// 或固定的名字、Keep 与 Trees 都是 BuildPlan 给的，才执行。
+func (p *Plan) Validate() error {
+	items := slices.Concat(p.Removed, p.Kept)
+	slices.SortFunc(items, func(a, b inventory.Item) int {
+		return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Path, b.Path))
+	})
+	q, err := BuildPlan(Options{
+		Semantics:    p.Semantics,
+		Manifest:     &inventory.Manifest{Version: inventory.CurrentVersion, Items: items},
+		LocalVolumes: p.LocalVolumes,
+		VIPs:         p.VIPs,
+	})
+	if err != nil {
+		return err
+	}
+	a, err := json.Marshal(p)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidPlan, err)
+	}
+	b, err := json.Marshal(q)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidPlan, err)
+	}
+	if !bytes.Equal(a, b) {
+		return fmt.Errorf("%w: the plan does not match the install manifest items it records", ErrInvalidPlan)
+	}
+	return nil
 }
 
 // Unregister 返回 Run 成功之后要从安装清单注销的项（inventory.Store.Unregister 的参数）。Run 失败时

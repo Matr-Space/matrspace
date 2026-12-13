@@ -77,6 +77,11 @@ const (
 	DefaultKubeadmResetTimeout = 5 * time.Minute
 	// DefaultCommandTimeout 是其余每条命令的时限。
 	DefaultCommandTimeout = 30 * time.Second
+	// DefaultProbeRetryInterval 是残留扫描重试 CRI 查询的间隔：刚重启的 containerd 可能还没有接受 CRI
+	// 请求，查不到不能当成“有残留”，也不能当成“没有”。
+	DefaultProbeRetryInterval = 2 * time.Second
+	// probeAttempts 是 CRI 查询最多试几次。
+	probeAttempts = 3
 	// maxUnmountAttempts 是一个挂载点最多卸几次（叠加的挂载要卸多次；lifecycle §9.7.6：≤ 5 次）。
 	maxUnmountAttempts = 5
 )
@@ -110,10 +115,11 @@ type Env struct {
 	OnChange func(Change)
 	// Progress 报告步骤（可以为空）。
 	Progress func(step Step, message string)
-	// PodRemovalTimeout、KubeadmResetTimeout、CommandTimeout 为零时取默认值。
+	// PodRemovalTimeout、KubeadmResetTimeout、CommandTimeout、ProbeRetryInterval 为零时取默认值。
 	PodRemovalTimeout   time.Duration
 	KubeadmResetTimeout time.Duration
 	CommandTimeout      time.Duration
+	ProbeRetryInterval  time.Duration
 }
 
 // StepResult 是一步的结果。
@@ -226,8 +232,8 @@ func newRunner(env Env, plan *Plan) (*runner, error) {
 	if plan == nil {
 		return nil, fmt.Errorf("%w: nil plan", ErrInvalidPlan)
 	}
-	if plan.Semantics != Reentry && plan.Semantics != Reclaim {
-		return nil, fmt.Errorf("%w: unknown semantics %q", ErrInvalidPlan, plan.Semantics)
+	if err := plan.Validate(); err != nil {
+		return nil, err
 	}
 	if env.Exec == nil {
 		return nil, fmt.Errorf("%w: Env.Exec is required", ErrInvalidPlan)
@@ -246,6 +252,9 @@ func newRunner(env Env, plan *Plan) (*runner, error) {
 	}
 	if env.CommandTimeout <= 0 {
 		env.CommandTimeout = DefaultCommandTimeout
+	}
+	if env.ProbeRetryInterval <= 0 {
+		env.ProbeRetryInterval = DefaultProbeRetryInterval
 	}
 	r := &runner{env: env, plan: plan, fs: newHostFS(env.Root), report: &Report{Semantics: plan.Semantics}}
 	// 保留的位置换成真实路径之后才能与挂载表、删除的路径比对；解析不了就不清理。

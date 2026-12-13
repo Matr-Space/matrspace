@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"matrspace.com/matrspace/internal/hostops/kubeadm"
 )
@@ -217,7 +218,7 @@ func (r *runner) collect(ctx context.Context) *Snapshot {
 		{crictlArgs("ps", "--all", "--quiet"), &s.Containers},
 		{crictlArgs("pods", "--quiet"), &s.Sandboxes},
 	} {
-		out, err := r.exec(ctx, 0, nil, kubeadm.CrictlBinary, q.args...)
+		out, err := r.retry(ctx, func() (Output, error) { return r.exec(ctx, 0, nil, kubeadm.CrictlBinary, q.args...) })
 		switch {
 		case notFound(err):
 		case err != nil:
@@ -338,6 +339,25 @@ func (r *runner) collect(ctx context.Context) *Snapshot {
 		}
 	}
 	return s
+}
+
+// retry 运行 fn 至多 probeAttempts 次（程序不存在时不重试），间隔 ProbeRetryInterval。
+func (r *runner) retry(ctx context.Context, fn func() (Output, error)) (Output, error) {
+	var out Output
+	var err error
+	for i := range probeAttempts {
+		if i > 0 {
+			select {
+			case <-ctx.Done():
+				return out, err
+			case <-time.After(r.env.ProbeRetryInterval):
+			}
+		}
+		if out, err = fn(); err == nil || notFound(err) {
+			return out, err
+		}
+	}
+	return out, err
 }
 
 // collectPaths 记下计划里要删而仍在的路径：登记的文件与目录、kubeadm 目录树里除保留的子树之外剩下的

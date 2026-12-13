@@ -50,6 +50,8 @@ type fakeHost struct {
 	missing map[string]bool
 	// failures 让某条命令（按 Command.String() 的前缀）失败，值是标准错误。
 	failures map[string]string
+	// flaky 让某条命令（按前缀）先失败这么多次。
+	flaky map[string]int
 
 	kubeletActive bool
 	// kubeletRecreates 为真时，kubelet 在运行期间会把删掉的静态 Pod 沙箱重建出来（补测 S1 的情形）。
@@ -92,7 +94,7 @@ func newFakeHost(t *testing.T) *fakeHost {
 	t.Helper()
 	return &fakeHost{
 		t: t, root: t.TempDir(),
-		missing: map[string]bool{}, failures: map[string]string{},
+		missing: map[string]bool{}, failures: map[string]string{}, flaky: map[string]int{},
 		qdiscs: map[string]string{}, routes: map[string]int{}, tables: map[string]bool{},
 		ipt:  map[string]map[string]*fakeTable{},
 		busy: map[string]bool{}, stuck: map[string]bool{},
@@ -233,6 +235,12 @@ func (h *fakeHost) Run(ctx context.Context, c Command) (Output, error) {
 	}
 	if h.missing[c.Name] {
 		return Output{}, &exec.Error{Name: c.Name, Err: exec.ErrNotFound}
+	}
+	for prefix, n := range h.flaky {
+		if n > 0 && strings.HasPrefix(c.String(), prefix) {
+			h.flaky[prefix] = n - 1
+			return fail("connect: connection refused")
+		}
 	}
 	for prefix, stderr := range h.failures {
 		if strings.HasPrefix(c.String(), prefix) {

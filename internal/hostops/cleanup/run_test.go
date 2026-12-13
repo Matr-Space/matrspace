@@ -18,10 +18,12 @@ package cleanup
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"matrspace.com/matrspace/internal/hostagent/inventory"
@@ -575,5 +577,63 @@ func TestStripManagedBlock(t *testing.T) {
 		if (err != nil) != tc.bad || (!tc.bad && (out != tc.out || changed != tc.changed)) {
 			t.Errorf("stripManagedBlock(%q) = %q, %v, %v", tc.in, out, changed, err)
 		}
+	}
+}
+
+// TestRunRejectsTamperedPlan：Run 不信任传进来的计划：改过的计划（多一棵树、去掉保留的位置、整片的名字、
+// 删内置链、换掉本地卷）在执行任何命令之前被拒绝；原样序列化再读回的计划照常执行。
+func TestRunRejectsTamperedPlan(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit func(p *Plan)
+	}{
+		{"extra tree", func(p *Plan) { p.Trees = append(p.Trees, Tree{Path: "/"}) }},
+		{"no keep", func(p *Plan) { p.Keep = nil }},
+		{"wildcard link", func(p *Plan) { p.Links = append(p.Links, "*") }},
+		{"built-in chain", func(p *Plan) { p.IPTablesChains = append(p.IPTablesChains, "INPUT") }},
+		{"unregistered file", func(p *Plan) { p.CNIFiles = append(p.CNIFiles, PathTarget{Path: "/etc/passwd"}) }},
+		{"kubelet tree may unmount nothing else", func(p *Plan) { p.Trees[0].UnmountBelow = true }},
+		{"local volume swapped", func(p *Plan) { p.LocalVolumes = []string{"/data/other"} }},
+		{"removed item edited", func(p *Plan) { p.Removed[0].Path = "/etc/cni/net.d/*" }},
+		{"semantics flipped", func(p *Plan) { p.Semantics = Reclaim }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := ciliumNode(t)
+			p := mustPlan(t, nodeOptions(t, Reentry))
+			tc.edit(p)
+			if rep, err := Run(context.Background(), h.env(), p); !errors.Is(err, ErrInvalidPlan) || rep != nil {
+				t.Fatalf("Run = %v, %v", rep, err)
+			}
+			if len(h.commands()) != 0 {
+				t.Errorf("commands ran: %v", h.commands())
+			}
+		})
+	}
+	h := ciliumNode(t)
+	data, err := json.Marshal(mustPlan(t, nodeOptions(t, Reentry)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back Plan
+	if err := json.Unmarshal(data, &back); err != nil {
+		t.Fatal(err)
+	}
+	if rep, _ := runPlan(t, h, &back); rep.Err() != nil {
+		t.Errorf("a plan read back from JSON: %v", rep.Err())
+	}
+}
+
+// TestResidueRetriesCRI：containerd 刚重启、CRI 还不接受请求时，残留扫描重试，不把“查不到”当成残留。
+func TestResidueRetriesCRI(t *testing.T) {
+	h := ciliumNode(t)
+	h.flaky["/usr/local/bin/crictl --runtime-endpoint unix:///run/containerd/containerd.sock ps --all"] = 2
+	rep, _ := runPlan(t, h, mustPlan(t, nodeOptions(t, Reentry)), func(e *Env) { e.ProbeRetryInterval = time.Millisecond })
+	if err := rep.Err(); err != nil {
+		t.Fatalf("Err = %v", err)
+	}
+	h.flaky["/usr/local/bin/crictl --runtime-endpoint unix:///run/containerd/containerd.sock pods"] = probeAttempts
+	rep, _ = runPlan(t, h, mustPlan(t, nodeOptions(t, Reentry)), func(e *Env) { e.ProbeRetryInterval = time.Millisecond })
+	if len(rep.Residue) != 1 || rep.Residue[0].Check != "probe" {
+		t.Errorf("residue = %v", rep.Residue)
 	}
 }

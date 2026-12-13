@@ -235,8 +235,8 @@ func (r *ClusterReconciler) ensureScaffold(ctx context.Context, c *clusterv1alph
 }
 
 // objectQuota 是集群命名空间的对象数上限（RFC 0002 §5.5；数值待压测）。Enrollment 的上限取 API 包里的
-// MaxEnrollmentsPerCluster：网关按同一个数给续期留余量（clusterv1alpha1.RenewalReservedEnrollments），注册控制器的
-// envtest 也按它核对“不认识的请求塞不满续期的位置”。
+// MaxEnrollmentsPerCluster：注册控制器与网关按同一个数给续期留余量（clusterv1alpha1.RenewalReservedEnrollments），
+// 注册控制器的 envtest 也按它核对“不认识的请求塞不满续期的位置”。
 func objectQuota() corev1.ResourceList {
 	return corev1.ResourceList{
 		"count/bundledeployments.delivery.matrspace.com": resource.MustParse("300"),

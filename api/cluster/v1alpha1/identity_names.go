@@ -39,10 +39,21 @@ const (
 	// （count/enrollments.cluster.matrspace.com，RFC 0002 §5.5；数值待压测）。Initial、Recovery、Renewal 共用它，
 	// ResourceQuota 没有能按类型区分自定义资源的作用域。
 	MaxEnrollmentsPerCluster = 10
-	// RenewalReservedEnrollments 是配额里留给续期的余量：网关创建不需要客户端证书的 Initial 与 Recovery 之前，
-	// 集群命名空间里已有 MaxEnrollmentsPerCluster − RenewalReservedEnrollments 个及以上的 Enrollment（任何类型、
-	// 任何阶段）时拒绝创建，凭证书的 Renewal 不受这条限制。这样不知道令牌的人塞满命名空间，挡住的只是入网，
-	// 挡不住已入网的 agent 续期（检查点 1 的复核 S4/S7；规则由计划 P2.1 的网关实现）。agent 的续期在成功之前
-	// 一直用同一个请求 ID，同一时刻至多一两个 Renewal，留三个够用。
+	// RenewalReservedEnrollments 是配额里留给续期的余量（检查点 1 的复核 S4/S7 及其后续复核）。门槛
+	// MaxEnrollmentsPerCluster − RenewalReservedEnrollments 用在两处：
+	//
+	//   - 注册控制器（强制的那一道）：没证明过凭据就被拒的 Enrollment，判定时集群命名空间里已有门槛个及以上的
+	//     Enrollment（任何类型、任何阶段，含它自己）就当场删除，不留那一分钟的短保留期。一个这样的拒绝要留下来，
+	//     它被判定时看到的对象数（含之前留下来的每一个）必须低于门槛，所以同一时刻留下来的至多“门槛 − 1”个；
+	//     其余的只在网关建出它到控制器处理完之间（加配额控制器回补用量的延迟）占着配额。要一直挡住续期，就得以
+	//     控制器处理的速度不停地建，网关按来源地址的限流让这代价很高。
+	//   - 网关（计划 P2.1，尽力而为的那一道）：创建不需要客户端证书的 Initial 与 Recovery 之前，它的 informer 里
+	//     这个命名空间已有门槛个及以上的 Enrollment 时拒绝创建，凭证书的 Renewal 不受这条限制。这条读的是
+	//     informer，不是原子的：几个网关副本同时收到一批不认识的请求，看到的都是门槛以下，一起建出来照样能把
+	//     配额填满。它只是让多数垃圾请求根本建不出来，上界靠的是注册控制器那一道；P2.1 若要更紧的保证，另做按
+	//     集群的原子预留（例如带 resourceVersion 前置条件的计数），并在计划里记下。
+	//
+	// 这样不知道令牌的人塞满命名空间，挡住的至多是入网，挡不住已入网的 agent 续期。agent 的续期在成功之前一直
+	// 用同一个请求 ID，同一时刻至多一两个 Renewal，留三个够用。
 	RenewalReservedEnrollments = 3
 )

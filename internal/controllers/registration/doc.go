@@ -20,13 +20,15 @@ limitations under the License.
 //     （Initial）、凭恢复令牌的恢复（Recovery，RFC 0002 §4.6 路径二）与凭持有证明的续期（Renewal，§4.4）。令牌以
 //     常数时间比对、带 resourceVersion 前置条件原子地消费（消费绑定到请求 ID、公钥与 Enrollment 的 UID，并记下上报
 //     事实的摘要与当时的批准方式）、失败计数，吊销之前签出的（已消费的也一样）作废，吊销之前到达的请求不再签发；
-//     消费之后的结果（Issued 或 Denied）先记在令牌上，回收后按同一名字重建的请求只在原请求已签发、证书从未被用过
-//     时才当作 agent 的重试，被拒绝过的不再受理；按 Cluster 的批准方式批准（Manual 停在 AwaitingApproval 等平台
+//     消费之后的结果（Issued 或 Denied）先记在令牌上，回收后按同一名字重建的请求先验 CSR（证明持有消费记录里的
+//     钥匙，没验过的不碰令牌），只在原请求已签发、证书从未被用过时才当作 agent 的重试，被拒绝过的不再受理，重建的
+//     请求只有平台管理员的拒绝记在令牌上；按 Cluster 的批准方式批准（Manual 停在 AwaitingApproval 等平台
 //     管理员，改成 Automatic 不追溯已在等的请求；吊销后的第一次重新入网一律人工）；只取 CSR 的公钥按签发模板签发；
 //     在身份 Secret matr-agent-identity 里记签发记录（RFC 0002 §4.2 第 7–9 步）。status.message 会返回给请求方，
 //     不写 hub 记下的事实（kube-system UID 只进 Warning 事件）。Enrollment 的 status 网关也能写，不当凭据：status
-//     里的证书核对过才用来改正记录。完结的 Enrollment 留 1 小时，没通过凭据核对就被拒的只留一分钟（集群命名空间的
-//     Enrollment 配额由入网与续期共用）。受限档 v0.3.0 不提供，一律拒绝。
+//     里的证书核对过才用来改正记录。完结的 Enrollment 留 1 小时；没证明过凭据就被拒的只留一分钟，集群命名空间里
+//     的 Enrollment 到了给续期留余量的门槛时当场删除（集群命名空间的 Enrollment 配额由入网与续期共用）。受限档
+//     v0.3.0 不提供，一律拒绝。
 //   - TokenReconciler：matr-registration 里令牌 Secret 的回收——到期、失败满 5 次、被新令牌取代、Cluster 已删除、
 //     吊销之前签出；已消费的等消费它的请求完结之后再删。
 //   - PKIPublisher：由 matr-pki 里的根与 agent、主机、网关中间 CA 派生公开的 matr-pki-public（信任包、中间 CA

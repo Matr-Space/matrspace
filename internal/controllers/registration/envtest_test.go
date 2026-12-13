@@ -25,6 +25,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -33,11 +34,13 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
+	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/rest"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -473,6 +476,88 @@ func (h *envHarness) tokenSecret(tok token.Token) (*corev1.Secret, error) {
 	return &s, err
 }
 
+// enrollmentLog 记下命名空间里每个 Enrollment 最后一次被看到的样子（含被删除时的最终状态）。拥挤的集群命名空间里
+// 没证明过凭据的拒绝会被当场删除（keepFor），轮询 Get 赶不上看它的终态，watch 看得到：控制器先写 Denied 的
+// status、再删除，删除事件带着最后的对象。
+type enrollmentLog struct {
+	mu   sync.Mutex
+	last map[string]*clusterv1alpha1.Enrollment
+	gone map[string]bool
+}
+
+// watchEnrollments 从现在起 watch 命名空间 ns 里的 Enrollment，直到当前（子）测试结束。
+func (h *envHarness) watchEnrollments(ns string) *enrollmentLog {
+	h.t.Helper()
+	wc, err := client.NewWithWatch(h.cfg, client.Options{Scheme: h.scheme})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	w, err := wc.Watch(h.ctx, &clusterv1alpha1.EnrollmentList{}, client.InNamespace(ns))
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	l := &enrollmentLog{last: map[string]*clusterv1alpha1.Enrollment{}, gone: map[string]bool{}}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for ev := range w.ResultChan() {
+			e, ok := ev.Object.(*clusterv1alpha1.Enrollment)
+			if !ok {
+				continue
+			}
+			l.mu.Lock()
+			l.last[e.Name] = e
+			if ev.Type == watch.Deleted {
+				l.gone[e.Name] = true
+			}
+			l.mu.Unlock()
+		}
+	}()
+	h.t.Cleanup(func() { w.Stop(); <-done })
+	return l
+}
+
+// final 返回 name 最后一次被看到的样子与它是否已被删除；没看到过时返回 nil。
+func (l *enrollmentLog) final(name string) (*clusterv1alpha1.Enrollment, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.last[name], l.gone[name]
+}
+
+// processed 等 e 被控制器处理完：Denied（原因须是 reason），或者已被删除。
+func (h *envHarness) processed(e *clusterv1alpha1.Enrollment, reason string) {
+	h.t.Helper()
+	h.eventually("enrollment "+e.Name+" processed", 30*time.Second, func() error {
+		var got clusterv1alpha1.Enrollment
+		switch err := h.admin.Get(h.ctx, client.ObjectKeyFromObject(e), &got); {
+		case apierrors.IsNotFound(err):
+			return nil
+		case err != nil:
+			return err
+		case got.Status.Phase != clusterv1alpha1.EnrollmentPhaseDenied:
+			return fmt.Errorf("phase %s/%s (%s)", got.Status.Phase, got.Status.Reason, got.Status.Message)
+		case got.Status.Reason != reason:
+			h.t.Fatalf("enrollment %s denied with %s: %s", got.Name, got.Status.Reason, got.Status.Message)
+		}
+		return nil
+	})
+}
+
+// enrollmentNames 返回命名空间 ns 里现有 Enrollment 的名字（按名字排序）。
+func (h *envHarness) enrollmentNames(ns string) []string {
+	h.t.Helper()
+	var list clusterv1alpha1.EnrollmentList
+	if err := h.admin.List(h.ctx, &list, client.InNamespace(ns)); err != nil {
+		h.t.Fatal(err)
+	}
+	out := make([]string, 0, len(list.Items))
+	for i := range list.Items {
+		out = append(out, list.Items[i].Name)
+	}
+	slices.Sort(out)
+	return out
+}
+
 func TestRegistrationEnvtest(t *testing.T) {
 	h := startEnv(t)
 	h.startManager(false)
@@ -489,6 +574,7 @@ func TestRegistrationEnvtest(t *testing.T) {
 		}
 		tok, ts := issueToken(t, token.KindJoin, &cur, time.Now(), token.DefaultTTL)
 		h.createAs(asGateway, ts)
+		seen := h.watchEnrollments(clusterv1alpha1.NamespaceName(c.Name))
 		const n = 100
 		enrollments := make([]*clusterv1alpha1.Enrollment, n)
 		for i := range n {
@@ -509,8 +595,9 @@ func TestRegistrationEnvtest(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		// 被拒的（TokenAlreadyUsed）只留 UnauthenticatedDenialRetention 就被回收：每个只在第一次看到终态时记下，之后
-		// 不再读。
+		// 被拒的（TokenAlreadyUsed）没证明过凭据：命名空间里对象多（这里有 100 个），控制器写完 Denied 就当场删除
+		// （keepFor），不拥挤时也只留 UnauthenticatedDenialRetention。所以终态从 watch 里取（删除事件带着最后的
+		// 对象），每个只在第一次看到终态时记下。
 		var issued []*clusterv1alpha1.Enrollment
 		final := map[string]bool{}
 		h.eventually("all 100 enrollments complete", 2*time.Minute, func() error {
@@ -519,7 +606,14 @@ func TestRegistrationEnvtest(t *testing.T) {
 				if final[e.Name] {
 					continue
 				}
-				got := h.enrollment(e)
+				got, gone := seen.final(e.Name)
+				if got == nil {
+					pending++
+					continue
+				}
+				if gone && got.Status.Phase == clusterv1alpha1.EnrollmentPhaseIssued {
+					return fmt.Errorf("issued enrollment %s was deleted", got.Name)
+				}
 				switch got.Status.Phase {
 				case clusterv1alpha1.EnrollmentPhaseIssued:
 					issued = append(issued, got)
@@ -727,10 +821,11 @@ func TestRegistrationEnvtest(t *testing.T) {
 		}
 	})
 
-	// 检查点 1 的复核 S4/S7：不知道令牌的人塞进来的 Enrollment 占不住续期的位置。集群命名空间的 Enrollment 配额
-	// （clusterv1alpha1.MaxEnrollmentsPerCluster）由入网与续期共用；网关为任何写得出令牌格式的请求建 Enrollment。
-	// 拒绝之后留 1 小时的话，十个凭不存在的令牌的请求就把配额占满一小时，agent 的续期建不出来。现在这类拒绝只留
-	// UnauthenticatedDenialRetention：先证明配额确实挡住了续期，再看它们被回收、续期照常签发。
+	// 检查点 1 的复核 S4/S7 及其后续复核：不知道令牌的人塞进来的 Enrollment 占不住续期的位置。集群命名空间的
+	// Enrollment 配额（clusterv1alpha1.MaxEnrollmentsPerCluster）由入网与续期共用；网关为任何写得出令牌格式的请求建
+	// Enrollment，它给续期留余量的门槛读的是 informer，几个副本同时收到一批请求时一起放过，配额照样被填满。控制器
+	// 这一道：没证明过凭据的拒绝只留 UnauthenticatedDenialRetention，命名空间里已有门槛
+	// （MaxEnrollmentsPerCluster − RenewalReservedEnrollments）个及以上的对象时当场删除，留下来的至多“门槛 − 1”个。
 	t.Run("junk enrollments do not block a renewal", func(t *testing.T) {
 		h.t = t
 		c := h.addCluster("quota", nil)
@@ -747,6 +842,7 @@ func TestRegistrationEnvtest(t *testing.T) {
 		})
 		h.runQuotaController(ns)
 		gw := h.as(asGateway)
+		const threshold = clusterv1alpha1.MaxEnrollmentsPerCluster - clusterv1alpha1.RenewalReservedEnrollments
 
 		// agent 先正常入网，拿到证书（私钥 k0）；完结 1 小时后控制器回收它，这里由测试删掉。
 		tok, ts := issueToken(t, token.KindJoin, &cur, time.Now(), token.DefaultTTL)
@@ -758,43 +854,84 @@ func TestRegistrationEnvtest(t *testing.T) {
 		h.waitPhase(initial, clusterv1alpha1.EnrollmentPhaseIssued)
 		h.deleteAndWait(initial)
 
-		// 配额那么多个凭不存在的令牌的请求：网关照建（它读不到令牌 Secret），控制器拒为 TokenInvalid。
-		junk := make([]*clusterv1alpha1.Enrollment, clusterv1alpha1.MaxEnrollmentsPerCluster)
-		for i := range junk {
-			fake := token.Token{Kind: token.KindJoin, Cluster: c.Name, ID: fmt.Sprintf("junk%06d", i)}
-			e := tokenEnrollment(t, fake, clusterv1alpha1.EnrollmentInitial, requestID(100+i), newKey(t), clusterv1alpha1.PrivilegeProfileFull)
+		next := 0
+		junkEnrollment := func() *clusterv1alpha1.Enrollment {
+			fake := token.Token{Kind: token.KindJoin, Cluster: c.Name, ID: fmt.Sprintf("junk%06d", next)}
+			e := tokenEnrollment(t, fake, clusterv1alpha1.EnrollmentInitial, requestID(100+next), newKey(t), clusterv1alpha1.PrivilegeProfileFull)
 			e.Spec.Subject.ClusterID = cur.Spec.ClusterID
-			h.eventually("create junk enrollment "+e.Name, 30*time.Second, func() error { return gw.Create(h.ctx, e.DeepCopy()) })
-			junk[i] = e
-		}
-		for _, e := range junk {
-			if got := h.waitPhase(e, clusterv1alpha1.EnrollmentPhaseDenied); got.Status.Reason != clusterv1alpha1.EnrollmentReasonTokenInvalid {
-				t.Fatalf("junk enrollment %s denied with %s", e.Name, got.Status.Reason)
-			}
-		}
-		// 这里只有主 Manager（默认的一分钟保留期）：配额满着，续期建不出来。
-		k1 := newKey(t)
-		renewal := renewalEnrollmentFor(t, c.Name, cur.Spec.ClusterID, requestID(2), k0, k1)
-		if err := gw.Create(h.ctx, renewal.DeepCopy()); !apierrors.IsForbidden(err) || !strings.Contains(err.Error(), "exceeded quota") {
-			t.Fatalf("with %d junk enrollments the renewal was not stopped by the quota: %v", len(junk), err)
+			next++
+			return e
 		}
 
-		// 再起一个只跑 Enrollment 控制器的副本，没通过核对的拒绝只留两秒（生产里一分钟），测试不必等满一分钟。
-		h.startManagerWith(true, func(o *Options) { o.UnauthenticatedDenialRetention = 2 * time.Second })
-		h.eventually("junk enrollments collected", time.Minute, func() error {
-			var list clusterv1alpha1.EnrollmentList
-			if err := h.admin.List(h.ctx, &list, client.InNamespace(ns)); err != nil {
-				return err
+		// 一、复核者的情形：网关的门槛没拦住，一批凭不存在的令牌的请求同时到达，把配额填满（网关照建，它读不到令牌
+		// Secret）。控制器拒为 TokenInvalid，判定时对象已到门槛的当场删除：远在一分钟的保留期之前，命名空间里只剩
+		// 不到门槛的几个。
+		burstStart := time.Now()
+		burst := make([]*clusterv1alpha1.Enrollment, clusterv1alpha1.MaxEnrollmentsPerCluster)
+		for i := range burst {
+			burst[i] = junkEnrollment()
+		}
+		created := make([]bool, len(burst))
+		var wg sync.WaitGroup
+		for i, e := range burst {
+			wg.Go(func() { created[i] = gw.Create(h.ctx, e.DeepCopy()) == nil })
+		}
+		wg.Wait()
+		admitted := 0
+		for i, e := range burst {
+			if created[i] {
+				admitted++
+				h.processed(e, clusterv1alpha1.EnrollmentReasonTokenInvalid)
 			}
-			if len(list.Items) > 0 {
-				return fmt.Errorf("%d enrollments left", len(list.Items))
+		}
+		if admitted < threshold {
+			t.Fatalf("only %d of %d concurrent junk enrollments were admitted; the burst did not get past the threshold %d", admitted, len(burst), threshold)
+		}
+		if left := h.enrollmentNames(ns); len(left) >= threshold {
+			t.Fatalf("%d junk enrollments are kept after a burst, want fewer than %d: %v", len(left), threshold, left)
+		}
+		if time.Since(burstStart) >= UnauthenticatedDenialRetention {
+			t.Fatalf("the burst took %s to clear; the short retention, not the threshold, may have cleared it", time.Since(burstStart))
+		}
+
+		// 二、再一个接一个地建两倍配额那么多个：每个都建得出来（垃圾占不满配额），留下来的恰好补到“门槛 − 1”个，
+		// 之后到达的都被当场删除。
+		for range 2 * clusterv1alpha1.MaxEnrollmentsPerCluster {
+			e := junkEnrollment()
+			h.eventually("create junk enrollment "+e.Name, 30*time.Second, func() error { return gw.Create(h.ctx, e.DeepCopy()) })
+			h.processed(e, clusterv1alpha1.EnrollmentReasonTokenInvalid)
+		}
+		kept := h.enrollmentNames(ns)
+		if len(kept) != threshold-1 {
+			t.Fatalf("%d junk enrollments are kept, want exactly %d: %v", len(kept), threshold-1, kept)
+		}
+		for _, name := range kept {
+			got := h.enrollment(&clusterv1alpha1.Enrollment{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name}})
+			if got.Status.Reason != clusterv1alpha1.EnrollmentReasonTokenInvalid || meta.IsStatusConditionTrue(got.Status.Conditions, ConditionCredentialVerified) {
+				t.Fatalf("kept enrollment %s: %s, conditions %+v", name, got.Status.Reason, got.Status.Conditions)
 			}
-			return nil
-		})
+		}
+
+		// 三、垃圾还在保留期里，agent 的续期照样建得出来、签得出来。
+		k1 := newKey(t)
+		renewal := renewalEnrollmentFor(t, c.Name, cur.Spec.ClusterID, requestID(2), k0, k1)
 		h.eventually("renewal admitted", 30*time.Second, func() error { return gw.Create(h.ctx, renewal.DeepCopy()) })
+		if got := h.enrollmentNames(ns); !slices.Equal(got, slices.Sorted(slices.Values(append(slices.Clone(kept), renewal.Name)))) {
+			t.Fatalf("enrollments after the renewal was admitted: %v; want the kept junk %v and the renewal", got, kept)
+		}
 		if got := h.waitPhase(renewal, clusterv1alpha1.EnrollmentPhaseIssued); got.Status.Certificate == "" {
 			t.Fatal("renewal issued without a certificate")
 		}
+
+		// 四、再起一个只跑 Enrollment 控制器的副本，没通过核对的拒绝只留两秒（生产里一分钟），测试不必等满一分钟：
+		// 留下来的垃圾被回收，签发的续期留着（1 小时）。
+		h.startManagerWith(true, func(o *Options) { o.UnauthenticatedDenialRetention = 2 * time.Second })
+		h.eventually("junk enrollments collected", time.Minute, func() error {
+			if got := h.enrollmentNames(ns); !slices.Equal(got, []string{renewal.Name}) {
+				return fmt.Errorf("enrollments left: %v", got)
+			}
+			return nil
+		})
 	})
 
 	// 检查点 1 的复核 S5（控制器一侧）：Manual 时到达、停在待批准的请求，Cluster 改成 Automatic 之后仍要平台管理员

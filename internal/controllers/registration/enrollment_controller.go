@@ -209,10 +209,11 @@ func clustersWithID(ctx context.Context, r client.Reader, c *clusterv1alpha1.Clu
 
 // reconcileWithToken 处理 Initial 与凭恢复令牌的 Recovery（多集群规格 MC-05 第 2–8 步）。
 //
-// 顺序：令牌核对（哈希、种类、集群、消费状态、吊销、有效期、新旧）→ 吊销之前到达的请求 → 重建的请求 → CSR → 档位
-// → 消费 → 批准 → 签发。CSR 与档位放在消费之前：签发模板反正会拒的请求不该用掉一次性的令牌。消费放在批准之前：
-// 同一令牌的第二个请求 ID 不能也停在 AwaitingApproval 等人批准。消费之后的每个终态（签发或拒绝）先记在令牌上，
-// 再写 Enrollment 的 status（settle）。
+// 顺序：令牌核对（哈希、种类、集群、消费状态、吊销、有效期、新旧）→ 重建的请求先验 CSR → 吊销之前到达的请求 →
+// 重建的请求核对身份记录 → CSR → 档位 → 消费 → 批准 → 签发。CSR 与档位放在消费之前：签发模板反正会拒的请求不该
+// 用掉一次性的令牌。消费放在批准之前：同一令牌的第二个请求 ID 不能也停在 AwaitingApproval 等人批准。消费之后的
+// 每个终态（签发或拒绝）先记在令牌上，再写 Enrollment 的 status（settle；重建的请求只记平台管理员的拒绝，见
+// denyTokenRequest）。
 func (r *EnrollmentReconciler) reconcileWithToken(ctx context.Context, e *clusterv1alpha1.Enrollment, c *clusterv1alpha1.Cluster, now time.Time) (ctrl.Result, error) {
 	id, res, err := r.identityOrHold(ctx, e)
 	if id == nil {
@@ -224,6 +225,22 @@ func (r *EnrollmentReconciler) reconcileWithToken(ctx context.Context, e *cluste
 	}
 	if d != nil {
 		return r.denyTokenRequest(ctx, e, tok, now, d)
+	}
+	wantURI := pki.MachineURI(pki.KindAgent, c.Spec.ClusterID)
+	var csr *x509.CertificateRequest
+	if tok.by == consumedEarlier {
+		// 回收之后按同一个名字重建的请求，先验 CSR，再做别的核对（检查点 1 复核 S2 的后续复核）。认定它是“同一
+		// 请求”凭的只是令牌密文、请求 ID 与 spec.publicKey 的指纹：请求 ID 不是秘密（RFC 0002 §4.2），公钥是公开
+		// 的；只有 CSR 的自签名证明请求方持有消费记录里那把公钥的私钥。没验过的请求只拒绝、写告警，不碰令牌上的
+		// 结果，也不往下走：以前它照常走到 parseCSR 才失败，经 denyTokenRequest 把原请求的 Issued 改成 Denied，
+		// 拿着泄漏令牌、请求 ID 与公钥的人用一个随便签的 CSR 就能让合法 agent 之后的崩溃重试（RFC 0002 §4.2）
+		// 被拒为 TokenAlreadyUsed；之后的核对（吊销时刻、身份记录）也会把原请求的情况告诉他。
+		if csr, err = parseCSR(e.Spec.CSR, e.Spec.PublicKey, wantURI); err != nil {
+			r.warn(c, EventTokenReplayed, "enrollment %s/%s re-submits request %s of consumed token %s without proving the recorded key: %v",
+				e.Namespace, e.Name, e.Spec.RequestID, tok.record.ID, err)
+			return r.deny(ctx, e, now, deny(clusterv1alpha1.EnrollmentReasonCSRInvalid, "%v", err))
+		}
+		tok.keyVerified = true
 	}
 	if cnb := certificatesNotBefore(c); cnb != nil && e.CreationTimestamp.Time.Before(*cnb) {
 		// 吊销之前到达、还没签发的请求一律拒绝，不论 spec.decision（检查点 1 的复核 S1）：Automatic 下吊销之前已经
@@ -238,12 +255,13 @@ func (r *EnrollmentReconciler) reconcileWithToken(ctx context.Context, e *cluste
 		if d := unusedCertificateOf(e, id); d != nil {
 			r.warn(c, EventTokenReplayed, "enrollment %s/%s re-submits request %s of consumed token %s: %s",
 				e.Namespace, e.Name, e.Spec.RequestID, tok.record.ID, d.message)
-			return r.deny(ctx, e, now, d)
+			return r.denyTokenRequest(ctx, e, tok, now, d)
 		}
 	}
-	csr, err := parseCSR(e.Spec.CSR, e.Spec.PublicKey, pki.MachineURI(pki.KindAgent, c.Spec.ClusterID))
-	if err != nil {
-		return r.denyTokenRequest(ctx, e, tok, now, deny(clusterv1alpha1.EnrollmentReasonCSRInvalid, "%v", err))
+	if csr == nil {
+		if csr, err = parseCSR(e.Spec.CSR, e.Spec.PublicKey, wantURI); err != nil {
+			return r.denyTokenRequest(ctx, e, tok, now, deny(clusterv1alpha1.EnrollmentReasonCSRInvalid, "%v", err))
+		}
 	}
 	if d := restricted(e, c); d != nil {
 		return r.denyTokenRequest(ctx, e, tok, now, d)
@@ -305,14 +323,34 @@ func unusedCertificateOf(e *clusterv1alpha1.Enrollment, id *identity) *denial {
 	return nil
 }
 
-// denyTokenRequest 拒绝凭令牌的请求。令牌已被这个请求消费时（tok 不为空、by 不是 notConsumed），先把结果 Denied
-// 写在令牌上，再写 Enrollment 的 status：Enrollment 被回收之后，按同一个名字重建的请求凭令牌上的记录被拒，平台
-// 管理员的拒绝因此是终局（检查点 1 的复核 S2）。
+// denyTokenRequest 拒绝凭令牌的请求，按请求与令牌的关系决定要不要把结果记在令牌上（检查点 1 的复核 S2 及其后续
+// 复核）：
+//
+//   - consumedHere（令牌被这个对象消费）：先把 Denied 写在令牌上，再写 Enrollment 的 status。Enrollment 被回收
+//     之后，按同一个名字重建的请求凭令牌上的记录被拒，拒绝因此是终局；
+//   - consumedEarlier（回收后重建的同一请求，原请求已签发），且 CSR 验过了消费记录里的钥匙：只有平台管理员的
+//     拒绝（Rejected）记在令牌上。它是唯一要靠令牌才延续得下去的拒绝（spec.decision 随对象回收而消失），不记的话
+//     再重建一次就绕过了。其余原因（吊销时刻、档位、kube-system UID、身份记录）取决于 Cluster、身份记录或这次
+//     请求自己上报的内容，下一次重建照样逐项核对，记不记结果一样；记了反而有害：CSR 不绑定请求 ID 与上报的事实，
+//     拿到原 CSR 的人改着 spec.reported 重放，就能把原请求的 Issued 改成 Denied，作废合法 agent 的崩溃重试；
+//   - 其余（令牌没被消费、消费者另有其人、CSR 还没验过）：不碰令牌。
+//
+// 前两种是证明过凭据之后的拒绝，随 status 写条件 ConditionCredentialVerified，保留 1 小时（见 retention）。
 func (r *EnrollmentReconciler) denyTokenRequest(ctx context.Context, e *clusterv1alpha1.Enrollment, tok *tokenCheck, now time.Time, d *denial) (ctrl.Result, error) {
-	if tok != nil && tok.by != notConsumed {
+	switch {
+	case tok == nil:
+	case tok.by == consumedHere:
 		if err := r.settle(ctx, tok, token.OutcomeDenied); err != nil {
 			return ctrl.Result{}, err
 		}
+		d.after(CredentialTokenConsumed)
+	case tok.by == consumedEarlier && tok.keyVerified:
+		if d.reason == clusterv1alpha1.EnrollmentReasonRejected {
+			if err := r.settle(ctx, tok, token.OutcomeDenied); err != nil {
+				return ctrl.Result{}, err
+			}
+		}
+		d.after(CredentialConsumedKeyProven)
 	}
 	return r.deny(ctx, e, now, d)
 }
@@ -343,20 +381,24 @@ func (r *EnrollmentReconciler) reconcileRenewal(ctx context.Context, e *clusterv
 		return r.deny(ctx, e, now, deny(clusterv1alpha1.EnrollmentReasonProofInvalid,
 			"the proof does not verify with the key of the current certificate"))
 	}
+	// 以下的拒绝都发生在证明验过之后，保留 1 小时（见 retention）。
 	if !now.Before(matched.NotAfter) {
 		return r.deny(ctx, e, now, deny(ReasonCertificateExpired,
-			"certificate %s expired at %s; recover with a recovery token", matched.Serial, matched.NotAfter.UTC().Format(time.RFC3339)))
+			"certificate %s expired at %s; recover with a recovery token", matched.Serial, matched.NotAfter.UTC().Format(time.RFC3339)).
+			after(CredentialRenewalProof))
 	}
 	if cnb := certificatesNotBefore(c); cnb != nil && matched.NotBefore.Before(*cnb) {
 		return r.deny(ctx, e, now, deny(clusterv1alpha1.EnrollmentReasonCertificateRevoked,
-			"certificate %s was revoked (certificatesNotBefore %s)", matched.Serial, cnb.UTC().Format(time.RFC3339)))
+			"certificate %s was revoked (certificatesNotBefore %s)", matched.Serial, cnb.UTC().Format(time.RFC3339)).
+			after(CredentialRenewalProof))
 	}
 	if d := restricted(e, c); d != nil {
-		return r.deny(ctx, e, now, d)
+		return r.deny(ctx, e, now, d.after(CredentialRenewalProof))
 	}
 	switch e.Spec.Decision {
 	case clusterv1alpha1.DecisionDenied:
-		return r.deny(ctx, e, now, deny(clusterv1alpha1.EnrollmentReasonRejected, "denied by a platform administrator"))
+		return r.deny(ctx, e, now, deny(clusterv1alpha1.EnrollmentReasonRejected, "denied by a platform administrator").
+			after(CredentialRenewalProof))
 	case clusterv1alpha1.DecisionApproved:
 	default:
 		if err := r.approve(ctx, e); err != nil {
@@ -588,12 +630,17 @@ func (r *EnrollmentReconciler) issue(ctx context.Context, e *clusterv1alpha1.Enr
 }
 
 // finish 处理已完结的 Enrollment：Issued 的让身份记录与 status 一致（序列号、首次见到的时刻）；completionTime 之后
-// 保留 retention(e) 再删除（多集群规格 MC-05 第 9 步；没通过凭据核对就被拒的只留一会儿，见 retention）。
+// 保留 keepFor(e) 再删除（多集群规格 MC-05 第 9 步；没通过凭据核对就被拒的只留一会儿，集群命名空间拥挤时立即
+// 删除，见 retention 与 keepFor）。
 func (r *EnrollmentReconciler) finish(ctx context.Context, e *clusterv1alpha1.Enrollment, now time.Time) (ctrl.Result, error) {
 	if e.Status.Phase == clusterv1alpha1.EnrollmentPhaseIssued && e.Status.Certificate != "" {
 		if err := r.syncRecord(ctx, e); err != nil {
 			return ctrl.Result{}, err
 		}
+	}
+	keep, err := r.keepFor(ctx, e)
+	if err != nil {
+		return ctrl.Result{}, err
 	}
 	if e.Status.CompletionTime == nil {
 		orig := e.DeepCopy()
@@ -601,10 +648,13 @@ func (r *EnrollmentReconciler) finish(ctx context.Context, e *clusterv1alpha1.En
 		if err := r.Status().Patch(ctx, e, client.MergeFrom(orig), client.FieldOwner(FieldManager)); err != nil {
 			return ctrl.Result{}, err
 		}
-		return ctrl.Result{RequeueAfter: r.retention(e)}, nil
 	}
-	if left := e.Status.CompletionTime.Add(r.retention(e)).Sub(now); left > 0 {
+	if left := e.Status.CompletionTime.Add(keep).Sub(now); left > 0 {
 		return ctrl.Result{RequeueAfter: left}, nil
+	}
+	if keep == 0 {
+		logf.FromContext(ctx).Info("collecting an unauthenticated denial at once: the cluster namespace is short of enrollment quota",
+			"reason", e.Status.Reason, "limit", clusterv1alpha1.MaxEnrollmentsPerCluster, "reserved", clusterv1alpha1.RenewalReservedEnrollments)
 	}
 	uid := e.UID
 	if err := r.Delete(ctx, e, client.Preconditions{UID: &uid}); err != nil && !apierrors.IsNotFound(err) {
@@ -681,7 +731,8 @@ func (r *EnrollmentReconciler) trustIssuedLeaf(ctx context.Context, e *clusterv1
 	return true, nil
 }
 
-// deny 把 Enrollment 置为 Denied（终态）。
+// deny 把 Enrollment 置为 Denied（终态），d 记着证明过凭据时同时写条件 ConditionCredentialVerified；之后照 finish
+// 安排回收（拥挤的集群命名空间里没通过核对的拒绝当场删除）。
 func (r *EnrollmentReconciler) deny(ctx context.Context, e *clusterv1alpha1.Enrollment, now time.Time, d *denial) (ctrl.Result, error) {
 	orig := e.DeepCopy()
 	completion := metav1.NewTime(now)
@@ -690,11 +741,21 @@ func (r *EnrollmentReconciler) deny(ctx context.Context, e *clusterv1alpha1.Enro
 	e.Status.Message = truncate(d.message, 1024)
 	e.Status.CompletionTime = &completion
 	e.Status.ObservedGeneration = e.Generation
+	if d.verified != "" {
+		meta.SetStatusCondition(&e.Status.Conditions, metav1.Condition{
+			Type:               ConditionCredentialVerified,
+			Status:             metav1.ConditionTrue,
+			ObservedGeneration: e.Generation,
+			LastTransitionTime: completion,
+			Reason:             d.verified,
+			Message:            "the request proved a credential of the cluster before it was denied",
+		})
+	}
 	if err := r.Status().Patch(ctx, e, client.MergeFromWithOptions(orig, client.MergeFromWithOptimisticLock{}), client.FieldOwner(FieldManager)); err != nil {
 		return ctrl.Result{}, fmt.Errorf("deny enrollment: %w", err)
 	}
-	logf.FromContext(ctx).Info("denied enrollment", "type", e.Spec.Type, "reason", d.reason, "message", d.message)
-	return ctrl.Result{RequeueAfter: r.retention(e)}, nil
+	logf.FromContext(ctx).Info("denied enrollment", "type", e.Spec.Type, "reason", d.reason, "message", d.message, "credentialVerified", d.verified)
+	return r.finish(ctx, e, now)
 }
 
 // retention 返回已完结的 e 在 completionTime 之后保留的时长（检查点 1 的复核 S4/S7）。
@@ -702,18 +763,60 @@ func (r *EnrollmentReconciler) deny(ctx context.Context, e *clusterv1alpha1.Enro
 // 集群命名空间的 Enrollment 配额（clusterv1alpha1.MaxEnrollmentsPerCluster）由入网、恢复与续期共用，网关又会为任何
 // 写得出令牌格式、集群名存在的请求建 Enrollment（它读不到令牌 Secret，决定 K-73）。凭据核对没通过就被拒的请求
 // 如果也留 1 小时，不知道令牌的人每小时发十个请求就能一直占满配额，agent 的续期建不出 Enrollment，证书到期后
-// 集群断开。所以按拒绝原因分两种：
+// 集群断开。所以分两种：
 //
-//   - deniedBeforeAuthentication 里的原因：请求没能证明自己持有这个集群的有效凭据（令牌不存在、密文不对、令牌
-//     属于别的集群或已被别的请求用掉、CSR 或持有证明不对……），或者 v0.3.0 根本不受理这类请求。这些拒绝都发生在
-//     第一次处理时，agent 正在长轮询，等一个轮询周期左右就够它看到结果：保留 r.unauthenticatedRetention()；
-//   - 其余（Issued、平台管理员的拒绝、kube-system UID 不符、吊销、证书过期）：请求证明过自己、消费过令牌或等过
-//     批准，结果可能在 agent 断网时才出来，留 EnrollmentRetention（1 小时），也给网关写 firstSeenTime 留时间。
+//   - shortLived：请求从没证明过自己持有这个集群的有效凭据（令牌不存在、密文不对、令牌属于别的集群或已被别的
+//     请求用掉、CSR 或持有证明不对……），或者 v0.3.0 根本不受理这类请求。这些拒绝都发生在第一次处理时，agent
+//     正在长轮询，等一个轮询周期左右就够它看到结果：保留 r.unauthenticatedRetention()；
+//   - 其余：Issued；证明过凭据之后的拒绝（消费了令牌，回收后重建的同一请求验过了钥匙，续期证明验过了；条件
+//     ConditionCredentialVerified），不论原因；原因本身只会出现在证明之后的拒绝（平台管理员的拒绝、kube-system
+//     UID 不符、吊销、证书过期）。结果可能在 agent 断网时才出来，留 EnrollmentRetention（1 小时），也给网关写
+//     firstSeenTime 留时间。
+//
+// 实际保留多久还要看集群命名空间拥挤与否，见 keepFor。
 func (r *EnrollmentReconciler) retention(e *clusterv1alpha1.Enrollment) time.Duration {
-	if e.Status.Phase == clusterv1alpha1.EnrollmentPhaseDenied && deniedBeforeAuthentication(e.Status.Reason) {
+	if shortLived(e) {
 		return r.unauthenticatedRetention()
 	}
 	return EnrollmentRetention
+}
+
+// shortLived 报告已完结的 e 是不是没证明过凭据就被拒的（见 retention）：原因属于 deniedBeforeAuthentication，且
+// 没有条件 ConditionCredentialVerified。同一个原因（例如 RestrictedProfileNotAvailable、TokenAlreadyUsed）既会出自
+// 不认识的请求，也会出自消费了令牌之后的请求，单看原因分不开。
+func shortLived(e *clusterv1alpha1.Enrollment) bool {
+	return e.Status.Phase == clusterv1alpha1.EnrollmentPhaseDenied && deniedBeforeAuthentication(e.Status.Reason) &&
+		!meta.IsStatusConditionTrue(e.Status.Conditions, ConditionCredentialVerified)
+}
+
+// keepFor 返回已完结的 e 在 completionTime 之后实际保留的时长：retention(e)；只是 shortLived 的拒绝所在的集群
+// 命名空间已有 MaxEnrollmentsPerCluster − RenewalReservedEnrollments 个及以上的 Enrollment 时为 0，当场删除
+// （检查点 1 复核 S4/S7 的后续复核）。
+//
+// 网关给续期留余量的门槛（clusterv1alpha1.RenewalReservedEnrollments）读的是它的 informer，不是原子的：几个网关
+// 副本同时收到一批不认识的请求，看到的都是门槛以下，一起建出来就把配额填满；这批垃圾又在同一时刻到期、一起被
+// 回收，发请求的人知道什么时候该再来一批，续期只剩零星的空当。这里给出一个不依赖网关的上界：一个 shortLived 的
+// 拒绝要留下来（哪怕一分钟），它被判定时看到的对象数（含它自己、含之前留下来的每一个）必须低于门槛，所以同一时刻
+// 留下来的至多 MaxEnrollmentsPerCluster − RenewalReservedEnrollments − 1 个；其余的只在网关建出它到控制器处理完
+// 之间占着配额（加上配额控制器回补用量的延迟）。要一直挡住续期，就得以控制器处理的速度不停地建，网关按来源地址
+// 的限流（多集群规格 MC-06）让这代价很高。
+//
+// 对象数取自 Manager 的缓存：同一个缓存只会越来越新，后判定的总能看到先判定、还留着的那些（它们被判定时已在缓存
+// 里），上面的上界因此成立；缓存滞后只会让对象数偏少，多留几个，留下来的仍受上界约束。选主保证同一时刻只有一个
+// 副本在处理，切换的间隙里两个副本各用各的缓存，上界至多暂时翻倍。拥挤时被当场删除的请求，正在轮询的 agent 看不到
+// 拒绝原因（轮询得到“不存在”）：只发生在命名空间被塞满的时候，那时保证续期更要紧。
+func (r *EnrollmentReconciler) keepFor(ctx context.Context, e *clusterv1alpha1.Enrollment) (time.Duration, error) {
+	if !shortLived(e) {
+		return EnrollmentRetention, nil
+	}
+	var list clusterv1alpha1.EnrollmentList
+	if err := r.List(ctx, &list, client.InNamespace(e.Namespace)); err != nil {
+		return 0, fmt.Errorf("list enrollments in %s: %w", e.Namespace, err)
+	}
+	if len(list.Items) >= clusterv1alpha1.MaxEnrollmentsPerCluster-clusterv1alpha1.RenewalReservedEnrollments {
+		return 0, nil
+	}
+	return r.unauthenticatedRetention(), nil
 }
 
 func (r *EnrollmentReconciler) unauthenticatedRetention() time.Duration {
@@ -723,8 +826,9 @@ func (r *EnrollmentReconciler) unauthenticatedRetention() time.Duration {
 	return UnauthenticatedDenialRetention
 }
 
-// deniedBeforeAuthentication 报告 reason 是不是“没通过凭据核对或根本不受理”的拒绝原因（见 retention）。不认识的
-// 原因按 1 小时处理：宁可多占一会儿配额，也不提前删掉一个可能要给人看的结果。
+// deniedBeforeAuthentication 报告 reason 是不是可能出自“没通过凭据核对或根本不受理”的拒绝原因（见 shortLived）。
+// 不认识的原因按 1 小时处理：宁可多占一会儿配额，也不提前删掉一个可能要给人看的结果。ClusterRemoved 不看是否
+// 消费过令牌：Cluster 删除时集群命名空间连同里面的 Enrollment 一起删掉，保留多久无关紧要。
 func deniedBeforeAuthentication(reason string) bool {
 	switch reason {
 	case clusterv1alpha1.EnrollmentReasonTokenInvalid,

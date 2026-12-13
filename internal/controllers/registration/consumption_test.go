@@ -19,10 +19,12 @@ package registration
 import (
 	"bytes"
 	"crypto/ecdsa"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -296,9 +298,29 @@ func TestRecordedDenialIsFinal(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.setDecision(e, clusterv1alpha1.DecisionApproved)
-	expectPhase(t, f.reconcile(e), clusterv1alpha1.EnrollmentPhaseDenied, clusterv1alpha1.EnrollmentReasonTokenAlreadyUsed)
+	got := f.reconcile(e)
+	expectPhase(t, got, clusterv1alpha1.EnrollmentPhaseDenied, clusterv1alpha1.EnrollmentReasonTokenAlreadyUsed)
 	if f.recordsWithKey(key) != 0 {
 		t.Fatal("a request whose denial was recorded on the token was issued")
+	}
+	// 这个对象消费了令牌：原因虽是 TokenAlreadyUsed，也保留 1 小时（检查点 1 复核 S4/S7 的后续复核）。
+	expectVerified(t, got, CredentialTokenConsumed)
+	f.now = f.now.Add(UnauthenticatedDenialRetention + time.Second)
+	if f.reconcile(e) == nil {
+		t.Fatal("the consuming request's denial was collected with the short retention")
+	}
+	f.collect(e)
+}
+
+// expectVerified 断言 e 带着 reason 为 how 的条件 ConditionCredentialVerified（how 为空时断言没有这个条件）。
+func expectVerified(t *testing.T, e *clusterv1alpha1.Enrollment, how string) {
+	t.Helper()
+	cond := meta.FindStatusCondition(e.Status.Conditions, ConditionCredentialVerified)
+	switch {
+	case how == "" && cond != nil:
+		t.Fatalf("enrollment %s (%s/%s) carries %s: %+v", e.Name, e.Status.Phase, e.Status.Reason, ConditionCredentialVerified, *cond)
+	case how != "" && (cond == nil || cond.Status != metav1.ConditionTrue || cond.Reason != how):
+		t.Fatalf("enrollment %s (%s/%s): condition %s = %+v, want True/%s", e.Name, e.Status.Phase, e.Status.Reason, ConditionCredentialVerified, cond, how)
 	}
 }
 
@@ -485,7 +507,9 @@ func TestRecreatedRequest(t *testing.T) {
 		retry := again(t, f, tok, key, func(e *clusterv1alpha1.Enrollment) { e.Spec.Reported.Nodes = 5 })
 		expectPhase(t, f.reconcile(retry), clusterv1alpha1.EnrollmentPhaseAwaitingApproval, ReasonRecreatedRequest)
 		f.setDecision(retry, clusterv1alpha1.DecisionDenied)
-		expectPhase(t, f.reconcile(retry), clusterv1alpha1.EnrollmentPhaseDenied, clusterv1alpha1.EnrollmentReasonRejected)
+		got := f.reconcile(retry)
+		expectPhase(t, got, clusterv1alpha1.EnrollmentPhaseDenied, clusterv1alpha1.EnrollmentReasonRejected)
+		expectVerified(t, got, CredentialConsumedKeyProven)
 		if s := f.tokenSecret(tok); token.OutcomeOf(s) != token.OutcomeDenied {
 			t.Fatalf("outcome %q after denying the re-created request", token.OutcomeOf(s))
 		}
@@ -558,6 +582,77 @@ func TestRecreatedRequest(t *testing.T) {
 		f.create(newer)
 		retry := again(t, f, tok, key, nil)
 		expectPhase(t, f.reconcile(retry), clusterv1alpha1.EnrollmentPhaseDenied, clusterv1alpha1.EnrollmentReasonTokenInvalid)
+	})
+	// 检查点 1 复核 S2 的后续复核（复核者的概念验证测试移植于此）：拿着泄漏的令牌、请求 ID（不是秘密）与公钥（公开）
+	// 的人，在原请求被回收之后按同一个名字重建请求，CSR 用别的钥匙签。以前它一直走到 CSR 核对才失败，却经
+	// denyTokenRequest 把令牌上原请求的 Issued 改成 Denied，合法 agent 之后的崩溃重试被拒为 TokenAlreadyUsed；现在它在
+	// 碰令牌之前就被拒（CSRInvalid、告警、短保留期），结果仍是 Issued，重试照常签发。
+	t.Run("a request that does not prove the key leaves the outcome alone", func(t *testing.T) {
+		c := testCluster(clusterv1alpha1.ApprovalAutomatic)
+		f := newFixture(t, c)
+		key := newKey(t)
+		tok, _ := issued(t, f, c, key)
+		forged := again(t, f, tok, key, func(e *clusterv1alpha1.Enrollment) {
+			csrPEM, _ := makeCSR(t, newKey(t), csrTemplate())
+			e.Spec.CSR = csrPEM
+		})
+		got := f.reconcile(forged)
+		expectPhase(t, got, clusterv1alpha1.EnrollmentPhaseDenied, clusterv1alpha1.EnrollmentReasonCSRInvalid)
+		expectVerified(t, got, "")
+		expectEvent(t, f.events, EventTokenReplayed)
+		if s := f.tokenSecret(tok); token.OutcomeOf(s) != token.OutcomeIssued {
+			t.Fatalf("a request that never proved the key changed the token outcome to %q", token.OutcomeOf(s))
+		}
+		f.now = f.now.Add(UnauthenticatedDenialRetention + time.Second)
+		if f.reconcile(forged) != nil {
+			t.Fatal("the forged request outlived the short retention")
+		}
+		retry := again(t, f, tok, key, nil)
+		verifyIssued(t, f, f.reconcile(retry), key)
+	})
+	// CSR 不绑定请求 ID 与上报的事实：拿到原 CSR 的人可以改着 spec.reported 重放。重放的请求证明得了钥匙，因上报
+	// 受限档被拒，但这不是平台管理员的拒绝，不记在令牌上；合法 agent 的重试照常签发。
+	t.Run("a replayed CSR with other facts leaves the outcome alone", func(t *testing.T) {
+		c := testCluster(clusterv1alpha1.ApprovalAutomatic)
+		f := newFixture(t, c)
+		key := newKey(t)
+		tok, _ := issued(t, f, c, key)
+		replay := again(t, f, tok, key, func(e *clusterv1alpha1.Enrollment) {
+			e.Spec.Reported.PrivilegeProfile = clusterv1alpha1.PrivilegeProfileRestricted
+		})
+		got := f.reconcile(replay)
+		expectPhase(t, got, clusterv1alpha1.EnrollmentPhaseDenied, clusterv1alpha1.EnrollmentReasonRestrictedProfileNotAvailable)
+		expectVerified(t, got, CredentialConsumedKeyProven)
+		if s := f.tokenSecret(tok); token.OutcomeOf(s) != token.OutcomeIssued {
+			t.Fatalf("a replayed CSR changed the token outcome to %q", token.OutcomeOf(s))
+		}
+		f.now = f.now.Add(UnauthenticatedDenialRetention + time.Second)
+		if f.reconcile(replay) == nil {
+			t.Fatal("a denial after the key was proven was collected with the short retention")
+		}
+		f.collect(replay)
+		retry := again(t, f, tok, key, nil)
+		verifyIssued(t, f, f.reconcile(retry), key)
+	})
+	// 自建集群上重建的请求报错了 kube-system UID：照样拒绝（KubeSystemUIDMismatch），不记在令牌上；带着正确 UID 的
+	// 重试照常签发。kube-system UID 每次都经连接 (1) 重新核对，记不记在令牌上，错的 UID 都过不去。
+	t.Run("a wrong kube-system UID on a self-built cluster leaves the outcome alone", func(t *testing.T) {
+		c := testCluster(clusterv1alpha1.ApprovalAutomatic)
+		c.Spec.Type = clusterv1alpha1.ClusterTypeSelfBuilt
+		f := newFixture(t, c)
+		f.r.KubeSystemUIDs = staticUID(testKubeSystem)
+		key := newKey(t)
+		tok, _ := issued(t, f, c, key)
+		wrong := again(t, f, tok, key, func(e *clusterv1alpha1.Enrollment) {
+			e.Spec.Reported.KubeSystemUID = "99999999-0000-4000-8000-000000000000"
+		})
+		expectPhase(t, f.reconcile(wrong), clusterv1alpha1.EnrollmentPhaseDenied, clusterv1alpha1.EnrollmentReasonKubeSystemUIDMismatch)
+		if s := f.tokenSecret(tok); token.OutcomeOf(s) != token.OutcomeIssued {
+			t.Fatalf("a wrong kube-system UID changed the token outcome to %q", token.OutcomeOf(s))
+		}
+		f.collect(wrong)
+		retry := again(t, f, tok, key, nil)
+		verifyIssued(t, f, f.reconcile(retry), key)
 	})
 	// 失守的网关另起一个名字、抄同一请求的 spec：身份记录里没有这个名字，不算重试。
 	t.Run("a copy under another name", func(t *testing.T) {
@@ -662,6 +757,23 @@ func TestDenialRetention(t *testing.T) {
 			t.Errorf("retention of Denied/%q = %s, want %s", reason, got, EnrollmentRetention)
 		}
 	}
+	// 证明过凭据之后的拒绝不论原因都留 1 小时（检查点 1 复核 S4/S7 的后续复核）：单看原因，消费了令牌之后才被拒的
+	// 请求会被当成不认识的请求，一分钟后回收。
+	for _, reason := range short {
+		e := denied(reason)
+		meta.SetStatusCondition(&e.Status.Conditions, metav1.Condition{
+			Type: ConditionCredentialVerified, Status: metav1.ConditionTrue, Reason: CredentialTokenConsumed,
+		})
+		if got := r.retention(e); got != EnrollmentRetention {
+			t.Errorf("retention of Denied/%s after a verified credential = %s, want %s", reason, got, EnrollmentRetention)
+		}
+		meta.SetStatusCondition(&e.Status.Conditions, metav1.Condition{
+			Type: ConditionCredentialVerified, Status: metav1.ConditionFalse, Reason: CredentialTokenConsumed,
+		})
+		if got := r.retention(e); got != UnauthenticatedDenialRetention {
+			t.Errorf("retention of Denied/%s with %s=False = %s, want %s", reason, ConditionCredentialVerified, got, UnauthenticatedDenialRetention)
+		}
+	}
 	issuedE := &clusterv1alpha1.Enrollment{Status: clusterv1alpha1.EnrollmentStatus{Phase: clusterv1alpha1.EnrollmentPhaseIssued}}
 	if got := r.retention(issuedE); got != EnrollmentRetention {
 		t.Errorf("retention of an issued enrollment = %s", got)
@@ -695,4 +807,136 @@ func TestDenialRetention(t *testing.T) {
 		t.Fatal("an administrator's denial was collected with the short retention")
 	}
 	f.collect(rejected)
+}
+
+// 检查点 1 复核 S4/S7 的后续复核：消费了令牌、在等批准的请求，因 Cluster 改成受限档被拒（原因
+// RestrictedProfileNotAvailable 也会出自不认识的请求）：结果记在令牌上，带条件 CredentialVerified，保留 1 小时。以前
+// 一分钟后就被回收，断网一会儿的 agent 回来重建同一请求时只看到 TokenAlreadyUsed。
+func TestConsumedRequestDeniedLaterKeepsItsResult(t *testing.T) {
+	c := testCluster(clusterv1alpha1.ApprovalManual)
+	f := newFixture(t, c)
+	tok, ts := issueToken(t, token.KindJoin, c, f.now.Add(-time.Hour), token.DefaultTTL)
+	key := newKey(t)
+	e := tokenEnrollment(t, tok, clusterv1alpha1.EnrollmentInitial, requestID(1), key, clusterv1alpha1.PrivilegeProfileFull)
+	f.create(ts, e)
+	expectPhase(t, f.reconcile(e), clusterv1alpha1.EnrollmentPhaseAwaitingApproval, ReasonManualApproval)
+	f.setCluster(func(c *clusterv1alpha1.Cluster) {
+		c.Spec.Agent.PrivilegeProfile = clusterv1alpha1.PrivilegeProfileRestricted
+		c.Spec.Agent.UpgradePolicy = clusterv1alpha1.UpgradePolicyManual
+	})
+	got := f.reconcile(e)
+	expectPhase(t, got, clusterv1alpha1.EnrollmentPhaseDenied, clusterv1alpha1.EnrollmentReasonRestrictedProfileNotAvailable)
+	expectVerified(t, got, CredentialTokenConsumed)
+	if s := f.tokenSecret(tok); token.OutcomeOf(s) != token.OutcomeDenied {
+		t.Fatalf("token outcome %q, want Denied", token.OutcomeOf(s))
+	}
+	f.now = f.now.Add(UnauthenticatedDenialRetention + time.Second)
+	if f.reconcile(e) == nil {
+		t.Fatal("the consuming request's denial was collected with the short retention")
+	}
+	f.collect(e)
+
+	// 回收之后的重建如实告诉 agent 这个请求已被拒绝（原因在令牌上），不签发。
+	retry := tokenEnrollment(t, tok, clusterv1alpha1.EnrollmentInitial, requestID(1), key, clusterv1alpha1.PrivilegeProfileFull)
+	f.create(retry)
+	expectPhase(t, f.reconcile(retry), clusterv1alpha1.EnrollmentPhaseDenied, clusterv1alpha1.EnrollmentReasonTokenAlreadyUsed)
+}
+
+// 续期：证明验过之后的拒绝（这里是 Cluster 改成了受限档）带条件 CredentialVerified，留 1 小时；证明验不过的只留
+// 短保留期。
+func TestRenewalDenialRetention(t *testing.T) {
+	c := testCluster(clusterv1alpha1.ApprovalAutomatic)
+	f := newFixture(t, c)
+	k0, _ := enroll(t, f, c, 1)
+	f.setCluster(func(c *clusterv1alpha1.Cluster) {
+		c.Spec.Agent.PrivilegeProfile = clusterv1alpha1.PrivilegeProfileRestricted
+		c.Spec.Agent.UpgradePolicy = clusterv1alpha1.UpgradePolicyManual
+	})
+	proven := renewalEnrollment(t, requestID(2), k0, newKey(t))
+	forged := renewalEnrollment(t, requestID(3), newKey(t), newKey(t))
+	f.create(proven, forged)
+	got := f.reconcile(proven)
+	expectPhase(t, got, clusterv1alpha1.EnrollmentPhaseDenied, clusterv1alpha1.EnrollmentReasonRestrictedProfileNotAvailable)
+	expectVerified(t, got, CredentialRenewalProof)
+	got = f.reconcile(forged)
+	expectPhase(t, got, clusterv1alpha1.EnrollmentPhaseDenied, clusterv1alpha1.EnrollmentReasonProofInvalid)
+	expectVerified(t, got, "")
+	f.now = f.now.Add(UnauthenticatedDenialRetention + time.Second)
+	if f.reconcile(forged) != nil {
+		t.Fatal("a renewal with a forged proof outlived the short retention")
+	}
+	if f.reconcile(proven) == nil {
+		t.Fatal("a renewal denied after its proof verified was collected with the short retention")
+	}
+}
+
+// 检查点 1 复核 S4/S7 的后续复核：网关给续期留余量的门槛读的是 informer，挡不住并发的一批请求；控制器这一道是
+// 强制的。命名空间里已有 MaxEnrollmentsPerCluster − RenewalReservedEnrollments 个及以上的 Enrollment 时，没证明过
+// 凭据的拒绝当场删除，留下来的（连同别的对象）不到门槛；证明过凭据的拒绝不受影响。
+func TestCrowdedNamespaceCollectsUnauthenticatedDenialsAtOnce(t *testing.T) {
+	const threshold = clusterv1alpha1.MaxEnrollmentsPerCluster - clusterv1alpha1.RenewalReservedEnrollments
+	c := testCluster(clusterv1alpha1.ApprovalManual)
+	f := newFixture(t, c)
+	tok, ts := issueToken(t, token.KindJoin, c, f.now.Add(-time.Hour), token.DefaultTTL)
+	waiting := tokenEnrollment(t, tok, clusterv1alpha1.EnrollmentInitial, requestID(1), newKey(t), clusterv1alpha1.PrivilegeProfileFull)
+	f.create(ts, waiting)
+	expectPhase(t, f.reconcile(waiting), clusterv1alpha1.EnrollmentPhaseAwaitingApproval, ReasonManualApproval)
+
+	junk := func(i int) *clusterv1alpha1.Enrollment {
+		return tokenEnrollment(t, token.Token{Kind: token.KindJoin, Cluster: testClusterName, ID: fmt.Sprintf("junk%06d", i)},
+			clusterv1alpha1.EnrollmentInitial, requestID(100+i), newKey(t), clusterv1alpha1.PrivilegeProfileFull)
+	}
+	count := func() int {
+		var list clusterv1alpha1.EnrollmentList
+		if err := f.c.List(f.ctx, &list, client.InNamespace(testNamespace)); err != nil {
+			t.Fatal(err)
+		}
+		return len(list.Items)
+	}
+	// 一个接一个：判定时对象数（含等批准的那个与它自己）低于门槛的留下（一分钟），到了门槛的当场删除。
+	for i := range 2 * clusterv1alpha1.MaxEnrollmentsPerCluster {
+		e := junk(i)
+		f.create(e)
+		before := count()
+		got := f.reconcile(e)
+		switch {
+		case before < threshold && got == nil:
+			t.Fatalf("junk %d was deleted at once with %d enrollments in the namespace (threshold %d)", i, before, threshold)
+		case before < threshold:
+			expectPhase(t, got, clusterv1alpha1.EnrollmentPhaseDenied, clusterv1alpha1.EnrollmentReasonTokenInvalid)
+		case got != nil:
+			t.Fatalf("junk %d was kept (%s/%s) with %d enrollments in the namespace (threshold %d)", i, got.Status.Phase, got.Status.Reason, before, threshold)
+		}
+	}
+	if n := count(); n != threshold-1 {
+		t.Fatalf("%d enrollments are left, want %d", n, threshold-1)
+	}
+
+	// 再塞一个还没处理的，命名空间到了门槛：消费了令牌的请求之后被拒（Cluster 改成受限档），证明过凭据，照常留 1 小时；
+	// 那个没处理的随后被当场删除。
+	pending := junk(1000)
+	f.create(pending)
+	f.setCluster(func(c *clusterv1alpha1.Cluster) {
+		c.Spec.Agent.PrivilegeProfile = clusterv1alpha1.PrivilegeProfileRestricted
+		c.Spec.Agent.UpgradePolicy = clusterv1alpha1.UpgradePolicyManual
+	})
+	got := f.reconcile(waiting)
+	if got == nil {
+		t.Fatal("a denial after the token was consumed was deleted at once in a crowded namespace")
+	}
+	expectPhase(t, got, clusterv1alpha1.EnrollmentPhaseDenied, clusterv1alpha1.EnrollmentReasonRestrictedProfileNotAvailable)
+	if f.reconcile(pending) != nil {
+		t.Fatal("an unauthenticated denial was kept in a crowded namespace")
+	}
+
+	// 留下来的垃圾照常过了短保留期被回收，消费了令牌的那个留到 1 小时。
+	f.now = f.now.Add(UnauthenticatedDenialRetention + time.Second)
+	for i := range threshold - 2 {
+		if f.reconcile(junk(i)) != nil {
+			t.Fatalf("kept junk %d outlived the short retention", i)
+		}
+	}
+	if f.reconcile(waiting) == nil {
+		t.Fatal("the consuming request's denial was collected with the short retention")
+	}
 }

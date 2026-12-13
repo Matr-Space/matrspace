@@ -41,13 +41,21 @@ import (
 // （写 firstSeenTime），失守的网关能伪造 status，却伪造不了令牌 Secret 上的消费记录。所以每次处理凭令牌的
 // Enrollment，都重新读令牌 Secret（不经缓存）核对，不在 Enrollment 上缓存“令牌已通过”。
 
-// denial 是一个拒绝：Enrollment 置 Denied，原因与说明写进 status。
+// denial 是一个拒绝：Enrollment 置 Denied，原因与说明写进 status。verified 不为空时，拒绝发生在请求证明过自己持有
+// 这个集群的凭据之后，取值是随 Denied 一起写的条件 ConditionCredentialVerified 的 reason（见 retention）。
 type denial struct {
 	reason, message string
+	verified        string
 }
 
 func deny(reason, format string, args ...any) *denial {
 	return &denial{reason: reason, message: fmt.Sprintf(format, args...)}
+}
+
+// after 记下拒绝发生在请求以 how（Credential* 之一）证明过凭据之后，返回 d。
+func (d *denial) after(how string) *denial {
+	d.verified = how
+	return d
 }
 
 // consumption 是令牌与正在处理的 Enrollment 的关系。
@@ -73,6 +81,9 @@ type tokenCheck struct {
 	by consumption
 	// factsChanged 只在 consumedEarlier 时有意义：重建的请求上报的事实与原请求签发时不同，要平台管理员批准。
 	factsChanged bool
+	// keyVerified 只在 consumedEarlier 时有意义：重建的请求的 CSR 验过了，请求方持有消费记录里那把公钥对应的私钥。
+	// 在此之前，认定“同一请求”凭的只是令牌密文、请求 ID 与 spec.publicKey 的指纹，后两者都不是秘密。
+	keyVerified bool
 }
 
 // requestKeyFingerprint 返回 Enrollment 提交的公钥（spec.publicKey 的 SubjectPublicKeyInfo DER）的指纹，与注解
